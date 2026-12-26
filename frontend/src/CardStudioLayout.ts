@@ -84,6 +84,29 @@ const sizes: Record<Kind, [number, number, number]> = {
 export const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, Math.round(value)))
 
+// A gauge and a centred value are independent, draggable layers. When they
+// share the centre, the value owns that space even without a fresh sample.
+export function ringLabels(items: Layer[]) {
+  const labels = new Map<Layer, Layer>()
+  const clocks = new Set<Layer>()
+  for (const ring of items) {
+    if (ring.kind !== "ring" || !ring.opacity) continue
+    const diameter = Math.min(ring.w, ring.h)
+    const cx = ring.x + ring.w / 2, cy = ring.y + ring.h / 2
+    const label = items.find(l => l.kind === "reading" && l.opacity > 0 &&
+      l.x <= cx && cx <= l.x + l.w && l.y <= cy && cy <= l.y + l.h)
+    if (!label) continue
+    labels.set(ring, label)
+    // Reserve the area above the text for a small history clock. For very
+    // small or off-centre layouts, retain the inline history prefix instead.
+    if (ring.opacity >= 60 && diameter >= 40 && ring.size <= 10 &&
+        label.align === "center" && Math.abs(label.x + label.w / 2 - cx) <= diameter * .1 &&
+        label.y + label.h / 2 - label.size * .6 >= cy - diameter * .16)
+      clocks.add(label)
+  }
+  return { labels, clocks }
+}
+
 export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = {}): Layer {
   const [w, h, size] = sizes[kind]
   return {
@@ -231,10 +254,7 @@ type HoverSettings = { hover_percent: boolean; record: boolean; hover_runtime: b
 export function builtInCard(target: Target, settings: HoverSettings & { card_runtime: boolean },
   device?: Pick<Device,"batteries"|"health"|"millivolts">, pixel = false): Design {
   const artwork = pixel ? {pixel:true} : {}
-  if (target === "hover") {
-    const popup = editablePopup(hoverTemplate(undefined, settings))
-    return { ...popup, items:popup.items.map(l => l.kind === "icon" ? {...l,...artwork} : l) }
-  }
+  if (target === "hover") return editablePopup(hoverTemplate(undefined, settings, pixel))
   const cells = !!device?.batteries?.length
   const base = template(target)
   if (target === "tray") {
@@ -273,7 +293,7 @@ export function hoverField(kind: Kind) {
 
 // A previous tray design becomes the starting point, never a nested, locked
 // card. Once edited, the whole canvas is saved independently of the list.
-export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
+export function hoverTemplate(tray?: Design, settings?: HoverSettings, pixel = false): Design {
   if (tray?.rules?.length) return {
     ...hoverTemplate(baseOnly(tray), settings),
     rules: tray.rules.map(r => ({ condition: r.condition, design: hoverTemplate(r.design, settings) })),
@@ -282,7 +302,8 @@ export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
   const base = tray ?? {
     height: 68, radius: 14, background: "", gradient: "", ink: "",
     items: [
-      layer("icon", 16, 18, { w: 32, h: 32 }),
+      // A saved tray or hover card owns its icon style, even in a pixel theme.
+      layer("icon", 16, 18, { w: 32, h: 32, ...(pixel && { pixel: true }) }),
       layer("name", 60, 12, { w: 194, size: 15 }),
       layer("status", 60, 36, { w: runtime ? 88 : 194, size: 12 }),
       ...(runtime ? [layer("runtime", 148, 36, { w: 106, h: 20, size: 11, align: "right" })] : []),
@@ -456,12 +477,12 @@ export function resolveHover(layouts: Layouts, key: string, settings?: HoverSett
   return resolveDesign(layouts, "hover", key) ?? hoverTemplate(resolveDesign(layouts, "tray", key), settings)
 }
 
-export function displayDesign(layouts: Layouts, target: Target, d: Device, settings?: HoverSettings) {
+export function displayDesign(layouts: Layouts, target: Target, d: Device, settings?: HoverSettings, pixel = false) {
   const root = resolveDesign(layouts, target, d.key)
   if (root) return activeRule(root.rules, d)?.design ?? root
   if (target === "hover") {
     const tray = resolveDesign(layouts, "tray", d.key)
-    return hoverTemplate(tray && (activeRule(tray.rules, d)?.design ?? baseOnly(tray)), settings)
+    return hoverTemplate(tray && (activeRule(tray.rules, d)?.design ?? baseOnly(tray)), settings, pixel)
   }
 }
 

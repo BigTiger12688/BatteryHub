@@ -27,17 +27,34 @@ use windows_sys::Win32::{
 pub(super) struct Session {
     started: Option<Instant>,
     finished: Option<Instant>,
-    readings: BTreeMap<String, Charge>,
+    readings: BTreeMap<String, Vec<Charge>>,
 }
 
 #[derive(serde::Serialize)]
 struct Charge {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<String>,
     start: i32,
     last: i32,
     charged: bool,
 }
 
 impl Session {
+    fn sample(&mut self, key: &str, part: Option<&str>, percent: i32, charging: bool) {
+        let entries = self.readings.entry(key.to_owned()).or_default();
+        if let Some(charge) = entries.iter_mut().find(|c| c.part.as_deref() == part) {
+            charge.last = percent;
+            charge.charged |= charging;
+        } else {
+            entries.push(Charge {
+                part: part.map(str::to_owned),
+                start: percent,
+                last: percent,
+                charged: charging,
+            });
+        }
+    }
+
     fn update(&mut self, m: &Monitor, active: bool, now: Instant) {
         if active && (self.started.is_none() || self.finished.is_some()) {
             self.started = Some(now);
@@ -47,14 +64,19 @@ impl Session {
         if self.started.is_none() || self.finished.is_some() {
             return;
         }
-        for d in m.visible().filter(|d| d.live() && d.level.is_empty()) {
-            let charge = self.readings.entry(d.key.clone()).or_insert(Charge {
-                start: d.percent,
-                last: d.percent,
-                charged: false,
-            });
-            charge.last = d.percent;
-            charge.charged |= d.charging;
+        for d in m.visible().filter(|d| d.live()) {
+            // The aggregate may switch from one battery to another when a
+            // component disconnects or starts charging. Never subtract those.
+            if d.batteries.is_empty() && d.level.is_empty() {
+                self.sample(&d.key, None, d.percent, d.charging);
+            }
+            for cell in d
+                .batteries
+                .iter()
+                .filter(|c| c.reporting() && c.level.is_empty())
+            {
+                self.sample(&d.key, Some(&cell.name), cell.percent, cell.charging);
+            }
         }
         if !active {
             self.finished = Some(now);
@@ -219,6 +241,7 @@ mod tests {
         m.devices = batteryhub::demo();
         let first = m.devices[0].key.clone();
         let named = m.devices[1].key.clone();
+        m.devices[1].batteries.clear();
         m.devices[1].level = "Low".into();
         let mut session = Session::default();
         let start = Instant::now();
@@ -233,16 +256,56 @@ mod tests {
         let report = session.view(start + Duration::from_secs(999));
         assert_eq!(report["seconds"], 81);
         assert_eq!(report["active"], false);
-        assert_eq!(report["readings"][&first]["start"], 82);
-        assert_eq!(report["readings"][&first]["last"], 74);
+        assert_eq!(
+            report["readings"][&first],
+            serde_json::json!([
+                {"start":82, "last":74, "charged":false}
+            ])
+        );
         assert!(report["readings"][&named].is_null());
         m.devices[0].cached_at = None;
         m.devices[0].charging = true;
         session.update(&m, true, start + Duration::from_secs(1000));
         let next = session.view(start + Duration::from_secs(1005));
         assert_eq!(next["seconds"], 5);
-        assert_eq!(next["readings"][&first]["start"], 65);
-        assert_eq!(next["readings"][&first]["charged"], true);
+        assert_eq!(next["readings"][&first][0]["start"], 65);
+        assert_eq!(next["readings"][&first][0]["charged"], true);
+    }
+
+    #[test]
+    fn session_never_compares_different_batteries_or_counts_inactive_cells() {
+        let mut m = Monitor::open(true);
+        m.devices = batteryhub::demo();
+        let d = &mut m.devices[1];
+        let key = d.key.clone();
+        d.percent = 10;
+        d.charging = false;
+        let [a, b, c] = d.batteries.as_mut_slice() else {
+            panic!()
+        };
+        a.percent = 10;
+        a.charging = false;
+        b.percent = 90;
+        b.charging = true;
+        c.level = "High".into();
+        let mut session = Session::default();
+        let start = Instant::now();
+        session.update(&m, true, start);
+        let d = &mut m.devices[1];
+        d.percent = 89;
+        d.batteries[0].online = false;
+        d.batteries[0].percent = 0;
+        d.batteries[1].charging = false;
+        d.batteries[1].percent = 89;
+        d.batteries.reverse();
+        session.update(&m, false, start + Duration::from_secs(120));
+        assert_eq!(
+            session.view(start)["readings"][&key],
+            serde_json::json!([
+                {"part":"L", "start":10, "last":10, "charged":false},
+                {"part":"R", "start":90, "last":89, "charged":true},
+            ])
+        );
     }
 
     #[test]

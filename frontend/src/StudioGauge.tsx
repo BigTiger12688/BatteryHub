@@ -1,4 +1,5 @@
 import { useId } from "react"
+import { History } from "lucide-react"
 import type { Layer } from "./CardStudioLayout"
 import { baseGauge, gaugeIntervals, type GaugeStyle } from "./StudioLayers"
 
@@ -51,7 +52,9 @@ function BarMarker({ w, h, vertical, unknown }: { w: number; h: number; vertical
   </g>
 }
 
-export function StudioGauge({ item, percent, label }: { item: Layer; percent?: number; label: string }) {
+export function StudioGauge({ item, percent, label, hasValueLayer, history }: {
+  item: Layer; percent?: number; label: string; hasValueLayer?: boolean; history?: boolean
+}) {
   const id = useId()
   const { w,h, size, gauge = legacy } = item
   const track = item.track || "currentColor"
@@ -68,7 +71,8 @@ export function StudioGauge({ item, percent, label }: { item: Layer; percent?: n
       <title>{label}</title>
       <path stroke={track} opacity={opacity} d={ringPath(gauge, r, 1)} />
       {progress > 0 && <path stroke="currentColor" d={ringPath(gauge, r, progress)} />}
-      {mark && (unknown
+      {history && <History x={39} y={11} width={22} height={22} strokeWidth={2.5} />}
+      {mark && !(unknown && hasValueLayer) && (unknown
         ? <path d="M38 50H62" stroke="currentColor" strokeLinecap="round" strokeWidth={6} opacity=".65" />
         : <circle cx={x} cy={y} r={stroke/2} fill="currentColor" />)}
     </svg>

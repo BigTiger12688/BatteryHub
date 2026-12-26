@@ -4,8 +4,9 @@ import {
   Battery, Check, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
-import { CustomIcon, ImageImport } from "./IconImage"
-import { IconPreview } from "./IconLayout"
+import { ImageImport } from "./IconImage"
+import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
+import { IconPreview, useIconRaster } from "./IconLayout"
 import { activeRule } from "./batteryRules"
 import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
@@ -27,6 +28,7 @@ type PanelProps = {
   d: Device
   devices: Device[]
   deviceLabel?: string
+  taskbarLight?: boolean | null
   settings: Settings
   patch: (changes: Partial<Preference>) => void
   applyDesign?: (changes: Partial<Preference>) => Promise<void>
@@ -143,7 +145,22 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const baseColor = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
   const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
-  const label = p.dock_label ?? "value"
+  const light = props.taskbarLight ?? !dark
+  const [raster, onRaster] = useIconRaster()
+  const target = props.positionDraft ? { ...d, taskbar: undefined } : d
+  const floating = props.positionDraft ? !!p.dock_floating : d.taskbar?.floating ?? !!p.dock_floating
+  // Only the active channel is sent. The editor may have unsaved changes
+  // to the other channel, including a large custom image or layered design.
+  const draft = {
+    alias: p.alias, display_icon: p.display_icon, levels: p.levels,
+    ...dock ? {
+      dock_style: p.dock_style, dock_color: color === baseColor ? p.dock_color : color, dock_icon: p.dock_icon,
+      dock_image: p.dock_image, dock_size: p.dock_size, dock_label: p.dock_label,
+    } : {
+      tray_style: p.tray_style, tray_color: color === baseColor ? p.tray_color : color,
+      tray_icon: p.tray_icon, tray_image: p.tray_image,
+    },
+  }
   const colorTitle = t(style === "device" && !image && !inherited ? "电量条颜色" : "图标颜色")
   const location = p.display_location ?? "default"
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
@@ -173,7 +190,6 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       dock ? { dock_style: "battery" as const } : { tray_style: "battery" as const }
     builtIn(dock ? { ...face, dock_color: next } : { ...face, tray_color: next })
   }
-  const iconSize = dock ? { compact: 20, normal: 26, large: 31 }[size] : 32
   const reset = () => patch(dock ? defaultDockAppearance : followSharedTray)
   const resetLabel = <><RotateCcw size={14} />{t("恢复默认外观")}</>
   const openLabel = t(dock ? "设计任务栏图标" : "设计托盘图标")
@@ -193,22 +209,28 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
         <span>{shown.width} × {shown.height}</span>
       </div>
       {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
-        <div style={{ width: dock ? shown.width : 48, aspectRatio: shown.width / shown.height }}>
-          <IconPreview d={d} dock={dock} image={rule ? rule.image : image} layout={shown} percent={76}
+        <div style={{ width: dock ? (raster ? raster.width / raster.ratio : shown.width) : 48,
+          aspectRatio: raster ? raster.width / raster.height : shown.width / shown.height }}>
+          <IconPreview d={target} dock={dock} settings={settings} native onRaster={onRaster}
+            image={rule ? rule.image : image} layout={shown} percent={76}
             reading={layout.rules?.length ? "device" : "sample"} light={!onDark} />
         </div>
       </div>)}
     </div> : <div className="channel-preview" data-size={dock ? size : "normal"}>
       <span className="display-caption">{dock ? t("预览") : t("托盘预览")}</span>
-      <div>{image ? <CustomIcon image={image} size={iconSize} /> : preview(style, iconSize)}
-        {dock && label === "name" && <span className="truncate">{d.title}</span>}
-        {dock && label !== "icon" && <b>76%</b>}
-      </div>
+      <span className="taskbar-preview max-w-full px-3" data-light={light}
+        role="img" aria-label={title + " · " + d.title}>
+        <NativeBadgePreview command="preview_taskbar_icon"
+          data={[dark, ...badgeData(d, settings), settings.device_tray_style, settings.device_tray_color]}
+          args={{ key: d.key, light, floating, tray: !dock, draft,
+            surface: dock && !props.positionDraft ? d.taskbar?.surface : undefined }} />
+      </span>
     </div>}
     <Button className="channel-open-studio" variant="secondary" isDisabled={disabled} onPress={() => edit(true)}>
       <PencilRuler size={16} />{openLabel}
     </Button>
-    {editing && <IconStudio d={inherited ? { ...d, pref: { ...p, tray_layout: layout, tray_image: image } } : d}
+    {editing && <IconStudio d={inherited ? { ...target, pref: { ...p, tray_layout: layout, tray_image: image } } : target}
+        taskbarLight={light}
         sources={props.devices.map(device=>device.key === d.key ? d : device)}
         channelTitle={props.deviceLabel ? title + " · " + props.deviceLabel : undefined}
         settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
@@ -323,8 +345,9 @@ function positionKey(pref: Partial<Preference>) {
   return JSON.stringify([point?.monitor, point?.x, point?.y, !!pref.dock_floating])
 }
 
-export function DeviceRow({ d, devices, label = d.title, settings, inspect, focused, expand, designHover }: {
+export function DeviceRow({ d, devices, label = d.title, settings, taskbarLight, inspect, focused, expand, designHover }: {
   devices: Device[]
+  taskbarLight?: boolean | null
   d: Device; label?: string; settings: Settings; inspect: (key: string) => void; focused?: DeviceFocus
   expand: (focus?: DeviceFocus) => void
   designHover: (key: string) => void
@@ -404,7 +427,7 @@ export function DeviceRow({ d, devices, label = d.title, settings, inspect, focu
         </Button>
       </div>
       <DeviceAppearance d={preview} devices={devices} deviceLabel={label} settings={settings} patch={patch} focused={focused}
-      positionDraft={preview !== shown}
+      taskbarLight={taskbarLight} positionDraft={preview !== shown}
       applyDesign={async changes => {
         setError("")
         await call("device", { key: d.key, patch: changes })

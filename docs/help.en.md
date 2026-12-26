@@ -74,14 +74,18 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 2. Under **Device sounds**, open the keyboard’s **Normal mode** menu. Choose **Import and use** to assign a file directly. Set the mouse to the built-in **Glass tap**. Use the play button to listen or **Use default** to restore the mode’s default sound.
 3. Game sounds start off. Enable them if needed, set a low volume and choose a sound or **Mute** for each device in the game mode column. BatteryHub plays sounds only for new low-battery alerts during a game. Mode switches, device mutes and low-battery settings still apply.
 
+**Repeat playback** is off by default. Set it separately for normal mode and game mode. Choose 2 to 99 plays per alert and a gap of 0 to 7.9 seconds between plays. A sound assigned to an individual device uses the count and gap for the current mode.
+
+Each alert lasts up to 8 seconds, including gaps. For example, a 1-second sound played 3 times with a 0.5-second gap takes 4 seconds. If the final play would go past the limit, it fades out and stops.
+
 The library includes six short sounds. Import WAV, MP3, FLAC, OGG and other supported files up to 12 MB each. BatteryHub keeps a full copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds`. Moving or deleting the original file won’t affect playback. Alerts use up to the first eight seconds. Demo mode keeps sounds for the current session only.
 
 ### Low battery during a game
 
 **Settings → Game mode** is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
 
-- **Low-battery strip** is on by default. Yellow, orange and red indicate the three alert levels. The segment count changes too. Use **Test strip** to check placement and size. Muted devices do not trigger it.
-- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity or reuse taskbar designs. Clicks pass through during play. Exclusive full screen may hide the overlay.
+- **Low-battery strip** is on by default. Choose which devices trigger it independently of the overlay. Muted devices are excluded. Place it on any screen edge and adjust its position, length and thickness. The three alert levels default to yellow, orange and red. Change each color separately and use **Test strip** to check the result.
+- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity or reuse taskbar designs. Colors follow the theme by default. Choose light, dark or custom text and background colors to override it. Clicks pass through during play. Exclusive full screen may hide the overlay.
 - **Background polling** offers **Balanced** and **Low interference** to space out requests to stable devices when adaptive polling is enabled. Low batteries, charging and manual refreshes take priority. Refresh before a game and check each device’s battery change afterwards.
 
 ## AirPods and Beats battery levels

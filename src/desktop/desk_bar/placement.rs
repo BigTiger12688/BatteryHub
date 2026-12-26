@@ -1,5 +1,5 @@
 use super::{
-    Item,
+    Badge, Item, Surface,
     screens::{Bounds, Screen},
 };
 use batteryhub::monitor::DockPosition;
@@ -100,6 +100,48 @@ fn desktop_position(area: Bounds, at: Bounds, taken: &[Bounds], gap: i32) -> Bou
     best
 }
 
+impl Surface {
+    pub(super) fn for_screen(screen: &Screen, floating: bool) -> Self {
+        let area = if !floating && let Some(host) = &screen.host {
+            let mut bar = host.area;
+            if bar.w >= bar.h {
+                bar.h -= (screen.dpi as i32 / 48).max(2);
+            }
+            bar
+        } else {
+            screen.work
+        };
+        Self {
+            dpi: screen.dpi,
+            width: area.w,
+            height: area.h,
+        }
+    }
+
+    // Both actual placement and the preview fit the same physical pixel
+    // grid. A vertical taskbar can require shrinking both axes again.
+    pub(in crate::desktop) fn fit(self, badge: &Badge) -> (i32, i32) {
+        self.fit_with(|dpi, height| badge.size(dpi, height))
+    }
+
+    pub(in crate::desktop) fn fit_layout(
+        self,
+        design: &batteryhub::monitor::IconLayout,
+    ) -> (i32, i32) {
+        self.fit_with(|dpi, height| Badge::layout_size(design, dpi, height))
+    }
+
+    fn fit_with(self, size: impl FnOnce(u32, u32) -> (i32, i32)) -> (i32, i32) {
+        let (w, h) = size(self.dpi.clamp(1, 768), self.height.max(1) as u32);
+        let width = self.width.max(1);
+        if w <= width {
+            (w, h)
+        } else {
+            (width, ((h * width + w / 2) / w).max(1))
+        }
+    }
+}
+
 pub(super) struct Target<'a> {
     pub screen: &'a Screen,
     pub buttons: &'a [(isize, Bounds)],
@@ -117,17 +159,6 @@ impl Target<'_> {
         let screen = self.screen;
         let s = screen.area;
         let gap = (screen.dpi as i32 / 48).max(2);
-        // A wide canvas can exceed a vertical taskbar or even a narrow HiDPI
-        // desktop. Fit both axes before applying the grab point or saved anchor.
-        let size = |max_width: i32, max_height: i32| {
-            let (w, h) = item.badge.size(screen.dpi, max_height.max(1) as u32);
-            let width = max_width.max(1);
-            if w <= width {
-                (w, h)
-            } else {
-                (width, ((h * width + w / 2) / w).max(1))
-            }
-        };
         let goal = |w, h| match drag {
             Some((pt, fx, fy)) => (
                 pt.x - (fx * w as f64).round() as i32,
@@ -143,7 +174,7 @@ impl Target<'_> {
         {
             let bar = host.area;
             let horizontal = bar.w >= bar.h;
-            let (w, h) = size(bar.w, if horizontal { bar.h - gap } else { bar.h });
+            let (w, h) = Surface::for_screen(screen, false).fit(&item.badge);
             let (x, y) = goal(w, h);
             let axis = |r: Bounds| {
                 if horizontal {
@@ -198,7 +229,7 @@ impl Target<'_> {
         // Even when the pointer is just outside the taskbar, a floating
         // badge must leave the full strip of Explorer controls accessible.
         let area = screen.work;
-        let (w, h) = size(area.w, area.h);
+        let (w, h) = Surface::for_screen(screen, true).fit(&item.badge);
         let (x, y) = goal(w, h);
         let x = x.clamp(area.x, area.x + (area.w - w).max(0));
         let y = y.clamp(area.y, area.y + (area.h - h).max(0));
@@ -215,7 +246,6 @@ impl Target<'_> {
 mod tests {
     use super::super::screens::Host;
     use super::*;
-    use crate::shell_tray::dock::Badge;
 
     fn example() -> Item {
         let d = &batteryhub::demo()[0];
@@ -313,6 +343,71 @@ mod tests {
     }
 
     #[test]
+    fn previews_fit_the_current_host_without_reusing_the_previous_badge_size() {
+        let mut item = example();
+        let d = &batteryhub::demo()[0];
+        let mut settings = batteryhub::monitor::Settings::default();
+        let mut screen = Screen {
+            id: "display".into(),
+            name: "display".into(),
+            primary: true,
+            dpi: 96,
+            area: Bounds {
+                w: 1920,
+                h: 1080,
+                ..Default::default()
+            },
+            work: Bounds {
+                w: 1920,
+                h: 1040,
+                ..Default::default()
+            },
+            host: Some(Host {
+                hwnd: 7,
+                area: Bounds {
+                    y: 1040,
+                    w: 1920,
+                    h: 40,
+                    ..Default::default()
+                },
+                controls: vec![],
+            }),
+        };
+        for dpi in [96, 120, 144, 192] {
+            screen.dpi = dpi;
+            let target = Target {
+                screen: &screen,
+                buttons: &[],
+                taken: &[],
+            };
+            for floating in [false, true] {
+                let area = Surface::for_screen(&screen, floating);
+                for size in ["compact", "large"] {
+                    settings.dock_size = size.into();
+                    item.badge = Badge::new(d, &settings);
+                    let placed = target.place(&item, None, None, floating);
+                    let (w, h) = (placed.rect.w, placed.rect.h);
+                    if dpi == 96 {
+                        assert_eq!(
+                            h,
+                            match (size, floating) {
+                                ("compact", _) => 26,
+                                (_, true) => 42,
+                                (_, false) => 38,
+                            }
+                        );
+                    }
+                    let expected = item.badge.render(w, h, false, false, floating);
+                    let actual = item
+                        .badge
+                        .preview_at(area.fit(&item.badge), false, floating);
+                    assert_eq!(actual, Badge::preview_pixels(w, h, &expected));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn vertical_taskbar_uses_y_and_keeps_badge_in_client_area() {
         let item = example();
         let area = Bounds {
@@ -356,6 +451,9 @@ mod tests {
             false,
         );
         assert_eq!(pos.parent, 8);
+        let size = Surface::for_screen(&screen, false).fit(&item.badge);
+        assert_eq!(size, (pos.rect.w, pos.rect.h));
+        assert_eq!(size.0, 48);
         assert!(pos.rect.x >= 0 && pos.rect.x + pos.rect.w <= area.w);
         assert_eq!(t.place(&item, Some(&pos.saved), None, false), pos);
     }
@@ -415,6 +513,14 @@ mod tests {
             desktop,
             target.place(&item, Some(&desktop.saved), None, true)
         );
+        let pref = settings.devices.get(&item.key).unwrap();
+        let layout = pref.dock_layout.as_ref().unwrap();
+        for (floating, placed) in [(false, &docked), (true, &desktop)] {
+            let area = Surface::for_screen(&screen, floating);
+            let size = area.fit_layout(layout);
+            assert_eq!(size, (placed.rect.w, placed.rect.h));
+            assert_eq!(size, area.fit(&item.badge));
+        }
         let busy = Target {
             buttons: &[(11, screen.host.as_ref().unwrap().area)],
             ..target

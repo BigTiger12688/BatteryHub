@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
-import { call, type Device } from "./model"
+import { call, type Device, type Settings } from "./model"
+import { deviceLevels } from "./thresholds"
 import type { ChartStyle, GaugeStyle, Geometry } from "./StudioLayers"
 import type { Rule } from "./batteryRules"
 
@@ -37,7 +38,19 @@ export type IconLayer = {
 export type IconLayout = { version: 1; width: number; height: number; items: IconLayer[]; rules?: Rule<IconLayout>[] }
 
 export type PreviewReading = "sample" | "device" | "offline" | "unknown"
+type Raster = { width: number; height: number; ratio: number }
+
+export function useIconRaster() {
+  const [raster, setRaster] = useState<Raster>()
+  const resize = (width: number, height: number, ratio: number) =>
+    setRaster(old => old?.width === width && old.height === height && old.ratio === ratio ? old : { width, height, ratio })
+  return [raster, resize] as const
+}
+
 type PreviewProps = {
+  settings?: Settings
+  native?: boolean
+  onRaster?: (width: number, height: number, ratio: number) => void
   d: Device
   dock: boolean
   layout: IconLayout
@@ -49,22 +62,28 @@ type PreviewProps = {
 
 // Use exactly the same glyphs, Windows fonts, alpha and battery colors as
 // the installed icon. Keep only the latest pending drag frame per canvas.
-export function IconPreview({ d, dock, layout, image, percent, reading = "sample", light = false }: PreviewProps) {
+export function IconPreview({ d, dock, layout, image, percent, reading = "sample", light = false,
+  settings, native = false, onRaster }: PreviewProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const repaint = useRef<() => void>(() => {})
   const [failed, fail] = useState(false)
   const kind = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const name = d.pref.alias?.trim() || d.name || d.title
-  const request = { key: d.key, kind, name, dock, layout, percent, light, reading,
+  const surface = native && dock ? d.taskbar?.surface : undefined
+  const levels = settings && deviceLevels(d, settings)
+  const request = { key: d.key, kind, name, dock, layout, percent, light, reading, surface, levels,
     image: layout.items.some(item => item.kind === "image") ? image : null }
   const live = reading === "device" ? d : undefined
   const latest = useRef(request)
+  const notify = useRef(onRaster)
+  useLayoutEffect(() => { notify.current = onRaster })
   useLayoutEffect(() => {
     latest.current = request
     repaint.current()
   }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt, reading,
     live?.connected, live?.live, live?.holding, live?.level, live?.percent, live?.charging, live?.full, live?.hardwareLow,
-    live?.reportedFull, live?.asleep])
+    live?.reportedFull, live?.asleep, settings?.language, surface?.dpi, surface?.width, surface?.height,
+    levels?.[0], levels?.[1], levels?.[2]])
 
   useLayoutEffect(() => {
     const canvas = ref.current!
@@ -81,16 +100,22 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
       pending = false
       busy = true
       const sample = latest.current
-      // Explorer scales its 64px source even at 100% Windows scaling.
+      // Keep the zoomed editing canvas independent of the real raster. The
+      // latter can live on a monitor with a different DPI or a narrow taskbar.
       const { width: w, height: h } = sample.layout
-      const scale = Math.min(1024 / w, 512 / h, Math.max(sample.dock ? 0 : 1,
-        devicePixelRatio * Math.min(canvas.clientWidth / w, canvas.clientHeight / h)))
-      const width = Math.max(1, Math.round(w * scale))
-      const height = Math.max(1, Math.round(h * scale))
+      const ratio = devicePixelRatio
+      const scale = Math.min(1024 / w, 512 / h, ratio * Math.min(canvas.clientWidth / w, canvas.clientHeight / h))
+      const args = { ...sample, width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)),
+        nativeDpi: native ? Math.round(96 * ratio) : undefined }
       try {
-        const pixels = await call<ArrayBuffer>("preview_icon_layout", { sample: { ...sample, width, height } })
-        if (closed) return
-        const bitmap = new ImageData(new Uint8ClampedArray(pixels), width, height)
+        const pixels = await call<ArrayBuffer>("preview_icon_layout", { sample: args })
+        if (closed || pending) return
+        const header = native ? new DataView(pixels) : undefined
+        const width = header?.getUint16(0, true) ?? args.width
+        const height = header?.getUint16(2, true) ?? args.height
+        const bitmap = new ImageData(new Uint8ClampedArray(pixels, native ? 4 : 0), width, height)
+        canvas.style.imageRendering = width < canvas.clientWidth * ratio ? "pixelated" : "auto"
+        notify.current?.(width, height, ratio)
         if (canvas.width !== width) canvas.width = width
         if (canvas.height !== height) canvas.height = height
         context.putImageData(bitmap, 0, 0)
@@ -113,7 +138,7 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
       window.removeEventListener("resize", schedule)
       cancelAnimationFrame(frame)
     }
-  }, [])
+  }, [native])
   return <>
     <canvas ref={ref} aria-hidden className="icon-layout-preview"
       style={{ width: "100%", height: "100%", display: "block", pointerEvents: "none", opacity: failed ? 0 : 1 }} />

@@ -12,7 +12,7 @@ export function badgeData(d: Device, settings: Settings) {
   return [d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
     d.connected,d.live,d.asleep,d.holding,p.display_icon,p.dock_size ?? settings.dock_size,p.dock_label,
     p.dock_icon,p.dock_color,p.dock_style,p.dock_layout,p.dock_image,deviceLevels(d,settings),
-    d.reportedFull,settings.dark,settings.theme_dark,settings.theme_light,
+    d.reportedFull,settings.language,settings.dark,settings.theme_dark,settings.theme_light,
     layout?.items.some(l => l.kind === "history") && d.historyAt]
 }
 
@@ -46,7 +46,7 @@ export function NativeBadgePreview({ command, args, data }: Props) {
       return Math.max(128, Math.floor((host.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) * dpi() / 96))
     }
     let closed = false, busy = false, dirty = true, visible = false, lastDpi = 0
-    const dpi = () => Math.max(96, Math.min(command === "preview_game_overlay" ? 288 : 768, Math.round(devicePixelRatio * 96)))
+    const dpi = () => Math.max(96, Math.min(768, Math.round(devicePixelRatio * 96)))
     async function paint() {
       if (closed || !visible || !dirty || busy) return
       busy = true
@@ -62,7 +62,11 @@ export function NativeBadgePreview({ command, args, data }: Props) {
         const pixels = new ImageData(new Uint8ClampedArray(payload,4), width, height)
         canvas.width = width
         canvas.height = height
-        canvas.style.width = width * 96 / lastDpi + "px"
+        // Native bytes are physical pixels. Scale both axes via the canvas
+        // aspect ratio even when the surrounding preview limits its width.
+        canvas.style.width = width / devicePixelRatio + "px"
+        canvas.style.height = "auto"
+        canvas.style.aspectRatio = width + " / " + height
         canvas.getContext("2d")!.putImageData(pixels,0,0)
         fail(false)
       } catch {

@@ -67,7 +67,7 @@ pub(crate) fn status() -> &'static str {
     }
 }
 
-fn shell() -> HWND {
+pub(super) fn shell() -> HWND {
     // SAFETY: lookup only, no user input or window contents.
     unsafe { FindWindowW(w!("Shell_TrayWnd"), null_mut()) }
 }

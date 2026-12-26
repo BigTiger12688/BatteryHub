@@ -1,12 +1,17 @@
 //! Local alert sound library. Playback works without an open WebView.
 //! Preview clicks are explicit. The monitor only plays newly raised alerts.
 mod bank;
+#[cfg(test)]
+mod picker_test;
 mod voice;
 use super::Runtime;
 use bank::{Item, Library, RATE};
 use batteryhub::{
     alerts::Alert,
-    monitor::{Settings, data_dir, sounds::valid},
+    monitor::{
+        Settings, data_dir,
+        sounds::{Playback, valid},
+    },
 };
 use std::{
     sync::{
@@ -89,13 +94,14 @@ impl Sounds {
         &self,
         id: &str,
         volume: u8,
+        playback: Playback,
         alert: Option<(u8, &str)>,
         token: u64,
     ) -> Result<u32, String> {
-        if !valid(id) || volume > 100 {
+        if !valid(id) || volume > 100 || !playback.valid() {
             return Err("sound_invalid".into());
         }
-        let data = self.samples(id)?;
+        let data = voice::sequence(self.samples(id)?, playback);
         let duration = (data.len() * 500 / RATE) as u32;
         let clip = voice::wave(&data, volume);
         let mut out = self.output.lock().unwrap_or_else(|e| e.into_inner());
@@ -142,15 +148,28 @@ pub(super) fn on_alerts<'a>(
     let epoch = sounds.epoch.load(Ordering::Acquire);
     let choice = {
         let m = rt.guard();
+        let playback = if game {
+            m.settings.game_sound.playback
+        } else {
+            m.settings.normal_sound.playback
+        };
         alerts
             .filter_map(|(key, event)| {
                 m.settings
                     .alert_sound(key, event, game)
-                    .map(|(id, volume)| (event.priority(), id.to_owned(), volume, key.to_owned()))
+                    .map(|(id, volume)| {
+                        (
+                            event.priority(),
+                            id.to_owned(),
+                            volume,
+                            key.to_owned(),
+                            playback,
+                        )
+                    })
             })
             .min_by_key(|c| c.0)
     };
-    if let Some((priority, id, volume, key)) = choice {
+    if let Some((priority, id, volume, key, playback)) = choice {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let rt = handle.state::<Runtime>();
@@ -159,7 +178,7 @@ pub(super) fn on_alerts<'a>(
                 return;
             }
             let sounds = handle.state::<Sounds>();
-            let _ = sounds.play(&id, volume, Some((priority, &key)), epoch);
+            let _ = sounds.play(&id, volume, playback, Some((priority, &key)), epoch);
         });
     }
 }
@@ -185,6 +204,51 @@ pub(super) async fn sound_library(window: WebviewWindow) -> Result<serde_json::V
     })
     .await
     .map_err(|_| "sound_missing".into())
+}
+
+fn pick_audio(owner: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER,
+        OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+    let mut file = vec![0u16; 32768];
+    let filter:Vec<u16>="WAV, MP3, OGG, FLAC, M4A, AAC, OPUS, WEBM\0*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.aac;*.opus;*.webm\0\0".encode_utf16().collect();
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: filter.as_ptr(),
+        nFilterIndex: 1,
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_EXPLORER
+            | OFN_NOCHANGEDIR
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_DONTADDTORECENT,
+        ..Default::default()
+    };
+    // Both buffers outlive the modal Win32 dialog. Cancellation is not an error.
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        return match unsafe { CommDlgExtendedError() } {
+            0 => Ok(Vec::new()),
+            _ => Err("sound_picker".into()),
+        };
+    }
+    let len = file.iter().position(|&c| c == 0).ok_or("sound_picker")?;
+    bank::picked_file(&PathBuf::from(OsString::from_wide(&file[..len])))
+}
+
+#[tauri::command]
+pub(super) async fn pick_sound(window: WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    main_only(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let owner = window.hwnd().map_err(|_| "sound_picker")?;
+        pick_audio(owner.0).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|_| "sound_picker")?
 }
 
 #[tauri::command]
@@ -235,6 +299,7 @@ pub(super) async fn audition_sound(
     window: WebviewWindow,
     id: Option<String>,
     volume: u8,
+    playback: Option<Playback>,
 ) -> Result<u32, String> {
     main_only(&window)?;
     let token = window
@@ -245,7 +310,7 @@ pub(super) async fn audition_sound(
     tauri::async_runtime::spawn_blocking(move || {
         let sounds = window.state::<Sounds>();
         if let Some(id) = id {
-            sounds.play(&id, volume, None, token)
+            sounds.play(&id, volume, playback.unwrap_or_default(), None, token)
         } else {
             sounds.stop_audition(token);
             Ok(0)
@@ -278,7 +343,12 @@ mod tests {
     fn leaving_sounds_cancels_queued_previews_without_cutting_off_a_battery_alert() {
         let sounds = Sounds::new(true);
         sounds.audition.store(2, Ordering::Release);
-        assert_eq!(sounds.play("glass", 35, None, 1).unwrap(), 0);
+        assert_eq!(
+            sounds
+                .play("glass", 35, Playback::default(), None, 1)
+                .unwrap(),
+            0
+        );
         sounds.output.lock().unwrap().recent = Some((Instant::now(), 0, "mouse".into()));
         sounds.stop_audition(2);
         assert!(sounds.output.lock().unwrap().recent.is_some());
@@ -288,8 +358,18 @@ mod tests {
         sounds.alert_changed(Some("mouse"));
         assert!(sounds.output.lock().unwrap().recent.is_none());
         sounds.stop();
-        assert_eq!(sounds.play("wood", 35, None, 2).unwrap(), 0);
-        assert_eq!(sounds.play("wood", 35, Some((0, "mouse")), 0).unwrap(), 0);
+        assert_eq!(
+            sounds
+                .play("wood", 35, Playback::default(), None, 2)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            sounds
+                .play("wood", 35, Playback::default(), Some((0, "mouse")), 0)
+                .unwrap(),
+            0
+        );
     }
     #[test]
     fn library_protects_references_even_on_an_offline_device() {

@@ -31,7 +31,7 @@
   box-shadow: inset 0 0 0 1px var(--sample-accent);
 }
 .theme-swatches .radio__content:is([data-focus-visible], :has(:focus-visible)),
-.theme-swatches .radio[data-selected] .radio__content {
+.theme-swatches .radio:is([data-selected], [data-automatic]) .radio__content {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

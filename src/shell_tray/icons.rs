@@ -1,5 +1,5 @@
-//! Shapes use a 16-unit grid. Numerals use measured Windows glyphs.
-//! Windows can downsample the native bitmap at every scale through 400%.
+//! Shapes use a 16-unit grid. Render at the shell's physical icon size
+//! so small digits and state marks stay aligned to the pixel grid.
 use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
 mod device;
@@ -20,7 +20,9 @@ pub(crate) fn symbol(kind: &str) -> DeviceIcon {
     }
 }
 
-pub(super) const NATIVE_SIDE: usize = 64;
+// A reference raster only for large-format sampling tests.
+#[cfg(test)]
+pub(super) const REFERENCE_SIDE: usize = 64;
 pub(super) const IDLE_SYMBOL: Rgb = [135, 146, 161];
 pub(super) const IDLE_ACCENT: Rgb = [148, 163, 184];
 type Rgb = [u8; 3];
@@ -111,6 +113,17 @@ pub(super) fn visible_ink(ink: Rgb, light: bool) -> Rgb {
         } else {
             luminance(c) >= 0.23
         }
+    })
+}
+
+// A one-pixel arc can disappear over an opaque plate, even when the
+// selected colour is legible on the Windows taskbar itself. Keep the hue
+// and move it towards white or black only as far as the stroke requires.
+pub(super) fn fine_stroke(ink: Rgb, backing: Rgb) -> Rgb {
+    let surface = luminance(backing) + 0.05;
+    tune(ink, surface >= 0.229, |candidate| {
+        let stroke = luminance(candidate) + 0.05;
+        surface.max(stroke) >= 3.8 * surface.min(stroke)
     })
 }
 
@@ -214,6 +227,11 @@ impl Painted {
             }
             Face::Ring(meter, ink) => {
                 let ink = visible_ink(ink, light);
+                let track = if meter.pct.is_none() {
+                    visible_ink(IDLE_SYMBOL, light)
+                } else {
+                    track
+                };
                 let angle = f32::from(meter.pct.unwrap_or_default()) * std::f32::consts::TAU / 100.;
                 let (u, v) = angle.sin_cos();
                 rasterize(side, |x, y| {
@@ -227,7 +245,7 @@ impl Painted {
                     let warning = meter.severity != Severity::Normal
                         && (rounded(x, y + 1.3, 1., 2.25, 1.) || x.hypot(y - 2.55) <= 1.);
                     let unknown = meter.pct.is_none() && rounded(x, y, 3., 0.88, 0.88);
-                    (warning || unknown).then_some(if unknown { track } else { main })
+                    (warning || unknown).then_some(main)
                 })
             }
             Face::Number(meter, ink) => {
@@ -236,17 +254,14 @@ impl Painted {
                 let width = side.saturating_sub(2 * inset);
                 let text = meter.pct.map(|n| n.to_string());
                 let digits = text.as_deref().and_then(|value| {
-                    super::lettering::fitted(
-                        value,
-                        width,
-                        side,
-                        super::lettering::Style {
-                            family: "Segoe UI",
-                            bold: true,
-                            size: (side * 62 + 32) / 64,
-                            align: "center",
-                        },
-                    )
+                    let style = super::lettering::Style {
+                        family: "Segoe UI",
+                        bold: true,
+                        size: (side * 62 + 32) / 64,
+                        align: "center",
+                    };
+                    super::lettering::compact(value, width, side, &style)
+                        .or_else(|| super::lettering::fitted(value, width, side, style))
                 });
                 let plate = rasterize(side, |x, y| {
                     rounded(x, y, 7.96, 7.48, 3.65).then_some(
@@ -419,7 +434,7 @@ mod tests {
                 Some(pct),
                 Some("keyboard"),
             );
-            let (top, bottom) = pixels[0].split_at(NATIVE_SIDE * (13 * NATIVE_SIDE / 16) * 4);
+            let (top, bottom) = pixels[0].split_at(REFERENCE_SIDE * (13 * REFERENCE_SIDE / 16) * 4);
             if body.is_empty() {
                 body.extend_from_slice(top);
             }
@@ -507,7 +522,7 @@ mod tests {
         for style in ["classic", "battery", "number", "ring", "device", "glyph"] {
             let sample = preview_meters(DEFAULT_LEVELS, style, "#12fe56", Some(76), None);
             assert_eq!(sample.len(), 1);
-            assert_eq!(sample[0].len(), NATIVE_SIDE * NATIVE_SIDE * 4);
+            assert_eq!(sample[0].len(), REFERENCE_SIDE * REFERENCE_SIDE * 4);
             assert!(samples.insert(sample[0].clone()));
             if style != "classic" {
                 let rgb = [18, 254, 86];
@@ -523,8 +538,8 @@ mod tests {
             let meter = Meter::from_level(Some(100), DEFAULT_LEVELS);
             let native = Face::new(meter, style, "#abcdee", false, Some(DeviceIcon::Mouse))
                 .on_light(true)
-                .image(NATIVE_SIDE);
-            assert_eq!(native.rgba().len(), 4 * NATIVE_SIDE * NATIVE_SIDE);
+                .image(REFERENCE_SIDE);
+            assert_eq!(native.rgba().len(), 4 * REFERENCE_SIDE * REFERENCE_SIDE);
         }
         assert_eq!(contrast(accent("#000000")), LIGHT);
         assert_eq!(contrast(accent("#ffffff")), DARK);

@@ -1,6 +1,6 @@
 //! Keep the permanent notification icon and reconcile additional device
 //! icons by identity, never by battery level, connection state or list order.
-use super::icons::{Face, NATIVE_SIDE, symbol};
+use super::icons::{Face, symbol};
 use super::{
     AppHandle, ID, Image, Manager, Meter, PopupSize, PopupSize::Framed, RefCell, Severity,
     TrayIconBuilder, TrayItems, canvas::Composition, on_tray, wide,
@@ -16,7 +16,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 // Explorer uses the system palette even when Windows apps have a different
 // theme. A failed read should not flip icons that were already installed.
-fn taskbar_light() -> Option<bool> {
+pub(crate) fn tray_light() -> Option<bool> {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .ok()?
@@ -32,6 +32,7 @@ struct Slot {
     artwork: Option<(std::sync::Arc<str>, Meter)>,
     tooltip: String,
     face: Face,
+    side: usize,
     light: bool,
     hover_size: PopupSize,
 }
@@ -379,7 +380,7 @@ impl Slot {
         }
     }
 
-    fn device(d: &Device, s: &Settings) -> Self {
+    fn device(d: &Device, s: &Settings, side: usize) -> Self {
         let meter = Self::meter(d, s);
         let pref = s.devices.get(&d.key);
         let style = pref
@@ -403,6 +404,7 @@ impl Slot {
                 .and_then(|p| p.tray_image.clone())
                 .map(|image| (image, meter)),
             tooltip,
+            side,
             light: false,
             hover_size: DEFAULT_HOVER,
             face: Face::new(
@@ -415,7 +417,7 @@ impl Slot {
         }
     }
 
-    fn aggregate(m: &Monitor, list_height: i32) -> Self {
+    fn aggregate(m: &Monitor, list_height: i32, side: usize) -> Self {
         let s = &m.settings;
         let source = m.tray_source();
         let selected = source.map(|(d, _)| d);
@@ -434,6 +436,17 @@ impl Slot {
             pct: selected.map(|d| d.percent as u8),
             severity: source.map_or(Severity::Normal, |(_, severity)| severity),
         };
+        Self::group(s, selected, composition, meter, list_height, side)
+    }
+
+    fn group(
+        s: &Settings,
+        selected: Option<&Device>,
+        composition: Option<Composition>,
+        meter: Meter,
+        list_height: i32,
+        side: usize,
+    ) -> Self {
         Self {
             // A click on the group opens the overview, even if a single
             // device remains. Only a dedicated slot opens a device's page.
@@ -441,6 +454,7 @@ impl Slot {
             composition,
             artwork: None,
             tooltip: String::new(),
+            side,
             light: false,
             hover_size: Framed(list_height),
             face: Face::new(
@@ -461,7 +475,8 @@ impl Slot {
 
     fn needs_icon(&self, old: Option<&Self>) -> bool {
         old.is_none_or(|s| {
-            s.face != self.face
+            s.side != self.side
+                || s.face != self.face
                 || s.light != self.light
                 || s.artwork != self.artwork
                 || s.composition != self.composition
@@ -469,7 +484,7 @@ impl Slot {
     }
 
     fn image(&self) -> Image<'static> {
-        self.raster(NATIVE_SIDE)
+        self.raster(self.side)
     }
 
     fn raster(&self, side: usize) -> Image<'static> {
@@ -512,6 +527,85 @@ impl Slot {
 }
 
 impl TrayState {
+    // Simulate only the four readings. Reuse the installed artwork, conditional
+    // layers, symbol and chart paths, without changing a real reading or alert.
+    pub(crate) fn alert_icons(
+        m: &Monitor,
+        key: Option<&str>,
+        levels: [i32; 3],
+        draft: Option<batteryhub::monitor::Preference>,
+    ) -> impl FnOnce() -> Vec<u8> + use<> {
+        let source = key.and_then(|key| m.devices.iter().find(|d| d.key == key));
+        let mut d = Device {
+            key: key.unwrap_or_default().to_owned(),
+            name: source.map(|d| d.name.clone()).unwrap_or_default(),
+            kind: source
+                .map(|d| d.kind.clone())
+                .unwrap_or_else(|| "keyboard".into()),
+            icon: source.and_then(|d| d.icon),
+            connected: true,
+            ..Device::default()
+        };
+        let mut s = Settings {
+            devices: Default::default(),
+            levels,
+            ..m.settings.clone()
+        };
+        let mut pref = draft.unwrap_or_else(|| m.settings.pref(&d.key));
+        pref.levels = Some(levels);
+        *s.edit(&d.key) = pref;
+        let side = super::tray_side();
+        let mut slots = [levels[0], levels[1], levels[2], 100].map(|percent| {
+            d.percent = percent;
+            let mut slot = if s.tray_mode == "device" {
+                Slot::device(&d, &s, side)
+            } else {
+                Slot::group(
+                    &s,
+                    Some(&d),
+                    Composition::from_group(&d, &s),
+                    Slot::meter(&d, &s),
+                    DEFAULT_ROW,
+                    side,
+                )
+            };
+            if let Some(c) = &mut slot.composition {
+                c.load_charts(m, &d.key);
+            }
+            slot
+        });
+        move || {
+            let mut data = Vec::with_capacity(8 * side * side * 4);
+            for light in [true, false] {
+                for slot in &mut slots {
+                    slot.light = light;
+                    data.extend_from_slice(slot.image().rgba());
+                }
+            }
+            data
+        }
+    }
+
+    // Build a single draft even for a currently hidden device. Keep the
+    // same RGBA header as a taskbar badge, but never convert tray RGBA to
+    // premultiplied BGRA. The returned closure runs outside the monitor lock.
+    pub(crate) fn draft_preview(
+        d: &Device,
+        s: &Settings,
+        light: bool,
+    ) -> impl FnOnce() -> Vec<u8> + use<> {
+        let mut slot = Slot::device(d, s, super::tray_side());
+        slot.light = light;
+        move || {
+            let mut pixels = Vec::with_capacity(4 + slot.side * slot.side * 4);
+            let side = (slot.side as u16).to_le_bytes();
+            pixels.extend_from_slice(&side);
+            pixels.extend_from_slice(&side);
+            pixels.extend_from_slice(slot.image().rgba());
+            pixels
+        }
+    }
+
     /// Show the actual slot set, including inherited layouts and individual
     /// overrides. Rasterize only the requested page of larger fleets.
     pub(crate) fn samples(self, light: bool, offset: usize) -> Vec<(Option<String>, Vec<u8>)> {
@@ -531,6 +625,7 @@ impl TrayState {
         let s = &m.settings;
         let layouts = Layouts::read(&s.card_layouts);
         let global = ConditionalSizes::read(&layouts);
+        let side = super::tray_side();
         let mut slots = Vec::new();
         let mut badges = BTreeMap::new();
         let mut shared = false;
@@ -558,7 +653,7 @@ impl TrayState {
                 rows += 1;
             }
             if !grouped {
-                let mut slot = Slot::device(d, s);
+                let mut slot = Slot::device(d, s, side);
                 if let Some(composition) = &mut slot.composition {
                     composition.load_charts(m, &d.key);
                 }
@@ -567,7 +662,7 @@ impl TrayState {
             }
         }
         if shared {
-            slots.insert(0, Slot::aggregate(m, list_height));
+            slots.insert(0, Slot::aggregate(m, list_height, side));
         } else if slots.is_empty() {
             // Keep the shell menu reachable when all devices are filtered
             // out or live only on the taskbar. Never reuse a device tooltip.
@@ -577,6 +672,7 @@ impl TrayState {
                 composition: None,
                 artwork: None,
                 tooltip: String::new(),
+                side,
                 light: false,
                 hover_size: Framed(DEFAULT_ROW),
                 face: Face::Classic(Meter {
@@ -657,7 +753,7 @@ impl TrayState {
         BADGES.set(std::mem::take(&mut self.badges));
         // Avoid holding any RefCell borrow while interacting with Explorer.
         let mut previous = ICONS.take();
-        let light = taskbar_light().unwrap_or_else(|| previous.get(ID).is_some_and(|s| s.light));
+        let light = tray_light().unwrap_or_else(|| previous.get(ID).is_some_and(|s| s.light));
         let primary = previous.get(ID).and_then(|s| s.key.as_deref());
         let mut current = BTreeMap::new();
         for (id, mut slot) in self.assign(primary) {
@@ -709,9 +805,63 @@ mod tests {
                 assert!(light.needs_icon(Some(&dark)));
                 assert!(dark.needs_icon(Some(&light)));
                 assert!(dark.needs_icon(None));
+                let mut resized = dark.clone();
+                resized.side = if dark.side == 16 { 20 } else { 16 };
+                assert!(resized.needs_icon(Some(&dark)));
+                assert_eq!(resized.image().width() as usize, resized.side);
                 let mut renamed = light.clone();
                 renamed.tooltip = "Updated name".into();
                 assert!(!renamed.needs_icon(Some(&light)));
+            }
+        }
+    }
+
+    #[test]
+    fn threshold_and_full_charge_previews_match_the_live_slot_in_both_palettes() {
+        use crate::shell_tray::dock::example_layout;
+        let mut m = Monitor::default();
+        m.devices = vec![batteryhub::demo().remove(0)];
+        let key = m.devices[0].key.clone();
+        let levels = [26, 14, 6];
+        for mode in ["single", "device"] {
+            m.settings.tray_mode = mode.into();
+            for layered in [false, true] {
+                m.settings.single_tray_layout = layered.then(|| example_layout(64, 64, "ring"));
+                m.settings.edit(&key).tray_layout = layered.then(|| example_layout(64, 64, "bar"));
+                m.settings.edit(&key).levels = Some([20, 10, 5]);
+                let raw = TrayState::alert_icons(&m, Some(&key), levels, None)();
+                assert_eq!(m.settings.display_levels(&key), [20, 10, 5]);
+                m.settings.edit(&key).levels = Some(levels);
+                let mut expected = Vec::new();
+                for light in [true, false] {
+                    for pct in [26, 14, 6, 100] {
+                        m.devices[0].percent = pct;
+                        expected.extend(TrayState::from_monitor(&m).samples(light, 0).remove(0).1);
+                    }
+                }
+                assert!(raw == expected, "{mode} layered={layered}");
+            }
+        }
+    }
+
+    #[test]
+    fn device_draft_is_the_same_physical_raster_as_the_installed_slot() {
+        let mut monitor = Monitor::default();
+        monitor.settings.tray_mode = "device".into();
+        monitor.devices = batteryhub::demo();
+        let d = &monitor.devices[0];
+        for style in ["glyph", "device", "classic", "battery", "ring", "number"] {
+            monitor.settings.edit(&d.key).tray_style = Some(style.into());
+            for light in [true, false] {
+                let preview = TrayState::draft_preview(d, &monitor.settings, light)();
+                let mut actual = slots(&monitor, None)
+                    .into_values()
+                    .find(|slot| slot.key.as_ref() == Some(&d.key))
+                    .unwrap();
+                actual.light = light;
+                assert_eq!(&preview[..2], &(actual.side as u16).to_le_bytes());
+                assert_eq!(&preview[2..4], &preview[..2]);
+                assert_eq!(&preview[4..], actual.image().rgba());
             }
         }
     }
@@ -781,7 +931,12 @@ mod tests {
         let id = ID.to_owned();
         m.settings.edit(key).dock_layout = Some(example_layout(112, 34, "shape"));
         assert_eq!(slots(&m, None).len(), 1);
-        m.settings.edit(key).tray_layout = Some(example_layout(64, 64, "shape"));
+        let mut shape = example_layout(64, 64, "shape");
+        // Leave one real pixel free even on a 16px shell grid.
+        let layer = &mut std::sync::Arc::make_mut(&mut shape).items[0];
+        layer.x = 4;
+        layer.w = 56;
+        m.settings.edit(key).tray_layout = Some(shape);
         assert_eq!(slots(&m, None).len(), 1);
         assert!(slots(&m, None)[ID].composition.is_none());
         m.settings.tray_mode = "device".into();
@@ -790,7 +945,7 @@ mod tests {
         assert_eq!(split[ID].key.as_deref(), Some(key));
         let first = &split[&id];
         let pixels = first.image();
-        let at = (NATIVE_SIDE / 2 * NATIVE_SIDE + NATIVE_SIDE / 2) * 4;
+        let at = (first.side / 2 * first.side + first.side / 2) * 4;
         assert_eq!(&pixels.rgba()[at..at + 4], &[200, 120, 40, 128]);
         assert_eq!(&pixels.rgba()[..4], &[0; 4]);
         m.settings.edit(key).tray_layout = Some(example_layout(64, 64, "bar"));
@@ -976,11 +1131,8 @@ mod tests {
                 .samples(true, usize::MAX)
                 .is_empty()
         );
-        assert!(
-            samples
-                .iter()
-                .all(|(key, pixels)| key.is_some() && pixels.len() == NATIVE_SIDE * NATIVE_SIDE * 4)
-        );
+        assert!(samples.iter().all(|(key, pixels)| key.is_some()
+            && pixels.len() == crate::shell_tray::tray_side().pow(2) * 4));
         m.settings.tray_mode = "single".into();
         assert_eq!(slots(&m, None), preferred);
     }
@@ -1230,7 +1382,7 @@ mod tests {
         m.settings.device_tray_style = "number".into();
         m.settings.edit(&d.key).alias = "Desk mouse".into();
         m.settings.edit(&d.key).levels = Some([50, 44, 10]);
-        let live = Slot::device(&d, &m.settings);
+        let live = Slot::device(&d, &m.settings, 16);
         assert_eq!(live.tooltip, "Desk mouse · 43%");
         assert!(matches!(
             live.face,
@@ -1243,7 +1395,7 @@ mod tests {
             )
         ));
         d.connected = false;
-        let offline = Slot::device(&d, &m.settings);
+        let offline = Slot::device(&d, &m.settings, 16);
         assert!(!offline.tooltip.contains("43"));
         assert!(matches!(
             offline.face,
@@ -1257,7 +1409,7 @@ mod tests {
         ));
         d.connected = true;
         d.level = "Normal".into();
-        let named = Slot::device(&d, &m.settings);
+        let named = Slot::device(&d, &m.settings, 16);
         assert!(!named.tooltip.contains("43"));
         assert!(matches!(
             named.face,

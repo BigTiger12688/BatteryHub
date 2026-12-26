@@ -8,7 +8,6 @@ mod fonts;
 mod game;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
-mod overlay;
 mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
@@ -106,7 +105,6 @@ fn present(app: &AppHandle) {
             language(&m.settings),
         )
     };
-    overlay::refresh(app, false);
     crate::shell_tray::update(app, tray, pinned, hover, locale);
     desk_bar::sync(app);
     let _ = app.emit("changed", ());
@@ -652,6 +650,11 @@ fn snapshot(
     // These rows are already JSON values. Move them instead of serializing
     // the full tree (including every imported image) a second time.
     result["devices"] = Value::Array(devices);
+    // The taskbar and app can use opposite themes. Read the shell palette
+    // outside the monitor lock and only for pages that show native previews.
+    if !hover && (need_startup || detail_key.as_deref().is_some_and(|key| !key.is_empty())) {
+        result["taskbarLight"] = json!(crate::shell_tray::tray_light());
+    }
     if !hover && need_startup {
         result["gameSession"] = game::session(&state);
         result["gameOverlay"] = bar.game_status();
@@ -709,6 +712,25 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
         .collect()
 }
 #[tauri::command]
+async fn preview_alert_icons(
+    state: State<'_, Runtime>,
+    key: Option<String>,
+    levels: [i32; 3],
+    draft: Option<batteryhub::monitor::Preference>,
+) -> Result<tauri::ipc::Response, String> {
+    batteryhub::alerts::validate_levels(levels)?;
+    if draft.as_ref().is_some_and(|p| !p.valid_appearance()) {
+        return Err("无效的设备设置".into());
+    }
+    let render =
+        crate::shell_tray::TrayState::alert_icons(&state.guard(), key.as_deref(), levels, draft);
+    let bytes = tauri::async_runtime::spawn_blocking(render)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 async fn preview_meters(
     state: State<'_, Runtime>,
     levels: [i32; 3],
@@ -752,6 +774,7 @@ async fn preview_meters(
 
 #[derive(serde::Serialize)]
 struct TraySamples {
+    light: bool,
     source: Option<String>,
     visibility: &'static str,
     icons: Vec<(Option<String>, Vec<u8>)>,
@@ -763,6 +786,7 @@ async fn preview_tray_slots(
     light: bool,
     offset: Option<usize>,
 ) -> Result<TraySamples, String> {
+    let light = crate::shell_tray::tray_light().unwrap_or(light);
     let (source, tray) = {
         let monitor = state.guard();
         let source = monitor.tray_source().map(|(d, _)| d.key.clone());
@@ -774,6 +798,7 @@ async fn preview_tray_slots(
     .await
     .map_err(|e| e.to_string())?;
     Ok(TraySamples {
+        light,
         source,
         icons,
         visibility: crate::shell_tray::visibility::status(),
@@ -783,23 +808,52 @@ async fn preview_tray_slots(
 // Show every device's actual taskbar appearance, even when it currently
 // lives only in the notification area. Rendering never changes placement.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn preview_taskbar_icon(
     state: State<'_, Runtime>,
     key: String,
     light: bool,
     dpi: u32,
     floating: bool,
+    draft: Option<batteryhub::monitor::Preference>,
+    tray: Option<bool>,
+    surface: Option<desk_bar::Surface>,
 ) -> Result<tauri::ipc::Response, String> {
-    let badge = {
+    use crate::shell_tray::{TrayState, dock::Badge};
+    let render = move |badge: Badge| -> Box<dyn FnOnce() -> Vec<u8> + Send> {
+        Box::new(move || match surface {
+            Some(area) => badge.preview_at(area.fit(&badge), light, floating),
+            None => badge.preview(dpi, light, floating),
+        })
+    };
+    // The device editor can preview a preset before its changes are saved.
+    // Layered drafts use preview_icon_layout, which also loads chart history.
+    if draft.as_ref().is_some_and(|pref| {
+        !pref.valid_appearance() || pref.dock_layout.is_some() || pref.tray_layout.is_some()
+    }) {
+        return Err("无效的设备设置".into());
+    }
+    let preview: Box<dyn FnOnce() -> Vec<u8> + Send> = {
         let monitor = state.guard();
         let device = monitor
             .devices
             .iter()
             .find(|d| d.key == key)
             .ok_or_else(|| "未找到设备".to_string())?;
-        crate::shell_tray::dock::Badge::from_monitor(device, &monitor)
+        if let Some(mut pref) = draft {
+            pref.alias = pref.alias.trim().chars().take(64).collect();
+            let mut settings = view_settings(&monitor.settings, false, false, std::iter::empty());
+            *settings.edit(&key) = pref;
+            if tray == Some(true) {
+                Box::new(TrayState::draft_preview(device, &settings, light))
+            } else {
+                render(Badge::new(device, &settings))
+            }
+        } else {
+            render(Badge::from_monitor(device, &monitor))
+        }
     };
-    let pixels = tauri::async_runtime::spawn_blocking(move || badge.preview(dpi, light, floating))
+    let pixels = tauri::async_runtime::spawn_blocking(preview)
         .await
         .map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(pixels))
@@ -833,6 +887,37 @@ struct IconSample {
     image: Option<std::sync::Arc<str>>,
     width: u32,
     height: u32,
+    #[serde(rename = "nativeDpi")]
+    native_dpi: Option<u32>,
+    surface: Option<desk_bar::Surface>,
+    levels: Option<[i32; 3]>,
+}
+
+// Return the same physical pixels as Explorer, including the taskbar's
+// premultiplication rounding. A zoomed editing canvas is rendered separately.
+fn native_icon_preview(
+    composition: &crate::shell_tray::canvas::Composition,
+    dock: bool,
+    dpi: u32,
+    surface: Option<desk_bar::Surface>,
+    light: bool,
+) -> Vec<u8> {
+    use crate::shell_tray::dock::Badge;
+    if dock {
+        let design = &composition.layout;
+        let (w, h) = match surface {
+            Some(area) => area.fit_layout(design),
+            None => Badge::layout_size(design, dpi.clamp(96, 768), 384),
+        };
+        return Badge::render_layout(composition, w, h, light, false)
+            .map_or_else(Vec::new, |pixels| Badge::preview_pixels(w, h, &pixels));
+    }
+    let side = crate::shell_tray::tray_side() as u16;
+    let mut data = Vec::with_capacity(4 + 4 * usize::from(side).pow(2));
+    data.extend_from_slice(&side.to_le_bytes());
+    data.extend_from_slice(&side.to_le_bytes());
+    data.extend(composition.render_on(side.into(), side.into(), light));
+    data
 }
 
 // Return raw bytes to WebView2. Never write a draft to the monitor, read the
@@ -862,9 +947,12 @@ async fn preview_icon_layout(
     {
         let m = state.guard();
         let device = m.devices.iter().find(|d| d.key == sample.key);
+        let levels = sample
+            .levels
+            .filter(|levels| batteryhub::alerts::validate_levels(*levels).is_ok())
+            .unwrap_or_else(|| m.settings.display_levels(&sample.key));
         match sample.reading {
             IconReading::Sample => {
-                let levels = m.settings.display_levels(&sample.key);
                 composition.available = true;
                 composition.pct = Some(sample.percent);
                 composition.reading = format!("{}%", sample.percent);
@@ -873,7 +961,7 @@ async fn preview_icon_layout(
             }
             IconReading::Device => {
                 if let Some(d) = device {
-                    composition.use_device(d, &m.settings);
+                    composition.use_device_at_levels(d, &m.settings, levels);
                 }
             }
             IconReading::Offline => composition.reading = "×".into(),
@@ -884,7 +972,7 @@ async fn preview_icon_layout(
                     IconReading::Medium => "Medium",
                     _ => "High",
                 };
-                composition.use_device(
+                composition.use_device_at_levels(
                     &batteryhub::Device {
                         connected: true,
                         key: sample.key.clone(),
@@ -893,6 +981,7 @@ async fn preview_icon_layout(
                         ..Default::default()
                     },
                     &m.settings,
+                    levels,
                 );
             }
         }
@@ -901,7 +990,11 @@ async fn preview_icon_layout(
         }
     }
     let pixels = tauri::async_runtime::spawn_blocking(move || {
-        composition.render_on(sample.width, sample.height, sample.light)
+        if let Some(dpi) = sample.native_dpi {
+            native_icon_preview(&composition, sample.dock, dpi, sample.surface, sample.light)
+        } else {
+            composition.render_on(sample.width, sample.height, sample.light)
+        }
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -964,10 +1057,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
-        if matches!(
-            k.as_str(),
-            "overlay" | "game_overlay" | "game_sound" | "normal_sound"
-        ) {
+        if matches!(k.as_str(), "game_overlay" | "game_sound" | "normal_sound") {
             // Merge individual controls so a delayed slider update cannot
             // reset another choice or a position just saved by native drag.
             for (field, value) in v.as_object().ok_or("无效的设置")? {
@@ -1237,13 +1327,6 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
-    if name == "previewOverlay" {
-        if window.label() != "main" {
-            return Err("请在主窗口操作".into());
-        }
-        overlay::refresh(&app, true);
-        return Ok(Value::Null);
-    }
     if name == "startupSwitch" && window.label() != "main" {
         return Err("请在主窗口操作".into());
     }
@@ -1583,6 +1666,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         action,
         profiles,
         assistant,
+        preview_alert_icons,
         preview_meters,
         preview_tray_slots,
         preview_taskbar_icon,
@@ -1592,27 +1676,24 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,
         sounds::sound_library,
+        sounds::pick_sound,
         sounds::import_sound,
         sounds::remove_sound,
         sounds::audition_sound,
         window_lifecycle::window_ready,
         window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
-        overlay::overlay_data,
         battery_alerts::alert_event
     ];
     desktop_builder()
         .manage(rt)
-        .manage(overlay::Controller::default())
         .manage(sounds::Sounds::new(demo))
         .manage(desk_bar::Bar::default())
         .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {
             // The standalone sponsor page has no access to BatteryHub commands.
             let label = invoke.message.webview_ref().label().to_owned();
-            label != sponsor::WINDOW
-                && (label != overlay::WINDOW || invoke.message.command() == "overlay_data")
-                && commands(invoke)
+            label != sponsor::WINDOW && commands(invoke)
         })
         .setup(move |app| {
             let handle = app.handle();
@@ -1693,6 +1774,56 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
 #[cfg(test)]
 mod personalization_tests {
     use super::*;
+
+    #[test]
+    fn layered_preview_matches_native_pixels_for_both_channels_and_draft_levels() {
+        use crate::shell_tray::{
+            TrayState,
+            canvas::Composition,
+            dock::{Badge, example_layout},
+        };
+        use batteryhub::DeviceIcon;
+        use std::sync::Arc;
+
+        let mut d = batteryhub::demo()[0].clone();
+        d.percent = 49;
+        let mut s = Settings::default();
+        for dock in [true, false] {
+            let mut layout = if dock {
+                example_layout(230, 48, "bar")
+            } else {
+                example_layout(64, 64, "ring")
+            };
+            Arc::make_mut(&mut layout).items[0].warning = true;
+            let p = s.edit(&d.key);
+            p.levels = Some([60, 50, 40]);
+            if dock {
+                p.dock_layout = Some(layout.clone());
+            } else {
+                p.tray_layout = Some(layout.clone());
+            }
+            let mut draft = Composition::draft(layout, None, DeviceIcon::Mouse, &d.name);
+            draft.use_device_at_levels(&d, &Settings::default(), [60, 50, 40]);
+            assert_eq!(draft.severity, batteryhub::alerts::Severity::Critical);
+            for light in [true, false] {
+                for (dpi, width, height) in [(96, 1920, 30), (144, 160, 1080), (192, 1920, 1080)] {
+                    let surface = serde_json::from_value::<desk_bar::Surface>(json!({
+                        "dpi": dpi, "width": width, "height": height
+                    }))
+                    .unwrap();
+                    // The editor stays on a different screen from the actual icon.
+                    let preview = native_icon_preview(&draft, dock, 120, Some(surface), light);
+                    let native = if dock {
+                        let badge = Badge::new(&d, &s);
+                        badge.preview_at(surface.fit(&badge), light, false)
+                    } else {
+                        TrayState::draft_preview(&d, &s, light)()
+                    };
+                    assert!(preview.len() > 4 && preview == native);
+                }
+            }
+        }
+    }
 
     #[test]
     fn popup_projection_preserves_card_inheritance_and_omits_unrelated_layouts() {
@@ -1805,26 +1936,22 @@ mod personalization_tests {
     }
 
     #[test]
-    fn independent_overlay_settings_survive_partial_patches_and_reload() {
+    fn obsolete_fullscreen_settings_are_ignored_without_changing_game_options() {
         let mut m = Monitor::open(true);
-        patch_settings(
-            &mut m,
-            &json!({
-                "overlay": {"enabled":true, "corner":"bottomLeft", "excluded":["a"]},
-                "game_overlay":{"enabled":true, "x":47, "devices":["a"]},
-                "playstation_full_reports":true
-            }),
-        )
-        .unwrap();
-        patch_settings(&mut m, &json!({"overlay":{"opacity":67}})).unwrap();
+        // Start with the complete persisted settings. A raw, partial
+        // Settings value still contains sentinel fields for tray migration.
+        let mut old = json!(m.settings);
+        old["overlay"] = json!({"enabled":true, "corner":"bottomLeft", "excluded":["a"]});
+        old["game_overlay"] = json!({"enabled":false,"x":47,"devices":["a"],"edge_devices":["b"]});
+        old["playstation_full_reports"] = json!(true);
+        m.settings = serde_json::from_value(old).unwrap();
+        assert!(patch_settings(&mut m, &json!({"overlay":{"enabled":true}})).is_err());
         patch_settings(&mut m, &json!({"game_overlay":{"opacity":83}})).unwrap();
-        assert!(patch_settings(&mut m, &json!({"overlay":{"x":99}})).is_err());
+        assert!(json!(m.settings).get("overlay").is_none());
         let saved: Settings = serde_json::from_value(json!(m.settings)).unwrap();
-        assert!(saved.overlay.enabled && saved.overlay.low_only && saved.playstation_full_reports);
-        assert_eq!(saved.overlay.opacity, 67);
-        assert_eq!(saved.overlay.corner, "bottomLeft");
-        assert_eq!(saved.overlay.excluded, ["a"]);
-        assert!(saved.game_overlay.enabled && !saved.game_overlay.includes("b"));
+        assert!(saved.playstation_full_reports);
+        assert!(!saved.game_overlay.enabled && !saved.game_overlay.includes("b"));
+        assert_eq!(saved.game_overlay.edge_devices.unwrap(), ["b"]);
         assert_eq!((saved.game_overlay.opacity, saved.game_overlay.x), (83, 47));
     }
 

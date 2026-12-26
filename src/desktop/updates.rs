@@ -13,10 +13,39 @@ pub(super) struct Checks {
     notified: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     busy: bool,
+    // Claim each startup check only once it actually acquires the shared slot.
+    // A game or manual check can intervene between the two products.
+    #[serde(skip)]
+    software_started: bool,
+    #[serde(skip)]
+    library_started: bool,
     #[serde(skip)]
     cache_error: Option<String>,
 }
 impl Checks {
+    fn begin(
+        &mut self,
+        software: bool,
+        automatic: bool,
+        settings: &Settings,
+        now: i64,
+    ) -> Result<bool, String> {
+        if automatic {
+            let (app, rules) = scheduled(self, settings, now);
+            let due = if software { app } else { rules };
+            if !due {
+                return Ok(false);
+            }
+        }
+        if self.busy {
+            return Err("更新检查正在进行中".into());
+        }
+        self.busy = true;
+        self.software_started |= software;
+        self.library_started |= !software;
+        Ok(true)
+    }
+
     pub fn load(demo: bool) -> Self {
         if demo {
             return Self::default();
@@ -134,12 +163,17 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
     let settings = rt.guard().settings.clone();
     {
         let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
-        if c.busy {
-            return Err("更新检查正在进行中".into());
+        if automatic
+            && (rt.stopped.load(Ordering::Acquire) || rt.game_active.load(Ordering::Acquire))
+        {
+            return Ok(Value::Null);
         }
-        c.busy = true;
+        if !c.begin(software, automatic, &settings, Utc::now().timestamp())? {
+            return Ok(Value::Null);
+        }
     }
     let _ = app.emit("changed", ());
+    let apply = apply || (!software && automatic && settings.auto_apply_library);
     let result = query(software, apply, &settings);
     let mut row = match &result {
         Ok(v) => v.clone(),
@@ -247,52 +281,38 @@ pub fn installer(app: &AppHandle, version: &str, install: bool) -> Result<Value,
 
 // Each real desktop process checks both products once. The two persistent
 // preferences only control subsequent checks while it remains open.
-fn scheduled(c: &Checks, s: &Settings, startup_pending: &mut bool, now: i64) -> (bool, bool) {
+fn scheduled(c: &Checks, s: &Settings, now: i64) -> (bool, bool) {
     if c.busy {
         return (false, false);
     }
-    // Consume the first available tick even when the Store owns software
-    // updates. Waiting for both products would poll the library every 8 s.
-    let startup = std::mem::take(startup_pending);
     (
         !cfg!(feature = "ms-store")
-            && (startup
+            && (!c.software_started
                 || (s.auto_update
                     && (c.software["preview"] != s.preview_updates
                         || due(&c.software, s.check_hours, now)))),
-        startup || (s.auto_library && due(&c.library, s.check_hours, now)),
+        !c.library_started || (s.auto_library && due(&c.library, s.check_hours, now)),
     )
 }
 
 pub fn schedule(app: AppHandle) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
-        let mut startup_pending = true;
         while !rt.stopped.load(Ordering::Acquire) {
             if rt.game_active.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_secs(8));
                 continue;
             }
             let s = rt.guard().settings.clone();
-            let startup = startup_pending;
             let (software, rules) = {
                 let c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
-                scheduled(&c, &s, &mut startup_pending, Utc::now().timestamp())
+                scheduled(&c, &s, Utc::now().timestamp())
             };
             if software {
                 let _ = run(&app, true, false, true);
             }
-            if rules
-                && !rt.stopped.load(Ordering::Acquire)
-                && !rt.game_active.load(Ordering::Acquire)
-            {
-                let (auto, apply) = {
-                    let m = rt.guard();
-                    (m.settings.auto_library, m.settings.auto_apply_library)
-                };
-                if startup || auto {
-                    let _ = run(&app, false, apply, true);
-                }
+            if rules {
+                let _ = run(&app, false, false, true);
             }
             thread::sleep(Duration::from_secs(8));
         }
@@ -343,7 +363,15 @@ mod tests {
             assert!(s.auto_update && s.auto_library);
             assert_eq!(s.check_hours, 24);
             assert_eq!(
-                scheduled(&Checks::default(), &s, &mut false, 100),
+                scheduled(
+                    &Checks {
+                        software_started: true,
+                        library_started: true,
+                        ..Default::default()
+                    },
+                    &s,
+                    100
+                ),
                 (!cfg!(feature = "ms-store"), true)
             );
         }
@@ -353,38 +381,62 @@ mod tests {
 
     #[test]
     fn startup_is_once_even_when_the_last_check_is_recent_or_timers_are_off() {
-        let mut c = Checks {
-            software: json!({"checked": 100, "preview": false}),
-            library: json!({"checked": 100}),
-            ..Default::default()
-        };
         for (app, lib) in [(true, true), (false, true), (true, false), (false, false)] {
             let s = Settings {
                 auto_update: app,
                 auto_library: lib,
                 ..Settings::default()
             };
-            let mut pending = true;
-            c.busy = true;
-            assert_eq!(scheduled(&c, &s, &mut pending, 100), (false, false));
-            assert!(pending);
+            let mut c = Checks {
+                software: json!({"checked": 100, "preview": false}),
+                library: json!({"checked": 100}),
+                busy: true,
+                ..Default::default()
+            };
+            assert_eq!(scheduled(&c, &s, 100), (false, false));
+            assert!(!c.begin(false, true, &s, 100).unwrap());
             c.busy = false;
+            assert_eq!(scheduled(&c, &s, 101), (!cfg!(feature = "ms-store"), true));
             assert_eq!(
-                scheduled(&c, &s, &mut pending, 101),
-                (!cfg!(feature = "ms-store"), true)
+                c.begin(true, true, &s, 101).unwrap(),
+                !cfg!(feature = "ms-store")
             );
-            assert!(!pending);
+            c.busy = false;
+            // A full-screen session interrupts the sequence after software.
+            for tick in 1..=5 {
+                assert_eq!(scheduled(&c, &s, 101 + 8 * tick), (false, true));
+            }
+            assert!(c.begin(false, true, &s, 150).unwrap());
+            c.busy = false;
             for tick in 1..=450 {
-                assert_eq!(
-                    scheduled(&c, &s, &mut pending, 101 + 8 * tick),
-                    (false, false)
-                );
+                assert_eq!(scheduled(&c, &s, 150 + 8 * tick), (false, false));
             }
             assert_eq!(
-                scheduled(&c, &s, &mut pending, 86500),
+                scheduled(&c, &s, 86500),
                 (app && !cfg!(feature = "ms-store"), lib)
             );
         }
+    }
+
+    #[test]
+    fn manual_check_claims_its_product_without_swallowing_the_other() {
+        let mut c = Checks::default();
+        let s = Settings {
+            auto_update: false,
+            auto_library: false,
+            ..Default::default()
+        };
+        assert!(c.begin(false, false, &s, 100).unwrap());
+        assert!(c.begin(false, false, &s, 100).is_err());
+        assert!(!c.begin(true, true, &s, 100).unwrap());
+        c.busy = false;
+        assert!(!c.begin(false, true, &s, 101).unwrap());
+        assert_eq!(scheduled(&c, &s, 101), (!cfg!(feature = "ms-store"), false));
+        let restarted: Checks = serde_json::from_value(json!(&c)).unwrap();
+        assert_eq!(
+            scheduled(&restarted, &s, 102),
+            (!cfg!(feature = "ms-store"), true)
+        );
     }
     #[test]
     fn check_clock_survives_restart_and_handles_backward_clock() {

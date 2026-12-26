@@ -33,23 +33,23 @@ export type Preference = {
   charge_limit: number
   order: number
 }
-export type Overlay = {
-  enabled: boolean
-  low_only: boolean
-  opacity: number
-  corner: string
-  excluded: string[]
-}
-export type SoundProfile = { enabled: boolean; volume: number; tone: string; charge: boolean }
+export type SoundPlayback = { loop_enabled: boolean; play_count: number; interval_ms: number }
+export type SoundProfile = SoundPlayback & { enabled: boolean; volume: number; tone: string; charge: boolean }
 export type GameOverlay = {
   enabled: boolean
   edge: boolean
   edge_length: number
   edge_thickness: number
+  edge_side: "top" | "bottom" | "left" | "right"
+  edge_offset: number
+  edge_devices: string[] | null
+  edge_colors: [string, string, string]
   mode: "always" | "shortcut"
   style: "compact" | "name" | "dock"
   vertical: boolean
-  light: boolean
+  appearance: "theme" | "light" | "dark" | "custom"
+  background: string
+  foreground: string
   opacity: number
   scale: number
   monitor: string
@@ -60,7 +60,6 @@ export type GameOverlay = {
   seconds: number
 }
 export type Settings = {
-  overlay?: Partial<Overlay>
   playstation_full_reports?: boolean
   interval: number
   adaptive_poll: boolean
@@ -242,7 +241,10 @@ export type Energy = {
 }
 export type Device = {
   historyAt?: number
-  taskbar?: { display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]> }
+  taskbar?: {
+    display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]>
+    surface?: { dpi: number; width: number; height: number }
+  }
   hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
   reception?: Reception
@@ -332,7 +334,7 @@ export type Snapshot = {
   }
   gameSession?: {
     seconds: number; active: boolean
-    readings: Record<string, { start: number; last: number; charged: boolean }>
+    readings: Record<string, Array<{ part?: string; start: number; last: number; charged: boolean }>>
   } | null
   updates?: {
     software: UpdateResult | null
@@ -349,6 +351,7 @@ export type Snapshot = {
   error: string | null
   polling: boolean
   startup: boolean
+  taskbarLight?: boolean | null
   startupPath?: string | null
   startupStatus: "other" | "duplicate" | "broken" | "on" | "off" | "disabled" | "external" | "stale" | "unknown"
   version: string

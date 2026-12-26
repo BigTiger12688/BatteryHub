@@ -17,6 +17,28 @@ pub(in crate::shell_tray) fn mix(a: Rgb, b: Rgb, amount: u8) -> Rgb {
     std::array::from_fn(|i| ((u32::from(a[i]) * (100 - t) + u32::from(b[i]) * t) / 100) as u8)
 }
 
+// At fractional scales a sample can land exactly between two texels.
+// Round those ties symmetrically so mirrored ear cups and outlines keep
+// identical weights on both sides of the centre line.
+fn texel(pos: usize, side: usize) -> usize {
+    let mirrored = side - 1 - pos;
+    let from_edge = (2 * pos.min(mirrored) + 1) * 8 / side;
+    if pos <= mirrored {
+        from_edge
+    } else {
+        15 - from_edge
+    }
+}
+
+#[test]
+fn mirrored_pixel_edges_keep_equal_weights_at_fractional_scales() {
+    for side in 16..=96 {
+        for i in 0..side / 2 {
+            assert_eq!(texel(i, side) + texel(side - 1 - i, side), 15);
+        }
+    }
+}
+
 pub(in crate::shell_tray) fn render(
     w: usize,
     h: usize,
@@ -27,8 +49,8 @@ pub(in crate::shell_tray) fn render(
     let [line, accent, highlight, body, light] = inks;
     let rows = &atlas()[&kind];
     for (i, dst) in pixels.chunks_exact_mut(4).enumerate() {
-        let x = (2 * (i % w) + 1) * 8 / w;
-        let y = (2 * (i / w) + 1) * 8 / h;
+        let x = texel(i % w, w);
+        let y = texel(i / w, h);
         let [r, g, b] = match rows[y].as_bytes()[x] {
             b'#' => line,
             b'@' => accent,

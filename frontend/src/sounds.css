@@ -14,6 +14,13 @@
 .sound-profile .slider { width: 100%; min-width: 0 }
 .sound-profile .slider__output, .sound-profile .label { font-size: 13px }
 .sound-heading > span { flex: 1 1 150px }
+.sound-repeat { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; align-items: end }
+.sound-repeat .number-field, .sound-repeat .number-field__group { min-width: 0; width: 100% }
+.sound-repeat .label { font-size: 13px; overflow-wrap: anywhere; white-space: normal }
+.sound-repeat .sound-note { grid-column: 1 / -1 }
+@container sounds (max-width: 298px) {
+  .sound-repeat { grid-template-columns: minmax(0,1fr) }
+}
 .tone-choice { display: grid; gap: 6px; align-items: center; grid-template-columns: minmax(0,1fr) auto }
 .tone-choice .select, .tone-choice .select__trigger { min-width: 0; width: 100% }
 .tone-choice .select__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px }

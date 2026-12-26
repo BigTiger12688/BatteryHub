@@ -50,7 +50,7 @@ function installMock() {
       }
       if (cmd==="window_release") window.releases.push(args)
       if (cmd==="window_ready") window.ready=true
-      if (cmd==="overlay_data") return {opacity:85,rows:[{name:"预览 · 鼠标",value:"15%",low:true},{name:"Long wireless controller name",value:"83%",low:false}]}
+
       if (cmd==="window_in_foreground") {
         window.foregroundChecks = (window.foregroundChecks || 0) + 1
         return !!window.nativeForeground
@@ -68,7 +68,7 @@ function installMock() {
         if (window.rejectCards && "card_layouts" in args.patch) throw new Error("Card save failed")
         if (window.rejectDesign && (args.patch.single_tray_layout || args.patch.device_tray_layout)) throw new Error("Save failed")
         window.patches.push(args.patch)
-        const merged=Object.fromEntries(["overlay","game_overlay","game_sound","normal_sound"].filter(k=>args.patch[k])
+        const merged=Object.fromEntries(["game_overlay","game_sound","normal_sound"].filter(k=>args.patch[k])
           .map(k=>[k,{...window.preferences[k],...args.patch[k]}]))
         Object.assign(window.preferences,args.patch)
         Object.assign(window.preferences,merged)
@@ -80,6 +80,11 @@ function installMock() {
         window.lastSound = args
         if (args.id && window.delaySound) await new Promise(resolve => window.completeSound = resolve)
         return 420
+      }
+      if (cmd==="pick_sound") {
+        window.pickedCount=(window.pickedCount??0)+1
+        if (window.failedPicker) throw "sound_picker"
+        return Uint8Array.from(window.pickedBytes??[]).buffer
       }
       if (cmd==="import_sound") {
         const v=new DataView(args.buffer), n=v.getUint16(0,true), bytes=v.getUint32(2,true)
@@ -96,9 +101,18 @@ function installMock() {
           .map(name => ({name, family:name === "霞鹜文楷" ? "LXGW WenKai" : name,
             weight:name === "霞鹜文楷" ? 300 : 400, stretch:5, italic:false}))
       }
+      if (cmd==="preview_alert_icons") {
+        window.levelSample=args
+        const image = new Uint8Array(8*16*16*4)
+        for (let i=0;i<8;i++) {
+          const color=[...args.levels,100][i%4]
+          for(let j=i*1024;j<(i+1)*1024;j+=4) image.set([color,i,0,255],j)
+        }
+        return image.buffer
+      }
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
-        return new Uint8Array((args.percent == null ? 3 : 1)*64*64*4).fill(128).buffer
+        return new Uint8Array((args.percent == null ? 3 : 1)*16*16*4).fill(128).buffer
       }
       if (cmd==="preview_tray_slots") {
         const s=window.preferences
@@ -106,11 +120,12 @@ function installMock() {
         const live=rows.filter(d=>d.live || d.holding)
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
-        return {source:source?.key??null,icons:slots.map(key=>[key,new Array(64*64*4).fill(128)])}
+        return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array(16*16*4).fill(128)])}
       }
       if (cmd==="game_overlay_action") {
-        const preview=["preview","place","signal"].includes(args.action)
-        window.hud={preview,editing:args.action==="place",visible:preview,display:2}
+        const edge=args.action.startsWith("signal")
+        const preview=edge || ["preview","place"].includes(args.action)
+        window.hud={preview,edge,editing:args.action==="place",visible:preview,display:2}
         window.fire("changed")
         return
       }
@@ -125,10 +140,24 @@ function installMock() {
       if (cmd==="preview_taskbar_icon") {
         window.badgeRequests.push(args)
         const device=devices.find(d=>d.key===args.key)
-        const layout=device.pref.dock_layout
-        const width=Math.round((layout?.width ?? 81)*args.dpi/96)
-        const height=Math.round((layout?.height ?? 34)*args.dpi/96)
+        const pref=args.draft ?? device.pref
+        const layout=pref.dock_layout
+        const h={compact:26,normal:34,large:42}[pref.dock_size] ?? 34
+        const dpi=args.surface?.dpi ?? args.dpi
+        const naturalWidth=args.tray ? 16 : layout?.width ?? 81
+        const naturalHeight=args.tray ? 16 : layout?.height ?? h
+        const scale=Math.min(dpi/96, (args.surface?.width ?? Infinity)/naturalWidth,
+          (args.surface?.height ?? Infinity)/naturalHeight)
+        const width=Math.round(naturalWidth*scale)
+        const height=Math.round(naturalHeight*scale)
         const bytes=new Uint8Array(4 + width*height*4).fill(device.percent)
+        if(args.tray && pref.tray_image) {
+          const src=Uint8Array.from(pref.tray_image.match(/../g), b=>parseInt(b,16))
+          for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+            const offset=(Math.floor(y*64/height)*64+Math.floor(x*64/width))*4
+            bytes.set(src.subarray(offset,offset+4),4+(y*width+x)*4)
+          }
+        }
         const header=new DataView(bytes.buffer)
         header.setUint16(0,width,true)
         header.setUint16(2,height,true)
@@ -137,6 +166,18 @@ function installMock() {
       if (cmd==="preview_icon_layout") {
         const s = args.sample
         window.canvasRequests.push(s)
+        if(s.nativeDpi) {
+          const dpi=s.surface?.dpi ?? s.nativeDpi
+          const scale=!s.dock ? dpi/96 : Math.min(dpi/96,(s.surface?.height ?? Infinity)/s.layout.height,
+            (s.surface?.width ?? Infinity)/s.layout.width)
+          const width=Math.round((!s.dock?16:s.layout.width)*scale)
+          const height=Math.round((!s.dock?16:s.layout.height)*scale)
+          const bytes=new Uint8Array(4+width*height*4).fill(127)
+          const header=new DataView(bytes.buffer)
+          header.setUint16(0,width,true)
+          header.setUint16(2,height,true)
+          return bytes.buffer
+        }
         return new Uint8Array(s.width * s.height * 4).fill(127).buffer
       }
       if (cmd==="taskbars") return window.testDisplays ?? [
@@ -192,7 +233,8 @@ function installMock() {
           gameActive:window.preferences.game_mode==="on",
           gameOverlay:window.hud,
           gameSession:window.demoSession,
-          demo:!window.fakeCapture, version:"test", locale:window.testLocale||"zh-CN", languages:[], startupStatus:"off",
+          demo:!window.fakeCapture, version:"test", locale:window.testLocale||"zh-CN", languages:[], startupStatus:window.startupStatus??"off",
+          startupPath:window.startupPath, startup:window.startupStatus==="other",
         }
         if (args.detailKey==="k1") value.devices[1].name="Loaded detail"
         return value
@@ -318,7 +360,10 @@ async function importIcons(page, device, tray, dock, pref) {
   }
   const confirm = async area => {
     await button(area,"确认导入").click()
-    await area.locator(".channel-preview .display-image-icon").waitFor()
+    await area.locator(".channel-preview .taskbar-preview canvas").waitFor()
+    await page.waitForFunction(tray=>window.badgeRequests.some(req=>
+      req.key==="k1" && req.tray===tray && req.draft?.[tray?"tray_image":"dock_image"]?.length===32768
+    ),area===tray)
   }
   const png = await fixture("png","rgba(255,0,0,0.5)")
   await button(device,"托盘外观").click()
@@ -349,8 +394,13 @@ async function importIcons(page, device, tray, dock, pref) {
   assert.equal(pixel(32,15),"00000000")
   assert.equal(pixel(32,16),"ff000080")
   assert.equal(pixel(32,47),"00000000")
+  await page.waitForFunction(()=> {
+    const c=document.querySelector('[data-icon-channel="tray"] .channel-preview canvas')
+    return c?.width===Math.round(16*devicePixelRatio) &&
+      c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data[3]===128
+  })
   assert.deepEqual(await tray.locator(".channel-preview canvas").evaluate(c=>
-    Array.from(c.getContext("2d").getImageData(32,32,1,1).data)),[255,0,0,128])
+    Array.from(c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data)),[255,0,0,128])
   const webp=await fixture("webp","#00ffff")
   await button(device,"任务栏外观").click()
   await choose(dock,webp)
@@ -426,13 +476,17 @@ async function checkTrayModes(page) {
   await tray.getByRole("img",{name:/^Test 17 · /}).waitFor()
   assert.equal(await tray.locator("canvas").count(),1)
   assert.equal(await tray.innerText(),"")
-  await press("查看原尺寸")
   assert.equal((await tray.locator("canvas").boundingBox()).width,16)
   await page.waitForFunction(()=>[".tray-current",".tray-faces"].every(s=>{
     const canvas=document.querySelector(s+" canvas")
-    return canvas?.width===64 && canvas.height===64 && canvas.getContext("2d").getImageData(63,63,1,1).data[3]===128
+    return canvas?.width===16 && canvas.height===16 && canvas.getContext("2d").getImageData(15,15,1,1).data[3]===128
   }))
+  const original=await tray.locator("canvas").evaluate(c=>c.toDataURL())
   await press("放大至两倍")
+  assert.equal((await tray.locator("canvas").boundingBox()).width,32)
+  assert.equal(await tray.locator("canvas").evaluate(c=>c.toDataURL()),original)
+  await press("查看原尺寸")
+  assert.equal((await tray.locator("canvas").boundingBox()).width,16)
   await focus("Test 2")
   await tray.getByRole("img",{name:/^Test 2 · /}).waitFor()
   await tray.getByRole("button",{name:/^设计合并图标 · Test 2/}).click()
@@ -711,6 +765,16 @@ async function checkTaskbarDesigner(page) {
   await row(0).scrollIntoViewIfNeeded()
   await page.waitForFunction(()=>document.querySelector('[data-taskbar-design="k0"] canvas')?.width===Math.round(81*devicePixelRatio))
   assert(!(await page.evaluate(()=>window.badgeRequests.some(s=>s.key==="k17"))),"off-screen previews stay lazy")
+  // A taskbar resize can change rendering without a battery change. Use
+  // the published surface, including on a different screen from settings.
+  await page.evaluate(()=>window.setDeviceState(0,{taskbar:{display:2, floating:false,
+    temporary:false, surface:{dpi:144,width:1920,height:38}}}))
+  await page.waitForFunction(()=>document.querySelector('[data-taskbar-design="k0"] canvas')?.height===38)
+  await page.evaluate(()=>window.setDeviceState(0,{taskbar:{display:2, floating:false,
+    temporary:false, surface:{dpi:144,width:48,height:1080}}}))
+  await page.waitForFunction(()=>document.querySelector('[data-taskbar-design="k0"] canvas')?.width===48)
+  await page.evaluate(()=>window.setDeviceState(0,{taskbar:undefined}))
+  await page.waitForFunction(()=>document.querySelector('[data-taskbar-design="k0"] canvas')?.width===Math.round(81*devicePixelRatio))
   const first = await pref("k0"), a = await pref("k16"), b = await pref("k17")
   const search=page.locator(".taskbar-device-tools").getByRole("searchbox")
   await search.fill("鼠标 １６")
@@ -1659,7 +1723,14 @@ async function checkDisplayMap(page,device,pref) {
 
 async function alertSounds(page,tab,button) {
   await tab("提示声音")
-  const input=page.locator(".sound-library input[type=file]")
+  const picker=button("导入声音")
+  await picker.click()
+  await page.waitForFunction(()=>window.pickedCount===1)
+  assert.equal(await page.locator(".sound-import").count(),0)
+  await page.evaluate(()=>window.failedPicker=true)
+  await picker.click()
+  await page.locator(".sound-library [role=alert]").waitFor()
+  await page.evaluate(()=>window.failedPicker=false)
   const wav=Buffer.alloc(44+4800)
   wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8)
   wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24)
@@ -1667,7 +1738,13 @@ async function alertSounds(page,tab,button) {
   wav.write("data",36);wav.writeUInt32LE(4800,40)
   for(let i=0;i<2400;i++) wav.writeInt16LE(Math.round(3800*Math.sin(i/5)*Math.exp(-i/480)),44+i*2)
   const fname="无线键盘 · 温柔电子音.wav"
-  await input.setInputFiles({name:fname,mimeType:"audio/wav",buffer:wav})
+  const prepare = async buffer => {
+    const length=Buffer.alloc(2)
+    length.writeUInt16LE(Buffer.byteLength(fname))
+    await page.evaluate(bytes=>window.pickedBytes=bytes,[...Buffer.concat([length,Buffer.from(fname),buffer])])
+  }
+  await prepare(wav)
+  await picker.click()
   await page.locator(".sound-import").waitFor()
   const row=page.locator('[data-sound-device="k1"]')
   const pickTone=async(index,name)=>{
@@ -1679,22 +1756,34 @@ async function alertSounds(page,tab,button) {
   await page.waitForFunction(()=>window.devicePrefs.k1.normal_sound?.startsWith("local-") && window.devicePrefs.k1.game_sound==="mute")
   await page.locator(".sound-import button[disabled]").last().waitFor()
   await page.locator(".sound-clip").first().click()
-  assert.deepEqual(await page.evaluate(()=>window.lastSound),{id:"drop",volume:35})
+  assert.deepEqual(await page.evaluate(()=>window.lastSound),{id:"drop",volume:35,
+    playback:{loop_enabled:false,play_count:3,interval_ms:500}})
   assert.equal(await page.evaluate(()=>window.sounds[0].duration),100)
   await page.locator('.sound-profile[data-mode=game_sound] .switch__control').first().click()
   await page.waitForFunction(()=>window.preferences.game_sound.enabled)
+  const profile=page.locator('.sound-profile[data-mode=game_sound]')
+  await profile.locator(".switch__control").nth(1).click()
+  const values=profile.locator(".sound-repeat input:not([type=hidden])")
+  for (const [i,v] of ["4","0.2"].entries()) {
+    await values.nth(i).fill(v)
+    await values.nth(i).press("Tab")
+  }
+  await page.waitForFunction(()=>window.preferences.game_sound.play_count===4 && window.preferences.game_sound.interval_ms===200)
+  assert.equal(await page.evaluate(()=>window.preferences.normal_sound?.loop_enabled ?? false),false)
   const second = page.locator('[data-sound-device=k2]')
   const pickFile = async buffer => {
     await second.locator(".select__trigger").nth(1).click()
-    const opened = page.waitForEvent("filechooser")
+    await prepare(buffer)
     await page.getByRole("option",{name:"导入并使用",exact:false}).click()
-    await (await opened).setFiles({name:fname,mimeType:"audio/wav",buffer})
   }
   await pickFile(Buffer.from("unreadable"))
   await second.getByRole("alert").waitFor()
   assert.equal(await page.evaluate(()=>window.devicePrefs.k2?.game_sound),undefined)
   await pickFile(wav)
   await page.waitForFunction(()=>window.devicePrefs.k2?.game_sound===window.sounds[0].id)
+  await second.locator(".tone-choice").nth(1).locator("button.button").click()
+  await page.waitForFunction(()=>window.lastSound?.id===window.sounds[0].id)
+  assert.deepEqual(await page.evaluate(()=>window.lastSound.playback),{loop_enabled:true,play_count:4,interval_ms:200})
   assert.equal(await page.evaluate(()=>window.devicePrefs.k2.normal_sound),undefined)
   assert.equal(await page.evaluate(()=>window.devicePrefs.k1.game_sound),"mute")
   await second.locator(".select__trigger").nth(1).click()
@@ -1719,6 +1808,16 @@ async function alertSounds(page,tab,button) {
   await button("游戏模式 · 设置提示声音").click()
   await page.locator(".sound-profile[data-mode=game_sound] .select__trigger:focus").waitFor()
   await tab("低电提醒")
+  const example=page.locator(".level-preview")
+  const previewReading=()=>example.locator(".tray-sample canvas").evaluateAll(nodes=>nodes.map(
+    n=>n.getContext("2d").getImageData(0,0,1,1).data[0]))
+  await example.locator(".ba-example").waitFor()
+  await page.waitForFunction(()=>window.levelSample?.key)
+  await example.getByRole("button",{name:"已充满",exact:true}).click()
+  await example.locator('[data-stage=full]').waitFor()
+  assert.deepEqual(await previewReading(),[100,100,100,100])
+  await example.getByRole("button",{name:"低电提醒",exact:true}).click()
+  assert.deepEqual(await previewReading(),Array(4).fill(await page.evaluate(()=>window.levelSample.levels[0])))
   await button("普通模式 · 设置提示声音").click()
   await page.locator(".sound-profile[data-mode=normal_sound] .select__trigger:focus").waitFor()
 }
@@ -1937,11 +2036,21 @@ async function personalization(page) {
   await checkMotion(page, tab)
   await tab("主题")
   assert.equal(await page.getByRole("radio").count(), 50)
+  assert.equal(await page.getByRole("group",{name:"外观模式"}).count(),0)
+  await page.emulateMedia({colorScheme:"light"})
+  await page.evaluate(()=>{window.preferences.dark=null;window.preferences.theme_light="snow";window.fire("changed")})
+  await page.locator('html[data-palette="snow"] .theme-swatches .radio[data-automatic]').waitFor()
+  await page.locator(".theme-swatches").getByText("初雪",{exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.dark===false && document.querySelector('input[value="snow"]')?.checked)
+  await page.emulateMedia({colorScheme:"dark"})
+  assert.equal(await page.locator("html").getAttribute("data-palette"),"snow")
+  await page.emulateMedia({colorScheme:"light"})
   const pixels = page.locator(".pixel-swatches")
   assert.equal(await pixels.locator(".pixel-mark").count(),10)
   for(const [label,id] of [["薄荷新芽","sprout"],["深空飞船","ship"]]) {
     await pixels.getByText(label,{exact:true}).click()
     await page.locator('html[data-pixel="'+id+'"] .pixel-scene').waitFor()
+    assert.equal(await page.evaluate(()=>window.preferences.dark), id==="ship")
     await page.evaluate(()=>window.fire("route","overview"))
     await page.locator('[data-device-key=k1] [data-pixel-device]').first().waitFor()
     await page.evaluate(()=>window.fire("route","settings"))
@@ -2078,7 +2187,9 @@ async function personalization(page) {
   await click(device,"大号")
   await selected(device,"大号")
   await click(device,"任务栏外观")
-  await dock.locator('.channel-preview[data-size="large"]').getByText("Test 1").waitFor()
+  await dock.locator('.channel-preview[data-size="large"] canvas').waitFor()
+  await page.waitForFunction(()=>window.badgeRequests.some(req=>req.key==="k1" && !req.tray &&
+    req.draft?.dock_label==="name" && req.draft.dock_size==="large" && req.draft.dock_color==="#9a16df"))
   const designs=await pref()
   assert.deepEqual([designs.tray_style,designs.tray_icon,designs.tray_color],["glyph","keyboard","#f472b6"])
   assert.deepEqual([designs.dock_style,designs.dock_icon,designs.dock_color],["device","gamepad","#9a16df"])
@@ -2154,6 +2265,21 @@ async function personalization(page) {
   await tab("游戏模式")
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()
+  await page.evaluate(()=>{
+    window.demoSession={active:true,seconds:60,readings:{k1:[
+      {part:"Left",start:91,last:89,charged:false},{part:"Right",start:88,last:90,charged:true},
+    ]}}
+    window.fire("changed")
+  })
+  const parts=page.locator(".game-results > div")
+  await parts.nth(1).waitFor()
+  assert.equal(await parts.count(),2)
+  assert.match(await parts.first().innerText(),/91% → 89%\s+-2/)
+  assert.match(await parts.nth(1).innerText(),/88% → 90%\s+\+2/)
+  assert.equal(await parts.first().locator(".game-charged").count(),0)
+  assert.equal(await parts.nth(1).locator(".game-charged").count(),1)
+  await page.evaluate(()=>{window.demoSession=null;window.fire("changed")})
+  await parts.first().waitFor({state:"detached"})
   await button("全屏自动").click()
   await page.getByText("等待全屏",{exact:true}).waitFor()
   const game=page.locator(".game-overlay")
@@ -2162,12 +2288,14 @@ async function personalization(page) {
   await button("按键查看").click()
   await game.locator(".game-key").waitFor()
   assert.deepEqual(await config(),{enabled:true,mode:"shortcut",shortcut:"Ctrl+Alt+B"})
-  assert.deepEqual(await page.evaluate(()=>window.preferences.overlay),{enabled:true,excluded:["k1"]})
+  assert.equal(await page.evaluate(()=>window.preferences.overlay),undefined)
   await button("试显 8 秒").click()
   await button("结束试显").waitFor()
   await button("拖动定位").click()
   await button("取消定位").click()
-  await button("试显指示条").click()
+  const edge=page.locator(".game-edge")
+  await edge.getByRole("button",{name:"试显指示条"}).click()
+  await page.waitForFunction(()=>window.hud?.edge===true)
   await game.getByRole("button",{name:"结束试显"}).click()
   await tab("位置和外观")
   await button("左下角").click()
@@ -2177,6 +2305,28 @@ async function personalization(page) {
   await page.getByRole("option",{name:/显示器 2/}).click()
   assert.deepEqual(await config(),{enabled:true,mode:"shortcut",shortcut:"Ctrl+Alt+B",
     x:150,y:9800,style:"name",vertical:true,monitor:"second"})
+  await game.getByRole("button",{name:"自定义",exact:true}).click()
+  const foreground=game.locator('input[type=color][aria-label="文字和图标"]')
+  await foreground.fill("#aaccff")
+  await foreground.blur()
+  await page.waitForFunction(()=>window.preferences.game_overlay.foreground==="#AACCFF")
+  await game.getByRole("button",{name:"跟随主题",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.game_overlay.appearance==="theme")
+  await edge.getByRole("button",{name:"左侧",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.game_overlay.edge_side==="left")
+  const warningColor=edge.locator('input[type=color][aria-label="电量偏低"]')
+  await warningColor.fill("#aa5500")
+  await warningColor.blur()
+  await page.waitForFunction(()=>window.preferences.game_overlay.edge_colors?.[0]==="#AA5500")
+  await edge.getByRole("tab",{name:"触发设备"}).click()
+  const triggers=edge.locator(".game-picker button")
+  const totalTriggers=await triggers.count()
+  assert(totalTriggers>1)
+  await triggers.first().click()
+  await page.waitForFunction(n=>window.preferences.game_overlay.edge_devices?.length===n-1,totalTriggers)
+  const selectedTriggers=(await config()).edge_devices
+  assert.equal((await config()).devices,undefined)
+  await edge.getByRole("tab",{name:"位置和颜色"}).click()
   await tab("浮窗设备")
   const picker=game.locator(".game-picker button")
   const count=await picker.count()
@@ -2190,6 +2340,8 @@ async function personalization(page) {
   assert.equal(await picker.nth(0).getAttribute("aria-pressed"),"false")
   await button("全部设备").click()
   await page.waitForFunction(()=>window.preferences.game_overlay.devices===null)
+  assert.deepEqual((await config()).edge_devices,selectedTriggers)
+  assert.equal((await config()).edge_side,"left")
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const name of ["显示与快捷键","位置和外观","浮窗设备"]){
@@ -2521,10 +2673,44 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal(await focused.locator(".studio-detail").count(),4)
     assert.match(await focused.innerText(), /30% \/ 20% \/ 10%/)
     assert(await page.locator(".hover-list").evaluate(el=>el.scrollHeight<=el.clientHeight))
+    const sprite = focused.locator('[data-kind="icon"] [data-pixel-device]')
+    assert.equal(await sprite.count(), 0)
+    await page.evaluate(()=>{
+      Object.assign(window.preferences,{dark:false,theme_light:"mint-sprout"})
+      window.fire("changed")
+    })
+    await sprite.waitFor()
+    assert.equal((await focused.boundingBox()).height,184)
+    await page.evaluate(()=>{
+      delete window.preferences.dark
+      delete window.preferences.theme_light
+      window.fire("changed")
+    })
+    await sprite.waitFor({state:"detached"})
     const clock=focused.locator('[data-kind="updated"]')
     const previousTime=await clock.innerText()
     await page.evaluate(()=>{ window.sampleTime=1777777777; window.fire("changed") })
     await page.waitForFunction(prev=>document.querySelector('[data-kind="updated"]').innerText!==prev, previousTime)
+    // The history indicator belongs above the percentage, never through the
+    // centre. A live zero still needs a real zero mark, not a stale clock.
+    const dial=focused.locator('[data-meter="ring"]')
+    const digit=focused.locator('[data-kind="reading"] > span')
+    for (const n of [8,84,100]) {
+      await page.evaluate(n=>window.setDeviceState(2,{live:false,connected:false,cachedAt:1700000000,percent:n}),n)
+      await focused.getByLabel("上次电量 "+n+"%",{exact:true}).waitFor()
+      assert.equal(await digit.innerText(),n+"%")
+      assert.equal(await dial.locator(":scope > path").count(),1)
+      const clockBox=await dial.locator(".lucide-history").boundingBox()
+      const valueBox=await digit.boundingBox()
+      assert(clockBox && clockBox.y+clockBox.height<=valueBox.y)
+      assert(await digit.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    }
+    await page.evaluate(()=>window.setDeviceState(2,{live:true,connected:true,cachedAt:undefined,percent:0}))
+    await focused.locator('[data-kind="reading"] > span[title="0%"]').waitFor()
+    assert.equal(await dial.locator(".lucide-history").count(),0)
+    await dial.locator(":scope > circle").waitFor()
+    await page.evaluate(()=>window.setDeviceState(2,{percent:81,lastReadingAt:1777777777}))
+    await focused.locator('[data-kind="reading"] > span[title="81%"]').waitFor()
     // A different device can update the snapshot without refreshing this sample.
     const measuredTime=await clock.innerText()
     await page.evaluate(()=>{
@@ -2702,27 +2888,23 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.evaluate(()=>window.fire("route","settings"))
       await page.waitForFunction(()=>window.snapshots.at(-1).page==="settings")
       await page.locator(".settings-page").waitFor()
-      const previewButton=page.getByRole("button",{name:"预览浮层",exact:true})
-      await previewButton.click()
-      await page.waitForFunction(()=>window.actions.some(a=>a.name==="previewOverlay"))
+      assert.equal(await page.getByText("外观模式",{exact:true}).count(),0)
+      assert.equal(await page.getByText("全屏电量浮层",{exact:true}).count(),0)
+      const startup=page.locator(".setting-row").filter({has:page.getByText("开机自启",{exact:true})})
+      await startup.waitFor()
+      await page.evaluate(()=>{window.startupStatus="other";window.startupPath="C:/old/BatteryHub.exe";window.fire("changed")})
+      await startup.getByRole("button",{name:"仅启动当前版本"}).waitFor()
+      assert.equal(await startup.locator(".text-muted").count(),0)
+      assert(!(await startup.innerText()).includes("BatteryHub.exe"))
       assert.equal(await page.evaluate(()=>window.patches.length),0)
-      await page.getByLabel("全屏时显示电量",{exact:true}).press("Space")
-      await page.waitForFunction(()=>window.patches.at(-1)?.overlay?.enabled)
-      assert.deepEqual(await page.evaluate(()=>window.patches.at(-1)),{overlay:{enabled:true}})
-      await page.waitForFunction(()=>document.querySelector('[aria-label="仅显示低电量设备"]')?.checked)
-      await page.waitForFunction(()=>document.querySelector('[aria-label="全屏时显示电量"]')?.checked)
-      await page.locator(".overlay-devices summary").click()
-      await page.locator(".overlay-devices").getByLabel("Test 1",{exact:true}).press("Space")
-      await page.waitForFunction(()=>window.preferences.overlay?.excluded?.includes("k1"))
-      assert.deepEqual(await page.evaluate(()=>window.preferences.overlay),{enabled:true,excluded:["k1"]})
-      assert.equal(await page.evaluate(()=>window.preferences.game_overlay),undefined)
-      await page.locator(".overlay-devices summary").click()
+      await page.evaluate(()=>{window.startupStatus="off";window.startupPath=undefined;window.fire("changed")})
+      await startup.getByRole("button",{name:"仅启动当前版本"}).waitFor({state:"detached"})
       if(process.env.RENDERER_SCREENSHOTS) {
         for(const dark of [false,true]) {
           await page.setViewportSize({width:dark?760:1120,height:758})
           await page.evaluate(v=>{window.darkView=v;window.fire("changed")},dark)
           await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,dark?"dark":"light")
-          await page.getByText("仅显示低电量设备").scrollIntoViewIfNeeded()
+          await startup.scrollIntoViewIfNeeded()
           await page.screenshot({path:resolve(outDir,"settings-"+(dark?"dark":"light")+".png")})
         }
         await page.setViewportSize({width:1120,height:758})
@@ -2766,15 +2948,6 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkEditorEntry(page,"library")
       await checkStudioHelp(page)
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
-      await page.setViewportSize({width:236,height:76})
-      await page.goto("http://127.0.0.1/index.html?overlay#battery-overlay")
-      const list=page.locator(".overlay-levels")
-      await list.waitFor()
-      assert.equal(await list.locator("strong").first().innerText(),"15%")
-      assert.equal(await page.locator(".shell").count(),0)
-      assert.equal(await page.evaluate(()=>window.snapshots.length),0)
-      assert(await list.evaluate(e=>e.scrollWidth<=e.clientWidth && e.clientHeight===76 && getComputedStyle(e).pointerEvents==="none"))
-      if(process.env.RENDERER_SCREENSHOTS) await page.screenshot({path:resolve(outDir,"overlay.png"),omitBackground:true})
     }
   }
   assert.deepEqual(errors,[])

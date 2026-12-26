@@ -47,6 +47,11 @@ impl Region {
         }
     }
 
+    fn contains_centre(self, area: Self) -> bool {
+        (self.x..self.x + self.w).contains(&(area.x + area.w / 2))
+            && (self.y..self.y + self.h).contains(&(area.y + area.h / 2))
+    }
+
     fn square(self) -> Self {
         let side = self.w.min(self.h);
         Self {
@@ -260,21 +265,24 @@ impl Composition {
                 if value.is_empty() {
                     return;
                 }
-                let fitted = if item.fit_text == Some(true) {
-                    super::lettering::fitted(
-                        value,
-                        area.w,
-                        area.h,
-                        super::lettering::Style {
-                            family: &item.font,
-                            bold: item.bold,
-                            size: size.round() as usize,
-                            align: &item.align,
-                        },
-                    )
+                let style = super::lettering::Style {
+                    family: &item.font,
+                    bold: item.bold,
+                    size: size.round() as usize,
+                    align: &item.align,
+                };
+                let compact = if kind == "reading" && canvas.width <= 24 && canvas.height <= 24 {
+                    super::lettering::compact(value, area.w, area.h, &style)
                 } else {
                     None
                 };
+                let fitted = compact.or_else(|| {
+                    if item.fit_text == Some(true) {
+                        super::lettering::fitted(value, area.w, area.h, style)
+                    } else {
+                        None
+                    }
+                });
                 let mask = fitted.unwrap_or_else(|| {
                     dock::text_mask(
                         "",
@@ -346,6 +354,70 @@ mod tests {
     fn at(pixels: &[u8], x: usize, y: usize) -> &[u8] {
         let offset = (64 * y + x) * 4;
         &pixels[offset..offset + 4]
+    }
+
+    fn custom_ring() -> Composition {
+        let mut c = sample("shape");
+        let layers = &mut Arc::make_mut(&mut c.layout).items;
+        let shape = &mut layers[0];
+        shape.radius = 32;
+        shape.color = "#172435".into();
+        let mut ring = shape.clone();
+        ring.id = "gauge".into();
+        ring.kind = "ring".into();
+        ring.x = 1;
+        ring.y = 1;
+        ring.w = 62;
+        ring.h = 62;
+        ring.size = 5;
+        ring.color = "#523c96".into();
+        ring.track = "#485366".into();
+        let mut value = shape.clone();
+        value.id = "value".into();
+        value.kind = "reading".into();
+        value.x = 6;
+        value.y = 12;
+        value.w = 52;
+        value.h = 40;
+        value.size = 29;
+        value.color = "#f5f8ff".into();
+        value.percent = false;
+        layers.extend([ring, value]);
+        c
+    }
+
+    #[test]
+    fn notification_ring_keeps_distinct_sharp_values_and_status_at_fractional_dpi() {
+        let mut c = custom_ring();
+        for side in [16, 20, 24] {
+            let mut seen = std::collections::HashSet::new();
+            for value in 0..103 {
+                c.available = value <= 100;
+                c.pct = c.available.then_some(value);
+                c.reading = match value {
+                    101 => "×".into(),
+                    102 => "—".into(),
+                    n => format!("{n}%"),
+                };
+                let image = c.render(side, side);
+                let white = image
+                    .chunks_exact(4)
+                    .map(|p| p[0] >= 220)
+                    .collect::<Vec<_>>();
+                let strokes = white.iter().filter(|&&ink| ink).count();
+                assert!(strokes >= 8, "{side} px, {}: {strokes}", c.reading);
+                if value == 100 {
+                    assert!(strokes >= 24);
+                    let rows = white
+                        .chunks_exact(side as usize)
+                        .filter(|row| row.contains(&true))
+                        .count();
+                    assert!(rows >= 7);
+                }
+                assert!(seen.insert(white), "duplicate {} at {side} px", c.reading);
+                assert_eq!(c.render_on(side, side, true), image);
+            }
+        }
     }
 
     #[test]

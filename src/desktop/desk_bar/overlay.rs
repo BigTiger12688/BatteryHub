@@ -6,7 +6,7 @@ mod surface;
 use super::{Badge, Bar, Bounds, Runtime, Screen, screens};
 use batteryhub::{
     alerts::Severity,
-    monitor::{GameOverlay, Monitor, hardware_warning},
+    monitor::{GameOverlay, Monitor},
 };
 use layout::Frame;
 use policy::{Action, Content, Hotkey, Policy};
@@ -52,7 +52,9 @@ impl Shared {
         let action = match s {
             "preview" => Action::Preview,
             "place" => Action::Place,
-            "signal" => Action::TestEdge,
+            "signal" | "signal-critical" => Action::TestEdge(Severity::Critical),
+            "signal-low" => Action::TestEdge(Severity::Low),
+            "signal-emergency" => Action::TestEdge(Severity::Emergency),
             "cancel" => Action::Cancel,
             "retry" => Action::Retry,
             _ => return Err("invalid overlay action".into()),
@@ -93,9 +95,10 @@ impl Shared {
 }
 
 pub(super) fn badges(m: &Monitor) -> Vec<Badge> {
+    let palette = crate::shell_tray::dock::GamePalette::resolve(&m.settings);
     m.visible()
         .filter(|d| d.live() && m.settings.game_overlay.includes(&d.key))
-        .map(|d| Badge::game(d, m))
+        .map(|d| Badge::game(d, m, palette))
         .collect()
 }
 
@@ -105,44 +108,77 @@ fn warnings(m: &Monitor) -> impl Iterator<Item = Severity> + '_ {
         .filter(|d| {
             s.low_alerts
                 && d.live()
-                && s.game_overlay.includes(&d.key)
+                && s.game_overlay.edge_includes(&d.key)
                 && s.devices
                     .get(&d.key)
                     .is_none_or(|p| p.levels != Some([0; 3]))
         })
         .map(|d| {
             let limits = s.display_levels(&d.key);
-            let mut severity =
-                if d.charging || d.level == "Charging" || d.reported_full() == Some(true) {
+            if d.batteries.is_empty() {
+                return if d.charging || d.level == "Charging" || d.full {
                     Severity::Normal
                 } else {
-                    Severity::reading(&d.level, d.percent, limits)
+                    Severity::measured(&d.level, d.percent, limits, d.low_signal)
                 };
-            if hardware_warning(d) {
-                severity = severity.max(Severity::Low);
             }
-            for b in &d.batteries {
-                if b.reporting() && !b.charging && !b.full && b.level != "Charging" {
-                    severity = severity.max(Severity::measured(
-                        &b.level,
-                        b.percent,
-                        limits,
-                        b.low_signal,
-                    ));
-                }
-            }
-            severity
+            // The displayed minimum can belong to a charging component.
+            // Score live, discharging components individually, as for notifications.
+            d.batteries
+                .iter()
+                .filter(|b| b.reporting() && !b.charging && !b.full && b.level != "Charging")
+                .map(|b| Severity::measured(&b.level, b.percent, limits, b.low_signal))
+                .max()
+                .unwrap_or_default()
         })
         .filter(|level| *level != Severity::Normal)
 }
 
-pub(super) fn preview(config: GameOverlay, badges: Vec<Badge>, dpi: u32, width: u32) -> Vec<u8> {
-    let area = Bounds {
+pub(super) fn preview(
+    config: GameOverlay,
+    badges: Vec<Badge>,
+    dpi: u32,
+    width: u32,
+    signal: Option<Severity>,
+) -> Vec<u8> {
+    // A card can be much narrower than the display. Wrap at the same
+    // boundary as the live HUD and let the card scroll its native image.
+    let dpi = dpi.clamp(96, 768);
+    let fallback = Bounds {
         w: width.clamp(128, 4096) as i32,
         h: 4096,
         ..Default::default()
     };
-    let Some(frame) = Frame::build(&config, &badges, dpi.clamp(96, 288), area, false) else {
+    // The settings window and the foreground game can have different DPIs.
+    // Use one output for both the pixel scale and wrapping boundary.
+    let outputs = screens::list(false);
+    let front = config.monitor.is_empty().then(foreground).flatten();
+    let (dpi, area) = preview_target(&outputs, &config.monitor, front).unwrap_or((dpi, fallback));
+    preview_on(&config, &badges, dpi, area, signal)
+}
+
+fn preview_target(
+    outputs: &[Screen],
+    monitor: &str,
+    front: Option<Bounds>,
+) -> Option<(u32, Bounds)> {
+    let (index, _) = target(outputs, monitor, front);
+    outputs.get(index).map(|s| (s.dpi, s.area))
+}
+
+fn preview_on(
+    config: &GameOverlay,
+    badges: &[Badge],
+    dpi: u32,
+    area: Bounds,
+    signal: Option<Severity>,
+) -> Vec<u8> {
+    let drawn = if let Some(level) = signal {
+        Frame::signal(config, dpi, area, level)
+    } else {
+        Frame::build(config, badges, dpi, area, false)
+    };
+    let Some(frame) = drawn else {
         return vec![];
     };
     Badge::preview_pixels(frame.size.0, frame.size.1, &frame.draw())
@@ -201,6 +237,13 @@ mod tests {
         assert_eq!(warnings(&m).count(), 3);
         m.settings.game_overlay.devices = Some(vec!["1".into(), "7".into()]);
         assert_eq!(badges(&m).len(), 2);
+        assert_eq!(warnings(&m).count(), 3);
+        m.settings.game_overlay.edge_devices = Some(vec!["0".into()]);
+        assert_eq!(warnings(&m).max(), Some(Severity::Emergency));
+        m.settings.game_overlay.edge_devices = Some(vec![]);
+        assert_eq!(warnings(&m).count(), 0);
+        assert_eq!(badges(&m).len(), 2);
+        m.settings.game_overlay.edge_devices = Some(vec!["1".into()]);
         assert_eq!(warnings(&m).count(), 1);
         m.settings.edit("1").levels = Some([0; 3]);
         assert_eq!(warnings(&m).count(), 0);
@@ -209,6 +252,79 @@ mod tests {
         assert_eq!(warnings(&m).count(), 0);
         m.settings.game_overlay.devices = Some(vec![]);
         assert!(badges(&m).is_empty());
+    }
+
+    #[test]
+    fn signal_does_not_count_charging_part_as_low_aggregate() {
+        let mut m = Monitor::open(true);
+        let mut d = batteryhub::demo().remove(0);
+        d.percent = 2;
+        d.charging = false;
+        d.batteries = vec![
+            batteryhub::Component {
+                online: true,
+                percent: 2,
+                charging: true,
+                ..Default::default()
+            },
+            batteryhub::Component {
+                online: true,
+                percent: 72,
+                ..Default::default()
+            },
+        ];
+        m.devices = vec![d];
+        assert_eq!(warnings(&m).count(), 0);
+        m.devices[0].batteries[1].low_signal = true;
+        assert_eq!(warnings(&m).max(), Some(Severity::Low));
+        m.devices[0].batteries[1].online = false;
+        assert_eq!(warnings(&m).count(), 0);
+    }
+
+    #[test]
+    fn previews_match_native_frames_for_game_palettes_and_signal_levels() {
+        let mut m = Monitor::open(true);
+        m.devices = vec![batteryhub::demo().remove(0)];
+        m.settings.dark = Some(false);
+        m.settings.theme_light = "lagoon".into();
+        let area = Bounds {
+            w: 700,
+            h: 4096,
+            ..Default::default()
+        };
+        for dpi in [96, 144, 192] {
+            for style in ["compact", "name", "dock"] {
+                let mut images = Vec::new();
+                for appearance in ["theme", "light", "dark", "custom"] {
+                    let c = GameOverlay {
+                        style: style.into(),
+                        appearance: appearance.into(),
+                        background: "#173331".into(),
+                        foreground: "#FFFCEC".into(),
+                        ..Default::default()
+                    };
+                    m.settings.game_overlay = c.clone();
+                    let tiles = badges(&m);
+                    let f = Frame::build(&c, &tiles, dpi, area, false).unwrap();
+                    let image = preview_on(&c, &tiles, dpi, area, None);
+                    assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
+                    assert!(!image.is_empty());
+                    if style != "dock" {
+                        assert!(!images.contains(&image));
+                    }
+                    images.push(image);
+                }
+            }
+            for level in [Severity::Low, Severity::Critical, Severity::Emergency] {
+                let c = GameOverlay {
+                    edge_side: "left".into(),
+                    ..Default::default()
+                };
+                let f = Frame::signal(&c, dpi, area, level).unwrap();
+                let image = preview_on(&c, &[], dpi, area, Some(level));
+                assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
+            }
+        }
     }
 
     #[test]
@@ -242,6 +358,16 @@ mod tests {
             host: None,
         };
         let screens = [left.clone(), primary.clone()];
+        assert_eq!(
+            preview_target(&screens, "", Some(left.area)),
+            Some((144, left.area))
+        );
+        assert_eq!(preview_target(&screens, "", None), Some((96, primary.area)));
+        assert_eq!(
+            preview_target(&screens, &primary.id, Some(left.area)),
+            Some((96, primary.area))
+        );
+        assert_eq!(preview_target(&[], "", None), None);
         assert_eq!(target(&screens, "", Some(left.area)), (0, false));
         assert_eq!(target(&screens, "", None), (1, false));
         assert_eq!(target(&screens, &left.id, Some(primary.area)), (0, false));
@@ -279,6 +405,7 @@ struct Drag {
 #[derive(Default)]
 pub(super) struct Overlay {
     window: Option<Surface>,
+    edge_window: Option<Surface>,
     hotkey: Hotkey,
     policy: Policy,
     config: GameOverlay,
@@ -300,6 +427,16 @@ impl Overlay {
             self.drag = None;
             self.changed = true;
             return true;
+        }
+        if msg.message == WM_DISPLAYCHANGE
+            && self
+                .edge_window
+                .as_ref()
+                .is_some_and(|w| w.handle == msg.hwnd)
+        {
+            self.scanned = None;
+            self.changed = true;
+            return false;
         }
         let Some(w) = self.window.as_ref().filter(|w| w.handle == msg.hwnd) else {
             return false;
@@ -436,13 +573,35 @@ impl Overlay {
         let Some(s) = self.screens.get(index) else {
             return false;
         };
-        let editing = self.policy.editing();
-        let frame = if self.signal != Severity::Normal {
-            Frame::signal(&self.config, s.dpi, s.area, self.signal)
+        self.display = index;
+        status.display = Some(s.number(index));
+        status.fallback = fallback;
+        // A user can monitor A in the HUD but request an edge alert for B only.
+        // Keep both surfaces independent, including opacity and positioning.
+        if let Some(edge) = Frame::signal(&self.config, s.dpi, s.area, self.signal) {
+            let rect = layout::place_signal(s.area, edge.size, &self.config);
+            if self.edge_window.is_none() {
+                self.edge_window = Surface::create(false);
+            }
+            status.visible = self
+                .edge_window
+                .as_mut()
+                .is_some_and(|window| window.update(edge, rect, 100));
+            status.edge = status.visible;
+            if !status.visible {
+                self.edge_window = None;
+                status.failed = true;
+            }
         } else {
-            Frame::build(&self.config, &self.tiles, s.dpi, s.area, editing)
-        };
-        let Some(frame) = frame else {
+            self.edge_window = None;
+        }
+        if self.tiles.is_empty() {
+            self.window = None;
+            return status.visible;
+        }
+        let editing = self.policy.editing();
+        let Some(frame) = Frame::build(&self.config, &self.tiles, s.dpi, s.area, editing) else {
+            self.window = None;
             return false;
         };
         let rect = layout::place(s.area, frame.size, self.config.x, self.config.y);
@@ -463,12 +622,10 @@ impl Overlay {
             self.config.opacity
         };
         if !w.update(frame, rect, opacity) {
+            self.window = None;
             return false;
         }
-        self.display = index;
         status.visible = true;
-        status.display = Some(s.number(index));
-        status.fallback = fallback;
         status.shown = shown;
         true
     }
@@ -536,18 +693,14 @@ impl Overlay {
                 } else {
                     vec![]
                 };
-                self.signal = if content == Content::Edge {
-                    if self.policy.testing() {
-                        Severity::Critical
-                    } else {
-                        warnings(&m).max().unwrap_or_default()
-                    }
-                } else {
-                    Severity::Normal
-                };
+                self.policy.cancel_empty_preview(self.tiles.is_empty());
+                self.signal = self
+                    .policy
+                    .signal(c, active, || warnings(&m).max().unwrap_or_default());
                 drop(m);
                 if changed_display {
                     self.window = None;
+                    self.edge_window = None;
                 }
                 self.hotkey.update(
                     (active && self.config.enabled).then_some(&self.config),
@@ -556,18 +709,18 @@ impl Overlay {
             }
             let show = !self.tiles.is_empty() || self.signal != Severity::Normal;
             let mut status = Status {
-                edge: self.signal != Severity::Normal,
                 hotkey: self.hotkey.bound(),
                 conflict: self.hotkey.conflict(),
                 suppressed: self.policy.suppressed,
                 total: self.tiles.len(),
                 ..Default::default()
             };
-            if show {
-                status.failed = !self.paint(&mut status, now);
+            if show && !self.paint(&mut status, now) {
+                status.failed = true;
             }
             if !status.visible {
                 self.window = None;
+                self.edge_window = None;
                 if self.policy.testing() {
                     self.policy.request(Action::Cancel, now);
                 }

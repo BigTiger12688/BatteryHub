@@ -5,7 +5,7 @@ import {
   ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Maximize, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
   RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react"
-import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
+import { IconPreview, useIconRaster, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
 import { iconReading } from "./reading"
 import { BatteryRuleEditor, ruleTitle } from "./BatteryRuleEditor"
 import { baseOnly, editVariant, withRules, type Rule } from "./batteryRules"
@@ -45,6 +45,7 @@ type Props = {
     follow?: () => Promise<void>
   }
   dock: boolean
+  taskbarLight?: boolean
   deferred: boolean
   settings: Settings
   onClose: () => void
@@ -234,7 +235,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
   </div>
 }
 
-export function IconStudio({ d, dock, channelTitle, targets, sources, names, scope="device", settings, deferred, onClose, onSave }: Props) {
+export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sources, names, scope="device", settings, deferred, onClose, onSave }: Props) {
   const color = iconColor(d, settings, dock)
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
@@ -258,7 +259,9 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, sco
   const [reading, setReading] = useState<PreviewReading>("sample")
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState("")
-  const [light, setLight] = useState(false)
+  const [background, setLight] = useState<boolean>()
+  const light = background ?? taskbarLight ?? false
+  const [raster, onRaster] = useIconRaster()
   const [zoom, setZoom] = useState(1)
   const [preview, setPreview] = useState<IconLayout>()
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind; shape?: Shape }>()
@@ -567,7 +570,10 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, sco
   }
   const c = rule?.condition
   const {state,band,level,pct} = iconExample(c,reading,percent)
-  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={pct} reading={level} light={light} />
+  const sample = { d, dock, layout: active, image, percent: pct, reading: level, light, settings }
+  const realWidth = raster?.width ?? (dock ? width : 16)
+  const realHeight = raster?.height ?? (dock ? height : 16)
+  const ratio = raster?.ratio ?? 1
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
@@ -693,7 +699,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, sco
                 <div className="icon-stage" data-light={light} onPointerDown={() => select(undefined)}>
                   <div className="icon-studio-art" ref={stage} tabIndex={0} aria-label={t("画布")}
                     style={{ aspectRatio: width + "/" + height, "--icon-ratio": width / height, "--icon-zoom": zoom } as React.CSSProperties}>
-                    {render}
+                    <IconPreview {...sample} />
                     {active.items.map(l => <button type="button" key={l.id} className="icon-hit" data-layer-kind={l.kind}
                       aria-label={nameOf(l.kind) + " " + l.id} aria-pressed={l.id === selected} style={bounds(active, l)}
                       onPointerDown={e => start(e, { move: l })}
@@ -711,10 +717,12 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, sco
                 <p>{t("拖动边角缩放，方向键微调，Alt + 方向键调整大小。")}</p>
                 <div className="icon-real-caption">
                   <span>{t("原尺寸")}</span>
-                  <span>{dock ? width + " × " + height : "16 × 16"}</span>
+                  <span>{realWidth} × {realHeight}</span>
                 </div>
                 <div className="icon-real" data-light={light} title={t("原尺寸")}>
-                  <div style={{ width: dock ? width : 16, height: dock ? height : 16 }}>{render}</div>
+                  <div style={{ width: realWidth / ratio, height: realHeight / ratio }}>
+                    <IconPreview {...sample} native onRaster={onRaster} />
+                  </div>
                 </div>
                 <div className="icon-reading-control">
                   {c ? <span>{ruleTitle(c)}</span> : <Dropdown>

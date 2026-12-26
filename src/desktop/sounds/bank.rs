@@ -49,6 +49,25 @@ fn extension(name: &str) -> Option<&str> {
         .find(|t| ext.eq_ignore_ascii_case(t))
 }
 
+// The frontend only receives bytes and a basename, never a path it could reuse.
+pub(super) fn picked_file(path: &Path) -> Result<Vec<u8>, String> {
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or(BAD)?;
+    extension(name).ok_or(BAD)?;
+    let meta = fs::symlink_metadata(path).map_err(|_| NO_SOUND)?;
+    if !meta.is_file() {
+        return Err(BAD.into());
+    }
+    if meta.len() == 0 || meta.len() > MAX_ORIGINAL as u64 {
+        return Err("sound_size".into());
+    }
+    let bytes = read(path, MAX_ORIGINAL).ok_or(NO_SOUND)?;
+    let mut data = Vec::with_capacity(2 + name.len() + bytes.len());
+    data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    data.extend_from_slice(name.as_bytes());
+    data.extend_from_slice(&bytes);
+    Ok(data)
+}
+
 fn directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
@@ -272,6 +291,11 @@ mod tests {
             .flat_map(u16::to_le_bytes)
             .collect();
         fs::write(&source, &bytes).unwrap();
+        let picked = picked_file(&source).unwrap();
+        let n = u16::from_le_bytes([picked[0], picked[1]]) as usize;
+        assert_eq!(&picked[2..2 + n], "原始提示.wav".as_bytes());
+        assert_eq!(&picked[2 + n..], bytes);
+        assert!(picked_file(&test.join("other.exe")).is_err());
         let item = {
             let mut bank = Library::new(Some(root.clone()));
             let first = bank

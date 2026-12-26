@@ -26,7 +26,7 @@ type Props = {
 }
 type Face = Settings["tray_style"]
 const sampleCount = 8
-type Preview = { source: string | null; icons: [string | null, number[]][]; visibility?: string }
+type Preview = { light?: boolean; source: string | null; icons: [string | null, number[]][]; visibility?: string }
 const examples = ["mouse", "keyboard", "microphone", "headset", "gamepad"]
 
 function Source({ devices, labels, focus, set }: {
@@ -130,10 +130,11 @@ function Profile({ snap, names: labels, change, save }: Props) {
     }
   }
   const single = s.tray_mode !== "device"
-  const dark = useDarkMode(s.dark)
+  const appDark = useDarkMode(s.dark)
+  const dark = snap.taskbarLight == null ? appDark : !snap.taskbarLight
   const [preview, show] = useState<Preview & { page: number }>()
   const [editing, edit] = useState<{ id: string; device: Device }>()
-  const [large, enlarge] = useState(true)
+  const [large, enlarge] = useState(false)
   const [requested, go] = useState(0)
   const style = single ? s.tray_style || "classic" : s.device_tray_style || "device"
   const color = single ? s.tray_color || colors[0] : s.device_tray_color || "#58a6ff"
@@ -211,19 +212,20 @@ function Profile({ snap, names: labels, change, save }: Props) {
           </Button>
         </div>
         <div className="tray-current" role="group" aria-label={t("当前托盘")}
+          style={tray.length ? { background: (preview?.light ?? !dark) ? "#e9edf3" : "#202124" } : undefined}
           data-slots={tray.length ? single ? 1 : tray.length : 0}>
           {tray.length === 0 ? <span className="display-caption">{t("当前仅保留应用菜单图标。")}</span>
             : single ? <Button size="sm" variant="ghost" isIconOnly
               aria-label={t("设计合并图标") + " · " + describe(source)} onPress={() => open(common)}>
               <span role="img" aria-label={describe(source)} title={describe(source)}>
-                <Meter pixels={preview?.icons[0]?.[1]} size={large ? 32 : 16} />
+                <Meter pixels={preview?.icons[0]?.[1]} scale={large ? 2 : 1} />
               </span>
             </Button> : preview?.page === page && preview.icons.map(([key, pixels]) => {
               const device = tray.find(d => d.key === key)
               return device && <Button size="sm" variant="ghost" isIconOnly key={key}
                 aria-label={t("设计托盘图标") + " · " + targetName(device)}
                 data-device-icon={key} onPress={() => open(deviceId(device))}>
-                <span title={describe(device)}><Meter pixels={pixels} size={large ? 32 : 16} /></span>
+                <span title={describe(device)}><Meter pixels={pixels} scale={large ? 2 : 1} /></span>
               </Button>
             })}
         </div>
@@ -295,12 +297,12 @@ function Profile({ snap, names: labels, change, save }: Props) {
           {samples.map(sample => {
             const rule = activeRule(layout.rules, sample)
             return <div key={sample.key} title={sample.title}>
-              <IconPreview d={sample} dock={false} image={rule ? rule.image : image} layout={rule?.design ?? layout}
+              <IconPreview d={sample} dock={false} settings={s} native image={rule ? rule.image : image} layout={rule?.design ?? layout}
                 reading={layout.rules?.length && sample.key ? "device" : "sample"} percent={76} light={!onDark} />
             </div>
           })}
         </div>)}
-      </div> : <Presets style={style} color={color} dark={dark}
+      </div> : <Presets style={style} color={color} dark={appDark}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
@@ -310,7 +312,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
       names={labels}
       targets={single ? undefined : { value: editing.id, choices, select: open,
         follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}
-      channelTitle={individual ? t("系统托盘图标") : heading} settings={s} dock={false} deferred={false}
+      channelTitle={individual ? t("系统托盘图标") : heading} settings={s} taskbarLight={!dark} dock={false} deferred={false}
       onClose={() => edit(undefined)}
       onSave={(layout, image) => write(editing.id, { layout, image })} />}
   </>

@@ -182,29 +182,7 @@ pub struct DockPosition {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Overlay {
-    pub enabled: bool,
-    pub low_only: bool,
-    pub corner: String,
-    pub opacity: u8,
-    pub excluded: Vec<String>,
-}
-impl Default for Overlay {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            low_only: true,
-            corner: "topRight".into(),
-            opacity: 85,
-            excluded: vec![],
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Settings {
-    pub overlay: Overlay,
     pub playstation_full_reports: bool,
     pub interval: u64,
     pub adaptive_poll: bool,
@@ -246,6 +224,7 @@ pub struct Settings {
     pub game_mode: String,
     pub game_performance: crate::idle::GamePerformance,
     pub game_hide: bool,
+    #[serde(default, deserialize_with = "GameOverlay::deserialize_setting")]
     pub game_overlay: GameOverlay,
     pub normal_sound: sounds::SoundProfile,
     pub game_sound: sounds::SoundProfile,
@@ -271,7 +250,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            overlay: Overlay::default(),
             playstation_full_reports: false,
             interval: 60,
             adaptive_poll: true,
@@ -2023,8 +2001,20 @@ impl Monitor {
         self.cache[feed].0.remove(key);
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
+        // These references live in settings.json, separate from the known
+        // device list. Save changed selections even without another UI edit.
         if self.settings.tray_focus.as_deref() == Some(key) {
             self.settings.tray_focus = None;
+            self.settings_dirty = true;
+        }
+        let hud = &mut self.settings.game_overlay;
+        for keys in [&mut hud.devices, &mut hud.edge_devices]
+            .into_iter()
+            .flatten()
+        {
+            let previous = keys.len();
+            keys.retain(|selected| selected != key);
+            self.settings_dirty |= previous != keys.len();
         }
         self.devices.retain(|d| d.key != key);
         self.dirty |= self.history.pause_device(key);
@@ -3950,6 +3940,42 @@ mod tests {
             m.receive(feed, vec![row(false, -1)], now + 670);
             assert_eq!(m.devices[0].percent, -1);
         }
+    }
+
+    #[test]
+    fn forgetting_a_device_preserves_independent_game_filters() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-forget-game-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        for key in ["sim:hud", "sim:edge", "sim:tray"] {
+            m.devices.push(Device {
+                key: key.into(),
+                connected: false,
+                ..Default::default()
+            });
+        }
+        m.settings.game_overlay.devices = Some(vec!["sim:hud".into(), "sim:keep".into()]);
+        m.settings.game_overlay.edge_devices = Some(vec!["sim:edge".into()]);
+        m.settings.tray_focus = Some("sim:tray".into());
+        m.persist(true);
+        // Each selection must be independently durable even when the user
+        // exits immediately after forgetting the device, with no other edits.
+        for key in ["sim:edge", "sim:hud", "sim:tray"] {
+            assert!(m.forget(key));
+            let saved = Monitor::from_dir(dir.clone()).unwrap().settings;
+            assert_eq!(saved.game_overlay, m.settings.game_overlay);
+            assert_eq!(saved.tray_focus, m.settings.tray_focus);
+        }
+        let hud = &m.settings.game_overlay;
+        assert_eq!(hud.devices.as_deref().unwrap(), ["sim:keep"]);
+        assert_eq!(hud.edge_devices.as_deref(), Some(&[][..]));
+        assert!(!hud.edge_includes("sim:edge") && !hud.edge_includes("sim:new"));
+        assert!(hud.valid());
+        assert!(m.settings.tray_focus.is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

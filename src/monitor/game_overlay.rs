@@ -9,10 +9,18 @@ pub struct GameOverlay {
     pub edge: bool,
     pub edge_length: u16,
     pub edge_thickness: u16,
+    pub edge_side: String,
+    /// Offset along the selected edge, from 0 to 10,000 of the available travel.
+    pub edge_offset: u16,
+    pub edge_colors: [String; 3],
+    /// Selection for automatic signals, independent of the full overlay.
+    pub edge_devices: Option<Vec<String>>,
     pub mode: String,
     pub style: String,
     pub vertical: bool,
-    pub light: bool,
+    pub appearance: String,
+    pub background: String,
+    pub foreground: String,
     pub opacity: u8,
     pub scale: u16,
     /// Empty follows the foreground monitor. Other values are display IDs.
@@ -33,10 +41,16 @@ impl Default for GameOverlay {
             edge: true,
             edge_length: 72,
             edge_thickness: 4,
+            edge_side: "top".into(),
+            edge_offset: 5000,
+            edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"].map(String::from),
+            edge_devices: None,
             mode: "always".into(),
             style: "compact".into(),
             vertical: false,
-            light: false,
+            appearance: "theme".into(),
+            background: "#1B1B1B".into(),
+            foreground: "#FFFFFF".into(),
             opacity: 92,
             scale: 100,
             monitor: String::new(),
@@ -50,10 +64,42 @@ impl Default for GameOverlay {
 }
 
 impl GameOverlay {
+    // A saved legacy selection applied to both surfaces. Migrate it once.
+    // An explicit null now means "all", regardless of the other selection.
+    pub fn deserialize_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut v = serde_json::Value::deserialize(d)?;
+        if let Some(o) = v.as_object_mut() {
+            if let Some(old) = o.remove("light")
+                && old.as_bool() == Some(true)
+                && !o.contains_key("appearance")
+            {
+                o.insert("appearance".into(), "light".into());
+            }
+            if !o.contains_key("edge_devices")
+                && let Some(keys) = o.get("devices").cloned()
+            {
+                o.insert("edge_devices".into(), keys);
+            }
+        }
+        serde_json::from_value(v).map_err(serde::de::Error::custom)
+    }
+
     pub fn valid(&self) -> bool {
         matches!(self.mode.as_str(), "always" | "shortcut")
             && (24..=240).contains(&self.edge_length)
             && (2..=12).contains(&self.edge_thickness)
+            && matches!(self.edge_side.as_str(), "top" | "bottom" | "left" | "right")
+            && self.edge_offset <= 10000
+            && self
+                .edge_colors
+                .iter()
+                .all(|color| super::icon_layout::color(color))
+            && matches!(
+                self.appearance.as_str(),
+                "theme" | "light" | "dark" | "custom"
+            )
+            && super::icon_layout::color(&self.background)
+            && super::icon_layout::color(&self.foreground)
             && matches!(self.style.as_str(), "compact" | "name" | "dock")
             && (20..=100).contains(&self.opacity)
             && (60..=200).contains(&self.scale)
@@ -67,16 +113,25 @@ impl GameOverlay {
                 .shortcut
                 .as_deref()
                 .is_none_or(|s| parse_shortcut(s).is_some())
-            && self.devices.as_ref().is_none_or(|keys| {
-                let mut seen = std::collections::HashSet::new();
-                keys.len() <= 1024
-                    && keys.iter().all(|key| {
-                        !key.is_empty()
-                            && key.len() <= 2048
-                            && !key.contains('\0')
-                            && seen.insert(key)
-                    })
-            })
+            && [&self.devices, &self.edge_devices]
+                .into_iter()
+                .flatten()
+                .all(|keys| {
+                    let mut seen = std::collections::HashSet::new();
+                    keys.len() <= 1024
+                        && keys.iter().all(|key| {
+                            !key.is_empty()
+                                && key.len() <= 2048
+                                && !key.contains('\0')
+                                && seen.insert(key)
+                        })
+                })
+    }
+
+    pub fn edge_includes(&self, key: &str) -> bool {
+        self.edge_devices
+            .as_ref()
+            .is_none_or(|v| v.iter().any(|id| id == key))
     }
 
     pub fn includes(&self, key: &str) -> bool {
@@ -110,6 +165,36 @@ pub fn parse_shortcut(s: &str) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_appearance_and_signal_selection_are_validated_independently() {
+        use serde_json::json;
+        let legacy =
+            GameOverlay::deserialize_setting(json!({"light": true, "devices": ["a"]})).unwrap();
+        assert_eq!(legacy.appearance, "light");
+        assert!(legacy.edge_includes("a") && !legacy.edge_includes("b"));
+        let current =
+            GameOverlay::deserialize_setting(json!({"devices": ["a"], "edge_devices": null}))
+                .unwrap();
+        assert_eq!(current.appearance, "theme");
+        assert!(!current.includes("b") && current.edge_includes("b"));
+        assert_eq!(
+            GameOverlay::deserialize_setting(json!(current)).unwrap(),
+            current
+        );
+        for v in [
+            json!({"edge_side":"centre"}),
+            json!({"edge_offset":10001}),
+            json!({"edge_devices":["k","k"]}),
+            json!({"edge_devices":[""]}),
+            json!({"edge_colors":["#123456", "#000", "#000000"]}),
+            json!({"background":"#12345x"}),
+            json!({"foreground":"white"}),
+            json!({"appearance":"invisible"}),
+        ] {
+            assert!(!GameOverlay::deserialize_setting(v).unwrap().valid());
+        }
+    }
 
     #[test]
     fn validates_shortcuts_without_capturing_plain_keys() {

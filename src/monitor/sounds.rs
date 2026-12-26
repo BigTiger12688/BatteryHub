@@ -20,6 +20,30 @@ pub fn override_ok(id: &str) -> bool {
     id == "mute" || valid(id)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Playback {
+    pub loop_enabled: bool,
+    pub play_count: u8,
+    pub interval_ms: u16,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            loop_enabled: false,
+            play_count: 3,
+            interval_ms: 500,
+        }
+    }
+}
+
+impl Playback {
+    pub fn valid(self) -> bool {
+        (2..=99).contains(&self.play_count) && self.interval_ms <= 7900
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoundProfile {
@@ -27,6 +51,8 @@ pub struct SoundProfile {
     pub volume: u8,
     pub tone: String,
     pub charge: bool,
+    #[serde(flatten)]
+    pub playback: Playback,
 }
 
 impl Default for SoundProfile {
@@ -36,6 +62,7 @@ impl Default for SoundProfile {
             volume: 35,
             tone: "drop".into(),
             charge: true,
+            playback: Playback::default(),
         }
     }
 }
@@ -47,10 +74,11 @@ impl SoundProfile {
             volume: 18,
             tone: "wood".into(),
             charge: false,
+            playback: Playback::default(),
         }
     }
     pub fn valid(&self) -> bool {
-        self.volume <= 100 && valid(&self.tone)
+        self.volume <= 100 && valid(&self.tone) && self.playback.valid()
     }
     pub fn choose<'a>(
         &'a self,
@@ -135,6 +163,37 @@ mod tests {
         );
         s.low_alerts = false;
         assert!(s.alert_sound("kbd", Alert::Low, true).is_none());
+    }
+    #[test]
+    fn older_sound_preferences_play_once_and_timing_survives_partial_edits() {
+        let mut s: SoundProfile =
+            serde_json::from_value(serde_json::json!({"tone":"air","volume":64})).unwrap();
+        assert_eq!(s.playback, Playback::default());
+        s.playback.loop_enabled = true;
+        s.playback.play_count = 8;
+        let mut next = serde_json::to_value(&s).unwrap();
+        assert_eq!(next["play_count"], 8);
+        next["interval_ms"] = serde_json::json!(700);
+        let updated: SoundProfile = serde_json::from_value(next).unwrap();
+        assert_eq!(updated.tone, "air");
+        assert_eq!(
+            updated.playback,
+            Playback {
+                interval_ms: 700,
+                ..s.playback
+            }
+        );
+        assert!(updated.valid());
+        for (play_count, interval_ms) in [(1, 0), (100, 0), (2, 7901)] {
+            assert!(
+                !Playback {
+                    loop_enabled: true,
+                    play_count,
+                    interval_ms
+                }
+                .valid()
+            );
+        }
     }
     #[test]
     fn sound_references_are_ids_only() {

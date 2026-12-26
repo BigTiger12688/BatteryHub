@@ -1,5 +1,5 @@
 import { Button, Card, Radio, RadioGroup } from "@heroui/react"
-import { Blocks, Check, Monitor, Moon, Palette, Sun, Activity, Play } from "lucide-react"
+import { Blocks, Check, Moon, Palette, Sun, Activity, Play } from "lucide-react"
 import { useState, type CSSProperties } from "react"
 import { t } from "./i18n"
 import type { Settings, Snapshot } from "./model"
@@ -10,12 +10,6 @@ import { useCharge } from "./useMotion"
 import { sampleDevice } from "./StudioSample"
 import "./theme-picker.css"
 
-const modes = [
-  [null, "跟随系统", Monitor],
-  [false, "浅色", Sun],
-  [true, "深色", Moon],
-] as const
-
 const groups = [false, true].map(dark => ({
   dark,
   choices: palettes.filter(item => item.dark === dark && !item.pixel),
@@ -25,20 +19,6 @@ const pixels = palettes.filter(item => item.pixel)
 type Props = {
   snap: Snapshot
   change: (patch: Partial<Settings>) => void
-}
-
-export function AppearanceMode({ snap, change }: Props) {
-  return (
-    <div className="mode-buttons" role="group" aria-label={t("外观模式")}>
-      {modes.map(([value, label, Icon]) => (
-        <Button key={label} variant="ghost" size="sm" aria-pressed={snap.settings.dark === value}
-          onPress={() => change({ dark: value })}>
-          <Icon size={15} aria-hidden />
-          {t(label)}
-        </Button>
-      ))}
-    </div>
-  )
 }
 
 const motionChoices = [["auto", "跟随系统"], ["full", "完整"], ["reduced", "减弱"], ["off", "关闭"]] as const
@@ -74,10 +54,13 @@ function MotionOptions({ snap, change }: Props) {
 export function ThemePicker({ snap, change }: Props) {
   const { settings } = snap
   const dark = useDarkMode(settings.dark)
+  // Outline the OS default without preselecting a radio. Choosing that
+  // same theme must still pin it against future OS theme changes.
   const active = selectedPalette(settings, dark)
   const name = (item: typeof active) => t(item.zh)
   const swatch = (item: typeof active) => (
-    <Radio key={item.id} value={item.id} aria-label={name(item)}>
+    <Radio key={item.id} value={item.id} aria-label={name(item)}
+      data-automatic={settings.dark == null && item === active || undefined}>
       <Radio.Content style={{
         "--sample-bg": item.background,
         "--sample-fg": item.foreground,
@@ -99,11 +82,10 @@ export function ThemePicker({ snap, change }: Props) {
           {t("主题配色")}
           <span className="text-xs font-normal text-muted">{palettes.length}</span>
         </Card.Title>
-        <AppearanceMode snap={snap} change={change} />
       </div>
       <MotionOptions snap={snap} change={change} />
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"
-        value={active.id} onChange={id => change(palettePatch(id, dark))}>
+        value={settings.dark == null ? "" : active.id} onChange={id => change(palettePatch(id))}>
         <div className="w-full min-w-0">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
             <Blocks size={15} aria-hidden />{t("像素风")}
@@ -112,14 +94,12 @@ export function ThemePicker({ snap, change }: Props) {
           <div className="theme-swatches pixel-swatches">{pixels.map(swatch)}</div>
         </div>
         {groups.map(group => {
-          const chosen = selectedPalette(settings, group.dark)
           const Icon = group.dark ? Moon : Sun
           return (
             <div key={String(group.dark)} className="w-full min-w-0">
               <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
                 <Icon size={15} aria-hidden />
                 {t(group.dark ? "深色" : "浅色")}
-                <span className="text-xs font-normal text-muted">{name(chosen)}</span>
               </h3>
               <div className="theme-swatches">
                 {group.choices.map(swatch)}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, Monitor, RotateCcw } from "lucide-react"
 import { BatteryCard } from "./BatteryAlert"
-import { action, call, type Levels, type Settings } from "./model"
+import { action, call, type Device, type Preference, type Levels, type Settings } from "./model"
 import { t } from "./i18n"
 import { stages } from "./thresholds"
 import { useDarkMode } from "./useAppTheme"
@@ -10,8 +10,10 @@ export { deviceLevels, warningLabel } from "./thresholds"
 
 const initial: Levels = [20, 10, 5]
 
-const side = 64
-const stride = side * side * 4
+function rasterSide(length: number) {
+  const side = Math.sqrt(length / 4)
+  return Number.isInteger(side) && side >= 16 && side <= 128 ? side : 0
+}
 export type MeterImage = Uint8ClampedArray<ArrayBuffer>
 
 export async function previewMeters(args: {
@@ -19,22 +21,38 @@ export async function previewMeters(args: {
 }): Promise<MeterImage[]> {
   const bytes = await call<ArrayBuffer>("preview_meters", args)
   const count = args.percent == null ? 3 : 1
-  if (bytes.byteLength !== count * stride) throw new Error("Invalid tray preview")
+  const stride = bytes.byteLength / count
+  if (!rasterSide(stride)) throw new Error("Invalid tray preview")
   return Array.from({length: count}, (_, i) => new Uint8ClampedArray(bytes, i * stride, stride))
 }
 
-// Keep the native 64px image in the backing store at every Windows scale.
-export function Meter({ pixels, size }: { pixels?: MeterImage | number[]; size: number }) {
+// Keep the shell's physical pixel grid. Double-size samples magnify the
+// original icon without a second font render or a smoothing filter.
+export function Meter({ pixels, size, scale = 1 }: { pixels?: MeterImage | number[]; size?: number; scale?: 1 | 2 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const side = rasterSide(pixels?.length ?? 0) || 16
+  // Explorer and the settings window can be on different monitors. Only
+  // decorative thumbnails use a fixed CSS size. Actual previews map one
+  // shell pixel to one (or two) physical pixels on the current screen.
+  const [ratio, setRatio] = useState(devicePixelRatio)
+  useEffect(() => {
+    if (size != null) return
+    const resize = () => setRatio(devicePixelRatio)
+    window.addEventListener("resize", resize)
+    resize()
+    return () => window.removeEventListener("resize", resize)
+  }, [size])
+  const displayed = size ?? side * scale / ratio
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d")
     if (!ctx) return
-    if (pixels?.length === stride) {
+    if (pixels?.length === side * side * 4) {
       const bytes = Array.isArray(pixels) ? new Uint8ClampedArray(pixels) : pixels
       ctx.putImageData(new ImageData(bytes, side, side), 0, 0)
     } else ctx.clearRect(0, 0, side, side)
-  }, [pixels])
-  return <canvas ref={canvas} width={side} height={side} style={{ width: size, height: size }} aria-hidden />
+  }, [pixels, side])
+  return <canvas ref={canvas} width={side} height={side}
+    style={{ width: displayed, height: displayed, imageRendering: scale === 2 ? "pixelated" : "auto" }} aria-hidden />
 }
 
 type EditorProps = {
@@ -42,12 +60,13 @@ type EditorProps = {
   onChange: (next: Levels) => void
   deviceName: string
   settings: Settings
-  kind?: string
+  deviceKey?: string
+  draft?: Preference
   compact?: boolean
   quiet?: boolean
 }
 
-export function LevelEditor({ levels, onChange, deviceName, settings, kind, compact = false, quiet = false }: EditorProps) {
+export function LevelEditor({ levels, onChange, deviceName, settings, deviceKey, draft, compact = false, quiet = false }: EditorProps) {
   const dark = useDarkMode(settings.dark)
   const [images, setImages] = useState<MeterImage[][]>()
   const [failed, setFailed] = useState(false)
@@ -59,31 +78,32 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
   }
   const example = {
     name: deviceName,
+    preview: t("示例"),
     title: full ? t("已充满") : t(stages[active]),
     stage: full ? "full" as const : (["low", "critical", "emergency"] as const)[active],
     percent: full ? 100 : levels[active],
   }
   const [a, b, c] = levels
+  // Snapshots replace objects on every scan. Re-render only when the
+  // edited appearance or the sample device actually changes.
+  const design = draft ? JSON.stringify(draft) : undefined
   useEffect(() => {
     let ignore = false
-    setFailed(false)
-    void Promise.all([true, false].map(light =>
-      previewMeters({ levels: [a, b, c], light, kind })
-    ))
-      .then((meters) => {
-        if (ignore) return
-        setImages(meters)
-      })
-      .catch(() => {
-        if (!ignore) {
-          setFailed(true)
-          setImages(undefined)
-        }
-      })
-    return () => {
-      ignore = true
-    }
-  }, [a, b, c, kind, settings.tray_mode, settings.tray_style, settings.tray_color,
+    const refresh = () => call<ArrayBuffer>("preview_alert_icons", {
+      key: deviceKey, levels: [a,b,c], draft: design ? JSON.parse(design) : undefined,
+    }).then(bytes=>{
+      if (ignore) return
+      const stride = bytes.byteLength / 8
+      if (!rasterSide(stride)) throw new Error("Invalid tray preview")
+      setFailed(false)
+      setImages([0,1].map(theme => [0,1,2,3].map(i =>
+        new Uint8ClampedArray(bytes,(theme*4+i)*stride,stride))))
+    }).catch(()=>{
+      if(!ignore) {setFailed(true); setImages(undefined)}
+    })
+    void refresh()
+    return () => { ignore=true }
+  }, [a, b, c, deviceKey, design, settings.tray_mode, settings.tray_style, settings.tray_color,
     settings.device_tray_style, settings.device_tray_color])
   const fields = (
     <div className="level-fields">
@@ -154,8 +174,8 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
       <div className="meter-contrast" aria-label={t("浅色和深色托盘图标")}>
         {["light", "dark"].map((tone, index) => (
           <div key={tone} className={"tray-sample " + tone + "-sample"}>
-            <Meter pixels={images?.[index][active]} size={compact ? 28 : 44} />
-            {!compact && <Meter pixels={images?.[index][active]} size={16} />}
+            <Meter pixels={images?.[index][full ? 3 : active]} size={compact ? 28 : 44} />
+            {!compact && <Meter pixels={images?.[index][full ? 3 : active]} />}
           </div>
         ))}
       </div>
@@ -227,7 +247,7 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
 
 export function LevelSettings({
   settings,
-  name,
+  device,
   change,
   quiet,
   soundLink,
@@ -235,12 +255,13 @@ export function LevelSettings({
   quiet?: boolean
   soundLink: ReactNode
   settings: Settings
-  name: string
+  device?: Device
   change: (patch: Partial<Settings>) => void
 }) {
   return (
     <>
-      <LevelEditor quiet={quiet} settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
+      <LevelEditor quiet={quiet} settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })}
+        deviceName={device?.title ?? t("无线键盘")} deviceKey={device?.key} />
       <Card className="alert-toggle">
         <div>
           <Card.Title>{t("低电量通知")}</Card.Title>

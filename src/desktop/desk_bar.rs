@@ -39,8 +39,18 @@ pub(super) struct Bar {
     status: Mutex<BTreeMap<String, Status>>,
 }
 
+// Publish the usable area and its DPI, not the dimensions of the old
+// artwork. A larger draft can use more space while respecting Explorer.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Surface {
+    dpi: u32,
+    width: i32,
+    height: i32,
+}
+
 #[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub(super) struct Status {
+    surface: Surface,
     display: usize,
     floating: bool,
     temporary: bool,
@@ -80,6 +90,7 @@ impl Bar {
                     key.clone(),
                     Status {
                         display: screen.number(index),
+                        surface: Surface::for_screen(screen, floating),
                         floating,
                         temporary,
                         position: entry.placement.saved.clone(),
@@ -182,15 +193,30 @@ pub(super) async fn preview_game_overlay(
     state: tauri::State<'_, Runtime>,
     dpi: u32,
     width: u32,
+    severity: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
+    use batteryhub::alerts::Severity;
+    let signal = match severity.as_deref() {
+        None => None,
+        Some("low") => Some(Severity::Low),
+        Some("critical") => Some(Severity::Critical),
+        Some("emergency") => Some(Severity::Emergency),
+        _ => return Err("invalid overlay severity".into()),
+    };
     let (config, badges) = {
         let m = state.guard();
-        (m.settings.game_overlay.clone(), overlay::badges(&m))
+        let badges = if signal.is_some() {
+            vec![]
+        } else {
+            overlay::badges(&m)
+        };
+        (m.settings.game_overlay.clone(), badges)
     };
-    let bytes =
-        tauri::async_runtime::spawn_blocking(move || overlay::preview(config, badges, dpi, width))
-            .await
-            .map_err(|e| e.to_string())?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        overlay::preview(config, badges, dpi, width, signal)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 

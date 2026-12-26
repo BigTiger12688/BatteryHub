@@ -12,11 +12,11 @@ import { IconStudio } from "./IconStudio"
 import { deviceId, useSavedDesigns } from "./useIconDesigns"
 import type { DeviceFocus } from "./DeviceDisplay"
 
-function BadgePreview({ d, settings, light }: { d: Device; settings: Settings; light: boolean }) {
+function BadgePreview({ d, settings, dark, light }: { d: Device; settings: Settings; dark: boolean; light: boolean }) {
   const floating = d.taskbar?.floating ?? !!d.pref.dock_floating
   return <span className="taskbar-preview" data-light={light} aria-hidden>
-    <NativeBadgePreview command="preview_taskbar_icon" data={badgeData(d, settings)}
-      args={{ key: d.key, light, floating }} />
+    <NativeBadgePreview command="preview_taskbar_icon" data={[dark, ...badgeData(d, settings)]}
+      args={{ key: d.key, light, floating, surface: d.taskbar?.surface }} />
   </span>
 }
 
@@ -25,6 +25,7 @@ export function TaskbarDevices({ snap, names, open }: {
 }) {
   const { devices, settings, saveDevice } = useSavedDesigns(snap, true)
   const dark = useDarkMode(settings.dark)
+  const light = snap.taskbarLight ?? !dark
   const available = devices.filter(d => !d.pref.hidden)
   const [query, search] = useState("")
   const matches = deviceMatcher(query, t)
@@ -59,7 +60,7 @@ export function TaskbarDevices({ snap, names, open }: {
           </div>
           <Button variant="ghost" className="taskbar-design" data-taskbar-design={d.key}
             aria-label={t("设计任务栏图标") + " · " + label} onPress={() => edit(d)}>
-            <BadgePreview d={d} settings={settings} light={!dark} />
+            <BadgePreview d={d} settings={settings} dark={dark} light={light} />
             <span><PencilRuler size={14} aria-hidden />{t("设计图标")}</span>
           </Button>
           <Button variant="secondary" size="sm" aria-label={label + " · " + t("位置与大小")}
@@ -70,7 +71,7 @@ export function TaskbarDevices({ snap, names, open }: {
       })}
     </div>
     {!!shown.length && <p className="display-caption">{t("拖动单个图标可跨屏移动。松开在任务栏上可嵌入，松开在桌面上可悬浮。")}</p>}
-    {live && <IconStudio key={live.key} d={live} dock settings={settings} deferred={false}
+    {live && <IconStudio key={live.key} d={live} dock taskbarLight={light} settings={settings} deferred={false}
       targets={{ value: deviceId(live), choices, select: id => {
         const d = available.find(d => deviceId(d) === id)
         if (d) edit(d)

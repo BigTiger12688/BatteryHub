@@ -1,11 +1,23 @@
 import { invoke } from "@tauri-apps/api/core"
 
-export const audioTypes = ".wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.webm"
+const audioTypes = ".wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.webm"
 export type SoundFile = { id: string; name: string; duration: number; bytes: number; repaired?: boolean }
 export type Library = { folder: string | null; entries: SoundFile[]; waves?:Record<string,[number[],number]> }
 
 const rate = 24000
 const maxSamples = rate * 8
+
+// Open the native picker with the main window as owner. An empty response
+// means Cancel. Only a basename and the selected file's bytes cross IPC.
+export async function pickSound() {
+  const data = await invoke<ArrayBuffer>("pick_sound")
+  if (data.byteLength === 0) return
+  if (data.byteLength < 3) throw "sound_invalid"
+  const n = new DataView(data).getUint16(0, true)
+  if (!n || 2+n >= data.byteLength) throw "sound_invalid"
+  const name = new TextDecoder().decode(new Uint8Array(data,2,n))
+  return new File([new Uint8Array(data,2+n)], name)
+}
 
 // Import once. The monitor can play the resulting PCM when all WebViews
 // are closed, even after the user moves the original sound.

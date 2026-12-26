@@ -62,7 +62,7 @@ export const extra: Record<string, string> = {
   已静音: "Muted",
   请选择: "Select",
   没有可用设备: "No devices",
-  外观与启动: "Appearance and startup",
+  语言与启动: "Language and startup",
   跟随系统: "System",
   浅色: "Light",
   深色: "Dark",

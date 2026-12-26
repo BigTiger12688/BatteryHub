@@ -52,18 +52,17 @@ impl Composition {
     }
 
     pub(crate) fn use_device(&mut self, d: &Device, s: &Settings) {
+        self.use_device_at_levels(d, s, s.display_levels(&d.key));
+    }
+
+    pub(crate) fn use_device_at_levels(&mut self, d: &Device, s: &Settings, levels: [i32; 3]) {
         self.available = d.live() || d.holding();
         self.reading = reading(d, s);
         // A named level can be a current, meaningful reading but its sort
         // weight is never a measurable percentage for bars or numbers.
         self.pct = (self.available && d.level.is_empty()).then_some(d.percent as u8);
         self.severity = if self.available {
-            Severity::measured(
-                &d.level,
-                d.percent,
-                s.display_levels(&d.key),
-                hardware_warning(d),
-            )
+            Severity::measured(&d.level, d.percent, levels, hardware_warning(d))
         } else {
             Severity::Normal
         };

@@ -162,6 +162,26 @@ impl Meter {
     }
 }
 
+pub(crate) use slots::tray_light;
+
+// Explorer accepts a single HICON. Supply the exact small-icon raster for
+// the notification area's monitor rather than asking Explorer to shrink
+// already hinted digits, or using the settings window's DPI.
+pub(crate) fn tray_side() -> usize {
+    use windows_sys::Win32::UI::{
+        HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi},
+        WindowsAndMessaging::SM_CXSMICON,
+    };
+    // SAFETY: these functions read display metrics only. Explorer can
+    // restart between lookup and use, in which case the DPI query fails.
+    let side = unsafe {
+        let dpi = GetDpiForWindow(visibility::shell());
+        let dpi = if dpi == 0 { GetDpiForSystem() } else { dpi };
+        GetSystemMetricsForDpi(SM_CXSMICON, dpi)
+    };
+    side.clamp(16, 128) as usize
+}
+
 #[cfg(test)]
 pub(super) fn preview_meters(
     levels: [i32; 3],
@@ -170,7 +190,15 @@ pub(super) fn preview_meters(
     percent: Option<i32>,
     kind: Option<&str>,
 ) -> Vec<Vec<u8>> {
-    preview_meters_on(levels, style, color, percent, kind, true)
+    preview_meters_at(
+        levels,
+        style,
+        color,
+        percent,
+        kind,
+        true,
+        icons::REFERENCE_SIDE,
+    )
 }
 
 /// Give Windows and the settings canvases the same high-DPI source.
@@ -182,12 +210,24 @@ pub(super) fn preview_meters_on(
     kind: Option<&str>,
     light: bool,
 ) -> Vec<Vec<u8>> {
+    preview_meters_at(levels, style, color, percent, kind, light, tray_side())
+}
+
+fn preview_meters_at(
+    levels: [i32; 3],
+    style: &str,
+    color: &str,
+    percent: Option<i32>,
+    kind: Option<&str>,
+    light: bool,
+    side: usize,
+) -> Vec<Vec<u8>> {
     let symbol = icons::symbol(kind.unwrap_or("mouse"));
     let sample = |pct| {
         let meter = Meter::from_level(Some(pct), levels);
         icons::Face::new(meter, style, color, false, Some(symbol))
             .on_light(light)
-            .image(icons::NATIVE_SIDE)
+            .image(side)
             .rgba()
             .to_vec()
     };
@@ -1174,7 +1214,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         &[&open, &refresh, &settings, &pin, &support, &sep, &exit],
     )?;
     TrayIconBuilder::with_id(ID)
-        .icon(Meter::from_level(None, DEFAULT_LEVELS).image(icons::NATIVE_SIDE))
+        .icon(Meter::from_level(None, DEFAULT_LEVELS).image(tray_side()))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .show_menu_on_right_click(false)
@@ -1439,11 +1479,14 @@ mod tests {
         assert_eq!(previews.len(), 3);
         for (index, pct) in levels.into_iter().enumerate() {
             let pixels = &previews[index];
-            assert_eq!(pixels.len(), icons::NATIVE_SIDE * icons::NATIVE_SIDE * 4);
+            assert_eq!(
+                pixels.len(),
+                icons::REFERENCE_SIDE * icons::REFERENCE_SIDE * 4
+            );
             assert_eq!(
                 pixels.as_slice(),
                 Meter::from_level(Some(pct), levels)
-                    .image(icons::NATIVE_SIDE)
+                    .image(icons::REFERENCE_SIDE)
                     .rgba()
             );
             assert!(

@@ -4,7 +4,7 @@ import { StudioGauge } from "./StudioGauge"
 import { StudioHistory } from "./StudioHistory"
 import { cellCaptions, CellLine } from "./StudioCells"
 import { baseChart } from "./StudioLayers"
-import { type Design, type Layer, type Target, displayDesign, position, readLayouts, width } from "./CardStudioLayout"
+import { type Design, type Layer, type Target, displayDesign, position, readLayouts, ringLabels, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { useCharge, useDeviceEffects } from "./useMotion"
 import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
@@ -322,6 +322,7 @@ function detailLabel(kind: Layer["kind"]) {
 export function CardFace({ d, design, target, settings, updated, popup, editing }: FaceProps) {
   const limits = deviceLevels(d, settings)
   const face = useRef<HTMLSpanElement>(null)
+  const { labels, clocks } = useMemo(() => ringLabels(design.items), [design.items])
   const charge = useCharge(d, !editing && design.items.some(i => i.kind === "bar" || i.kind === "ring"))
   useDeviceEffects(face, d, color(d, limits[0]) === "critical", !editing)
   const { faces } = useStudioFonts(design.items.some(item => needsFontInfo(item.font)))
@@ -343,7 +344,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
       case "connection": return d.via
       // Explicit reading layers always show the chosen measurement. A
       // standalone cached reading must be identifiable even without a label.
-      case "reading": return !known ? "—" : current ? reading : "↺ " + formatReading(d)
+      case "reading": return !known ? "—" : current || clocks.has(item) ? formatReading(d) : "↺ " + formatReading(d)
       case "health": return health
       case "voltage": return voltage
       case "batteryInfo": {
@@ -386,7 +387,11 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         return <Icon width="100%" height="100%" strokeWidth={item.stroke ?? 1.75} aria-hidden />
       }
       case "bar":
-      case "ring": return <StudioGauge item={item} percent={fill} label={reading} />
+      case "ring": {
+        const label = labels.get(item)
+        return <StudioGauge item={item} percent={fill} label={reading} hasValueLayer={!!label}
+          history={!!label && clocks.has(label) && known && !current} />
+      }
       case "shape": return <StudioShape w={item.w} h={item.h} geometry={item.geometry} radius={item.size} />
     }
   }
@@ -404,7 +409,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         const control = target === "hover" && hoverActions[item.kind]
         const style: CSSProperties = {
           ...position(item, target, design.height, design.width), opacity: item.opacity / 100,
-          fontSize: unit(item.kind === "reading" && !current ? Math.min(item.size, item.w / 4.5) : item.size),
+          fontSize: unit(item.kind === "reading" && !current && !clocks.has(item) ? Math.min(item.size, item.w / 4.5) : item.size),
           ...fontStyle(faces, item.font, item.bold), textAlign: item.align,
         }
         if (control) return <PopupLayer key={i} item={item} control={control} deviceKey={d.key} popup={popup}
@@ -419,7 +424,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         // A user-written dash is real content and must stay visible.
         const empty = !result && (item.kind === "cells" || item.kind === "runtime" || item.kind === "text")
         const label = target === "hover" && detailLabel(item.kind)
-        const tone = item.kind === "status" || (item.kind === "reading" && (!recent || d.hardwareLow || lowReading(d, limits[0]))) ? "var(--status)" :
+        const tone = item.kind === "status" || (item.kind === "reading" && (recent ? d.hardwareLow || lowReading(d, limits[0]) : !clocks.has(item))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
           label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
@@ -432,7 +437,8 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
                 {cells ? <CellLine captions={cells} item={item} detail /> : <span className="studio-detail-value">{output}</span>}
               </span>
             ) : cells ? <CellLine captions={cells} item={item} /> :
-              typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
+              typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}
+                aria-label={item.kind === "reading" && !current ? reading : undefined}>{output}</span> : output}
           </span>
         )
       })}
@@ -591,11 +597,12 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
 
 export function Hover({ snap }: { snap: Snapshot }) {
   const { pinned, hover_percent } = snap.settings
+  const pixel = useContext(PixelContext)
   const focused = !pinned && snap.hoverKey
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
   const list = snap.devices
     .filter(d => iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
-    .map(d => ({ d, design: displayDesign(layouts, focused ? "hover" : "tray", d, snap.settings) }))
+    .map(d => ({ d, design: displayDesign(layouts, focused ? "hover" : "tray", d, snap.settings, pixel) }))
   const first = list[0]
   if (focused && first?.design?.width) {
     const { d, design } = first

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { displayDesign, editablePopup, hoverTemplate, readLayouts, template, writeLayouts } from "../src/CardStudioLayout.ts"
+import { builtInCard, displayDesign, editablePopup, hoverTemplate, readLayouts, template, writeLayouts } from "../src/CardStudioLayout.ts"
 import { accepts, activeRule, baseOnly, editVariant, example, nextBand, withRules, batteryStates } from "../src/batteryRules.ts"
 
 const band = (min, max) => ({ kind: "range", min, max })
@@ -8,6 +8,25 @@ const rule = condition => ({ condition, design: { height: 90 } })
 const d = { connected: true, live: true, percent: 18, level: "" }
 const rules = [band(0, 10), band(11, 30), ...batteryStates.map(kind => ({ kind }))].map(rule)
 const match = changes => activeRule(rules, { ...d, ...changes })?.condition
+
+test("default hover artwork matches the editor without restyling custom icons", () => {
+  const row = { ...d, key: "plain" }
+  const icon = design => design.items.find(item => item.kind === "icon")
+  for (const pixel of [false, true]) {
+    for (const hover_percent of [false, true]) {
+      const settings = { hover_percent, record: true, hover_runtime: true }
+      const live = displayDesign({}, "hover", row, settings, pixel)
+      assert.deepEqual(editablePopup(live), builtInCard("hover", settings, row, pixel))
+      assert.equal(!!icon(live).pixel, pixel)
+      const tray = template("tray")
+      if (!pixel) icon(tray).pixel = true
+      for (const pair of [{ tray }, { hover: editablePopup(hoverTemplate(tray)) }]) {
+        const saved = readLayouts(writeLayouts({ byDevice: { plain: pair } }))
+        assert.equal(!!icon(displayDesign(saved, "hover", row, settings, pixel)).pixel, !pixel)
+      }
+    }
+  }
+})
 
 test("conditional cards survive serialization, legacy hover adaptation, and broken siblings", () => {
   const low = { ...template("tray"), height: 90, items: [] }

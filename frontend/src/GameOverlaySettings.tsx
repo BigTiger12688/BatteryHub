@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Button, Card, Label, ListBox, Select, Slider, Switch, Tabs } from "@heroui/react"
 import {
   BatteryCharging, Check, CircleDot, Clock3, Eye, Keyboard, Monitor, Move, Scan,
-  SlidersHorizontal, X, type LucideIcon,
+  Palette, RotateCcw, SlidersHorizontal, X, type LucideIcon,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { call, type Device, type GameOverlay, type Settings, type Snapshot } from "./model"
@@ -11,21 +11,26 @@ import { DeviceSearch } from "./DeviceSearch"
 import { designNames } from "./designNames"
 import { deviceMatcher } from "./deviceMatcher"
 import { deviceIcon } from "./Devices"
+import { useDarkMode } from "./useAppTheme"
 import { describe, useDisplays } from "./DisplayPlacement"
 import { matches } from "./displayLayout"
 import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
-import { iconReading } from "./reading"
-import { usePendingAppearance } from "./usePendingAppearance"
+import { cellName, iconReading } from "./reading"
+import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import "./game-overlay.css"
 
 const defaults: GameOverlay = {
-  enabled: false, mode: "always", style: "compact", vertical: false, light: false, opacity: 92,
-  edge: true, edge_length: 72, edge_thickness: 4,
+  enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
+  appearance: "theme", background: "#1B1B1B", foreground: "#FFFFFF",
+  edge: true, edge_length: 72, edge_thickness: 4, edge_side: "top", edge_offset: 5000,
+  edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
   scale: 100, monitor: "", x: 9850, y: 200, devices: null, shortcut: null, seconds: 6,
 }
 type Patch = (p: Partial<GameOverlay>) => void
 type Pane = { c: GameOverlay; patch: Patch }
-type Action = "preview" | "place" | "cancel" | "retry" | "signal"
+const severities = ["low", "critical", "emergency"] as const
+type Severity = typeof severities[number]
+type Action = "preview" | "place" | "cancel" | "retry" | `signal-${Severity}`
 
 function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit }: {
   label: string; min: number; max: number; value: number; step?: number; unit?: string
@@ -103,6 +108,34 @@ function Behaviour({ c, patch, status, action }: Pane & {
   </div>
 }
 
+function Swatch({ label, value, commit }: { label: string; value: string; commit: (v: string) => void }) {
+  // A delayed change to one stage must preserve newer colors in the other two.
+  const latest = useRef(commit)
+  useLayoutEffect(() => { latest.current = commit }, [commit])
+  const [color, paint, flush] = useSwatch(value, next => latest.current(next))
+  return <label className="game-swatch">
+    <span>{label}</span>
+    <span className="game-swatch-value">
+      <code>{color.toUpperCase()}</code>
+      <i style={{ backgroundColor: color }} />
+    </span>
+    <input aria-label={label} type="color" value={color}
+      onChange={e => paint(e.target.value.toUpperCase())} onBlur={flush} />
+  </label>
+}
+
+function lowContrast(background: string, foreground: string) {
+  function luminance(hex: string) {
+    const [r, g, b] = [1, 3, 5].map(i => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const a = luminance(background), b = luminance(foreground)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5
+}
+
 const spots = [
   ["左上角","顶部居中","右上角"], ["左侧居中","屏幕中央","右侧居中"], ["左下角","底部居中","右下角"],
 ]
@@ -139,8 +172,17 @@ function Placement({ c, patch }: Pane) {
       <Options label={t("浮窗外观")} value={c.style}
         choices={[["compact","图标和电量"],["name","带名称"],["dock","沿用任务栏设计"]]}
         select={style => patch({style})} />
-      <Options label={t("浮窗底色")} value={c.light ? "light" : "dark"} choices={[["dark","深色"],["light","浅色"]]}
-        select={v => patch({light: v === "light"})} />
+      {c.style !== "dock" && <>
+        <strong>{t("浮窗配色")}</strong>
+        <Options label={t("浮窗配色")} value={c.appearance}
+          choices={[["theme","跟随主题"],["dark","深色"],["light","浅色"],["custom","自定义"]]}
+          select={appearance => patch({appearance})} />
+        {c.appearance === "custom" && <div className="game-swatch-list">
+          <Swatch label={t("文字和图标")} value={c.foreground} commit={foreground => patch({foreground})} />
+          <Swatch label={t("浮窗底色")} value={c.background} commit={background => patch({background})} />
+          {lowContrast(c.background, c.foreground) && <p role="status">{t("文字与底色的对比度较低。")}</p>}
+        </div>}
+      </>}
       <SliderControl label={t("浮窗大小")} value={c.scale} min={60} max={200} step={5} onCommit={scale => patch({scale})} />
       <SliderControl label={t("不透明度")} value={c.opacity} min={20} max={100} onCommit={opacity => patch({opacity})} />
       {c.style === "dock" && <p>{t("使用每台设备的任务栏图标设计，无需把设备放到任务栏。")}</p>}
@@ -148,33 +190,39 @@ function Placement({ c, patch }: Pane) {
   </div>
 }
 
-function Devices({ c, patch, devices }: Pane & { devices: Device[] }) {
+function Devices({ c, patch, devices, edge = false }: Pane & { devices: Device[]; edge?: boolean }) {
   const [query, setQuery] = useState("")
   const names = designNames(devices)
   const test = deviceMatcher(query, t)
   const filtered = devices.filter(d => test(d, names.get(d.key)))
-  const all = c.devices == null
+  const list = edge ? c.edge_devices : c.devices
+  const all = list == null
+  const update = (ids: string[] | null) => patch(edge ? {edge_devices:ids} : {devices:ids})
   return <div className="game-field">
     <div className="game-inline">
-      <Options label={t("浮窗设备")} value={all ? "all" : "some"}
+      <Options label={t(edge ? "触发设备" : "浮窗设备")} value={all ? "all" : "some"}
         choices={[["all","全部设备"],["some","指定设备"]]} select={v => {
-          if (v === "all") patch({devices:null})
-          else if (all) patch({devices:devices.map(d => d.key)})
+          if (v === "all") update(null)
+          else if (all) update(devices.map(d => d.key))
         }} />
-      {devices.length > 4 && <DeviceSearch value={query} onChange={setQuery} />}
+      {edge && <Button size="sm" variant="ghost" onPress={() => update([])}
+        isDisabled={list?.length === 0}>{t("清空选择")}</Button>}
+      {(devices.length > 4 || query) && <DeviceSearch value={query} onChange={setQuery} />}
     </div>
-    <p>{t(all ? "新设备也会自动加入。点选任意设备可改为指定设备。" : "只显示选中的在线设备，休眠和离线时自动收起。")}</p>
+    <p>{t(all ? "新设备也会自动加入。点选任意设备可改为指定设备。"
+      : edge ? "只有所选设备会触发指示条。"
+      : "只显示选中的在线设备，休眠和离线时自动收起。")}</p>
     <div className="game-picker">
       {filtered.map(d => {
         const Icon = deviceIcon(d)
-        const selected = all || c.devices!.includes(d.key)
+        const selected = all || list.includes(d.key)
         const label = names.get(d.key) ?? d.title
         return <Button key={d.key} variant="ghost" aria-label={label} aria-pressed={selected}
           onPress={() => {
-            const ids = new Set(c.devices ?? devices.map(d => d.key))
+            const ids = new Set(list ?? devices.map(d => d.key))
             if (selected) ids.delete(d.key)
             else ids.add(d.key)
-            patch({devices:Array.from(ids)})
+            update(Array.from(ids))
           }}>
           <Icon size={19} aria-hidden /><span>{label}</span><small>{iconReading(d)}</small>
           {selected ? <Check size={16} aria-hidden /> : <span />}
@@ -182,18 +230,20 @@ function Devices({ c, patch, devices }: Pane & { devices: Device[] }) {
       })}
     </div>
     {!filtered.length && <p>{t(devices.length ? "没有匹配的设备" : "暂无设备")}</p>}
+    {list?.length === 0 && <p role="status">{t("尚未选择设备")}</p>}
   </div>
 }
 
 function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
   if (s?.failed) return t("无法创建浮窗，请重试。")
-  if (s?.edge && s.visible) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + s.display
+  if (s?.edge && s.visible && !s.shown) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + s.display
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
   if (s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
   if (s?.visible) {
     const totals = s.shown < s.total ? " · " + s.shown + " / " + s.total : ""
-    return t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals
+    const edge = s.edge ? " · " + t("低电指示条已亮起") : ""
+    return t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals + edge
   }
   if (!c.enabled) return t("浮窗已关闭，仍可试显和定位。")
   if (!snap.gameActive) return t(snap.settings.game_mode === "auto"
@@ -207,6 +257,7 @@ function statusText(snap: Snapshot, c: GameOverlay, count: number) {
 export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: Partial<Settings>) => Promise<void> }) {
   const current = useMemo(() => ({ ...defaults, ...snap.settings.game_overlay }), [snap.settings.game_overlay])
   const [c, stage] = usePendingAppearance(current, true)
+  const dark = useDarkMode(snap.settings.dark)
   const status = snap.gameOverlay
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const selected = devices.filter(d => d.live && (!c.devices || c.devices.includes(d.key)))
@@ -236,10 +287,11 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
     </div>
-    <div className="game-stage" data-light={c.light}>
+    <div className="game-stage">
       {selected.length > 0 ? <div className="game-demo" style={{ opacity:c.opacity/100 }} aria-hidden>
         <NativeBadgePreview command="preview_game_overlay"
-          data={[c.style,c.vertical,c.light,c.scale,selected.map(d => [d.key,badgeData(d,snap.settings)])]} />
+          data={[dark,current.style,current.vertical,current.appearance,current.foreground,current.background,current.scale,
+            current.monitor,status?.display,status?.fallback,current.devices,selected.map(d => [d.key,badgeData(d,snap.settings)])]} />
       </div> : <span>{statusText(snap,c,0)}</span>}
     </div>
     <div className="game-inline">
@@ -273,7 +325,28 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
     </Tabs>
     <p className="game-foot">{t("平时鼠标可穿透。建议使用窗口化或无边框全屏，独占全屏可能遮住浮窗。")}</p>
   </Card>
-  <Card className="personal-panel game-session game-edge">
+  <EdgeSettings c={c} current={current} patch={patch} devices={devices} status={status} action={action}
+    alerts={snap.settings.low_alerts !== false} />
+  </>
+}
+
+const stages = ["电量偏低", "电量极低", "即将耗尽"] as const
+function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pane & {
+  current: GameOverlay; devices: Device[]; status: Snapshot["gameOverlay"]
+  action: (a: Action) => void; alerts: boolean
+}) {
+  const [stage, setStage] = useState(1)
+  const severity = severities[stage]
+  const testing = status?.preview && status.edge
+  const selectStage = (i: number) => {
+    setStage(i)
+    if (testing) action(`signal-${severities[i]}`)
+  }
+  const vertical = c.edge_side === "left" || c.edge_side === "right"
+  const offset = c.edge_offset / 100
+  const length = current.edge_side === "left" || current.edge_side === "right" ? current.edge_length : 0
+  const reset = () => patch({edge_colors:defaults.edge_colors})
+  return <Card className="personal-panel game-session game-edge">
     <div className="game-inline">
       <Card.Title className="settings-title flex items-center gap-2">
         <BatteryCharging size={17} aria-hidden />{t("低电指示条")}
@@ -282,28 +355,68 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
     </div>
-    <p className="text-muted">{t("不打开电量浮窗也能提醒。只在游戏中低电时亮起，沿用上面的设备、位置、方向和不透明度。")}</p>
-    <div className="game-inline">
-      <div className="game-legend">
-        {["电量偏低","电量极低","即将耗尽"].map((label,i) => <span key={label}>
-          <i aria-hidden>{Array.from({length:i+1},(_,j) => <b key={j} />)}</i>{t(label)}
-        </span>)}
+    <p className="text-muted">{t("游戏中独立提醒，可单独选择触发设备。")}</p>
+    <div className="game-stage game-edge-stage" data-side={c.edge_side} dir="ltr"
+      style={{ minHeight: Math.max(96, length + 34) }}
+      aria-label={t("低电指示条") + " · " + t(stages[stage])} role="img">
+      <span aria-hidden style={{flexGrow:offset}} />
+      <div className="game-demo" aria-hidden>
+        <NativeBadgePreview command="preview_game_overlay" args={{ severity }}
+          data={[current.monitor,status?.display,status?.fallback,current.edge_length,current.edge_thickness,current.edge_side,current.edge_colors]} />
       </div>
+      <span aria-hidden style={{flexGrow:100-offset}} />
+    </div>
+    <div className="game-inline">
+      <Options label={t("提醒档位")} value={severity}
+        choices={severities.map((id,i) => [id,stages[i]] as const)}
+        select={value => selectStage(severities.indexOf(value))} />
       <Button size="sm" variant="secondary" isDisabled={status?.editing}
-        onPress={() => action(status?.preview && status?.edge ? "cancel" : "signal")}>
-        <Eye size={15} aria-hidden />{t(status?.preview && status?.edge ? "结束试显" : "试显指示条")}
+        onPress={() => action(testing ? "cancel" : `signal-${severity}`)}>
+        <Eye size={15} aria-hidden />{t(testing ? "结束试显" : "试显指示条")}
       </Button>
     </div>
-    <div className="game-fields">
-      <SliderControl label={t("指示条长度")} value={c.edge_length} min={24} max={240} step={2} unit=" px"
-        onCommit={edge_length => patch({edge_length})} />
-      <SliderControl label={t("指示条粗细")} value={c.edge_thickness} min={2} max={12} unit=" px"
-        onCommit={edge_thickness => patch({edge_thickness})} />
-    </div>
-    <p className="game-foot">{t(snap.settings.low_alerts === false ? "低电量通知已关闭，指示条不会自动亮起。"
-      : "按最紧急的设备显示，静音设备除外。查看电量时会暂时替换指示条。")}</p>
+    <Tabs className="game-tabs" defaultSelectedKey="layout" variant="secondary">
+      <Tabs.ListContainer>
+        <Tabs.List aria-label={t("低电指示条")}>
+          <Tabs.Tab id="layout"><Palette size={15} aria-hidden /><span>{t("位置和颜色")}</span><Tabs.Indicator /></Tabs.Tab>
+          <Tabs.Tab id="triggers"><CircleDot size={15} aria-hidden /><span>{t("触发设备")}</span><Tabs.Indicator /></Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel id="layout">
+        <div className="game-fields">
+          <div className="game-field">
+            <strong>{t("屏幕边缘")}</strong>
+            <Options label={t("屏幕边缘")} value={c.edge_side}
+              choices={[["top","顶部"],["bottom","底部"],["left","左侧"],["right","右侧"]]}
+              select={edge_side => patch({edge_side})} />
+            <SliderControl label={t(vertical ? "距顶部" : "距左侧")} value={offset}
+              min={0} max={100} onCommit={v => patch({edge_offset:Math.round(v*100)})} />
+            <SliderControl label={t("指示条长度")} value={c.edge_length} min={24} max={240} step={2} unit=" px"
+              onCommit={edge_length => patch({edge_length})} />
+            <SliderControl label={t("指示条粗细")} value={c.edge_thickness} min={2} max={12} unit=" px"
+              onCommit={edge_thickness => patch({edge_thickness})} />
+          </div>
+          <div className="game-field">
+            <div className="game-inline">
+              <strong>{t("提醒颜色")}</strong>
+              <Button size="sm" variant="ghost" onPress={reset}><RotateCcw size={14} aria-hidden />{t("重置")}</Button>
+            </div>
+            <div className="game-swatch-list">
+              {stages.map((label,i) => <Swatch key={label} label={t(label)} value={c.edge_colors[i]}
+                commit={color => {
+                  const edge_colors: GameOverlay["edge_colors"] = [...c.edge_colors]
+                  edge_colors[i] = color
+                  patch({edge_colors})
+                  if (stage !== i) selectStage(i)
+                }} />)}
+            </div>
+          </div>
+        </div>
+      </Tabs.Panel>
+      <Tabs.Panel id="triggers"><Devices c={c} patch={patch} devices={devices} edge /></Tabs.Panel>
+    </Tabs>
+    <p className="game-foot">{t(alerts ? "只提醒最紧急的设备，静音设备除外。" : "低电量通知已关闭，指示条不会自动亮起。")}</p>
   </Card>
-  </>
 }
 
 function Duration({ seconds, active }: { seconds: number; active: boolean }) {
@@ -323,7 +436,7 @@ function Duration({ seconds, active }: { seconds: number; active: boolean }) {
 export function SessionReadings({ snap }: { snap: Snapshot }) {
   const session = snap.gameSession
   if (!session) return null
-  const devices = snap.devices.filter(d => !d.pref.hidden && Object.hasOwn(session.readings,d.key))
+  const devices = snap.devices.filter(d => !d.pref.hidden && Object.hasOwn(session.readings,d.key) && session.readings[d.key].length)
   const names = designNames(devices)
   return <Card className="personal-panel game-session">
     <div className="game-inline">
@@ -332,17 +445,16 @@ export function SessionReadings({ snap }: { snap: Snapshot }) {
       </Card.Title>
       <Duration seconds={session.seconds} active={session.active} />
     </div>
-    {devices.length ? <div className="game-results">{devices.map(d => {
-      const { start, last, charged } = session.readings[d.key]
+    {devices.length ? <div className="game-results">{devices.flatMap(d => session.readings[d.key].map(({ part, start, last, charged }) => {
       const delta = last - start
       const Icon = deviceIcon(d)
-      return <div key={d.key}>
-        <Icon size={17} aria-hidden /><span>{names.get(d.key)}</span>
+      return <div key={JSON.stringify([d.key,part])}>
+        <Icon size={17} aria-hidden /><span>{names.get(d.key)}{part && <> · <bdi>{cellName(part,d.kind)}</bdi></>}</span>
         <span>{start}% → {last}%</span>
         <strong data-change={Math.sign(delta)}>{delta > 0 ? "+" : ""}{delta} {t("个百分点")}</strong>
         {charged && <span className="game-charged">{t("期间充过电")}</span>}
       </div>
-    })}</div> : <p>{t("本局还没有可用的百分比读数。")}</p>}
+    }))}</div> : <p>{t("本局还没有可用的百分比读数。")}</p>}
     <p className="game-foot">{t("按本局首次和最近一次实时百分比计算。只保留最近一局，退出软件后清除。")}</p>
   </Card>
 }

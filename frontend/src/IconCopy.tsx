@@ -83,7 +83,7 @@ export function IconCopy({d,settings,devices=[],names,dock,scope,draft,saved,var
   return <DesignCopy<IconLayout> areas={areas} destination={destination} condition={condition} width={64}
     render={(copy,condition)=>{
       const {pct,level} = condition ? iconExample(condition) : {pct:percent,level:reading}
-      return <span className="copy-icon" data-light={light}><IconPreview d={d} layout={copy.layout}
+      return <span className="copy-icon" data-light={light}><IconPreview d={d} settings={settings} native layout={copy.layout}
         image={copy.image} dock={dock} percent={pct} light={light} reading={level} /></span>
     }}
     apply={(value,all)=>apply({layout:value.layout,image:value.image ?? null},all)} />

@@ -43,12 +43,13 @@ test("pixel themes add five independent motifs to each mode", () => {
   assert.equal(palettes.filter(p => !p.pixel).length,40)
 })
 
-test("palette selections round-trip independently for the two modes", () => {
+test("choosing any theme pins its brightness even when the OS currently matches", () => {
   for (const palette of palettes) {
     const { id, dark } = palette
     const key = dark ? "theme_dark" : "theme_light"
-    assert.deepEqual(palettePatch(id, dark), { [key]: id })
-    assert.deepEqual(palettePatch(id, !dark), { [key]: id, dark })
+    assert.deepEqual(palettePatch(id), { [key]: id, dark })
+    const saved = { dark: null, ...palettePatch(id) }
+    assert.equal(selectedPalette(saved, saved.dark ?? !dark), palette)
     assert.equal(selectedPalette({ [key]: id }, dark), palette)
   }
 })
@@ -59,5 +60,5 @@ test("missing, unknown and wrong-mode IDs fall back without injecting CSS", () =
     assert.equal(selectedPalette(settings, false).id, "snow")
     assert.equal(selectedPalette(settings, true).id, "onyx")
   }
-  assert.deepEqual(palettePatch("bad", true), {})
+  assert.deepEqual(palettePatch("bad"), {})
 })

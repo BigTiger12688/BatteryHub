@@ -8,8 +8,22 @@ import {
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
-  cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, separateLayer,
+  cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, ringLabels, separateLayer,
 } from "../src/CardStudioLayout.ts"
+
+test("a reading inside a ring owns its centre, even in saved and moved layouts", () => {
+  for (const design of [template("tray"), hoverTemplate()]) {
+    const ring=design.items.find(l=>l.kind==="ring")
+    const text=design.items.find(l=>l.kind==="reading")
+    const pair=ringLabels([text,ring])
+    assert.equal(pair.labels.get(ring),text)
+    assert(pair.clocks.has(text))
+    assert(!ringLabels([ring,{...text,opacity:0}]).labels.size)
+    assert(!ringLabels([ring,{...text,x:0}]).labels.size)
+    assert(!ringLabels([ring,{...text,size:22}]).clocks.size)
+    assert(!ringLabels([{...ring,opacity:0},text]).clocks.size)
+  }
+})
 
 test("click insertion avoids neighbours without moving or shrinking existing artwork", () => {
   const text=layer("text",126,66,{text:"Label"})

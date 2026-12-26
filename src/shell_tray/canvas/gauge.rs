@@ -53,7 +53,7 @@ impl Composition {
         ink: Rgb,
         scale: f32,
     ) {
-        let style = item.gauge.unwrap_or(GaugeStyle {
+        let mut style = item.gauge.unwrap_or(GaugeStyle {
             vertical: false,
             reverse: false,
             start: 0,
@@ -62,14 +62,36 @@ impl Composition {
             gap: 18,
             markers: item.track_auto == Some(true),
         });
+        let mut track = if item.track_auto == Some(true) {
+            icons::rail(canvas.light)
+        } else {
+            icons::accent(&item.track)
+        };
+        let mut ink = ink;
+        if item.kind == "ring" && area.w.min(area.h) <= 28 {
+            let background = canvas.backing(area);
+            if self.pct.is_some() {
+                ink = icons::fine_stroke(ink, background);
+            } else {
+                track = icons::fine_stroke(track, background);
+            }
+            // An explicit status glyph in the centre already distinguishes
+            // disconnected from waiting. A second dash would strike it out.
+            if self.pct.is_none()
+                && style.markers
+                && self.layout.items.iter().any(|other| {
+                    other.kind == "reading"
+                        && other.opacity > 0
+                        && canvas.region(&self.layout, other).contains_centre(area)
+                })
+            {
+                style.markers = false;
+            }
+        }
         let gauge = Gauge {
             style,
             ink,
-            track: if item.track_auto == Some(true) {
-                icons::rail(canvas.light)
-            } else {
-                icons::accent(&item.track)
-            },
+            track,
             opacity: f32::from(item.track_opacity.unwrap_or(100)) / 100.,
             progress: self.pct.map(|p| f32::from(p.min(100)) / 100.),
         };

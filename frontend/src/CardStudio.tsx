@@ -826,7 +826,7 @@ export function CardStudio({ snap, session, entry }: {
           </div>
           <div className="studio-stage" onPointerDown={() => select(-1)}>
             <div className="studio-art" ref={stage} tabIndex={0} aria-label={title}
-              style={{ aspectRatio: w + "/" + design.height, maxWidth: w * 1.35 }}>
+              style={{ aspectRatio: w + "/" + design.height, maxWidth: w }}>
               <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} editing />
               {design.items.map((item, i) => (
                 <button type="button" key={i} className="studio-hit" style={position(item, target, design.height, design.width)}

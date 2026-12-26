@@ -1,6 +1,9 @@
 //! Game keys only exist on this thread for the duration of an active game.
 //! No hooks, input injection, or writes to game processes are needed.
-use batteryhub::monitor::{GameOverlay, parse_shortcut};
+use batteryhub::{
+    alerts::Severity,
+    monitor::{GameOverlay, parse_shortcut},
+};
 use std::{
     ptr::null_mut,
     time::{Duration, Instant},
@@ -81,7 +84,7 @@ impl Drop for Hotkey {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Action {
     Preview,
-    TestEdge,
+    TestEdge(Severity),
     Place,
     Cancel,
     Retry,
@@ -91,7 +94,7 @@ pub(super) enum Action {
 pub(super) struct Policy {
     manual: Option<(bool, Instant)>,
     peek: Option<Instant>,
-    sample_edge: bool,
+    sample_edge: Option<Severity>,
     held: bool,
     pub suppressed: bool,
 }
@@ -123,8 +126,12 @@ impl Policy {
 
     pub fn request(&mut self, action: Action, now: Instant) {
         match action {
-            Action::Preview | Action::Place | Action::TestEdge => {
-                self.sample_edge = action == Action::TestEdge;
+            Action::Preview | Action::Place | Action::TestEdge(_) => {
+                self.sample_edge = if let Action::TestEdge(level) = action {
+                    Some(level)
+                } else {
+                    None
+                };
                 let editing = action == Action::Place;
                 self.manual = Some((
                     editing,
@@ -193,9 +200,35 @@ impl Policy {
     pub fn testing(&self) -> bool {
         self.manual.is_some()
     }
+    // If the last selected reading disappears while previewing or positioning
+    // the HUD, restore real warnings in this tick. There may be no timer or
+    // device event left to wake the thread after the empty HUD is hidden.
+    pub fn cancel_empty_preview(&mut self, empty: bool) {
+        if empty && self.sample_edge.is_none() {
+            self.manual = None;
+        }
+    }
+
+    /// Manual previews temporarily own both surfaces. During normal play,
+    /// warning selection is independent of the HUD's shortcut or device list.
+    pub fn signal(
+        &self,
+        c: &GameOverlay,
+        active: bool,
+        real: impl FnOnce() -> Severity,
+    ) -> Severity {
+        if self.testing() {
+            self.sample_edge.unwrap_or_default()
+        } else if active && c.edge {
+            real()
+        } else {
+            Severity::Normal
+        }
+    }
+
     pub fn content(&self, c: &GameOverlay, active: bool) -> Content {
         if self.testing() {
-            return if self.sample_edge {
+            return if self.sample_edge.is_some() {
                 Content::Edge
             } else {
                 Content::All
@@ -262,6 +295,58 @@ mod tests {
         assert!(!p.poll_release(now + Duration::from_millis(450), &c, || true));
         assert!(p.poll_release(now + Duration::from_millis(500), &c, || false));
         assert_eq!(p.content(&c, true), Content::Edge);
+    }
+
+    #[test]
+    fn signal_is_independent_during_permanent_hud_and_only_samples_on_request() {
+        let now = Instant::now();
+        let c = GameOverlay {
+            enabled: true,
+            ..Default::default()
+        };
+        let mut p = Policy::default();
+        assert_eq!(p.content(&c, true), Content::All);
+        assert_eq!(
+            p.signal(&c, true, || Severity::Emergency),
+            Severity::Emergency
+        );
+        p.request(Action::TestEdge(Severity::Low), now);
+        assert_eq!(p.content(&c, true), Content::Edge);
+        assert_eq!(p.signal(&c, false, || panic!()), Severity::Low);
+        p.request(Action::Place, now);
+        assert_eq!(p.signal(&c, true, || panic!()), Severity::Normal);
+        p.request(Action::Cancel, now);
+        assert_eq!(
+            p.signal(&c, true, || Severity::Critical),
+            Severity::Critical
+        );
+        assert_eq!(p.signal(&c, false, || panic!()), Severity::Normal);
+    }
+
+    #[test]
+    fn losing_the_last_hud_device_restores_real_edge_alerts_without_a_timer() {
+        let now = Instant::now();
+        let c = GameOverlay {
+            enabled: false,
+            edge: true,
+            ..Default::default()
+        };
+        let mut p = Policy::default();
+        for action in [Action::Preview, Action::Place] {
+            p.request(action, now);
+            p.cancel_empty_preview(false);
+            assert!(p.testing());
+            p.cancel_empty_preview(true);
+            assert!(!p.testing());
+            assert_eq!(
+                p.signal(&c, true, || Severity::Emergency),
+                Severity::Emergency
+            );
+        }
+        p.request(Action::TestEdge(Severity::Low), now);
+        p.cancel_empty_preview(true);
+        assert!(p.testing());
+        assert_eq!(p.signal(&c, true, || panic!()), Severity::Low);
     }
 
     #[test]

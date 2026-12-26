@@ -1,4 +1,5 @@
-use super::bank::RATE;
+use super::bank::{MAX_PCM, RATE};
+use batteryhub::monitor::sounds::Playback;
 use std::f32::consts::TAU;
 use windows::{
     Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
@@ -78,6 +79,37 @@ pub(super) fn waveforms() -> &'static Waves {
     })
 }
 
+// Build a single bounded PCM buffer, including silence. No scheduled work
+// can outlive a stop, mode change, or higher priority alert.
+pub(super) fn sequence(data: Vec<u8>, playback: Playback) -> Vec<u8> {
+    if !playback.loop_enabled || data.is_empty() || data.len() >= MAX_PCM {
+        return data;
+    }
+    let gap = (RATE * usize::from(playback.interval_ms) / 1000) * 2;
+    let mut out =
+        Vec::with_capacity(((data.len() + gap) * usize::from(playback.play_count)).min(MAX_PCM));
+    for i in 0..playback.play_count {
+        let start = out.len() + if i == 0 { 0 } else { gap };
+        if start >= MAX_PCM {
+            break;
+        }
+        out.resize(start, 0);
+        let take = data.len().min(MAX_PCM - start);
+        out.extend_from_slice(&data[..take]);
+        if take < data.len() {
+            let fade = (RATE / 100).min(take / 2);
+            for (j, pair) in out[start..].rchunks_exact_mut(2).take(fade).enumerate() {
+                let v = i16::from_le_bytes([pair[0], pair[1]]);
+                pair.copy_from_slice(
+                    &((i32::from(v) * j as i32 / fade as i32) as i16).to_le_bytes(),
+                );
+            }
+            break;
+        }
+    }
+    out
+}
+
 // Construct our own fixed-size PCM header. Never hand user-provided file
 // headers, lengths or codecs directly to the system sound API.
 pub(super) fn wave(samples: &[u8], volume: u8) -> Vec<u16> {
@@ -148,6 +180,28 @@ impl Drop for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loop_timing_counts_gaps_in_eight_seconds_without_trailing_silence() {
+        let one = vec![3; RATE * 2];
+        let mut timing = Playback::default();
+        assert_eq!(sequence(one.clone(), timing), one);
+        timing.loop_enabled = true;
+        let clip = sequence(one.clone(), timing);
+        assert_eq!(clip.len(), RATE * 8);
+        assert_eq!(&clip[..RATE * 2], &one);
+        assert!(clip[RATE * 2..RATE * 3].iter().all(|&v| v == 0));
+        assert_eq!(&clip[RATE * 6..], &one);
+        timing.interval_ms = 7900;
+        assert_eq!(sequence(one.clone(), timing), one);
+        timing.interval_ms = 0;
+        timing.play_count = 99;
+        assert_eq!(sequence(one, timing), vec![3; MAX_PCM]);
+        let clip = sequence(vec![3; RATE * 3], timing);
+        assert_eq!(clip.len(), MAX_PCM);
+        assert_eq!(&clip[MAX_PCM - 2..], &[0, 0]);
+        assert_eq!(sequence(builtin("click").unwrap(), timing).len(), MAX_PCM);
+        assert_eq!(sequence(vec![1; MAX_PCM], timing), vec![1; MAX_PCM]);
+    }
     #[test]
     fn sounds_are_distinct_short_pcm_and_volume_is_local_to_each_play() {
         let mut all = std::collections::HashSet::new();

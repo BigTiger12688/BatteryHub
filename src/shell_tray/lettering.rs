@@ -1,6 +1,6 @@
-//! Fit the actual ink of a short label to a tiny notification icon. Standard
-//! battery readings use real Windows glyphs, measured independently of padding
-//! and ellipses. The preset and the editable reading share this path.
+//! Fit short readings on a notification icon. Use pixel-aligned digits
+//! on the smallest grids and Windows text shaping for larger or custom
+//! labels. Both the preset and the editable reading share this path.
 use super::dock;
 use std::sync::OnceLock;
 
@@ -83,6 +83,134 @@ impl Ink {
         let area = self.width * self.height;
         ((total + area / 2) / area) as u8
     }
+}
+
+// At notification size a seven-pixel em leaves only five pixels of ink.
+// Preserve open counters and a full pixel of space between digits. This
+// hinting is only for the default bold face on tiny numeric reading layers.
+// Names, custom fonts, estimates and literal text still use Windows shaping.
+pub(super) fn compact(text: &str, w: usize, h: usize, style: &Style<'_>) -> Option<Vec<u8>> {
+    if !style.bold
+        || style.family != "Segoe UI"
+        || style.size < 5
+        || !(5..=21).contains(&w)
+        || !(6..=24).contains(&h)
+    {
+        return None;
+    }
+    let mark = matches!(text, "×" | "—");
+    if !mark
+        && (text.is_empty()
+            || !(text.len() <= 2 || text == "100")
+            || !text.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut height = style.size.clamp(7, 12).min(h);
+    if height % 2 != h % 2 {
+        height += 1;
+    }
+    let mut mask = vec![0; w * h];
+    let left = |length| match style.align {
+        "left" => 0,
+        "right" => w - length,
+        _ => (w - length) / 2,
+    };
+    if mark {
+        let diameter = height.min(w);
+        let start = left(diameter);
+        let top = (h - diameter) / 2;
+        for y in 0..diameter {
+            for x in 0..diameter {
+                let dist = if text == "×" {
+                    x.abs_diff(y).min((diameter - 1 - x).abs_diff(y)) as f32
+                } else {
+                    (y as f32 + 0.5 - diameter as f32 / 2.).abs()
+                };
+                let coverage = (diameter as f32 / 8. + 0.65 - dist).clamp(0., 1.);
+                mask[(top + y) * w + start + x] = (coverage * 255.).round() as u8;
+            }
+        }
+        return Some(mask);
+    }
+    // Four columns, top to bottom. The three-digit reading uses two
+    // narrower, independent zeros with a clear centre column.
+    const DIGITS: [[u8; 7]; 10] = [
+        [6, 9, 9, 9, 9, 9, 6],
+        [2, 6, 2, 2, 2, 2, 7],
+        [14, 1, 1, 6, 8, 8, 15],
+        [14, 1, 1, 6, 1, 1, 14],
+        [1, 3, 5, 9, 15, 1, 1],
+        [15, 8, 8, 14, 1, 1, 14],
+        [6, 8, 8, 14, 9, 9, 6],
+        [15, 1, 1, 2, 4, 4, 4],
+        [6, 9, 9, 6, 9, 9, 6],
+        [6, 9, 9, 7, 1, 1, 6],
+    ];
+    let three = text == "100";
+    let n = text.len();
+    let stem = if three { (height / 3).clamp(2, 3) } else { 0 };
+    let gap = if n == 2 && w.is_multiple_of(2) && w >= 10 {
+        2
+    } else {
+        1
+    };
+    let room = w.checked_sub(stem + (n - 1) * gap)?;
+    let width = (room / n.min(2)).min(if three && w <= 12 {
+        3
+    } else {
+        height.div_ceil(2)
+    });
+    if width < if three { 3 } else { 4 } {
+        return None;
+    }
+    let mut start = left(stem + width * n.min(2) + (n - 1) * gap);
+    for (index, digit) in text.bytes().enumerate() {
+        let narrow = three && index == 0;
+        let columns = if narrow { stem } else { width };
+        for y in 0..height {
+            let row = if y == 0 {
+                0
+            } else if y == height - 1 {
+                6
+            } else {
+                1 + (y - 1) * 5 / (height - 2)
+            };
+            let bits = DIGITS[usize::from(digit - b'0')][row];
+            for x in 0..columns {
+                let col = (x * 3 + (columns - 1) / 2) / (columns - 1);
+                let on = if narrow {
+                    x == columns - 1 || (y == 1 && x == columns - 2)
+                } else {
+                    bits & (8 >> col) != 0
+                };
+                if on {
+                    mask[(y + (h - height) / 2) * w + start + x] = 255;
+                }
+            }
+        }
+        start += columns + gap;
+    }
+    Some(mask)
+}
+
+#[test]
+fn compact_hinting_preserves_custom_text_and_typography() {
+    let mut style = Style {
+        family: "Segoe UI",
+        bold: true,
+        size: 8,
+        align: "center",
+    };
+    for text in ["80%", "≈80", "Low", "", "101", "⚡", "左右"] {
+        assert!(compact(text, 12, 10, &style).is_none());
+    }
+    assert!(compact("100", 9, 8, &style).is_none());
+    style.bold = false;
+    assert!(compact("80", 12, 10, &style).is_none());
+    style.bold = true;
+    style.family = "Consolas";
+    assert!(compact("80", 12, 10, &style).is_none());
 }
 
 pub(super) fn fitted(text: &str, w: usize, h: usize, style: Style<'_>) -> Option<Vec<u8>> {

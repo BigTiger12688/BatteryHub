@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Button, Card, Label, ListBox, Select, Slider, Switch } from "@heroui/react"
+import { Button, Card, Label, ListBox, NumberField, Select, Slider, Switch } from "@heroui/react"
 import { AudioLines, ChevronRight, Gamepad2, Headphones, Play, Square, Trash2, Upload, Volume2, VolumeX } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { call, type Device, type Settings, type Snapshot, type SoundProfile } from "./model"
@@ -9,7 +9,7 @@ import { deviceMatcher } from "./deviceMatcher"
 import { designNames } from "./designNames"
 import { usePendingAppearance } from "./usePendingAppearance"
 import { ConfirmAction } from "./Feedback"
-import { audioTypes, importSound, type Library, type SoundFile } from "./importSound"
+import { pickSound, importSound, type Library, type SoundFile } from "./importSound"
 import "./sounds.css"
 
 const tones = [
@@ -17,9 +17,10 @@ const tones = [
 ] as const
 const fields = ["normal_sound","game_sound"] as const
 type Field = typeof fields[number]
+const timing = { loop_enabled:false, play_count:3, interval_ms:500 }
 const defaults = {
-  normal_sound: { enabled:true, volume:35, tone:"drop", charge:true },
-  game_sound: { enabled:false, volume:18, tone:"wood", charge:false },
+  normal_sound: { ...timing, enabled:true, volume:35, tone:"drop", charge:true },
+  game_sound: { ...timing, enabled:false, volume:18, tone:"wood", charge:false },
 }
 const modeName = (k: Field) => t(k === "game_sound" ? "游戏模式" : "普通模式")
 export function SoundShortcut({ field, settings, open }: {field:Field; settings:Settings; open:()=>void}) {
@@ -39,6 +40,7 @@ export function SoundShortcut({ field, settings, open }: {field:Field; settings:
   </Button>
 }
 const messages: Record<string,string> = {
+  sound_picker:"无法打开文件选择窗口，请重试。",
   sound_missing:"声音文件不可用，请重新导入。",
   sound_invalid:"无法读取这段声音，请选择支持的非静音音频。",
   sound_write:"无法写入声音库，请检查应用数据目录。",
@@ -137,6 +139,35 @@ function Profile({ field, config, patch, entries, player }: {
       <Slider.Output>{({ state }) => state.values[0] + "%"}</Slider.Output>
       <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
     </Slider>
+    <div className="sound-heading">
+      <span>{t("循环播放")}</span>
+      <Switch aria-label={modeName(field) + " · " + t("循环播放")} isSelected={config.loop_enabled}
+        onChange={loop_enabled => patch({loop_enabled})}>
+        <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+      </Switch>
+    </div>
+    {config.loop_enabled && <div className="sound-repeat">
+      <NumberField minValue={2} maxValue={99} step={1} value={config.play_count}
+        onChange={n=>{if (Number.isFinite(n)) patch({play_count:n})}}>
+        <Label>{t("播放次数")}</Label>
+        <NumberField.Group>
+          <NumberField.DecrementButton />
+          <NumberField.Input className="min-w-0 flex-1 text-center tabular-nums" />
+          <NumberField.IncrementButton />
+        </NumberField.Group>
+      </NumberField>
+      <NumberField minValue={0} maxValue={7.9} step={0.1} value={config.interval_ms/1000}
+        formatOptions={{minimumFractionDigits:1, maximumFractionDigits:1}}
+        onChange={n=>{if (Number.isFinite(n)) patch({interval_ms:Math.round(n*1000)})}}>
+        <Label>{t("播放间隔")} ({t("秒")})</Label>
+        <NumberField.Group>
+          <NumberField.DecrementButton />
+          <NumberField.Input className="min-w-0 flex-1 text-center tabular-nums" />
+          <NumberField.IncrementButton />
+        </NumberField.Group>
+      </NumberField>
+      <p className="sound-note">{t("循环和间隔合计最多 8 秒，达到上限会停止播放。")}</p>
+    </div>}
     {game ? <p className="sound-note">{t("只在触发低电提醒时播放，不弹窗。关闭后游戏中保持静音。")}</p> :
       <div className="sound-heading">
         <span>{t("充满或达到充电目标时也播放")}</span>
@@ -181,8 +212,7 @@ export function SoundSettings({ snap, save }: Props) {
   const [playing, setPlaying] = useState("")
   const [query, search] = useState("")
   const sequence = useRef(0)
-  const input = useRef<HTMLInputElement>(null)
-  const destination = useRef<Destination | undefined>(undefined)
+  const importing = useRef(false)
   const [recipient, setRecipient] = useState("")
   const timer = useRef<number | undefined>(undefined)
   const audition = useRef(false)
@@ -224,12 +254,7 @@ export function SoundSettings({ snap, save }: Props) {
   },[])
   useEffect(() => { stop() },[snap.gameActive])
   const player: Player = { playing, stop, busy,
-    choose: next => {
-      if (busy) return
-      stop()
-      destination.current = next
-      input.current?.click()
-    },
+    choose: next => void upload(next),
     notice: recipient ? {uid:recipient,error,message:busy ? t("正在导入声音…") : result} : undefined,
     play:(key,id,volume) => {
     if (key === playing) { stop(); return }
@@ -239,7 +264,8 @@ export function SoundSettings({ snap, save }: Props) {
     timer.current = undefined
     audition.current = true
     setPlaying(key)
-    void call<number>("audition_sound", { id, volume }).then(duration => {
+    const {loop_enabled,play_count,interval_ms} = key.split(":")[0] === "game_sound" ? game : normal
+    void call<number>("audition_sound", { id, volume, playback:{loop_enabled,play_count,interval_ms} }).then(duration => {
       if (token !== sequence.current) return
       timer.current = window.setTimeout(() => {
         timer.current = undefined
@@ -254,13 +280,16 @@ export function SoundSettings({ snap, save }: Props) {
     ? f.name + " · " + f.id.slice(6,12) : f.name]))
   for (const f of files) entries.push([f.id,labels.get(f.id)!])
   const used = new Set([normal.tone,game.tone,...snap.devices.flatMap(d=>[d.pref.normal_sound,d.pref.game_sound])])
-  async function upload(file:File) {
-    const target = destination.current
-    destination.current = undefined
+  async function upload(target?:Destination) {
+    if (importing.current) return
+    importing.current = true
+    stop()
     setRecipient(target?.uid ?? "")
     wait(true)
     report("")
     try {
+      const file = await pickSound()
+      if (!file) return
       const {item,clipped} = await importSound(file)
       const duplicate = files.some(f=>f.id === item.id)
       show(await call<Library>("sound_library"))
@@ -269,7 +298,7 @@ export function SoundSettings({ snap, save }: Props) {
         : target ? "" : duplicate ? t("声音已在库中") : t("已加入声音库")
       explain([note, target ? "" : item.name, clipped ? t("提示时播放前 8 秒") : ""].filter(Boolean).join(" · "))
     } catch (e) { report(e,target?.uid) }
-    finally { wait(false) }
+    finally { importing.current=false; wait(false) }
   }
   async function remove(item:SoundFile) {
     setRecipient("")
@@ -290,11 +319,6 @@ export function SoundSettings({ snap, save }: Props) {
     <Card className="personal-panel sound-library">
       <div className="sound-heading">
         <Card.Title className="settings-title"><AudioLines size={17} />{t("声音库")}</Card.Title>
-        <input type="file" hidden ref={input} accept={audioTypes} onChange={e => {
-          const file=e.target.files?.[0]
-          e.target.value=""
-          if (file) void upload(file)
-        }} />
         <Button size="sm" variant="secondary" isPending={busy} isDisabled={busy} onPress={()=>player.choose()}>
           <Upload size={15} aria-hidden />{t("导入声音")}
         </Button>
@@ -323,7 +347,8 @@ export function SoundSettings({ snap, save }: Props) {
             isDisabled={used.has(f.id)}><Trash2 size={15} /></Button>
         </ConfirmAction>
       </div>)}
-      {!recipient && (error || result) && <p role={error?"alert":"status"} className={error?"text-danger":"text-success"}>{error || result}</p>}
+      {!recipient && busy && <p role="status" className="sound-note">{t("正在导入声音…")}</p>}
+      {!recipient && !busy && (error || result) && <p role={error?"alert":"status"} className={error?"text-danger":"text-success"}>{error || result}</p>}
       <p className="sound-note">{t("支持 WAV、MP3、FLAC、OGG 等音频，最大 12 MB。保留原文件副本，提示时最多播放前 8 秒。")}</p>
       {snap.demo ? <p className="sound-note">{t("演示模式仅在本次运行中保留声音。")}</p>
         : library.folder && <p className="sound-folder">{t("副本位置")} · <span>{library.folder}</span></p>}

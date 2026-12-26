@@ -225,7 +225,17 @@
 }
 .icon-grip:active { cursor: grabbing }
 .icon-zoom { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums }
-.icon-real { padding: 9px; overflow-x: auto; display: flex; min-height: 48px; align-items: center; flex: none }
+/* A high-DPI target can be much larger than the editor's monitor. Keep
+   its full-resolution preview reachable without squeezing out the canvas. */
+.icon-real {
+  display: flex;
+  flex: none;
+  align-items: safe center;
+  padding: 9px;
+  min-height: 48px;
+  max-height: clamp(58px, 14cqh, 150px);
+  overflow: auto;
+}
 .icon-real > div { position: relative; margin-inline: auto; flex: none }
 .icon-reading-control {
   display: grid;

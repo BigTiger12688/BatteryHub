@@ -1,5 +1,6 @@
 //! A device's native taskbar badge. No HWND, WebView or graphics resources
 //! live in the snapshot, so it is cheap to compare before repainting.
+mod game;
 mod pixels;
 use super::{
     Meter, Severity,
@@ -11,6 +12,7 @@ use batteryhub::{
     Device,
     monitor::{Settings, hardware_warning},
 };
+pub(crate) use game::Palette as GamePalette;
 use std::ptr::null_mut;
 use windows_sys::Win32::{
     Foundation::RECT,
@@ -34,6 +36,8 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Badge {
     face: Face,
+    game: Option<GamePalette>,
+    game_dock_light: bool,
     pixel: Option<pixels::Skin>,
     composition: Option<Composition>,
     artwork: Option<std::sync::Arc<str>>,
@@ -58,12 +62,25 @@ impl Badge {
         Self::build(d, s, None)
     }
 
-    pub(crate) fn game(d: &Device, m: &batteryhub::monitor::Monitor) -> Self {
-        match m.settings.game_overlay.style.as_str() {
-            "dock" => Self::from_monitor(d, m),
-            "name" => Self::build(d, &m.settings, Some("name")),
-            _ => Self::build(d, &m.settings, Some("value")),
+    pub(crate) fn game(d: &Device, m: &batteryhub::monitor::Monitor, palette: GamePalette) -> Self {
+        let config = &m.settings.game_overlay;
+        let label = match config.style.as_str() {
+            "dock" => {
+                let mut badge = Self::from_monitor(d, m);
+                badge.game_dock_light = palette.light;
+                return badge;
+            }
+            "name" => "name",
+            _ => "value",
+        };
+        let mut badge = Self::build(d, &m.settings, Some(label));
+        if config.appearance != "theme" {
+            badge.pixel = None;
         }
+        if badge.pixel.is_none() {
+            badge.game = Some(palette);
+        }
+        badge
     }
 
     fn build(d: &Device, s: &Settings, game_label: Option<&str>) -> Self {
@@ -148,6 +165,8 @@ impl Badge {
         Self {
             pixel,
             face: Face::new(meter, style, color, named, Some(icon)),
+            game: None,
+            game_dock_light: false,
             composition,
             artwork: pref.and_then(|p| p.dock_image.clone()),
             severity,
@@ -163,15 +182,31 @@ impl Badge {
         }
     }
 
+    pub(crate) fn render_game(&self, w: i32, h: i32) -> Vec<u8> {
+        self.render(
+            w,
+            h,
+            self.game.map_or(self.game_dock_light, |p| p.light),
+            false,
+            true,
+        )
+    }
+
+    pub(crate) fn layout_size(
+        design: &batteryhub::monitor::IconLayout,
+        dpi: u32,
+        max_height: u32,
+    ) -> (i32, i32) {
+        // Resolve logical dimensions only once, including unfinished designs.
+        let scale = (f64::from(dpi.clamp(1, 768)) / 96.)
+            .min(f64::from(max_height.max(1)) / f64::from(design.height));
+        let px = |n: u16| (f64::from(n) * scale).round().max(1.) as i32;
+        (px(design.width), px(design.height))
+    }
+
     pub(crate) fn size(&self, dpi: u32, max_height: u32) -> (i32, i32) {
         if let Some(composition) = &self.composition {
-            let design = &composition.layout;
-            // Scale once from logical units. A short taskbar must reduce both
-            // dimensions together, without changing the saved layout.
-            let scale = (f64::from(dpi.clamp(1, 768)) / 96.)
-                .min(f64::from(max_height.max(1)) / f64::from(design.height));
-            let px = |n: u16| (f64::from(n) * scale).round().max(1.) as i32;
-            return (px(design.width), px(design.height));
+            return Self::layout_size(&composition.layout, dpi, max_height);
         }
         let h = ((self.height as u64 * u64::from(dpi) + 48) / 96)
             .clamp(1, u64::from(max_height.clamp(1, 1024))) as i32;
@@ -223,7 +258,11 @@ impl Badge {
     /// give physical width and height. WebView2 expects straight RGBA, unlike
     /// the premultiplied BGRA sent to the actual taskbar window.
     pub(crate) fn preview(&self, dpi: u32, light: bool, floating: bool) -> Vec<u8> {
-        let (width, height) = self.size(dpi.clamp(96, 768), 384);
+        self.preview_at(self.size(dpi.clamp(96, 768), 384), light, floating)
+    }
+
+    pub(crate) fn preview_at(&self, size: (i32, i32), light: bool, floating: bool) -> Vec<u8> {
+        let (width, height) = size;
         let pixels = self.render(width, height, light, false, floating);
         Self::preview_pixels(width, height, &pixels)
     }
@@ -245,6 +284,34 @@ impl Badge {
         data
     }
 
+    pub(crate) fn render_layout(
+        composition: &Composition,
+        width: i32,
+        height: i32,
+        light: bool,
+        hover: bool,
+    ) -> Option<Vec<u8>> {
+        let mut rgba = composition.render_on(width as u32, height as u32, light);
+        if rgba.is_empty() || rgba.len() != width as usize * height as usize * 4 {
+            return None;
+        }
+        // The canvas owns its background, even when floating. Preserve
+        // clear pixels as near-transparent drag targets for Explorer.
+        let tint = if light { [29, 42, 62] } else { [234, 241, 255] };
+        for pixel in rgba.chunks_exact_mut(4) {
+            let a = u16::from(pixel[3]);
+            pixel.swap(0, 2);
+            for channel in &mut pixel[..3] {
+                *channel = ((u16::from(*channel) * a + 127) / 255) as u8;
+            }
+            pixel[3] = pixel[3].max(1);
+            if hover {
+                over(pixel, tint, if light { 21 } else { 32 });
+            }
+        }
+        Some(rgba)
+    }
+
     /// Top-down premultiplied BGRA, ready for UpdateLayeredWindow / AC_SRC_ALPHA.
     pub(crate) fn render(
         &self,
@@ -259,33 +326,21 @@ impl Badge {
         if !(1..=32768).contains(&width) || !(1..=1024).contains(&height) {
             return Vec::new();
         }
-        if let Some(composition) = &self.composition {
-            let mut rgba = composition.render_on(width as u32, height as u32, light);
-            if rgba.len() == width as usize * height as usize * 4 {
-                // The canvas owns its background, even when floating. Preserve
-                // clear pixels as near-transparent drag targets for Explorer.
-                let tint = if light { [29, 42, 62] } else { [234, 241, 255] };
-                for pixel in rgba.chunks_exact_mut(4) {
-                    let a = u16::from(pixel[3]);
-                    pixel.swap(0, 2);
-                    for channel in &mut pixel[..3] {
-                        *channel = ((u16::from(*channel) * a + 127) / 255) as u8;
-                    }
-                    pixel[3] = pixel[3].max(1);
-                    if hover {
-                        over(pixel, tint, if light { 21 } else { 32 });
-                    }
-                }
-                return rgba;
-            }
+        if let Some(composition) = &self.composition
+            && let Some(pixels) = Self::render_layout(composition, width, height, light, hover)
+        {
+            return pixels;
         }
         let layout = self.layout(height);
         let mut image = vec![0; width as usize * height as usize * 4];
-        let light = self.pixel.map_or(light, |p| p.light);
-        if let Some(skin) = self.pixel {
+        let pixel = self
+            .pixel
+            .map(|p| if floating { p } else { p.embedded(light) });
+        let light = pixel.map_or(light, |p| p.light);
+        if let Some(skin) = pixel.filter(|_| floating) {
             skin.plate(&mut image, width, height, hover);
         } else {
-            plate(&mut image, width, height, light, hover, floating);
+            plate(&mut image, width, height, light, hover, floating, self.game);
         }
 
         let side = layout.side.min(width).min(height);
@@ -305,9 +360,19 @@ impl Badge {
                     light,
                 )
             })
+            .or_else(|| pixel.map(|p| p.image(side as usize, self.current, self.severity)))
             .or_else(|| {
-                self.pixel
-                    .map(|p| p.image(side as usize, self.current, self.severity))
+                if let (Some(palette), Face::Glyph(_, kind)) = (self.game, self.face) {
+                    Some(icons::glyph(
+                        side as usize,
+                        side as usize,
+                        palette.accent,
+                        kind,
+                        false,
+                    ))
+                } else {
+                    None
+                }
             })
             .unwrap_or_else(|| self.face.on_light(light).image(side as usize));
         for (index, rgba) in icon.rgba().chunks_exact(4).enumerate() {
@@ -339,27 +404,48 @@ impl Badge {
             } else {
                 (available - layout.value).max(0)
             };
-            let ink = self
-                .pixel
-                .map_or(ink, |p| p.text(self.current, self.severity));
-            let muted = self.pixel.map_or(muted, |p| p.text(false, self.severity));
-            let mask = self
-                .pixel
-                .filter(|_| self.name.is_empty())
-                .and_then(|_| pixels::digits(&self.value, available, height, layout.font))
-                .unwrap_or_else(|| {
-                    text_mask(
-                        &self.name,
-                        &self.value,
-                        available,
-                        height,
-                        layout.font,
-                        value_x,
-                        "Segoe UI",
-                        FW_SEMIBOLD as i32,
-                        "center",
-                    )
-                });
+            let (ink, muted) = self.game.map_or((ink, muted), |palette| {
+                let ink = if self.severity == Severity::Normal {
+                    palette.ink
+                } else {
+                    icons::alert_text(self.severity, palette.paper)
+                };
+                (ink, icons::pixel::mix(palette.paper, palette.ink, 80))
+            });
+            let ink = pixel.map_or(ink, |p| p.text(self.current, self.severity));
+            let muted = pixel.map_or(muted, |p| p.text(false, self.severity));
+            // Device names still use Windows text shaping. Give the reading
+            // its own pixel grid whether or not a name precedes it.
+            let value_width = available - value_x;
+            let raster =
+                pixel.and_then(|_| pixels::digits(&self.value, value_width, height, layout.font));
+            let windows_text = |value: &str| {
+                text_mask(
+                    &self.name,
+                    value,
+                    available,
+                    height,
+                    layout.font,
+                    value_x,
+                    "Segoe UI",
+                    FW_SEMIBOLD as i32,
+                    "center",
+                )
+            };
+            let mask = match raster {
+                None => windows_text(&self.value),
+                Some(mask) if value_x == 0 => mask,
+                Some(mask) => {
+                    let mut combined = windows_text("");
+                    for (row, glyphs) in combined
+                        .chunks_exact_mut(available as usize)
+                        .zip(mask.chunks_exact(value_width as usize))
+                    {
+                        row[value_x as usize..].copy_from_slice(glyphs);
+                    }
+                    combined
+                }
+            };
             for (i, alpha) in mask.into_iter().enumerate() {
                 if alpha == 0 {
                     continue;
@@ -409,13 +495,23 @@ fn over(pixel: &mut [u8], [red, green, blue]: Rgb, alpha: u8) {
     }
 }
 
-fn plate(image: &mut [u8], width: i32, height: i32, light: bool, hover: bool, floating: bool) {
+fn plate(
+    image: &mut [u8],
+    width: i32,
+    height: i32,
+    light: bool,
+    hover: bool,
+    floating: bool,
+    game: Option<GamePalette>,
+) {
     // A zero-alpha pixel in a layered window lets the pointer pass through.
     // Keep the entire rectangular drag target alive, even around rounded corners.
     let w = width as f32 / 2.;
     let h = height as f32 / 2.;
     let radius = (h * 0.56).min(w);
-    let (paper, edge) = if light {
+    let (paper, edge) = if let Some(palette) = game {
+        (palette.paper, palette.accent)
+    } else if light {
         ([250, 252, 255], [29, 42, 62])
     } else {
         ([24, 29, 37], [234, 241, 255])
@@ -594,7 +690,9 @@ pub(super) fn text_mask(
             if value_x > 0 && !name.is_empty() {
                 draw(&name, 0, (2 * value_x - font / 2).max(1), 0);
             }
-            draw(&value, 2 * value_x, w, align);
+            if !value.is_empty() {
+                draw(&value, 2 * value_x, w, align);
+            }
             if GdiFlush() != 0 {
                 let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), len);
                 let stride = (w * 4) as usize;
@@ -768,6 +866,50 @@ mod tests {
         pref.dock_label = Some("icon".into());
         assert_eq!(Badge::new(&d, &s).size(144, 96), (63, 63));
         assert_eq!(Badge::new(&d, &s).size(144, 52), (52, 52));
+    }
+
+    #[test]
+    fn pixel_taskbar_keeps_the_shell_surface_and_positions_readings_independently_of_names() {
+        for dark in [true, false] {
+            for light in [true, false] {
+                for size in ["compact", "normal", "large"] {
+                    let mut settings = Settings {
+                        theme_dark: "moon-dune".into(),
+                        theme_light: "mint-sprout".into(),
+                        dark: Some(dark),
+                        dock_size: size.into(),
+                        ..Default::default()
+                    };
+                    for connected in [true, false] {
+                        let mut d = mouse(100);
+                        d.kind = "headset".into();
+                        d.connected = connected;
+                        for dpi in [96, 120, 144, 192] {
+                            settings.edit(&d.key).dock_label = None;
+                            let compact = Badge::new(&d, &settings);
+                            let (w, h) = compact.size(dpi, 80);
+                            let raw = compact.render(w, h, light, false, false);
+                            let floating = compact.render(w, h, light, false, true);
+                            let gap = ((h / 2 * w + compact.layout(h).text - 1) * 4 + 3) as usize;
+                            assert_eq!(raw[gap], 1);
+                            assert!(floating[gap] > 240);
+                            settings.edit(&d.key).dock_label = Some("name".into());
+                            let named = Badge::new(&d, &settings);
+                            let (nw, nh) = named.size(dpi, 80);
+                            assert!(nw > w && nh == h);
+                            let with_name = named.render(nw, nh, light, false, false);
+                            let suffix = ((w - compact.layout(h).text) * 4) as usize;
+                            for (a, b) in raw
+                                .chunks_exact(w as usize * 4)
+                                .zip(with_name.chunks_exact(nw as usize * 4))
+                            {
+                                assert_eq!(&a[a.len() - suffix..], &b[b.len() - suffix..]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

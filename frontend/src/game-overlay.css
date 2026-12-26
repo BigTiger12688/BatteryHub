@@ -23,7 +23,7 @@
 .game-stage > * { margin: auto }
 .game-demo { flex: none; display: flex; align-items: center }
 .game-demo canvas { max-width: none; height: auto; display: block }
-.game-overlay .game-tabs { width: 100%; gap: 4px; min-width: 0 }
+.game-overlay .game-tabs, .game-edge .game-tabs { width: 100%; gap: 4px; min-width: 0 }
 .game-tabs .tabs__list-container { max-width: 100%; border-bottom: 1px solid var(--separator) }
 .game-tabs .tabs__list[data-orientation="horizontal"] { width: 100%; flex-wrap: wrap; justify-content: start; gap: 4px }
 .game-tabs .tabs__tab { min-width: 0; padding: 9px 12px; font-size: 13px; gap: 6px; height: auto; text-align: center }
@@ -68,21 +68,37 @@
   align-items: center; gap: 12px; padding-block: 10px; font-variant-numeric: tabular-nums; font-size: 13px;
 }
 .game-results > div + div { border-top: 1px solid var(--separator) }
+.game-results > div > :is(span,strong) { overflow-wrap: anywhere; min-width: 0 }
 .game-results > div > svg { color: var(--accent-ink) }
 .game-results strong[data-change="1"] { color: var(--success) }
 .game-results strong[data-change="0"],.game-charged { color: var(--muted) }
 .game-foot { border-top: 1px solid var(--separator); padding-top: 12px }
-.game-legend, .game-legend span, .game-legend i { display: flex; align-items: center; gap: 8px }
-.game-legend { flex-wrap: wrap; gap: 16px; font-size: 13px }
-.game-legend i { background: #171c25; padding: 6px 7px; border-radius: 4px; width: 64px; gap: 3px }
-.game-legend b { display: block; height: 4px; flex: 1; background: #ffd935 }
-.game-legend span:nth-child(2) b { background: #ff8c2d }
-.game-legend span:nth-child(3) b { background: #ff4c5b }
+.game-swatch-list { display: grid; gap: 6px; min-width: 0 }
+.game-swatch {
+  position: relative; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; border-radius: var(--field-radius); padding: 8px 12px;
+  min-height: 40px; background: var(--surface-secondary); font-size: 13px; overflow-wrap: anywhere;
+}
+.game-swatch-value { display: flex; align-items: center; gap: 10px; flex-shrink: 0 }
+.game-swatch code { font-size: 12px; color: var(--muted) }
+.game-swatch i { width: 22px; height: 22px; border: 1px solid var(--separator); border-radius: 6px }
+.game-swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+.game-swatch:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
+.game-edge-stage {
+  min-width: 0; max-height: none; padding: 0;
+  border-radius: 5px; align-items: flex-start;
+}
+/* Leave room for a native bar rendered at a second monitor's higher DPI. */
+.game-edge-stage > * { margin: 0 }
+.game-edge-stage:is([data-side="left"],[data-side="right"]) { flex-direction: column }
+.game-edge-stage:is([data-side="right"],[data-side="bottom"]) { align-items: flex-end }
+.game-edge .game-inline > .mode-buttons .button { overflow-wrap: anywhere }
 .game-devices { max-height: 340px; overflow: auto }
 @container game (max-width: 660px) {
   .game-fields { grid-template-columns: minmax(0,1fr); gap: 18px }
   .game-field + .game-field { border-top: 1px solid var(--separator); padding-top: 14px }
   .game-tabs .tabs__list[data-orientation="horizontal"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .game-edge .game-tabs .tabs__list[data-orientation="horizontal"] { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .game-tabs .tabs__tab { padding-inline: 5px; width: 100% }
   .game-results > div { grid-template-columns: auto minmax(0,1fr) auto; gap: 6px }
   .game-results > div > span:first-of-type { grid-column: 2 / -1 }

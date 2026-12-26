@@ -6,9 +6,8 @@ use windows_sys::Win32::Foundation::POINT;
 pub(super) struct Frame {
     pub size: (i32, i32),
     tiles: Vec<(Bounds, Badge)>,
-    light: bool,
     editing: bool,
-    signal: Option<Severity>,
+    signal: Option<(i32, [u8; 4])>,
 }
 
 // Large device lists wrap at the output boundary, never across displays.
@@ -75,7 +74,6 @@ impl Frame {
         (!tiles.is_empty()).then_some(Self {
             size,
             tiles,
-            light: config.light,
             editing,
             signal: None,
         })
@@ -90,13 +88,20 @@ impl Frame {
             px(config.edge_length).max(12),
             px(config.edge_thickness).max(2),
         );
-        let (w, h) = if config.vertical { (b, a) } else { (a, b) };
+        let vertical = matches!(config.edge_side.as_str(), "left" | "right");
+        let (w, h) = if vertical { (b, a) } else { (a, b) };
+        let (segments, color) = match level {
+            Severity::Emergency => (3, &config.edge_colors[2]),
+            Severity::Critical => (2, &config.edge_colors[1]),
+            _ => (1, &config.edge_colors[0]),
+        };
+        let rgb = u32::from_str_radix(color.strip_prefix('#')?, 16).ok()?;
+        let [_, r, g, b] = rgb.to_be_bytes();
         Some(Self {
             size: (w.min(area.w), h.min(area.h)),
             tiles: vec![],
-            light: false,
             editing: false,
-            signal: Some(level),
+            signal: Some((segments, [b, g, r, 255])),
         })
     }
 
@@ -107,17 +112,12 @@ impl Frame {
     pub fn draw(&self) -> Vec<u8> {
         let (w, h) = self.size;
         let mut pixels = vec![0u8; (w * h * 4) as usize];
-        if let Some(level) = self.signal {
-            // BGRA. Segments also convey urgency when colours are hard to tell
-            // apart. No animation loop, permanent glow or full-screen tint.
-            let (segments, ink) = match level {
-                Severity::Emergency => (3, [91, 76, 255, 255]),
-                Severity::Critical => (2, [45, 140, 255, 255]),
-                _ => (1, [53, 217, 255, 255]),
-            };
+        if let Some((segments, ink)) = self.signal {
+            // Segments also convey urgency when colours are hard to tell apart.
             let (length, thickness) = (w.max(h), w.min(h));
             let border = i32::from(thickness >= 4);
-            let gap = (thickness / 2).clamp(1, 5);
+            // At the shortest length a thick three-part strip still needs a visible centre.
+            let gap = (thickness / 2).clamp(1, (length / (3 * segments)).clamp(1, 5));
             for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
                 let (x, y) = (i as i32 % w, i as i32 / w);
                 let (l, t) = if w >= h { (x, y) } else { (y, x) };
@@ -144,7 +144,7 @@ impl Frame {
             }
         }
         for (tile, badge) in &self.tiles {
-            let image = badge.render(tile.w, tile.h, self.light, false, true);
+            let image = badge.render_game(tile.w, tile.h);
             for (row, data) in image.chunks_exact(tile.w as usize * 4).enumerate() {
                 let i = (((tile.y as usize + row) * w as usize) + tile.x as usize) * 4;
                 pixels[i..i + data.len()].copy_from_slice(data);
@@ -173,6 +173,17 @@ pub(super) fn place(area: Bounds, (w, h): (i32, i32), x: u16, y: u16) -> Bounds 
         w,
         h,
     }
+}
+
+pub(super) fn place_signal(area: Bounds, size: (i32, i32), config: &GameOverlay) -> Bounds {
+    let offset = config.edge_offset;
+    let (x, y) = match config.edge_side.as_str() {
+        "left" => (0, offset),
+        "right" => (10000, offset),
+        "bottom" => (offset, 10000),
+        _ => (offset, 0),
+    };
+    place(area, size, x, y)
 }
 
 pub(super) fn drop_at(
@@ -227,7 +238,8 @@ mod tests {
     fn signal_uses_one_two_or_three_segments_without_creating_text_or_controls() {
         for vertical in [true, false] {
             let config = GameOverlay {
-                vertical,
+                edge_side: if vertical { "left" } else { "top" }.into(),
+                vertical: !vertical,
                 ..Default::default()
             };
             assert!(Frame::signal(&config, 96, LEFT, Severity::Normal).is_none());
@@ -253,9 +265,68 @@ mod tests {
     }
 
     #[test]
+    fn shortest_thickest_emergency_signal_keeps_three_visible_segments() {
+        let config = GameOverlay {
+            edge_length: 24,
+            edge_thickness: 12,
+            ..Default::default()
+        };
+        let frame = Frame::signal(&config, 96, LEFT, Severity::Emergency).unwrap();
+        let pixels = frame.draw();
+        let samples: Vec<_> = std::iter::once(false)
+            .chain(
+                pixels
+                    .chunks_exact(4)
+                    .skip(6 * 24)
+                    .take(24)
+                    .map(|px| px[3] > 0),
+            )
+            .collect();
+        assert_eq!(samples.windows(2).filter(|p| !p[0] && p[1]).count(), 3);
+    }
+
+    #[test]
+    fn signal_edges_honor_position_scale_and_custom_color_on_negative_work_areas() {
+        for side in ["top", "right", "bottom", "left"] {
+            for offset in [0, 5000, 10000] {
+                let c = GameOverlay {
+                    edge_side: side.into(),
+                    edge_offset: offset,
+                    edge_colors: ["#123456", "#ABCDEF", "#987654"].map(String::from),
+                    ..Default::default()
+                };
+                let frame = Frame::signal(&c, 192, LEFT, Severity::Critical).unwrap();
+                let r = place_signal(LEFT, frame.size, &c);
+                assert!(
+                    frame
+                        .draw()
+                        .chunks_exact(4)
+                        .any(|p| p == [0xEF, 0xCD, 0xAB, 255])
+                );
+                match side {
+                    "top" | "bottom" => {
+                        assert_eq!(frame.size, (144, 8));
+                        assert_eq!(r.y, if side == "top" { -720 } else { 712 });
+                        assert_eq!(r.x, -2560 + 2416 * i32::from(offset) / 10000);
+                    }
+                    _ => {
+                        assert_eq!(frame.size, (8, 144));
+                        assert_eq!(r.x, if side == "left" { -2560 } else { -8 });
+                        assert_eq!(r.y, -720 + 1296 * i32::from(offset) / 10000);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn devices_wrap_on_the_same_monitor_and_draw_premultiplied_pixels() {
         let m = Monitor::open(true);
-        let badge = Badge::game(&batteryhub::demo()[0], &m);
+        let badge = Badge::game(
+            &batteryhub::demo()[0],
+            &m,
+            crate::shell_tray::dock::GamePalette::resolve(&m.settings),
+        );
         let badges = vec![badge; 16];
         let area = Bounds {
             w: 320,

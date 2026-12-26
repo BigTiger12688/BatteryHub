@@ -21,7 +21,7 @@ pub(super) struct Skin {
     pub(super) light: bool,
 }
 
-fn system_is_dark() -> bool {
+pub(super) fn system_is_dark() -> bool {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
@@ -65,9 +65,29 @@ impl Skin {
         })
     }
 
+    // An embedded badge sits directly on Explorer's surface. Keep the
+    // sprite palette, but use an outline and digits visible on that surface
+    // even when the app theme and Windows taskbar have opposite brightness.
+    pub(super) fn embedded(self, light: bool) -> Self {
+        let paper = if light { [242, 245, 248] } else { [32, 33, 36] };
+        let outline = if light == self.light {
+            self.ink
+        } else {
+            self.paper
+        };
+        Self {
+            light,
+            paper,
+            ink: icons::fine_stroke(outline, paper),
+            accent: icons::visible_ink(self.accent, light),
+            highlight: icons::visible_ink(self.highlight, light),
+            ..self
+        }
+    }
+
     pub(super) fn text(self, current: bool, severity: Severity) -> Rgb {
         if !current {
-            mix(self.paper, self.ink, 70)
+            icons::fine_stroke(mix(self.paper, self.ink, 78), self.paper)
         } else if severity == Severity::Normal {
             self.ink
         } else {
@@ -118,11 +138,36 @@ impl Skin {
                 if current {
                     color
                 } else {
-                    mix(self.paper, color, 62)
+                    mix(self.paper, color, 76)
                 }
             }),
         )
     }
+}
+
+// Use a real mark at numeral height. A font multiplication sign occupies
+// only the x-height and used to shrink to a faint 5px in compact mode.
+fn status_mark(offline: bool, w: i32, h: i32, font: i32) -> Option<Vec<u8>> {
+    let side = font.min(w).min(h);
+    if side < 5 {
+        return None;
+    }
+    let radius = (side - 1) / 2;
+    let weight = (side / 8).max(1);
+    let mut mask = vec![0; (w * h) as usize];
+    for y in -radius..=radius {
+        for x in -radius..=radius {
+            let distance = if offline {
+                (x.abs() - y.abs()).abs()
+            } else {
+                y.abs()
+            };
+            if distance <= weight {
+                mask[((h / 2 + y) * w + w / 2 + x) as usize] = 255;
+            }
+        }
+    }
+    Some(mask)
 }
 
 // Five by seven numerals leave enough width for "100%" even in compact
@@ -141,6 +186,9 @@ pub(super) fn digits(value: &str, w: i32, h: i32, font: i32) -> Option<Vec<u8>> 
         [14, 17, 17, 15, 1, 1, 14],
         [24, 25, 2, 4, 8, 19, 3],
     ];
+    if matches!(value, "×" | "—") {
+        return status_mark(value == "×", w, h, font);
+    }
     let number = value.strip_suffix('%')?;
     if number.is_empty() || number.len() > 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -191,6 +239,24 @@ mod tests {
                 assert!(count > side * side / 4);
                 assert!(samples.insert(image.rgba().to_vec()));
             }
+        }
+    }
+
+    #[test]
+    fn pixel_marks_use_the_reading_height_without_resembling_a_zero() {
+        for (h, font) in [(26, 12), (34, 14), (42, 16), (52, 24)] {
+            let w = font * 3;
+            let x = digits("×", w, h, font).unwrap();
+            let dash = digits("—", w, h, font).unwrap();
+            assert_ne!(x, dash);
+            assert_ne!(x, digits("0%", w, h, font).unwrap());
+            let rows = x
+                .chunks_exact(w as usize)
+                .filter(|r| r.contains(&255))
+                .count();
+            assert!(rows >= (font - 1) as usize);
+            assert_eq!(x[(h / 2 * w + w / 2) as usize], 255);
+            assert_eq!(dash[(h / 2 * w + w / 2) as usize], 255);
         }
     }
 

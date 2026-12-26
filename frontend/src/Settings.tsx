@@ -5,7 +5,7 @@ import { LevelSettings } from "./Levels"
 import { CardStudio, type CardEntry } from "./CardStudio"
 import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
-import { AppearanceMode, ThemePicker } from "./ThemePicker"
+import { ThemePicker } from "./ThemePicker"
 import { TraySettings, GameSettings, type TrayView } from "./Personalization"
 import { SoundSettings, SoundShortcut } from "./SoundSettings"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
@@ -31,8 +31,7 @@ import {
   FileText,
   FolderOpen,
   History,
-  Monitor,
-  Palette,
+  Languages,
   Plus,
   RefreshCw,
   ScanLine,
@@ -267,23 +266,12 @@ function General({
   openTray,
 }: GroupProps & { run: Run; busy: boolean; openTray: (view: TrayView) => void }) {
   const s = snap.settings
-  const overlay = { enabled: false, low_only: true, opacity: 85, corner: "topRight", excluded: [] as string[], ...s.overlay }
-  const updateOverlay = (patch: Partial<typeof overlay>) => change({ overlay: patch })
   const status = snap.startupStatus
   const alternate = status === "other" || status === "duplicate"
   const managed = status === "disabled" || status === "external" || status === "unknown"
-  const startupHint = {
-    disabled: t("已在 Windows 中禁用，请在启动应用中开启。"),
-    external: t("其他启动项已指向本程序。"),
-    unknown: t("无法确认启动状态，请检查 Windows 设置。"),
-    stale: t("自启路径已失效，开启后将修复。"),
-  }
   return (
     <>
-      <Section title={t("外观与启动")} icon={Palette}>
-        <Row title={t("外观模式")}>
-          <AppearanceMode snap={snap} change={change} />
-        </Row>
+      <Section title={t("语言与启动")} icon={Languages}>
         <Row title={t("显示语言")}>
           <Choice
             label={t("显示语言")}
@@ -293,10 +281,7 @@ function General({
           />
         </Row>
         {alternate || status === "broken" ? (
-          <Row title={t("开机自启")} hint={
-            (status === "broken" ? t("自启文件已丢失，请修复安装。") : status === "duplicate" ? t("检测到多个自启动项。") : t("已启用，登录时启动另一份 BatteryHub。"))
-            + (snap.startupPath ? " " + snap.startupPath : "")
-          }>
+          <Row title={t("开机自启")}>
             <div className="flex flex-wrap items-center gap-2">
               {alternate && <Confirm startup label={t("仅启动当前版本")} title={t("开机自启")}
                 body={t("替换现有启动项。便携版登录后以普通权限运行。")}
@@ -307,7 +292,7 @@ function General({
             </div>
           </Row>
         ) : managed ? (
-          <Row title={t("开机自启")} hint={startupHint[status]}>
+          <Row title={t("开机自启")}>
             <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => run("startupSettings")}>
               {t("启动应用")}
             </Button>
@@ -315,7 +300,6 @@ function General({
         ) : (
           <Toggle
             title={t("开机自启")}
-            hint={status === "stale" ? startupHint.stale : t("登录 Windows 后自动启动 BatteryHub。")}
             value={snap.startup}
             disabled={snap.demo || busy}
             set={(enabled) => run("startup", { enabled })}
@@ -333,39 +317,8 @@ function General({
           </Button>
         </Row>)}
       </Section>
-      <Section title={t("全屏电量浮层")} icon={Monitor}>
-        <Toggle title={t("全屏时显示电量")}
-          hint={t("在全屏应用上方显示实时读数，鼠标可穿透。游戏模式生效时，已开启的游戏电量浮窗优先。独占全屏可能不显示。")}
-          value={overlay.enabled} set={enabled => updateOverlay({ enabled })} />
-        <Row title={t("预览浮层")} hint={t("用示例电量显示 6 秒。")}>
-          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => run("previewOverlay")}>
-            {t("预览浮层")}
-          </Button>
-        </Row>
-        <ChoiceRow corner={overlay.corner} set={corner => updateOverlay({ corner })} />
-        <Amount title={t("不透明度")} unit="%" min={35} max={100} value={overlay.opacity}
-          set={opacity => updateOverlay({ opacity })} />
-        <Toggle title={t("仅显示低电量设备")} value={overlay.low_only} set={low_only => updateOverlay({ low_only })} />
-        <details className="overlay-devices">
-          <summary>{t("选择浮层设备")}</summary>
-          {snap.devices.filter(d => !d.pref.hidden).map(d => (
-            <Toggle key={d.key} title={d.title} value={!overlay.excluded.includes(d.key)}
-              set={yes => updateOverlay({ excluded: yes ? overlay.excluded.filter(k => k !== d.key) : [...overlay.excluded, d.key] })} />
-          ))}
-          {!snap.devices.some(d => !d.pref.hidden) && <p className="text-sm text-muted">{t("没有可用设备")}</p>}
-        </details>
-      </Section>
     </>
   )
-}
-
-function ChoiceRow({ corner, set }: { corner: string; set: (corner: string) => void }) {
-  return <Row title={t("浮层位置")}>
-    <Choice label={t("浮层位置")} value={corner} set={set} options={[
-      ["topLeft", t("左上角")], ["topRight", t("右上角")],
-      ["bottomLeft", t("左下角")], ["bottomRight", t("右下角")],
-    ]} />
-  </Row>
 }
 
 function HoverRules({ snap, change }: GroupProps) {
@@ -1023,7 +976,7 @@ export function SettingsPage({
     void save(patch).catch((e) => setError(localizeMessage(e)))
   }
   async function run(name: string, data?: Record<string, unknown>) {
-    if (pending || (snap.demo && name !== "previewOverlay")) return
+    if (pending || snap.demo) return
     setPending(name)
     setError("")
     setStatus("")
@@ -1058,7 +1011,7 @@ export function SettingsPage({
         soundLink={<SoundShortcut field="normal_sound" settings={snap.settings} open={()=>setTab("sounds")} />}
         settings={snap.settings}
         change={change}
-        name={snap.devices.find((d) => !d.pref.hidden && d.live)?.title ?? t("无线键盘")}
+        device={snap.devices.find((d) => !d.pref.hidden && d.live)}
       />,
     ],
     [
