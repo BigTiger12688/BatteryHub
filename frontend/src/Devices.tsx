@@ -38,6 +38,13 @@ export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean })
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
 export function status(d: Device, levels: Levels, compact = false) {
   if (!d.connected) return t("未连接")
+  if (!d.live) {
+    if (d.readingReason === "noResponse") return t("设备未响应")
+    if (d.readingReason === "deferred") return t("推迟查询")
+    if (d.readingReason === "charging") return t("充电中")
+    if (d.readingReason === "pending") return t("等待读数")
+    if (d.readingReason === "waiting" && !d.batteries?.some(c => c.online)) return t("等待读数")
+  }
   if (d.asleep) return t("休眠")
   if (d.pendingReading) return t("等待读数")
   if (!d.live) {
@@ -101,8 +108,20 @@ function Cells({ d, percent = true, compact = false }: { d: Device; percent?: bo
 }
 
 export function lastReadingTime(d: Device) {
-  if (d.cachedAt == null) return undefined
-  return t("上次更新") + " " + new Date(d.cachedAt * 1000).toLocaleString(dateLocale())
+  const time = d.lastReadingAt ?? d.cachedAt
+  if (time == null) return undefined
+  const ago = age(d)
+  return t("上次更新") + " " + new Date(time * 1000).toLocaleString(dateLocale()) + (ago ? " · " + ago : "")
+}
+
+function age(d: Device) {
+  const sec = d.readingAgeSeconds
+  if (sec == null || d.live || sec < 0) return ""
+  const format = new Intl.RelativeTimeFormat(dateLocale(), { style: "short" })
+  if (sec < 60) return format.format(-sec, "second")
+  if (sec < 3600) return format.format(-Math.floor(sec / 60), "minute")
+  if (sec < 86400) return format.format(-Math.floor(sec / 3600), "hour")
+  return format.format(-Math.floor(sec / 86400), "day")
 }
 
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
@@ -173,6 +192,7 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
       <span className="previous" title={lastReadingTime(d)}>
         <Icon size={16} strokeWidth={1.7} aria-hidden />
         {last ? t("上次电量") : !d.connected ? t("等待重连") : d.asleep ? t("休眠") : t("等待读数")}
+        {last && age(d) && <span className="truncate">{age(d)}</span>}
         {last && <strong>{formatReading(d)}</strong>}
       </span>
     )
@@ -389,7 +409,9 @@ export function Hover({ snap }: { snap: Snapshot }) {
                     </>
                   ) : (
                     <span className="runtime-line">
-                      <span className="truncate">{status(d, deviceLevels(d, snap.settings), true)}</span>
+                      <span className="truncate" title={lastReadingTime(d)}>
+                        {[status(d, deviceLevels(d, snap.settings), true), age(d)].filter(Boolean).join(" · ")}
+                      </span>
                       {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
                     </span>
                   )}

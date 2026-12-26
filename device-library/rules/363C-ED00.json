@@ -9,21 +9,10 @@
     "icon": "mouse",
     "endpoints": [
       {
-        "collection": [
-          65440,
-          2
-        ],
+        "collection": [65440,2],
         "sizes": [
-          [
-            0,
-            128,
-            128
-          ],
-          [
-            1,
-            128,
-            128
-          ]
+          [0,128,128],
+          [1,128,128]
         ],
         "kind": "mouse",
         "key": "hid:{id}",
@@ -33,60 +22,102 @@
         "reads": [
           {
             "template": "AJ",
-            "waits": [
-              500
-            ]
+            "waits": [500]
           }
         ]
+      }
+    ],
+    "flows": [
+      {
+        "key": "hid:363C:ED00",
+        "name": "AJAZZ wireless mouse",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [160,2],
+            "min": 23,
+            "timeout": 1000,
+            "accept": [
+              [0,0,161,161,255],
+              [0,1,2,2,255],
+              [0,20,2,2,255],
+              [0,21,37,37,255],
+              [0,22,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,22]
+          }
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      },
+      {
+        "key": "hid:363C:ED00",
+        "name": "AJAZZ wireless mouse",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,256,256]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [160,2],
+            "min": 23,
+            "timeout": 1000,
+            "accept": [
+              [0,0,161,161,255],
+              [0,1,2,2,255],
+              [0,20,2,2,255],
+              [0,21,37,37,255],
+              [0,22,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,22]
+          }
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
       }
     ]
   },
   "templates": {
     "AJ": {
       "collection": "FFA0:0002",
-      "request": [
-        11,
-        19,
-        0
-      ],
+      "request": [11,19,0],
       "frames": [
         {
           "length": 21,
           "percent": 18,
           "when": [
-            [
-              0,
-              10,
-              11
-            ],
-            [
-              1,
-              19
-            ],
-            [
-              2,
-              18,
-              255
-            ],
-            [
-              3,
-              0
-            ],
-            [
-              18,
-              1,
-              100
-            ]
+            [0,10,11],
+            [1,19],
+            [2,18,255],
+            [3,0],
+            [18,1,100]
           ],
           "charging": [
-            [
-              17,
-              1
-            ],
-            [
-              20,
-              1
-            ]
+            [17,1],
+            [20,1]
           ],
           "mask": 255,
           "invertLast": true

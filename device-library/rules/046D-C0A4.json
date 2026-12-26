@@ -1,0 +1,420 @@
+{
+  "driver": {
+    "type": "Logitech"
+  },
+  "name": "Logitech G305 X",
+  "product": "046D:C0A4",
+  "config": {
+    "radio": {
+      "mode": "indexed",
+      "key": "logi",
+      "endpoints": [
+        {
+          "report": 17,
+          "length": 20,
+          "usages": [
+            [65280,2],
+            [65347,514],
+            [65347,770]
+          ],
+          "exclude": [129]
+        },
+        {
+          "report": 16,
+          "length": 7,
+          "usages": [
+            [65280,1],
+            [65347,769]
+          ],
+          "exclude": []
+        }
+      ],
+      "readMs": 15,
+      "minReply": 7,
+      "header": [1,2,3,4],
+      "errors": [255,143],
+      "errorFields": [3,4,5],
+      "direct": 255,
+      "slots": [1,2,3,4,5,6],
+      "fixedSlots": false,
+      "retryPing": false,
+      "receiverName": "receiver",
+      "receiverRange": [50432,50687],
+      "assumeDirect": false,
+      "ping": [0,29,0,0,90],
+      "directMs": 400,
+      "pingMs": 1000,
+      "versionOffset": 0,
+      "minVersion": 2,
+      "registerError": 1,
+      "lookup": [0,13],
+      "indexOffset": 0,
+      "indexRange": [1,127],
+      "functionShift": 4,
+      "functionFlags": 13,
+      "callMs": 500,
+      "unitFeature": [0,3],
+      "unitFunction": 0,
+      "unitBytes": [1,5],
+      "unitKey": "logi:unit",
+      "infoFeature": [0,5],
+      "kindFunction": 2,
+      "kindOffset": 0,
+      "kinds": [
+        [
+          0,
+          "keyboard"
+        ],
+        [
+          2,
+          "keyboard"
+        ],
+        [
+          3,
+          "mouse"
+        ],
+        [
+          4,
+          "mouse"
+        ],
+        [
+          5,
+          "mouse"
+        ],
+        [
+          8,
+          "headset"
+        ],
+        [
+          11,
+          "gamepad"
+        ],
+        [
+          12,
+          "gamepad"
+        ]
+      ],
+      "nameLengthFunction": 0,
+      "nameLengthOffset": 0,
+      "nameChunkFunction": 1,
+      "maxName": 96,
+      "prefix": "Logitech",
+      "receiverDevice": "Logitech wireless device",
+      "kind": "mouse",
+      "pageKinds": [],
+      "wiredGraceSec": 60,
+      "wirelessGraceSec": 1800,
+      "discoveryRetrySec": 600,
+      "millivolts": [2500,4800],
+      "calibratedPrefix": [31,32],
+      "curve": [
+        [4186,100],
+        [4067,90],
+        [3989,80],
+        [3922,70],
+        [3859,60],
+        [3811,50],
+        [3778,40],
+        [3751,30],
+        [3717,20],
+        [3671,10],
+        [3646,5],
+        [3579,2],
+        [3500,0]
+      ],
+      "calibratedCurve": [
+        [4100,100],
+        [3850,50],
+        [3780,30],
+        [3730,20],
+        [3650,5],
+        [3300,0]
+      ],
+      "event": {
+        "usages": [
+          [65280,1],
+          [65280,2]
+        ],
+        "input": [7,128],
+        "minLength": 7,
+        "reports": [16,17],
+        "slotOffset": 1,
+        "slotRange": [1,6],
+        "matchByte": [2,65],
+        "stateOffset": 4,
+        "mask": 64,
+        "online": 0
+      }
+    },
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "call",
+            "request": [16,4,1],
+            "min": 3,
+            "timeout": 500,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,1,100,255]
+            ],
+            "full": [
+              [0,2,3,3,255]
+            ],
+            "charging": [
+              [0,2,1,2,255]
+            ]
+          },
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,1,15,15]
+            ],
+            "full": [
+              [0,2,3,3,255]
+            ],
+            "charging": [
+              [0,2,1,2,255]
+            ],
+            "mask": 15,
+            "levels": [0,5,20,20,60,60,60,60,100,100,100,100,100,100,100,100],
+            "labels": [
+              "Full",
+              "Critical",
+              "Low",
+              "Low",
+              "Good",
+              "Good",
+              "Good",
+              "Good",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full"
+            ]
+          },
+          {
+            "from": [0,1],
+            "when": [
+              [0,2,3,3,255]
+            ],
+            "full": [
+              [0,2,3,3,255]
+            ],
+            "charging": [
+              [0,2,1,2,255]
+            ],
+            "mask": 15,
+            "scale": 0,
+            "add": 100,
+            "labels": [
+              "Full",
+              "Critical",
+              "Low",
+              "Low",
+              "Good",
+              "Good",
+              "Good",
+              "Good",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full",
+              "Full"
+            ]
+          }
+        ],
+        "fullSignal": true
+      },
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "call",
+            "request": [16,0,0],
+            "min": 3,
+            "timeout": 500,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,0,255],
+              [0,2,3,3,255]
+            ],
+            "full": [
+              [0,2,3,3,255]
+            ],
+            "charging": [
+              [0,2,1,2,255]
+            ],
+            "scale": 0,
+            "add": 100
+          },
+          {
+            "from": [0,0],
+            "when": [
+              [0,2,4,4,255]
+            ],
+            "chargeAlways": true,
+            "full": [
+              [0,2,3,3,255]
+            ]
+          },
+          {
+            "from": [0,0],
+            "when": [],
+            "full": [
+              [0,2,3,3,255]
+            ],
+            "charging": [
+              [0,2,1,2,255]
+            ]
+          }
+        ],
+        "fullSignal": true
+      },
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "call",
+            "request": [16,1,0],
+            "min": 3,
+            "timeout": 500,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "voltage": [0,0,1],
+            "scale": 0,
+            "charging": [
+              [0,2,128,255,255]
+            ]
+          }
+        ]
+      },
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "call",
+            "request": [31,32,0],
+            "min": 3,
+            "timeout": 500,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "voltage": [0,0,1],
+            "scale": 0,
+            "charging": [
+              [0,2,3,3,255]
+            ]
+          }
+        ]
+      },
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "register",
+            "request": [129,13],
+            "min": 3,
+            "timeout": 450,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,1,100,255]
+            ],
+            "charging": [
+              [0,2,33,38,255]
+            ]
+          }
+        ]
+      },
+      {
+        "key": "logi",
+        "name": "Logitech HID++",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "register",
+            "request": [129,7],
+            "min": 3,
+            "timeout": 450,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "levels": [0,5,10,20,35,50,75,100],
+            "labels": [
+              "",
+              "Critical",
+              "Critical",
+              "Low",
+              "Low",
+              "Good",
+              "Good",
+              "Full"
+            ],
+            "when": [
+              [0,0,1,7,255]
+            ],
+            "charging": [
+              [0,1,33,38,255]
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

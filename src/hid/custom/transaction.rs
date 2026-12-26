@@ -1231,21 +1231,26 @@ mod tests {
         assert!(parse_profile(&json!({"profile":v})).is_err());
     }
 
-    // Synthetic packets only. The trial is not installed as a device-library rule.
     #[test]
-    fn m220_trial_checks_the_mouse_query_and_both_echo_bytes() {
+    fn m220_retired_trial_conflicts_with_native_and_mock_checks_both_echo_bytes() {
         let raw = include_str!(
             "../../../tests/fixtures/device-trials/BatteryHub-7-b1c23d6acfab92d0.json"
         );
-        let checked = command("trialProfile", json!({"json":raw})).unwrap();
+        // Keep the archived owner-supplied file intact. Its real ID is now
+        // managed by the native mouse reader, so it cannot be issued again.
+        let archived: Profile = serde_json::from_str(raw).unwrap();
+        assert_eq!(archived.ids(), (0x17EF, 0x627F));
         assert!(
-            checked["fingerprint"]
-                .as_str()
+            support_trial::fingerprint(&archived)
                 .unwrap()
                 .starts_with("b1c23d6acfab92d0")
         );
-        let p = profile(raw);
-        assert_eq!(p.ids(), (0x17EF, 0x627F));
+        assert!(command("trialProfile", json!({"json":raw})).is_err());
+        let mut mock: Value = serde_json::from_str(raw).unwrap();
+        mock["source"]["pid"] = json!("6280");
+        let checked = command("trialProfile", json!({"profile":mock})).unwrap();
+        let p = parse_profile(&checked).unwrap();
+        assert_eq!(p.ids(), (0x17EF, 0x6280));
         let caps = Capabilities {
             input: (64, vec![4]),
             output: (64, vec![4]),

@@ -449,7 +449,17 @@ impl Endpoint {
                 timeout = child_timeout.or(timeout);
             }
         }
+        // A short stock reply or an exact echo identifies unsupported firmware.
+        // A corrupt or unknown extension must not disable this path until unplug.
+        let stock = |r: &[u8]| {
+            self.signature.is_some()
+                && r.starts_with(&self.prefix)
+                && (r.len() == self.prefix.len() + 1 || wire.request.get(1..) == Some(r))
+        };
         let accept = |r: &[u8]| {
+            if let Some((n, tests)) = &self.signature {
+                return stock(r) || (r.len() == *n && check(r, tests) && wire.decode(r).is_some());
+            }
             if self.prefix.is_empty() {
                 wire.decode(r).is_some()
             } else {
@@ -460,17 +470,19 @@ impl Endpoint {
             .waits
             .iter()
             .find_map(|ms| ask(&wire.request, timeout.unwrap_or(*ms).into(), &accept));
-        let mut device = if let Some(r) = result {
-            if self
-                .signature
-                .as_ref()
-                .is_some_and(|(n, tests)| r.len() != *n || !check(&r, tests))
-            {
+        let mut device = if result.is_some() || !self.fallback.is_empty() {
+            if result.as_deref().is_some_and(stock) {
                 reject_signature();
                 return None;
             }
-            let mut value = wire.decode(&r);
-            if !self.fallback.is_empty() && check(&r, &self.fallback_when) {
+            let mut value = result.as_deref().and_then(|r| wire.decode(r));
+            // Some receivers never answer GET_LEVEL, but do return both
+            // GET_DEVICE_INFO pages. Only try this on an explicit fallback route.
+            if !self.fallback.is_empty()
+                && result
+                    .as_deref()
+                    .is_none_or(|r| check(r, &self.fallback_when))
+            {
                 let mut replies = Vec::new();
                 for p in &self.fallback {
                     replies.push(ask(&p.request, p.timeout.into(), &|r| p.accepts(r))?)
@@ -800,6 +812,11 @@ mod tests {
         assert_eq!(select(0xd028, 0xff60, &a), Some(0x1260));
         assert_eq!(select(0xd028, 0xffc1, &b), Some(0xd064));
         assert_eq!(select(0xd026, 0xffc1, &b), Some(0xd064));
+        b[10] = 0x60;
+        assert_eq!(select(0xd026, 0xffc1, &b), Some(0xd060));
+        b[10] = 0x61;
+        assert_eq!(select(0xd026, 0xffc1, &b), None);
+        b[10] = 0x64;
         b[0] = 181;
         assert_eq!(select(0xd026, 0xffc1, &b), None);
         b[12] = 0;
@@ -857,6 +874,8 @@ mod tests {
             )
         };
         assert!(test(&raw, &mut cache).is_none());
+        assert!(!cache.blocked("p1", 2, &e));
+        assert!(test(&raw[..4], &mut cache).is_none());
         assert!(cache.blocked("p1", 2, &e));
         assert!(!cache.blocked("p2", 2, &e));
         assert!(!cache.blocked("p1", 3, &e));
@@ -867,7 +886,91 @@ mod tests {
         cache.0.clear();
         let _ = test(&raw, &mut cache);
         assert!(!cache.blocked("p1", 2, &e));
+        let mut echo = [0u8; 32];
+        echo[..2].copy_from_slice(&[32, 1]);
+        echo[31] = 33;
+        assert!(test(&echo, &mut cache).is_none());
+        assert!(cache.blocked("p1", 2, &e));
     }
+    #[test]
+    fn sonix_device_info_after_silence_needs_both_pages() {
+        for (pid, size) in [(0xfefd, 33), (0xfef9, 65), (0xfefa, 65)] {
+            let id = (0x0c45, pid);
+            let key = engine::key(id);
+            let e = engine::config(&key)
+                .endpoints
+                .into_iter()
+                .find(|e| e.matches(3, (0xff60, 97), (size, size, 0)))
+                .unwrap();
+            assert!(!e.matches(3, (0xff60, 97), (size, 32, 0)));
+            let read = |bad_page: bool| {
+                let mut count = 0;
+                let value = e.execute(
+                    id,
+                    &key,
+                    "",
+                    || panic!("unexpected signature check"),
+                    |q, _, accept| {
+                        count += 1;
+                        if count <= 2 {
+                            assert_eq!(q.len(), usize::from(size));
+                            assert_eq!(&q[..3], &[0, 32, 1]);
+                            assert_eq!(q[32], 33);
+                            return None;
+                        }
+                        let page = if count == 3 { 0 } else { 24 };
+                        assert_eq!(&q[..5], &[0, 170, 16, 24, page]);
+                        let mut r = vec![0; usize::from(size - 1)];
+                        r[..4].copy_from_slice(&[85, 16, 24, if bad_page { 0 } else { page }]);
+                        if page == 0 {
+                            r[25] = 67;
+                            r[26] = 1;
+                        }
+                        accept(&r).then_some(r)
+                    },
+                );
+                assert_eq!(count, 4);
+                value
+            };
+            let row = read(false).unwrap();
+            assert_eq!((row.percent, row.charging), (67, true));
+            assert!(read(true).is_none());
+        }
+    }
+
+    #[test]
+    fn lofree_legacy_and_extended_frames_check_band_flags_padding_and_sum() {
+        let wire = engine::report_by_id("388D:0002", "Flow").unwrap();
+        let mut r = [0u8; 32];
+        r[..9].copy_from_slice(&[32, 1, 0, 15, 1, 76, 70, 50, 1]);
+        let seal = |r: &mut [u8; 32]| {
+            r[31] = r[..31].iter().copied().fold(0, u8::wrapping_add);
+        };
+        seal(&mut r);
+        assert_eq!(wire.decode(&r), Reading::new(15, false));
+        for (level, band) in [(0, 2), (5, 2), (6, 1), (20, 1), (21, 0), (100, 0)] {
+            for flag in [0, 100, 101, 102] {
+                r[3] = level;
+                r[9..13].copy_from_slice(&[80, 1, flag, band]);
+                seal(&mut r);
+                let v = wire.decode(&r).unwrap();
+                assert_eq!(
+                    (v.percent, v.charging, v.low),
+                    (level, flag == 100, band > 0)
+                );
+                assert_eq!(v.full, (flag != 0).then_some(flag == 102));
+            }
+        }
+        for i in [3, 8, 9, 10, 11, 12, 13, 30, 31] {
+            let mut bad = r;
+            bad[i] += 1;
+            if i != 31 {
+                seal(&mut bad);
+            }
+            assert!(wire.decode(&bad).is_none(), "offset {i}");
+        }
+    }
+
     #[test]
     fn fields_and_signatures() {
         let read = |k, r: &[u8]| engine::report_by_id("3434:08A0", k).unwrap().decode(r);

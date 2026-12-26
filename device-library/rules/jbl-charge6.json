@@ -1,0 +1,75 @@
+{
+  "adapter": "Windows",
+  "id": "jbl-charge6",
+  "name": "JBL Charge 6",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "jbl-charge6",
+        "name": "JBL Charge 6",
+        "kind": "speaker",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [170,17,0],
+            "min": 0,
+            "timeout": 5000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "gatt",
+          "services": [
+            "657863656c706f696e742e636f6d0000"
+          ],
+          "names": [
+            "jbl charge 6"
+          ],
+          "values": [87,227,32,4500,1,2],
+          "audio": {
+            "rank": 10,
+            "codec": "addressedGatt",
+            "stream": {
+              "prefix": [170],
+              "group": 18,
+              "extended": [146,150,151,152,153],
+              "tagWidth": 2,
+              "lengthWidth": 1,
+              "tagInBody": true,
+              "maxBody": 4096,
+              "modelTag": 66,
+              "modelBytes": 2,
+              "addressTag": 72,
+              "batteryTag": 68,
+              "levelMask": 127,
+              "chargeMask": 128,
+              "speaker": true,
+              "expectedModel": 8419,
+              "reverseAddress": true
+            }
+          },
+          "polling": {
+            "interval": 60,
+            "retry": [60],
+            "expiry": 300,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}

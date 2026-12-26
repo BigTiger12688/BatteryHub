@@ -1,0 +1,98 @@
+{
+  "adapter": "Board",
+  "id": "3837:2015",
+  "name": "MCHOSE G87 V2",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "keyboard:3837:2015",
+        "name": "MCHOSE G87 V2",
+        "kind": "keyboard",
+        "page": 1,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,5,0,56,56],
+            "min": 41,
+            "timeout": 500,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,5,5,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,4,33,255,255]
+            ],
+            "sum": [4,8,3],
+            "lengthAt": 4,
+            "attempts": 2,
+            "padOutput": true,
+            "retryDelay": 150
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,40],
+            "mask": 127,
+            "charging": [
+              [0,40,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "interval": 600,
+        "productName": false,
+        "wired": true,
+        "cableCharge": false
+      },
+      {
+        "key": "keyboard:3837:2015",
+        "name": "MCHOSE G87 V2",
+        "kind": "keyboard",
+        "page": 65329,
+        "usages": [116],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,5,0,56,56],
+            "min": 41,
+            "timeout": 500,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,5,5,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,4,33,255,255]
+            ],
+            "sum": [4,8,3],
+            "lengthAt": 4,
+            "attempts": 2,
+            "padOutput": true,
+            "retryDelay": 150
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,40],
+            "mask": 127,
+            "charging": [
+              [0,40,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "interval": 600,
+        "productName": false,
+        "wired": true,
+        "cableCharge": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "adapter": "Headset",
+  "id": "36F9:C007",
+  "name": "XIBERIA WG800",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:36F9:C007",
+        "name": "XIBERIA WG800",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255],
+              [0,2,0,0,255],
+              [0,3,1,100,255]
+            ],
+            "exact": true,
+            "optional": true,
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [85,16,1],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,1,1,255],
+              [0,4,1,1,255]
+            ],
+            "exact": true,
+            "skipIf": [
+              [0,0,85,85,255],
+              [0,1,101,101,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          },
+          {
+            "from": [1,7],
+            "mask": 127
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      },
+      {
+        "key": "hid:36F9:C007",
+        "name": "XIBERIA WG800",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 4,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255],
+              [0,2,0,100,255],
+              [0,3,2,4,255]
+            ],
+            "attempts": 2,
+            "padOutput": true,
+            "stop": [
+              [0,0,85,85,255],
+              [0,1,10,10,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,3,3,3,255]
+            ],
+            "full": [
+              [0,3,4,4,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 1800,
+        "fallback": true
+      }
+    ]
+  }
+}

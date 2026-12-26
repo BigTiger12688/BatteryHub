@@ -1,0 +1,98 @@
+{
+  "driver": {
+    "canonical": "1B1C:2B35",
+    "protocol": "Compx",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "Corsair Sabre v2 PRO WIRELESS CF",
+  "product": "1B1C:2B35",
+  "config": {
+    "reports": [
+      "Compx"
+    ],
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Compx",
+          "layouts": [
+            {
+              "page": 65282,
+              "usage": 2,
+              "sizes": [
+                [0,17,65535],
+                [1,17,65535]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "timeouts": [500],
+          "stream": {
+            "size": 17,
+            "periodMs": 5000,
+            "freshMs": 2000,
+            "waitMs": 900,
+            "readMs": 200
+          },
+          "link": {
+            "request": [8,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,74],
+            "frame": {
+              "length": 17,
+              "percent": 6,
+              "mask": 255,
+              "when": [
+                [0,8],
+                [1,3],
+                [2,0],
+                [5,1,255],
+                [6,0,1]
+              ],
+              "charging": [],
+              "sum": 85
+            },
+            "online": 1,
+            "timeout": 500,
+            "delays": [120,320],
+            "retryTimeout": 250,
+            "emitStatus": false
+          }
+        }
+      ]
+    }
+  },
+  "templates": {
+    "Compx": {
+      "collection": "FF02:0002",
+      "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+      "frames": [
+        {
+          "length": 17,
+          "percent": 6,
+          "when": [
+            [0,8],
+            [1,4],
+            [2,0],
+            [5,1,255]
+          ],
+          "charging": [
+            [7,1,255]
+          ],
+          "mask": 255,
+          "sum": 85,
+          "voltage": [8,9]
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 8,
+        "length": 17,
+        "shift": 0,
+        "output": 17
+      }
+    }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "adapter": "Headset",
+  "id": "35BB:A217",
+  "name": "HECATE GX03 Ultra",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:35BB:A217",
+        "name": "HECATE GX03 Ultra",
+        "kind": "headset",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "descriptor": [208,64,64],
+        "steps": [
+          {
+            "op": "output",
+            "request": [208,53,187,1],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,0,208,208,255],
+              [0,1,53,53,255],
+              [0,2,187,187,255],
+              [0,3,10,10,255],
+              [0,4,0,0,255],
+              [0,5,1,1,255],
+              [0,6,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,7,1,255,255]
+            ]
+          }
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      },
+      {
+        "key": "hid:35BB:A217",
+        "name": "HECATE GX03 Ultra",
+        "kind": "headset",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "descriptor": [224,64,64],
+        "steps": [
+          {
+            "op": "output",
+            "request": [224,53,187,1],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,0,224,224,255],
+              [0,1,53,53,255],
+              [0,2,187,187,255],
+              [0,3,7,7,255],
+              [0,4,0,0,255],
+              [0,5,1,1,255],
+              [0,6,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,7,1,255,255]
+            ]
+          }
+        ],
+        "fallback": true,
+        "wired": true,
+        "grace": 1800
+      }
+    ]
+  }
+}

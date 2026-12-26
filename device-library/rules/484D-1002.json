@@ -1,0 +1,50 @@
+{
+  "adapter": "Gaming",
+  "id": "484D:1002",
+  "name": "Pulsar wireless mouse",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "pulsar:484D:1002",
+        "name": "Pulsar wireless mouse",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,8,129,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,138,0],
+            "min": 65,
+            "timeout": 700,
+            "accept": [
+              [0,1,1,1,255],
+              [0,2,8,8,255],
+              [0,3,129,129,255],
+              [0,4,1,1,255],
+              [0,7,1,100,255]
+            ],
+            "descriptorSize": true,
+            "attempts": 3,
+            "reads": 6,
+            "delay": 50
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7]
+          }
+        ],
+        "wired": false,
+        "grace": 1800,
+        "interface": 3,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,65,65]
+        ],
+        "productName": false
+      }
+    ]
+  }
+}

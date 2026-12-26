@@ -1,0 +1,51 @@
+{
+  "adapter": "Receiver",
+  "id": "3662:2012",
+  "name": "PUC Pro Symm 3 Wireless Mouse",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:3662:2012",
+        "name": "PUC Pro Symm 3 Wireless Mouse",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 1000,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,2,2,255],
+              [0,6,0,100,255],
+              [0,7,0,1,255]
+            ],
+            "sum": [0,17,1109],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "interface": 1,
+        "sizes": [
+          [0,17,17],
+          [1,17,17]
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

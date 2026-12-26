@@ -50,7 +50,7 @@ BatteryHub 分别更新软件和[设备库](../device-library/rules/)。设备�
 | --- | --- |
 | `manifest.json` | UTF-8 清单，最多 2 KiB，含 `schema`、`version`、`length`、`count`、`sha256` |
 | `manifest.json.sig` | 对清单原始字节生成的 64 字节 Ed25519 签名 |
-| `library.json` | 设备规则，最多 8 MiB、2048 条，版本号和规则数量必须与清单相同 |
+| `library.json` | 设备库不设固定规则条数上限。文件最多 8 MiB，版本号和实际规则数量必须与清单相同 |
 
 尚未公开清单时，检查会提示暂无发布，随应用提供的设备库继续工作。软件与设备库分别使用独立公钥。
 

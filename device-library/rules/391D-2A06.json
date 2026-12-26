@@ -1,0 +1,70 @@
+{
+  "driver": {
+    "family": "ByKeyboard",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "VGN V87Pro V2",
+  "product": "391D:2A06",
+  "config": {
+    "reports": [
+      "ByKeyboard"
+    ],
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "ByKeyboard",
+          "layouts": [
+            {
+              "page": 65376,
+              "usage": 97,
+              "sizes": [
+                [0,8,65535],
+                [1,64,65535]
+              ]
+            }
+          ],
+          "key": "vgn:391D:2A06:bykeyboard",
+          "kind": "keyboard",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
+  },
+  "templates": {
+    "ByKeyboard": {
+      "collection": "FF60:0061",
+      "request": [9,135,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,110],
+      "frames": [
+        {
+          "length": 64,
+          "percent": 7,
+          "when": [
+            [0,9],
+            [1,135],
+            [2,0],
+            [4,1],
+            [5,0],
+            [6,2,254]
+          ],
+          "charging": [
+            [8,1,255,240]
+          ],
+          "mask": 255,
+          "sum": 255
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "1EA7:0169",
+  "name": "Raigor mouse · 1EA7:0169",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:1EA7:0169",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 65461,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [181,5,0,0,0,0,0,0],
+            "min": 8,
+            "timeout": 1200,
+            "accept": [],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "when": [
+              [0,0,181,181,255],
+              [0,1,5,5,255],
+              [0,2,148,148,255],
+              [0,3,4,4,255],
+              [0,6,1,100,255]
+            ]
+          },
+          {
+            "from": [0,7],
+            "when": [
+              [0,0,181,181,255],
+              [0,1,103,103,255],
+              [0,7,1,100,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,8,8],
+          [1,8,8]
+        ],
+        "detectKeyboard": true,
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5,
+        "productName": true
+      }
+    ]
+  }
+}

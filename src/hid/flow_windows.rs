@@ -457,6 +457,10 @@ impl Flow {
     pub(crate) fn source(&self) -> Option<&Source> {
         self.system.as_deref()
     }
+    pub(crate) fn serial_model(&self) -> Option<String> {
+        let [v, p] = self.serial_product()?;
+        Some(format!("{v:04X}:{p:04X} {}", self.name))
+    }
     pub(crate) fn serial_product(&self) -> Option<[u16; 2]> {
         let src = self.source()?;
         src.serial?;

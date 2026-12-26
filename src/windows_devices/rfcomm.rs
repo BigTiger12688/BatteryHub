@@ -35,6 +35,7 @@ pub fn identify(group: &Group) -> Option<Model> {
         if a.needs_product && group.broadcast_model.is_none()
             || !a.vendor_tags.is_empty() && !group.vendor_rules.contains(id)
             || !name.contains(&a.must_contain)
+            || a.exclude_names.iter().any(|p| name.contains(p))
         {
             return None;
         }
@@ -80,7 +81,7 @@ pub fn identify(group: &Group) -> Option<Model> {
             || a.allow_audio && group.audio_target()
             || !services.is_empty()
             || a.match_services.iter().copied().any(advertised)
-            || named && !a.exclude_names.iter().any(|p| name.contains(p)))
+            || named)
         {
             return None;
         }
@@ -498,6 +499,10 @@ mod tests {
             ("moto buds Bose", ""),
             ("freebuds 6", "huawei"),
             ("JBL Flip 7", "jbl"),
+            ("JBL Charge 6", "jbl-charge6"),
+            ("CMF Neckband Pro", "nothing"),
+            ("Nothing Headphone (1)", "nothing"),
+            ("Neckband Pro", ""),
             ("Nothing Ear", "nothing"),
             ("Life Q35", "soundcore"),
             ("Galaxy Buds", "galaxy"),
@@ -508,6 +513,10 @@ mod tests {
         }
         g.vendor_rules.push("sony".into());
         g.services.push(0x956c7b26_d49a_4ba8_b03f_b17d393cb6e2);
+        assert_eq!(identify(&g).unwrap().rule(), "sony");
+        g.name = "WH-1000XM6".into();
+        assert!(identify(&g).is_none(), "also exclude service matches");
+        g.name = "WH-1000XM5".into();
         assert_eq!(identify(&g).unwrap().rule(), "sony");
         g.broadcast_model = Some(1);
         assert_eq!(identify(&g).unwrap().rule(), "apple");

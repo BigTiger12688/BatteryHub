@@ -1,0 +1,49 @@
+{
+  "adapter": "SoundPad",
+  "id": "413D:2204",
+  "name": "MOJHON gamepad",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "mojhon:2204",
+        "name": "MOJHON gamepad",
+        "kind": "gamepad",
+        "page": 65402,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,165,4,4,173],
+            "min": 5,
+            "timeout": 900,
+            "accept": [
+              [0,0,165,165,255],
+              [0,2,4,4,255],
+              [0,1,5,255,255]
+            ],
+            "sum": [0,0,0],
+            "lengthAt": 1,
+            "inclusive": true,
+            "trailer": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "charging": [
+              [0,1,6,255,255],
+              [0,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "grace": 300,
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "adapter": "Receiver",
+  "id": "3837:4031",
+  "name": "MCHOSE A7 V3 Pro",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:3837:4031",
+        "name": "MCHOSE A7 V3 Pro",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [77,1,1,0,0,9,0,0,8],
+            "min": 23,
+            "timeout": 400,
+            "accept": [
+              [0,0,77,77,255],
+              [0,1,1,1,255],
+              [0,4,0,0,255],
+              [0,5,9,9,255],
+              [0,8,55,55,255],
+              [0,9,56,56,255],
+              [0,3,14,255,255],
+              [0,18,1,255,255]
+            ],
+            "sum": [2,8,0],
+            "trailer": true,
+            "lengthAt": 3,
+            "xor": true,
+            "attempts": 3,
+            "padOutput": true,
+            "retryDelay": 150
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "charging": [
+              [0,19,1,1,255]
+            ]
+          }
+        ],
+        "productName": true,
+        "wired": true,
+        "sizes": [
+          [0,21,1024],
+          [1,64,1024]
+        ],
+        "deadlineMs": 1000
+      },
+      {
+        "key": "hid:3837:4031",
+        "name": "MCHOSE A7 V3 Pro",
+        "kind": "mouse",
+        "page": 65291,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [77,1,1,0,0,9,0,0,8],
+            "min": 23,
+            "timeout": 400,
+            "accept": [
+              [0,0,77,77,255],
+              [0,1,1,1,255],
+              [0,4,0,0,255],
+              [0,5,9,9,255],
+              [0,8,55,55,255],
+              [0,9,56,56,255],
+              [0,3,14,255,255],
+              [0,18,1,255,255]
+            ],
+            "sum": [2,8,0],
+            "trailer": true,
+            "lengthAt": 3,
+            "xor": true,
+            "attempts": 3,
+            "padOutput": true,
+            "retryDelay": 150
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "charging": [
+              [0,19,1,1,255]
+            ]
+          }
+        ],
+        "productName": true,
+        "wired": true,
+        "sizes": [
+          [0,21,1024],
+          [1,64,1024]
+        ],
+        "deadlineMs": 1000
+      }
+    ]
+  }
+}

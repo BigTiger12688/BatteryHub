@@ -62,6 +62,11 @@ fn transport_key(endpoint: &[u8], id: Option<String>, release: u16) -> String {
 }
 
 pub(crate) fn distinct(a: &Device, b: &Device) -> bool {
+    // A shared model key does not make a mouse and headset one battery.
+    let specific = |k: &str| !matches!(k, "" | "other" | "battery");
+    if a.kind != b.kind && specific(&a.kind) && specific(&b.kind) {
+        return true;
+    }
     fn scope(d: &Device) -> Option<(&str, &str)> {
         d.battery_identity.as_deref()?.split_once('=')
     }

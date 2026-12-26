@@ -5,7 +5,7 @@
   "pair": {
     "receiver": "1214",
     "cable": "0000",
-    "legacy": false
+    "legacy": true
   },
   "config": {
     "reports": [
@@ -22,6 +22,10 @@
         [
           19,
           19
+        ],
+        [
+          7,
+          7
         ],
         [
           13,
@@ -87,6 +91,33 @@
             ]
           ],
           "mask": 255
+        },
+        {
+          "length": 7,
+          "percent": 6,
+          "when": [
+            [
+              0,
+              187
+            ],
+            [
+              1,
+              176
+            ],
+            [
+              5,
+              1,
+              2
+            ]
+          ],
+          "charging": [
+            [
+              5,
+              2
+            ]
+          ],
+          "mask": 255,
+          "exact": true
         }
       ]
     }

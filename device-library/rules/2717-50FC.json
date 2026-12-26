@@ -1,0 +1,80 @@
+{
+  "adapter": "Shared",
+  "id": "2717:50FC",
+  "name": "Mi Mouse 4 Pro",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:2717:50FC",
+        "name": "Mi Mouse 4 Pro",
+        "kind": "mouse",
+        "page": 65283,
+        "usages": [0],
+        "sizes": [
+          [0,32,1024],
+          [1,3,1024]
+        ],
+        "pooled": [64,30],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,0,22],
+            "padOutput": true,
+            "stripId": 0,
+            "min": 4,
+            "timeout": 2000,
+            "accept": [
+              [0,0,22,22,255],
+              [0,1,2,2,255],
+              [0,2,1,1,255],
+              [0,3,0,100,255]
+            ],
+            "attempts": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          }
+        ],
+        "listenMs": 5000,
+        "grace": 1800
+      },
+      {
+        "key": "hid:2717:50FC",
+        "name": "Mi Mouse 4 Pro",
+        "kind": "mouse",
+        "page": 65283,
+        "usages": [0],
+        "sizes": [
+          [0,32,1024]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "stripId": 0,
+            "min": 4,
+            "timeout": 2000,
+            "accept": [
+              [0,0,22,22,255],
+              [0,1,2,2,255],
+              [0,2,1,1,255],
+              [0,3,0,100,255]
+            ],
+            "attempts": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          }
+        ],
+        "listen": true,
+        "fallback": true,
+        "grace": 1800
+      }
+    ]
+  }
+}

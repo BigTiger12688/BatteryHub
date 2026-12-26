@@ -25,6 +25,18 @@ function fixture(tag, extra = '') {
   return {spec, files, entry:prepare(spec, files, key)}
 }
 
+test('catalog size is bounded by bytes and the signed count must match the payload', () => {
+  const spec = describe('device-library-v42')
+  const rules = Array.from({length: 4096}, (_, i) => ({id: 'device-' + i}))
+  const data = Buffer.from(JSON.stringify({schema:1, version:42, rules}))
+  const files = count => {
+    const raw = Buffer.from(JSON.stringify({schema:1, version:42, length:data.length, count, sha256:digest(data)}))
+    return new Map(spec.files.map((name,i) => [name,[data, raw, signature(raw)][i]]))
+  }
+  assert.equal(JSON.parse(prepare(spec, files(4096), key).manifest).count,4096)
+  for (const n of [-1, 4095, 4097, 0.5]) assert.throws(() => prepare(spec, files(n), key))
+})
+
 test('only canonical release tags may select files', () => {
   for (const tag of ['../file', 'v1.2.3-../../', 'v01.2.3','device-library-v0','device-library-v4294967296'])
     assert.throws(()=>describe(tag))

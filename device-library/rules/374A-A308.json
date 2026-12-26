@@ -1,0 +1,100 @@
+{
+  "adapter": "Shared",
+  "id": "374A:A308",
+  "name": "Valkyrie M2 Pro",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:374A:A308",
+        "name": "Valkyrie M2 Pro",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [3,32,80,0,0,79,129,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,0,0,255],
+              [0,3,1,255,255],
+              [0,4,0,0,255],
+              [0,6,1,100,127]
+            ],
+            "size": 64,
+            "delay": 100,
+            "lengthCheck": [3,6],
+            "repeatDelay": 100,
+            "attempts": 3,
+            "sendOnce": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "mask": 127,
+            "charging": [
+              [0,6,128,255,255]
+            ],
+            "unless": []
+          }
+        ],
+        "sizes": [
+          [2,64,64]
+        ],
+        "wired": false,
+        "grace": 600,
+        "via": "USB"
+      },
+      {
+        "key": "hid:374A:A308",
+        "name": "Valkyrie M2 Pro",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [3,34,80,0,2,79,129,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,0,0,255],
+              [0,3,1,255,255],
+              [0,4,2,2,255],
+              [0,5,1,1,255],
+              [0,6,1,100,127]
+            ],
+            "size": 64,
+            "delay": 200,
+            "lengthCheck": [3,6],
+            "repeatDelay": 100,
+            "attempts": 3,
+            "sendOnce": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "mask": 127,
+            "charging": [
+              [0,6,128,255,255]
+            ],
+            "unless": []
+          }
+        ],
+        "sizes": [
+          [2,64,64]
+        ],
+        "wired": false,
+        "grace": 600,
+        "fallback": true,
+        "via": "USB"
+      }
+    ]
+  }
+}

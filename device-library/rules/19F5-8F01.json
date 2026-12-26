@@ -1,0 +1,48 @@
+{
+  "adapter": "Board",
+  "id": "19F5:8F01",
+  "name": "NuPhy WH80",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "keyboard:19F5:8F01",
+        "name": "NuPhy WH80",
+        "kind": "keyboard",
+        "page": 1,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,5,0,118,54,64,0,0],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,5,5,255],
+              [0,2,0,0,255],
+              [0,4,54,54,255],
+              [0,5,64,64,255],
+              [0,6,0,0,255],
+              [0,7,0,0,255],
+              [0,40,0,100,255]
+            ],
+            "exact": true,
+            "sum": [4,64,3],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,40]
+          }
+        ],
+        "wired": false,
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ]
+      }
+    ]
+  }
+}

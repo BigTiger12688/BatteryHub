@@ -1,0 +1,55 @@
+{
+  "adapter": "Windows",
+  "id": "gamesir-g8",
+  "name": "GameSir G8+",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "gamesir-g8",
+        "name": "GameSir G8+",
+        "kind": "gamepad",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "notify",
+            "request": [1,1],
+            "min": 19,
+            "timeout": 700,
+            "accept": [],
+            "exact": true,
+            "stripId": 201
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "when": [
+              [0,18,255,255,255]
+            ],
+            "scale": 0,
+            "unknown": true,
+            "chargeAlways": true
+          },
+          {
+            "from": [0,18]
+          }
+        ],
+        "system": {
+          "transport": "gatt",
+          "prefix": "gamesir-g8+",
+          "values": [34384,34399],
+          "polling": {
+            "interval": 120,
+            "retry": [60],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        },
+        "grace": 600,
+        "via": "Bluetooth LE"
+      }
+    ]
+  }
+}

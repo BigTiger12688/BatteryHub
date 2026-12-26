@@ -2,6 +2,8 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
+pub const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
+
 // Cargo can put both OUT_DIR and test executables under build/<crate>/<hash>/out.
 // Older toolchains use build/<crate>-<hash>/out.
 pub fn cargo_profile(dir: &Path) -> Option<&Path> {
@@ -30,9 +32,6 @@ pub fn paths(root: &Path) -> io::Result<Vec<String>> {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            if files.len() >= 2048 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             files.push(format!("{kind}/{name}"));
@@ -68,10 +67,22 @@ pub fn read_part(path: &Path) -> io::Result<String> {
     Ok(normalized)
 }
 pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
-    if paths.is_empty() || paths.len() > 2049 {
+    if paths.is_empty() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let read = |name: &String| read_part(&root.join(name));
+    // Limit aggregate allocation while the parallel workers are reading an
+    // installed directory. A corrupt cache must not bypass the document budget.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let remaining = AtomicUsize::new(MAX_DOCUMENT);
+    let read = |name: &String| -> io::Result<String> {
+        let doc = read_part(&root.join(name))?;
+        remaining
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_sub(doc.len())
+            })
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(doc)
+    };
     let chunk = paths.len().div_ceil(6).max(1);
     let docs = std::thread::scope(|scope| {
         let mut jobs = vec![];
@@ -90,13 +101,15 @@ pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
     let rules = &docs[1..];
     let prefix = ",\"rules\":[";
     let suffix = "]}\n";
-    let mut result = String::with_capacity(
-        header.len()
-            + prefix.len()
-            + suffix.len()
-            + rules.len().saturating_sub(1)
-            + rules.iter().map(String::len).sum::<usize>(),
-    );
+    let capacity = header.len()
+        + prefix.len()
+        + suffix.len()
+        + rules.len().saturating_sub(1)
+        + rules.iter().map(String::len).sum::<usize>();
+    if capacity > MAX_DOCUMENT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut result = String::with_capacity(capacity);
     result.push_str(header);
     result.push_str(prefix);
     for (i, rule) in rules.iter().enumerate() {

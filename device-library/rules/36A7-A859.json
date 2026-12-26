@@ -1,0 +1,80 @@
+{
+  "driver": {
+    "canonical": "36A7:A859",
+    "protocol": "DriverCore",
+    "type": "Mouse",
+    "wired": true
+  },
+  "name": "WLMouse HUAN M",
+  "product": "36A7:A859",
+  "config": {
+    "reports": [
+      "Core"
+    ],
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Core",
+          "layouts": [
+            {
+              "page": 65535,
+              "sizes": [
+                [2,65,4096]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "USB cable",
+          "graceSec": 60,
+          "group": true,
+          "priority": {
+            "usage": 0
+          },
+          "skip": 1,
+          "sleepUnless": [
+            [0,161,162,255]
+          ],
+          "feature": {
+            "waits": [60,60,60,60,60,60],
+            "attempts": 2,
+            "pad": true,
+            "reportId": 0,
+            "rejectEcho": false
+          },
+          "ignoreSleepingCharge": true
+        }
+      ]
+    }
+  },
+  "templates": {
+    "Core": {
+      "collection": "FFFF:0000",
+      "request": [0,0,0,2,2,0,131],
+      "frames": [
+        {
+          "length": 8,
+          "percent": 7,
+          "when": [
+            [0,160,162],
+            [2,2],
+            [3,2],
+            [5,131]
+          ],
+          "charging": [
+            [6,1]
+          ],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 65,
+        "shift": 1,
+        "output": 65
+      }
+    }
+  }
+}

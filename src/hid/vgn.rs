@@ -499,18 +499,40 @@ mod tests {
             (Weisheng, &[4, 0, 0, 26, 6, 0, 0, 0, 99, 0]),
             (Beiying, &[19, 74, 1, 0, 0, 30]),
         ];
+        // The first Yongjiaxin rule is now a Dragonfly 3 SE. Pin both
+        // products explicitly so file ordering cannot select a different variant.
+        let legacy = engine::BASE.wire("391D:1A03", "Yongjiaxin").unwrap();
+        let se = engine::BASE.wire("391D:1A01", "Yongjiaxin").unwrap();
+        assert_eq!(legacy.collection, se.collection);
+        assert_eq!(legacy.request, se.request);
         let mut results = Vec::new();
+        let mut extended = Vec::new();
         for &(family, seed) in cases {
-            let (page, usage) = family.usage();
-            results.extend(page.to_be_bytes());
-            results.extend(usage.to_be_bytes());
-            results.extend(family.request());
+            let wire = if family == Yongjiaxin {
+                legacy.clone()
+            } else {
+                super::super::models::wire(family)
+            };
+            let (page, usage) = wire.collection;
+            for output in [&mut results, &mut extended] {
+                output.extend(page.to_be_bytes());
+                output.extend(usage.to_be_bytes());
+                output.extend_from_slice(&wire.request);
+            }
             let mut check = |packet: &[u8]| {
-                results.extend(
-                    family
-                        .decode(packet)
-                        .map_or([255, 0], |r| [r.percent, r.charging as u8]),
-                );
+                let before = wire.decode(packet);
+                let after = if family == Yongjiaxin {
+                    se.decode(packet)
+                } else {
+                    before
+                };
+                if before != after {
+                    assert_eq!(packet, [170, 48, 0, 0, 0, 0, 0, 0, 73, 1]);
+                    assert_eq!(after, Reading::new(73, true));
+                }
+                for (out, value) in [(&mut results, before), (&mut extended, after)] {
+                    out.extend(value.map_or([255, 0], |r| [r.percent, r.charging as u8]));
+                }
             };
             for n in 0..=seed.len() {
                 check(&seed[..n]);
@@ -526,6 +548,10 @@ mod tests {
         assert_eq!(
             format!("{:x}", Sha256::digest(results)),
             "0f5ec28c779535d7afa1da98fd817f27615bcc2cdd0223ac2ffcc7170ae30073"
+        );
+        assert_eq!(
+            format!("{:x}", Sha256::digest(extended)),
+            "a608c0a853a144f518557affd9b662af56ee04c93f3f074ff49556acecb4136f"
         );
     }
 }

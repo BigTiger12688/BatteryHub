@@ -1,0 +1,67 @@
+{
+  "adapter": "Vendor",
+  "id": "248A:FF43",
+  "name": "ARDOR GAMING Fury Plus",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:248A:FF43",
+        "name": "ARDOR GAMING Fury Plus",
+        "kind": "mouse",
+        "page": 140,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "control",
+            "request": [81,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,6,6,255],
+              [0,2,1,1,255],
+              [0,10,0,1,7]
+            ],
+            "size": 21,
+            "delay": 20,
+            "vendorAt": 4,
+            "attempts": 10,
+            "sendOnce": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,10],
+            "scale": 0,
+            "when": [
+              [0,10,1,1,15]
+            ],
+            "offline": true
+          },
+          {
+            "from": [0,11],
+            "when": [
+              [0,12,0,1,255]
+            ],
+            "charging": [
+              [0,12,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,33,33],
+          [1,33,33],
+          [2,1001,1001]
+        ],
+        "cableIf": [
+          [0,10,0,0,7]
+        ],
+        "cableCharge": false,
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      }
+    ]
+  }
+}

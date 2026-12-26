@@ -1,0 +1,488 @@
+﻿范围,VID:PID,变更,本地规则名,读取方式,接入范围,规则文件,协议依据,上游PR或提交,申请表标注确认,BatteryHub实机验证
+两批申请,373B:10F0,已有,ATK wireless mouse,Shared,电量读取路径,device-library/rules/373B-10F0.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:112D,已有,ATK A9 PRO,Shared,电量读取路径,device-library/rules/373B-112D.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:11DB,已有,ATK A9 PRO MAX 2.0 NK,Shared,电量读取路径,device-library/rules/373B-11DB.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:11DC,已有,ATK / VXE NK mouse,Shared,电量读取路径,device-library/rules/373B-11DC.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1223,已有,ATK A9 2.0 NK,Shared,电量读取路径,device-library/rules/373B-1223.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1224,已有,ATK A9 PLUS 2.0 NK,Shared,电量读取路径,device-library/rules/373B-1224.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1263,已有,ATK A9 PLUS 2.0 NK,Shared,电量读取路径,device-library/rules/373B-1263.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1264,已有,ATK A9 PRO MAX 2.0 NK,Shared,电量读取路径,device-library/rules/373B-1264.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:12CD,已有,ATK / VXE wireless mouse,Shared,电量读取路径,device-library/rules/373B-12CD.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:12DC,已有,VXE R1 SE+,Shared,电量读取路径,device-library/rules/373B-12DC.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:12F5,已有,ATK / VXE wireless mouse,Shared,电量读取路径,device-library/rules/373B-12F5.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1305,已有,ATK A9 3.0 NK,Shared,电量读取路径,device-library/rules/373B-1305.json,known_receivers.cpp,#5153,,未验证
+两批申请,373B:1312,已有,ATK PHANTOM ULTIMATE,Shared,电量读取路径,device-library/rules/373B-1312.json,known_receivers.cpp,#5153,,未验证
+两批申请,0C45:FEFD,新增,AJAZZ AK820 MAX,HID,电量读取路径,device-library/rules/0C45-FEFD.json,sonix.cpp,#5153,,未验证
+两批申请,7768:6426,新增,AJAZZ AJ159 NearLink,Shared,电量读取路径,device-library/rules/7768-6426.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,7768:642C,新增,Inphic IN9 SLE,Vendor,电量读取路径,device-library/rules/7768-642C.json,known_receivers.cpp,#5153,,未验证
+两批申请,7768:642D,新增,AJAZZ AJ179 NL,Shared,电量读取路径,device-library/rules/7768-642D.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,7768:642E,新增,AJAZZ AJ179 NL P,Shared,电量读取路径,device-library/rules/7768-642E.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,7768:6438,新增,AJAZZ SLE mouse,Shared,电量读取路径,device-library/rules/7768-6438.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,7768:6D25,新增,AJAZZ AJ159 NL P,Shared,电量读取路径,device-library/rules/7768-6D25.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,7768:6D26,新增,AJAZZ AJ159 NL,Shared,电量读取路径,device-library/rules/7768-6D26.json,pressplay_icarus.cpp,#5153,,未验证
+两批申请,3329:4BA8,新增,Audeze Maxwell 2,SoundPad,电量读取路径,device-library/rules/3329-4BA8.json,audeze.cpp,#5153,,未验证
+两批申请,3329:4BA9,新增,Audeze Maxwell 2,SoundPad,电量读取路径,device-library/rules/3329-4BA9.json,audeze.cpp,#5153,,未验证
+两批申请,0C45:FEF9,新增,AULA F87S / WEIKAV NUT75 / NUT87 / VEGA108,HID,电量读取路径,device-library/rules/0C45-FEF9.json,sonix.cpp,#5153,是,未验证
+两批申请,248D:5B5E,新增,AULA SC580 SE,Gaming,电量读取路径,device-library/rules/248D-5B5E.json,misc_mice.cpp,#5153,,未验证
+两批申请,248D:5B5F,新增,AULA SC580 SE,Gaming,电量读取路径,device-library/rules/248D-5B5F.json,misc_mice.cpp,#5153,是,未验证
+两批申请,046A:00E5,新增,CHERRY MX 8.2 TKL Wireless,Keyboard,电量读取路径,device-library/rules/046A-00E5.json,cherry.cpp,#5153,,未验证
+两批申请,046A:00EC,新增,CHERRY MX 8.2 TKL Wireless,Keyboard,电量读取路径,device-library/rules/046A-00EC.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01AC,新增,CHERRY MX 2.0S Wireless,Keyboard,电量读取路径,device-library/rules/046A-01AC.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01C2,新增,CHERRY MX 8.2 Xaga TKL Wireless,Keyboard,电量读取路径,device-library/rules/046A-01C2.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01C3,新增,CHERRY MX 8.2 Xaga TKL Wireless,Keyboard,电量读取路径,device-library/rules/046A-01C3.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01CE,新增,CHERRY MX 3.0S Pokemon,Keyboard,电量读取路径,device-library/rules/046A-01CE.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01CF,新增,CHERRY MX 3.0S Pokemon,Keyboard,电量读取路径,device-library/rules/046A-01CF.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01DA,新增,CHERRY MX 8.3,Keyboard,电量读取路径,device-library/rules/046A-01DA.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01DB,新增,CHERRY MX 8.3,Keyboard,电量读取路径,device-library/rules/046A-01DB.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01E0,新增,CHERRY MX 2.0S Pro,Keyboard,电量读取路径,device-library/rules/046A-01E0.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01E4,新增,CHERRY PIXIU 75,Keyboard,电量读取路径,device-library/rules/046A-01E4.json,cherry.cpp,#5153,是,未验证
+两批申请,046A:01E8,新增,CHERRY PIXIU 98,Keyboard,电量读取路径,device-library/rules/046A-01E8.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01F1,新增,CHERRY MX 10.1,Keyboard,电量读取路径,device-library/rules/046A-01F1.json,cherry.cpp,#5153,,未验证
+两批申请,046A:01F9,新增,CHERRY PIXIU 75 Pokemon,Keyboard,电量读取路径,device-library/rules/046A-01F9.json,cherry.cpp,#5153,,未验证
+两批申请,046A:0305,新增,CHERRY MX 3.0S Pro RGB Wireless,Keyboard,电量读取路径,device-library/rules/046A-0305.json,cherry.cpp,#5153,,未验证
+两批申请,1B1C:2B28,新增,Corsair Sabre v2 Pro Ultralight,HID,电量读取路径,device-library/rules/1B1C-2B28.json,corsair.cpp,#5153,,未验证
+两批申请,1B1C:2B35,新增,Corsair Sabre v2 PRO WIRELESS CF,HID,电量读取路径,device-library/rules/1B1C-2B35.json,corsair.cpp,#5153,,未验证
+两批申请,260D:1108,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1108.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1112,新增,DAREU A950 Pro,Vendor,电量读取路径,device-library/rules/260D-1112.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1115,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1115.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1118,新增,DAREU A950G,Vendor,电量读取路径,device-library/rules/260D-1118.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1156,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1156.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1175,新增,DAREU A950 GM,Vendor,电量读取路径,device-library/rules/260D-1175.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1219,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1219.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1227,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1227.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1257,新增,DAREU AE7,Vendor,电量读取路径,device-library/rules/260D-1257.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1261,新增,DAREU AE6 V2,Vendor,电量读取路径,device-library/rules/260D-1261.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1288,新增,DAREU wireless mouse,Vendor,电量读取路径,device-library/rules/260D-1288.json,known_receivers.cpp,#5153,,未验证
+两批申请,260D:1334,新增,DAREU A950 WING,Vendor,电量读取路径,device-library/rules/260D-1334.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0723,已有,Nordic · 1915:0723,Shared,电量读取路径,device-library/rules/1915-0723.json,darmoshark.cpp,#5153,是,未验证
+两批申请,1915:0724,新增,Lethal Gaming Gear LA-1,Vendor,电量读取路径,device-library/rules/1915-0724.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0728,新增,WAIZOWL OGM 8K,Vendor,电量读取路径,device-library/rules/1915-0728.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:073A,新增,Darmoshark M3 PRO MAX,Vendor,电量读取路径,device-library/rules/1915-073A.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:073E,新增,Darmoshark M3 Micro Pro,Vendor,电量读取路径,device-library/rules/1915-073E.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0746,新增,Orbital Pathfinder,Vendor,电量读取路径,device-library/rules/1915-0746.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:074E,新增,HM420,Vendor,电量读取路径,device-library/rules/1915-074E.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:07A0,新增,WAIZOWL OGM V2,Vendor,电量读取路径,device-library/rules/1915-07A0.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:07A3,新增,WAIZOWL OGM Cloud XS,Vendor,电量读取路径,device-library/rules/1915-07A3.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0801,新增,Darmoshark wireless mouse,Vendor,电量读取路径,device-library/rules/1915-0801.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0805,新增,Darmoshark M3 ULTRA,Vendor,电量读取路径,device-library/rules/1915-0805.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0809,新增,Darmoshark M3 Micro V2,Vendor,电量读取路径,device-library/rules/1915-0809.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:080C,新增,Orbital Pathfinder 1A,Vendor,电量读取路径,device-library/rules/1915-080C.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:0810,新增,Beast One Pro,Vendor,电量读取路径,device-library/rules/1915-0810.json,known_receivers.cpp,#5153,,未验证
+两批申请,1915:3301,新增,TRIAINA 8K,Vendor,电量读取路径,device-library/rules/1915-3301.json,known_receivers.cpp,#5153,,未验证
+两批申请,2023:F006,新增,Darmoshark 4K dock mouse,Vendor,电量读取路径,device-library/rules/2023-F006.json,known_receivers.cpp,#5153,,未验证
+两批申请,3233:0018,新增,Ducky One X,Keyboard,电量读取路径,device-library/rules/3233-0018.json,known_receivers.cpp,#5153,,未验证
+两批申请,3233:001A,新增,Ducky One X,Keyboard,电量读取路径,device-library/rules/3233-001A.json,known_receivers.cpp,#5153,,未验证
+两批申请,3233:001C,新增,Ducky One X Mini,Keyboard,电量读取路径,device-library/rules/3233-001C.json,known_receivers.cpp,#5153,,未验证
+两批申请,3783:9001,新增,Varmilo wireless keyboard,Keyboard,电量读取路径,device-library/rules/3783-9001.json,known_receivers.cpp,#5153,,未验证
+两批申请,388D:0025,新增,Lofree Hyzen 67,Keyboard,电量读取路径,device-library/rules/388D-0025.json,known_receivers.cpp,#5153,,未验证
+两批申请,3299:00A6,新增,ENDORFY LIV Plus Wireless,Vendor,电量读取路径,device-library/rules/3299-00A6.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00AE,新增,ENDORFY LIV Plus Wireless,Vendor,电量读取路径,device-library/rules/3738-00AE.json,known_receivers.cpp,#5153,是,未验证
+两批申请,3738:00B0,新增,ENDORFY LIV Wireless,Vendor,电量读取路径,device-library/rules/3738-00B0.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00B1,新增,ENDORFY LIV Wireless,Vendor,电量读取路径,device-library/rules/3738-00B1.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00B2,新增,ENDORFY LIV Wireless,Vendor,电量读取路径,device-library/rules/3738-00B2.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00BD,新增,ENDORFY Celeris 1800,Keyboard,电量读取路径,device-library/rules/3738-00BD.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00C1,新增,ENDORFY Thock V2 TKL Wireless,Keyboard,电量读取路径,device-library/rules/3738-00C1.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00C3,新增,ENDORFY Thock V2 Compact Wireless,Keyboard,电量读取路径,device-library/rules/3738-00C3.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00C5,新增,ENDORFY Thock V2 75% Wireless,Keyboard,电量读取路径,device-library/rules/3738-00C5.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00C7,新增,ENDORFY Thock V2 Wireless,Keyboard,电量读取路径,device-library/rules/3738-00C7.json,known_receivers.cpp,#5153,,未验证
+两批申请,3738:00EE,新增,ENDORFY Viro Wireless,SoundPad,电量读取路径,device-library/rules/3738-00EE.json,endorfy.cpp,#5153,,未验证
+两批申请,3738:00F0,新增,ENDORFY Viro Wireless,SoundPad,电量读取路径,device-library/rules/3738-00F0.json,endorfy.cpp,#5153,,未验证
+两批申请,17EF:614B,新增,Lenovo Legion K7,Keyboard,电量读取路径,device-library/rules/17EF-614B.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:61A2,新增,Lenovo XiaoXin K5 Pro,Keyboard,电量读取路径,device-library/rules/17EF-61A2.json,known_receivers.cpp,#5153,,未验证
+两批申请,24AE:407B,新增,Rapoo V500PRO,Keyboard,电量读取路径,device-library/rules/24AE-407B.json,known_receivers.cpp,#5153,,未验证
+两批申请,2717:50A9,新增,Xiaomi MK71 Pro,Keyboard,电量读取路径,device-library/rules/2717-50A9.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:22AA,新增,Evision keyboard · 320F:22AA,Keyboard,电量读取路径,device-library/rules/320F-22AA.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:5048,新增,IQUNIX keyboard,Keyboard,电量读取路径,device-library/rules/320F-5048.json,known_receivers.cpp,#5153,是,未验证
+两批申请,320F:50A0,新增,Evision keyboard · 320F:50A0,Keyboard,电量读取路径,device-library/rules/320F-50A0.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:50BD,新增,FL ESPORTS CMK NX108,Keyboard,电量读取路径,device-library/rules/320F-50BD.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:50C1,新增,Evision keyboard · 320F:50C1,Keyboard,电量读取路径,device-library/rules/320F-50C1.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:50E5,新增,Evision keyboard · 320F:50E5,Keyboard,电量读取路径,device-library/rules/320F-50E5.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:511C,新增,Evision keyboard · 320F:511C,Keyboard,电量读取路径,device-library/rules/320F-511C.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:5125,新增,Evision keyboard · 320F:5125,Keyboard,电量读取路径,device-library/rules/320F-5125.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:5152,新增,Akko wireless keyboard,Keyboard,电量读取路径,device-library/rules/320F-5152.json,known_receivers.cpp,#5153,,未验证
+两批申请,088D:052E,新增,Fuhlen D60s,Gaming,电量读取路径,device-library/rules/088D-052E.json,misc_mice.cpp,#5153,,未验证
+两批申请,088D:052F,新增,Fuhlen D60s,Gaming,电量读取路径,device-library/rules/088D-052F.json,misc_mice.cpp,#5153,,未验证
+两批申请,258A:002E,新增,HATOR Pulsar,Vendor,电量读取路径,device-library/rules/258A-002E.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:0903,新增,HATOR Icefall Mecha TKL,Keyboard,电量读取路径,device-library/rules/379A-0903.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:0CEF,新增,HATOR Quasar 3,Vendor,电量读取路径,device-library/rules/379A-0CEF.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:0CF0,新增,HATOR Quasar 3,Vendor,电量读取路径,device-library/rules/379A-0CF0.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3308,新增,HATOR Quasar 3 Ultra,Vendor,电量读取路径,device-library/rules/379A-3308.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3331,新增,HATOR Quasar 3S PRO,Vendor,电量读取路径,device-library/rules/379A-3331.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3608,新增,HATOR Stellar,Vendor,电量读取路径,device-library/rules/379A-3608.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3901,新增,HATOR Pulsar 3 Ultra,Vendor,电量读取路径,device-library/rules/379A-3901.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3904,新增,HATOR Pulsar 3 PRO,Vendor,电量读取路径,device-library/rules/379A-3904.json,known_receivers.cpp,#5153,是,未验证
+两批申请,379A:3906,新增,HATOR Pulsar 3,Vendor,电量读取路径,device-library/rules/379A-3906.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3907,新增,HATOR Pulsar 3,Vendor,电量读取路径,device-library/rules/379A-3907.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:3930,新增,HATOR Pulsar 4,Vendor,电量读取路径,device-library/rules/379A-3930.json,known_receivers.cpp,#5153,,未验证
+两批申请,379A:A202,新增,HELLYBERRY HM47,Vendor,电量读取路径,device-library/rules/379A-A202.json,known_receivers.cpp,#5153,,未验证
+两批申请,35BB:D011,新增,HECATE G2M PRO,Vendor,电量读取路径,device-library/rules/35BB-D011.json,known_receivers.cpp,#5153,,未验证
+两批申请,35BB:D013,新增,HECATE G5M Pro,Vendor,电量读取路径,device-library/rules/35BB-D013.json,known_receivers.cpp,#5153,,未验证
+两批申请,35BB:D017,新增,HECATE G5M Ultra,Vendor,电量读取路径,device-library/rules/35BB-D017.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:61AF,新增,Lenovo Legion M6X,Gaming,电量读取路径,device-library/rules/17EF-61AF.json,misc_mice.cpp,#5153,是,未验证
+两批申请,17EF:61B7,新增,Lenovo Legion M6X Pro,Gaming,电量读取路径,device-library/rules/17EF-61B7.json,misc_mice.cpp,#5153,,未验证
+两批申请,0BDA:4762,已有,MCHOSE A5 Ultra,Special,电量读取路径,device-library/rules/0BDA-4762.json,mchose.cpp,#5153,是,未验证
+两批申请,2023:F024,新增,MCHOSE AX5,Vendor,电量读取路径,device-library/rules/2023-F024.json,known_receivers.cpp,#5153,,未验证
+两批申请,258A:01BB,新增,MCHOSE Z75S,Receiver,电量读取路径,device-library/rules/258A-01BB.json,aula.cpp,#5153,,未验证
+两批申请,3837:201B,新增,MCHOSE G87 V2,Receiver,电量读取路径,device-library/rules/3837-201B.json,aula.cpp,#5153,,未验证
+两批申请,3837:4031,新增,MCHOSE A7 V3 Pro,Receiver,电量读取路径,device-library/rules/3837-4031.json,mchose_modern.cpp,#5153,,未验证
+两批申请,413D:2104,新增,MOJHON BLITZ 2,SoundPad,电量读取路径,device-library/rules/413D-2104.json,hecate_mojhon.cpp,#5153,是,未验证
+两批申请,1915:AE12,新增,Ninjutso Sora V2 8K,Special,电量读取路径,device-library/rules/1915-AE12.json,ninjutso.cpp,#5153,,未验证
+两批申请,1915:AE14,新增,Ninjutso Sora V2 8K,Special,电量读取路径,device-library/rules/1915-AE14.json,ninjutso.cpp,#5153,,未验证
+两批申请,1915:AE16,新增,Ninjutso Sora V2 8K,Special,电量读取路径,device-library/rules/1915-AE16.json,ninjutso.cpp,#5153,,未验证
+两批申请,1915:AE8A,新增,Ninjutso Sora V2 8K,Special,电量读取路径,device-library/rules/1915-AE8A.json,ninjutso.cpp,#5153,,未验证
+两批申请,1915:AE8C,新增,Ninjutso Sora V2 8K,Special,电量读取路径,device-library/rules/1915-AE8C.json,ninjutso.cpp,#5153,,未验证
+两批申请,2022:2865,新增,ThundeRobot ML903,Vendor,电量读取路径,device-library/rules/2022-2865.json,known_receivers.cpp,#5153,,未验证
+两批申请,2022:2867,新增,ThundeRobot ML903,Vendor,电量读取路径,device-library/rules/2022-2867.json,known_receivers.cpp,#5153,,未验证
+两批申请,2022:2869,新增,ThundeRobot ML903,Vendor,电量读取路径,device-library/rules/2022-2869.json,known_receivers.cpp,#5153,,未验证
+两批申请,2023:F038,新增,Noir M2 Pro,Vendor,电量读取路径,device-library/rules/2023-F038.json,known_receivers.cpp,#5153,,未验证
+两批申请,3662:2004,新增,Pwnage StormBreaker,Vendor,电量读取路径,device-library/rules/3662-2004.json,known_receivers.cpp,#5153,,未验证
+两批申请,3662:2006,新增,Pwnage Trinity CF,Vendor,电量读取路径,device-library/rules/3662-2006.json,known_receivers.cpp,#5153,,未验证
+两批申请,24AE:1205,新增,Rapoo VT9 PRO,Rapoo,电量读取路径,device-library/rules/24AE-1205.json,rapoo.cpp,#5153,是,未验证
+两批申请,24AE:1211,新增,Rapoo VT9 PRO,Rapoo,电量读取路径,device-library/rules/24AE-1211.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1214,已有,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1214.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1227,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1227.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1230,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1230.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1231,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1231.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1235,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1235.json,rapoo.cpp,#5153,,未验证
+两批申请,1532:051A,新增,Razer Nari Ultimate,Vendor,电量读取路径,device-library/rules/1532-051A.json,razer_headset.cpp,#5153,,未验证
+两批申请,258A:0148,新增,Royal Kludge RK-M75,Receiver,电量读取路径,device-library/rules/258A-0148.json,aula.cpp,#5153,,未验证
+两批申请,258A:0150,新增,Royal Kludge RK-S98,Receiver,电量读取路径,device-library/rules/258A-0150.json,aula.cpp,#5153,,未验证
+两批申请,258A:0233,新增,Wireless keyboard,Receiver,电量读取路径,device-library/rules/258A-0233.json,aula.cpp,#5153,,未验证
+两批申请,0C45:FEFA,新增,WEIKAV NUT21 / GS3108T,HID,电量读取路径,device-library/rules/0C45-FEFA.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E406,新增,87C,HID,电量读取路径,device-library/rules/342D-E406.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E421,新增,CHUNRI87,HID,电量读取路径,device-library/rules/342D-E421.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E453,新增,RK dongle,HID,电量读取路径,device-library/rules/342D-E453.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E494,新增,iLovbee B98,HID,电量读取路径,device-library/rules/342D-E494.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E4D2,新增,MonsGeek M1 V5 VIA,HID,电量读取路径,device-library/rules/342D-E4D2.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E4D3,新增,MonsGeek M2 V5 VIA,HID,电量读取路径,device-library/rules/342D-E4D3.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E4E3,新增,Akko Gem 01,HID,电量读取路径,device-library/rules/342D-E4E3.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E50A,新增,K717,HID,电量读取路径,device-library/rules/342D-E50A.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E538,新增,Lucky65 V3,HID,电量读取路径,device-library/rules/342D-E538.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E543,新增,S21,HID,电量读取路径,device-library/rules/342D-E543.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E554,新增,WEIKAV NUT108,HID,电量读取路径,device-library/rules/342D-E554.json,sonix.cpp,#5153,,未验证
+两批申请,10F5:2232,新增,Turtle Beach Stealth 600X Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-2232.json,turtlebeach.cpp,#5153,是,未验证
+两批申请,10F5:2235,新增,Turtle Beach Stealth 600X Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-2235.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:2238,新增,Turtle Beach Stealth 600P Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-2238.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:223C,新增,Turtle Beach Stealth 600X Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-223C.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:2242,新增,Turtle Beach Stealth 600P Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-2242.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:224C,新增,Turtle Beach Stealth 600PC Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-224C.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:224E,新增,Turtle Beach Stealth 600PC Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-224E.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:2267,新增,Turtle Beach Stealth 700X Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-2267.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:226B,新增,Turtle Beach Stealth 700P Gen 3,SoundPad,电量读取路径,device-library/rules/10F5-226B.json,turtlebeach.cpp,#5153,,未验证
+两批申请,10F5:5017,新增,Turtle Beach Kone XP Air,Special,电量读取路径,device-library/rules/10F5-5017.json,roccat.cpp,#5153,是,未验证
+两批申请,36A7:A859,新增,WLMouse HUAN M,HID,电量读取路径,device-library/rules/36A7-A859.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A863,新增,WLMouse HUAN,HID,电量读取路径,device-library/rules/36A7-A863.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A864,新增,WLMouse HUAN,HID,电量读取路径,device-library/rules/36A7-A864.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A872,新增,WLMouse STRIDER,HID,电量读取路径,device-library/rules/36A7-A872.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A873,新增,WLMouse STRIDER,HID,电量读取路径,device-library/rules/36A7-A873.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A875,新增,WLMouse YING,HID,电量读取路径,device-library/rules/36A7-A875.json,wlmouse.cpp,#5153,,未验证
+两批申请,36A7:A881,新增,WLMouse Beast MAX,HID,电量读取路径,device-library/rules/36A7-A881.json,wlmouse.cpp,#5153,,未验证
+两批申请,17EF:6197,新增,Lenovo Legion M410,Vendor,电量读取路径,device-library/rules/17EF-6197.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:6198,新增,Lenovo Legion M410,Vendor,电量读取路径,device-library/rules/17EF-6198.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:627F,新增,Lenovo Legion M220,Vendor,电量读取路径,device-library/rules/17EF-627F.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:222F,新增,EvisionMouse mouse · 320F:222F,Vendor,电量读取路径,device-library/rules/320F-222F.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:225B,新增,Delux wireless mouse,Vendor,电量读取路径,device-library/rules/320F-225B.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:225F,新增,L8 Max,Vendor,电量读取路径,device-library/rules/320F-225F.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:2260,新增,Delux wireless mouse,Vendor,电量读取路径,device-library/rules/320F-2260.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:2261,新增,EvisionMouse mouse · 320F:2261,Vendor,电量读取路径,device-library/rules/320F-2261.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:2275,新增,AJAZZ AJ199 PRO,Vendor,电量读取路径,device-library/rules/320F-2275.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:227C,新增,EvisionMouse mouse · 320F:227C,Vendor,电量读取路径,device-library/rules/320F-227C.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:2284,新增,L8 Max,Vendor,电量读取路径,device-library/rules/320F-2284.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:228A,新增,Delux M700 PRO+,Vendor,电量读取路径,device-library/rules/320F-228A.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:2298,新增,Kondor SG7,Vendor,电量读取路径,device-library/rules/320F-2298.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:22AF,新增,F18 wireless mouse,Vendor,电量读取路径,device-library/rules/320F-22AF.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:22B5,新增,CB Umbra,Vendor,电量读取路径,device-library/rules/320F-22B5.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:7063,新增,HECATE G4M PRO,Vendor,电量读取路径,device-library/rules/320F-7063.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:7065,新增,HECATE G3M PRO,Vendor,电量读取路径,device-library/rules/320F-7065.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:7067,新增,HECATE G4K,Vendor,电量读取路径,device-library/rules/320F-7067.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:706B,新增,HECATE G3M PRO,Vendor,电量读取路径,device-library/rules/320F-706B.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:706E,新增,HECATE G3M PRO,Vendor,电量读取路径,device-library/rules/320F-706E.json,known_receivers.cpp,#5153,,未验证
+两批申请,35BB:D00B,新增,HECATE G5M Pro,Vendor,电量读取路径,device-library/rules/35BB-D00B.json,known_receivers.cpp,#5153,,未验证
+两批申请,35BB:D00F,新增,HECATE RX01,Vendor,电量读取路径,device-library/rules/35BB-D00F.json,known_receivers.cpp,#5153,,未验证
+两批申请,3879:1110,新增,WALLHACK M-001,Vendor,电量读取路径,device-library/rules/3879-1110.json,known_receivers.cpp,#5153,,未验证
+两批申请,03F0:0066,新增,HP M290,Vendor,电量读取路径,device-library/rules/03F0-0066.json,known_receivers.cpp,#5153,,未验证
+两批申请,03F0:6241,新增,HP 150 Wireless Mouse,Vendor,电量读取路径,device-library/rules/03F0-6241.json,known_receivers.cpp,#5153,,未验证
+两批申请,03F0:6341,新增,HP 330 combo,Vendor,电量读取路径,device-library/rules/03F0-6341.json,known_receivers.cpp,#5153,,未验证
+两批申请,046A:C124,新增,CHERRY MW 2300,Vendor,电量读取路径,device-library/rules/046A-C124.json,known_receivers.cpp,#5153,,未验证
+两批申请,056E:01C8,新增,ELECOM Precisionist,Vendor,电量读取路径,device-library/rules/056E-01C8.json,known_receivers.cpp,#5153,,未验证
+两批申请,056E:10AD,新增,ELECOM Silent Keyboard,Vendor,电量读取路径,device-library/rules/056E-10AD.json,known_receivers.cpp,#5153,,未验证
+两批申请,09DA:0025,新增,A4Tech wireless device,Vendor,电量读取路径,device-library/rules/09DA-0025.json,known_receivers.cpp,#5153,,未验证
+两批申请,145F:0326,新增,Trust GXT 929 HELOX,Vendor,电量读取路径,device-library/rules/145F-0326.json,known_receivers.cpp,#5153,,未验证
+两批申请,145F:0343,新增,Trust VAIYA Keyboard,Vendor,电量读取路径,device-library/rules/145F-0343.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:6242,新增,Lenovo KN210,Vendor,电量读取路径,device-library/rules/17EF-6242.json,known_receivers.cpp,#5153,,未验证
+两批申请,1956:3005,新增,Raigor mouse · 1956:3005,Vendor,电量读取路径,device-library/rules/1956-3005.json,known_receivers.cpp,#5153,,未验证
+两批申请,2717:5023,新增,Xiaomi wireless mouse,Vendor,电量读取路径,device-library/rules/2717-5023.json,known_receivers.cpp,#5153,,未验证
+两批申请,276D:1101,新增,HyeKu keyboard,Vendor,电量读取路径,device-library/rules/276D-1101.json,known_receivers.cpp,#5153,,未验证
+两批申请,276D:1902,新增,Rexus QZ10,Vendor,电量读取路径,device-library/rules/276D-1902.json,known_receivers.cpp,#5153,,未验证
+两批申请,276D:2068,新增,Vandrox Rush,Vendor,电量读取路径,device-library/rules/276D-2068.json,known_receivers.cpp,#5153,,未验证
+两批申请,276D:3501,新增,Raigor mouse · 276D:3501,Vendor,电量读取路径,device-library/rules/276D-3501.json,known_receivers.cpp,#5153,,未验证
+两批申请,276D:3507,新增,HP Engineer 1,Vendor,电量读取路径,device-library/rules/276D-3507.json,known_receivers.cpp,#5153,,未验证
+两批申请,2B89:0043,新增,UGREEN wireless mouse,Vendor,电量读取路径,device-library/rules/2B89-0043.json,known_receivers.cpp,#5153,,未验证
+两批申请,2B89:0912,新增,UGREEN wireless mouse,Vendor,电量读取路径,device-library/rules/2B89-0912.json,known_receivers.cpp,#5153,,未验证
+两批申请,2B89:6206,新增,UGREEN wireless mouse,Vendor,电量读取路径,device-library/rules/2B89-6206.json,known_receivers.cpp,#5153,,未验证
+两批申请,2B89:6209,新增,UGREEN MU006,Vendor,电量读取路径,device-library/rules/2B89-6209.json,known_receivers.cpp,#5153,,未验证
+两批申请,3044:EAC6,新增,MIIIW wireless device,Vendor,电量读取路径,device-library/rules/3044-EAC6.json,known_receivers.cpp,#5153,,未验证
+两批申请,3285:0F04,新增,Nacon GM-190,Vendor,电量读取路径,device-library/rules/3285-0F04.json,known_receivers.cpp,#5153,,未验证
+两批申请,339B:4702,新增,HONOR wireless mouse,Vendor,电量读取路径,device-library/rules/339B-4702.json,known_receivers.cpp,#5153,,未验证
+两批申请,3938:1283,新增,Raigor mouse · 3938:1283,Vendor,电量读取路径,device-library/rules/3938-1283.json,known_receivers.cpp,#5153,,未验证
+两批申请,19F5:3265,新增,NuPhy Air96 V2,HID,电量读取路径,device-library/rules/19F5-3265.json,sonix.cpp,#5153,,未验证
+两批申请,1EA7:CED3,新增,Zoom75 Wireless,HID,电量读取路径,device-library/rules/1EA7-CED3.json,sonix.cpp,#5153,,未验证
+两批申请,222C:111C,新增,Jiffy 75 LP,HID,电量读取路径,device-library/rules/222C-111C.json,sonix.cpp,#5153,,未验证
+两批申请,28E9:3199,新增,MMD KM40,HID,电量读取路径,device-library/rules/28E9-3199.json,sonix.cpp,#5153,,未验证
+两批申请,28E9:CB0C,新增,Bread65V2,HID,电量读取路径,device-library/rules/28E9-CB0C.json,sonix.cpp,#5153,,未验证
+两批申请,28E9:CB66,新增,HY64_V2_2.4G,HID,电量读取路径,device-library/rules/28E9-CB66.json,sonix.cpp,#5153,,未验证
+两批申请,342D:E40B,新增,Terra Nova 2.4G,HID,电量读取路径,device-library/rules/342D-E40B.json,sonix.cpp,#5153,,未验证
+两批申请,362D:1310,新增,QingNiao 75,HID,电量读取路径,device-library/rules/362D-1310.json,sonix.cpp,#5153,,未验证
+两批申请,362D:1313,新增,QingLong 4.0,HID,电量读取路径,device-library/rules/362D-1313.json,sonix.cpp,#5153,,未验证
+两批申请,362D:1316,新增,Qingniao 75 HE,HID,电量读取路径,device-library/rules/362D-1316.json,sonix.cpp,#5153,,未验证
+两批申请,362D:1329,新增,QingLong JT Ultra 8K,HID,电量读取路径,device-library/rules/362D-1329.json,sonix.cpp,#5153,,未验证
+两批申请,362D:132B,新增,QingLong 4.0 Ultra 8K,HID,电量读取路径,device-library/rules/362D-132B.json,sonix.cpp,#5153,,未验证
+两批申请,362D:150C,新增,JamesDonkey A3 HE,HID,电量读取路径,device-library/rules/362D-150C.json,sonix.cpp,#5153,,未验证
+两批申请,36B0:300E,新增,EVO80,HID,电量读取路径,device-library/rules/36B0-300E.json,sonix.cpp,#5153,,未验证
+两批申请,36B0:30A9,新增,EVO75,HID,电量读取路径,device-library/rules/36B0-30A9.json,sonix.cpp,#5153,,未验证
+两批申请,36B0:30C3,新增,ESSENTIAL75W,HID,电量读取路径,device-library/rules/36B0-30C3.json,sonix.cpp,#5153,,未验证
+两批申请,36B0:30CC,新增,CIDOO QK75,HID,电量读取路径,device-library/rules/36B0-30CC.json,sonix.cpp,#5153,,未验证
+两批申请,36B0:30DB,新增,Impact 80 JIS,HID,电量读取路径,device-library/rules/36B0-30DB.json,sonix.cpp,#5153,,未验证
+两批申请,379A:0303,新增,Rockfall 3 Wireless,HID,电量读取路径,device-library/rules/379A-0303.json,sonix.cpp,#5153,,未验证
+两批申请,3869:63E1,新增,IQUNIX EV63,HID,电量读取路径,device-library/rules/3869-63E1.json,sonix.cpp,#5153,,未验证
+两批申请,3869:7C18,新增,IQUNIX EV63,HID,电量读取路径,device-library/rules/3869-7C18.json,sonix.cpp,#5153,,未验证
+两批申请,514B:4D02,新增,QK80 MK2,HID,电量读取路径,device-library/rules/514B-4D02.json,sonix.cpp,#5153,,未验证
+两批申请,A1C3:B0BB,新增,ONIONITE87_2.4G,HID,电量读取路径,device-library/rules/A1C3-B0BB.json,sonix.cpp,#5153,,未验证
+两批申请,04E8:7021,新增,Armaggeddon GMK-100,Vendor,电量读取路径,device-library/rules/04E8-7021.json,known_receivers.cpp,#5153,,未验证
+两批申请,1209:3A88,新增,EXX 8K mouse,Vendor,电量读取路径,device-library/rules/1209-3A88.json,known_receivers.cpp,#5153,,未验证
+两批申请,1209:5A87,新增,EWEADN 8K mouse,Vendor,电量读取路径,device-library/rules/1209-5A87.json,known_receivers.cpp,#5153,,未验证
+两批申请,25AA:2010,新增,Philips Evnia mouse,Vendor,电量读取路径,device-library/rules/25AA-2010.json,known_receivers.cpp,#5153,,未验证
+两批申请,25AA:2012,新增,Philips Evnia mouse,Vendor,电量读取路径,device-library/rules/25AA-2012.json,known_receivers.cpp,#5153,,未验证
+两批申请,A8A4:2266,新增,AJAZZ wireless mouse,Vendor,电量读取路径,device-library/rules/A8A4-2266.json,known_receivers.cpp,#5153,,未验证
+两批申请,A8A6:3353,新增,Firewing K81,Vendor,电量读取路径,device-library/rules/A8A6-3353.json,known_receivers.cpp,#5153,,未验证
+两批申请,A8A8:3355,新增,Yjx mouse · A8A8:3355,Vendor,电量读取路径,device-library/rules/A8A8-3355.json,known_receivers.cpp,#5153,,未验证
+两批申请,12D1:10DB,新增,HUAWEI Mouse CD28S,Vendor,电量读取路径,device-library/rules/12D1-10DB.json,known_receivers.cpp,#5153,,未验证
+两批申请,12D1:10DD,新增,HUAWEI Mouse GT,Vendor,电量读取路径,device-library/rules/12D1-10DD.json,known_receivers.cpp,#5153,,未验证
+两批申请,12D1:10E3,新增,HUAWEI Mouse HH26K,Vendor,电量读取路径,device-library/rules/12D1-10E3.json,known_receivers.cpp,#5153,,未验证
+两批申请,12D1:10E5,新增,HUAWEI wireless mouse,Vendor,电量读取路径,device-library/rules/12D1-10E5.json,known_receivers.cpp,#5153,,未验证
+两批申请,24AE:1213,新增,Rapoo V30 PRO 4K,Rapoo,电量读取路径,device-library/rules/24AE-1213.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1845,新增,Rapoo VT960PRO,Rapoo,电量读取路径,device-library/rules/24AE-1845.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:184B,新增,Rapoo VT960PRO,Rapoo,电量读取路径,device-library/rules/24AE-184B.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1861,新增,Rapoo VT9PRO Mini,Rapoo,电量读取路径,device-library/rules/24AE-1861.json,rapoo.cpp,#5153,,未验证
+两批申请,1A2C:8FF0,新增,Semico keyboard · 1A2C:8FF0,Keyboard,电量读取路径,device-library/rules/1A2C-8FF0.json,known_receivers.cpp,#5153,,未验证
+两批申请,1A2C:A047,新增,Semico keyboard · 1A2C:A047,Keyboard,电量读取路径,device-library/rules/1A2C-A047.json,known_receivers.cpp,#5153,,未验证
+两批申请,258A:009A,新增,Lenovo Legion M500,Vendor,电量读取路径,device-library/rules/258A-009A.json,known_receivers.cpp,#5153,,未验证
+两批申请,35AB:0004,新增,Higround wireless mouse,Vendor,电量读取路径,device-library/rules/35AB-0004.json,known_receivers.cpp,#5153,,未验证
+两批申请,35AB:0005,新增,Higround wireless mouse,Vendor,电量读取路径,device-library/rules/35AB-0005.json,known_receivers.cpp,#5153,,未验证
+两批申请,3842:2402,新增,EVGA X20,Vendor,电量读取路径,device-library/rules/3842-2402.json,known_receivers.cpp,#5153,,未验证
+两批申请,36A4:4080,新增,EGA M15,Shared,电量读取路径,device-library/rules/36A4-4080.json,gamebooster.cpp,#5153,,未验证
+两批申请,36A4:4081,新增,GPW-II,Shared,电量读取路径,device-library/rules/36A4-4081.json,gamebooster.cpp,#5153,,未验证
+两批申请,B6A4:4091,新增,EWEADN G2 SE,Shared,电量读取路径,device-library/rules/B6A4-4091.json,gamebooster.cpp,#5153,,未验证
+两批申请,B6A4:40A1,新增,Fantech KANATA Wireless WG9RD,Shared,电量读取路径,device-library/rules/B6A4-40A1.json,gamebooster.cpp,#5153,,未验证
+两批申请,B6A4:40C1,新增,AULA SC580 EVO,Shared,电量读取路径,device-library/rules/B6A4-40C1.json,gamebooster.cpp,#5153,,未验证
+两批申请,B6A4:4100,新增,W908,Shared,电量读取路径,device-library/rules/B6A4-4100.json,gamebooster.cpp,#5153,,未验证
+两批申请,B6A4:4101,新增,SXS W909,Shared,电量读取路径,device-library/rules/B6A4-4101.json,gamebooster.cpp,#5153,,未验证
+两批申请,B832:0010,新增,FURYCUBE G11,Shared,电量读取路径,device-library/rules/B832-0010.json,gamebooster.cpp,#5153,,未验证
+两批申请,B832:0011,新增,FURYCUBE G11,Shared,电量读取路径,device-library/rules/B832-0011.json,gamebooster.cpp,#5153,,未验证
+两批申请,17EF:6166,新增,Lenovo Legion M7,Vendor,电量读取路径,device-library/rules/17EF-6166.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:617E,新增,Lenovo Legion M5,Vendor,电量读取路径,device-library/rules/17EF-617E.json,known_receivers.cpp,#5153,,未验证
+两批申请,17EF:618B,新增,Lenovo Legion M5 Pro,Vendor,电量读取路径,device-library/rules/17EF-618B.json,known_receivers.cpp,#5153,,未验证
+两批申请,1956:3001,新增,Wireless gaming mouse,Rapoo,电量读取路径,device-library/rules/1956-3001.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1856,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1856.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:1869,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1869.json,rapoo.cpp,#5153,,未验证
+两批申请,24AE:189E,新增,Rapoo VT9SE PLUS,Rapoo,电量读取路径,device-library/rules/24AE-189E.json,rapoo.cpp,#5153,,未验证
+两批申请,25A7:FA92,新增,Xtrfy MZ1 Wireless,Receiver,电量读取路径,device-library/rules/25A7-FA92.json,dareu.cpp,#5153,,未验证
+两批申请,25A7:FA93,新增,2.4 GHz wireless mouse,Receiver,电量读取路径,device-library/rules/25A7-FA93.json,dareu.cpp,#5153,,未验证
+两批申请,260D:1026,新增,DAREU 260D receiver,Receiver,电量读取路径,device-library/rules/260D-1026.json,dareu.cpp,#5153,,未验证
+两批申请,260D:2013,新增,DAREU EH755,Receiver,电量读取路径,device-library/rules/260D-2013.json,dareu.cpp,#5153,,未验证
+两批申请,292B:F112,新增,Studio Pro WHG03P,Receiver,电量读取路径,device-library/rules/292B-F112.json,dareu.cpp,#5153,,未验证
+两批申请,320F:22B6,新增,AULA X9 Ultra,Vendor,电量读取路径,device-library/rules/320F-22B6.json,known_receivers.cpp,#5153,,未验证
+两批申请,320F:22BA,新增,AULA X9 Pro,Vendor,电量读取路径,device-library/rules/320F-22BA.json,known_receivers.cpp,#5153,,未验证
+两批申请,3299:0074,新增,Endorfy 2.4G receiver,Receiver,电量读取路径,device-library/rules/3299-0074.json,dareu.cpp,#5153,,未验证
+两批申请,3299:5406,新增,SPC Gear LIX Plus Wireless,Receiver,电量读取路径,device-library/rules/3299-5406.json,dareu.cpp,#5153,,未验证
+两批申请,33E4:001A,新增,G-Wolves HSK Plus ACE,Receiver,电量读取路径,device-library/rules/33E4-001A.json,dareu.cpp,#5153,,未验证
+两批申请,33E4:00AA,新增,G-Wolves Hati S,Receiver,电量读取路径,device-library/rules/33E4-00AA.json,dareu.cpp,#5153,,未验证
+两批申请,3554:FD01,新增,Lenovo Legion R360,Receiver,电量读取路径,device-library/rules/3554-FD01.json,dareu.cpp,#5153,,未验证
+两批申请,3554:FD13,新增,Carbon Wireless,Receiver,电量读取路径,device-library/rules/3554-FD13.json,dareu.cpp,#5153,,未验证
+两批申请,3662:0002,新增,Wireless gaming mouse,Vendor,电量读取路径,device-library/rules/3662-0002.json,known_receivers.cpp,#5153,,未验证
+两批申请,36A7:A887,新增,WLMouse wireless mouse,Vendor,电量读取路径,device-library/rules/36A7-A887.json,known_receivers.cpp,#5153,,未验证
+两批申请,38EE:000D,新增,Akko wireless mouse,Vendor,电量读取路径,device-library/rules/38EE-000D.json,known_receivers.cpp,#5153,,未验证
+两批申请,38EE:0024,新增,Akko wireless mouse,Vendor,电量读取路径,device-library/rules/38EE-0024.json,known_receivers.cpp,#5153,,未验证
+两批申请,395A:0004,新增,Scyrox V12L,Special,电量读取路径,device-library/rules/395A-0004.json,scyrox.cpp,#5153,,未验证
+两批申请,395A:0008,新增,Scyrox V12L Ultra,Special,电量读取路径,device-library/rules/395A-0008.json,scyrox.cpp,#5153,,未验证
+两批申请,395A:000A,新增,Scyrox V12M Ultra,Special,电量读取路径,device-library/rules/395A-000A.json,scyrox.cpp,#5153,,未验证
+两批申请,484D:1002,新增,Pulsar wireless mouse,Gaming,电量读取路径,device-library/rules/484D-1002.json,pulsar.cpp,#5153,,未验证
+两批申请,0D8C:0343,新增,MCHOSE V9 PRO,Headset,电量读取路径,device-library/rules/0D8C-0343.json,known_receivers.cpp,#5153,,未验证
+两批申请,0D8C:05C7,新增,MCHOSE G9 PRO,Headset,电量读取路径,device-library/rules/0D8C-05C7.json,known_receivers.cpp,#5153,,未验证
+两批申请,3837:101D,新增,MCHOSE V7 Pro,Receiver,电量读取路径,device-library/rules/3837-101D.json,mchose_modern.cpp,#5153,,未验证
+两批申请,3837:4010,新增,MCHOSE AX5 V2,Special,电量读取路径,device-library/rules/3837-4010.json,mchose.cpp,#5153,,未验证
+两批申请,3837:4011,新增,MCHOSE A7X Ultra,Special,电量读取路径,device-library/rules/3837-4011.json,mchose.cpp,#5153,,未验证
+两批申请,3837:4021,新增,MCHOSE A7 V2 Ultra+,Special,电量读取路径,device-library/rules/3837-4021.json,mchose.cpp,#5153,,未验证
+两批申请,3837:6013,新增,MCHOSE R9,SoundPad,电量读取路径,device-library/rules/3837-6013.json,mchose_headset.cpp,#5153,,未验证
+两批申请,41E4:1102,新增,MCHOSE A5 V2 Ultra,Special,电量读取路径,device-library/rules/41E4-1102.json,mchose.cpp,#5153,,未验证
+两批申请,046D:C36D,新增,Logitech Alto Keys K98M Plus,HID,电量读取路径,device-library/rules/046D-C36D.json,logitech.cpp,#5153,,未验证
+两批申请,258A:01E4,新增,LORGAR KBP70TKLW,Receiver,电量读取路径,device-library/rules/258A-01E4.json,aula.cpp,#5153,,未验证
+两批申请,374A:A281,新增,VALKYRIE VK 99 Max V2,Shared,电量读取路径,device-library/rules/374A-A281.json,rongyuan.cpp,#5153,,未验证
+两批申请,379A:A006,新增,HELLYBERRY HK75WL,Receiver,电量读取路径,device-library/rules/379A-A006.json,aula.cpp,#5153,,未验证
+两批申请,379A:A009,新增,HELLYBERRY HK75PW,Receiver,电量读取路径,device-library/rules/379A-A009.json,aula.cpp,#5153,,未验证
+两批申请,046D:C0A4,新增,Logitech G305 X,HID,电量读取路径,device-library/rules/046D-C0A4.json,logitech.cpp,#5153,,未验证
+两批申请,046D:C0A9,新增,Logitech G PRO X3 SUPERSTRIKE,HID,电量读取路径,device-library/rules/046D-C0A9.json,logitech.cpp,#5153,,未验证
+两批申请,1038:1874,新增,SteelSeries Aerox 9 Wireless WOW Edition,Vendor,电量读取路径,device-library/rules/1038-1874.json,steelseries.cpp,#5153,,未验证
+两批申请,1038:2264,新增,SteelSeries Arctis Nova 5X,Vendor,电量读取路径,device-library/rules/1038-2264.json,steelseries.cpp,#5153,,未验证
+两批申请,1038:22AB,新增,SteelSeries Arctis Nova 7 WOW Edition,Vendor,电量读取路径,device-library/rules/1038-22AB.json,steelseries.cpp,#5153,,未验证
+两批申请,374A:A334,新增,VK M5 EVO,Shared,电量读取路径,device-library/rules/374A-A334.json,rongyuan.cpp,#5153,,未验证
+两批申请,3537:1022,新增,GameSir G7 Pro,SoundPad,电量读取路径,device-library/rules/3537-1022.json,gamesir.cpp,#5153,,未验证
+两批申请,3537:2106,新增,MOJHON gamepad,SoundPad,电量读取路径,device-library/rules/3537-2106.json,hecate_mojhon.cpp,#5153,,未验证
+两批申请,3537:6700,新增,GameSir G7 Pro,SoundPad,电量读取路径,device-library/rules/3537-6700.json,gamesir.cpp,#5153,,未验证
+两批申请,3537:6701,新增,GameSir G7 Pro,SoundPad,电量读取路径,device-library/rules/3537-6701.json,gamesir.cpp,#5153,,未验证
+两批申请,413D:2106,新增,MOJHON gamepad,SoundPad,电量读取路径,device-library/rules/413D-2106.json,hecate_mojhon.cpp,#5153,,未验证
+两批申请,413D:2204,新增,MOJHON gamepad,SoundPad,电量读取路径,device-library/rules/413D-2204.json,hecate_mojhon.cpp,#5153,,未验证
+两批申请,054C:0E4C,新增,Sony INZONE H9 / H7,SoundPad,电量读取路径,device-library/rules/054C-0E4C.json,sony_pulse3d.cpp,#5153,,未验证
+两批申请,054C:0EC0,新增,Sony INZONE H5,SoundPad,电量读取路径,device-library/rules/054C-0EC0.json,sony_pulse3d.cpp,#5153,,未验证
+两批申请,1EA7:0002,新增,Raigor mouse · 1EA7:0002,Vendor,电量读取路径,device-library/rules/1EA7-0002.json,known_receivers.cpp,#5153,,未验证
+两批申请,1EA7:0067,新增,Raigor mouse · 1EA7:0067,Vendor,电量读取路径,device-library/rules/1EA7-0067.json,known_receivers.cpp,#5153,,未验证
+两批申请,1EA7:0169,新增,Raigor mouse · 1EA7:0169,Vendor,电量读取路径,device-library/rules/1EA7-0169.json,known_receivers.cpp,#5153,,未验证
+两批申请,248A:FF41,新增,Acer OMR404,Vendor,电量读取路径,device-library/rules/248A-FF41.json,known_receivers.cpp,#5153,,未验证
+两批申请,248A:FF43,新增,ARDOR GAMING Fury Plus,Vendor,电量读取路径,device-library/rules/248A-FF43.json,known_receivers.cpp,#5153,,未验证
+两批申请,248A:FF4B,新增,RAKK Kaptan,Vendor,电量读取路径,device-library/rules/248A-FF4B.json,known_receivers.cpp,#5153,,未验证
+两批申请,258A:0138,新增,Feature09 mouse · 258A:0138,Vendor,电量读取路径,device-library/rules/258A-0138.json,known_receivers.cpp,#5153,,未验证
+两批申请,25AA:400F,新增,Philips Evnia mouse,Vendor,电量读取路径,device-library/rules/25AA-400F.json,known_receivers.cpp,#5153,,未验证
+两批申请,32C2:0012,新增,Raigor mouse · 32C2:0012,Vendor,电量读取路径,device-library/rules/32C2-0012.json,known_receivers.cpp,#5153,,未验证
+两批申请,32C2:0018,新增,Raigor mouse · 32C2:0018,Vendor,电量读取路径,device-library/rules/32C2-0018.json,known_receivers.cpp,#5153,,未验证
+两批申请,32C2:0025,新增,Raigor mouse · 32C2:0025,Vendor,电量读取路径,device-library/rules/32C2-0025.json,known_receivers.cpp,#5153,,未验证
+两批申请,32C2:FF00,新增,Raigor mouse · 32C2:FF00,Vendor,电量读取路径,device-library/rules/32C2-FF00.json,known_receivers.cpp,#5153,,未验证
+两批申请,3654:5055,新增,ZhuAudio ZG4 / DaiLing G3,SoundPad,电量读取路径,device-library/rules/3654-5055.json,zhuaudio.cpp,#5163,,未验证
+两批申请,36F9:C004,新增,XIBERIA DM01 MAX,Headset,电量读取路径,device-library/rules/36F9-C004.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:C006,新增,XIBERIA WG600S,Headset,电量读取路径,device-library/rules/36F9-C006.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:C007,新增,XIBERIA WG800,Headset,电量读取路径,device-library/rules/36F9-C007.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:C009,新增,XIBERIA K03S,Headset,电量读取路径,device-library/rules/36F9-C009.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:C010,新增,XIBERIA K03S,Headset,电量读取路径,device-library/rules/36F9-C010.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:D009,新增,XIBERIA WG550,Headset,电量读取路径,device-library/rules/36F9-D009.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F001,新增,XIBERIA T10 Wireless,Headset,电量读取路径,device-library/rules/36F9-F001.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F002,新增,XIBERIA K06S Wireless,Headset,电量读取路径,device-library/rules/36F9-F002.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F008,新增,crociris T7,Headset,电量读取路径,device-library/rules/36F9-F008.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F009,新增,crociris T7 GT,Headset,电量读取路径,device-library/rules/36F9-F009.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F016,新增,XIBERIA K03S,Headset,电量读取路径,device-library/rules/36F9-F016.json,known_receivers.cpp,#5163,,未验证
+两批申请,36F9:F027,新增,XIBERIA K03S V2 PRO,Headset,电量读取路径,device-library/rules/36F9-F027.json,known_receivers.cpp,#5163,,未验证
+两批申请,0D8C:0331,新增,XIBERIA S21GS PRO,Headset,电量读取路径,device-library/rules/0D8C-0331.json,known_receivers.cpp,#5163,,未验证
+两批申请,0D8C:033B,新增,Lunacy Louder,Headset,电量读取路径,device-library/rules/0D8C-033B.json,known_receivers.cpp,#5163,,未验证
+两批申请,0D8C:0347,新增,XIBERIA K03S Wireless 7.1,Headset,电量读取路径,device-library/rules/0D8C-0347.json,known_receivers.cpp,#5163,,未验证
+两批申请,0D8C:0379,新增,Graphite 2 Pro,Headset,电量读取路径,device-library/rules/0D8C-0379.json,known_receivers.cpp,#5163,,未验证
+两批申请,10D6:0019,新增,VXE V1,Headset,电量读取路径,device-library/rules/10D6-0019.json,known_receivers.cpp,#5163,,未验证
+两批申请,1B1C:2A13,新增,Corsair HS35 v3 Wireless,Headset,电量读取路径,device-library/rules/1B1C-2A13.json,known_receivers.cpp,#5163,,未验证
+两批申请,2B0D:0168,新增,Lomz Clear W,Headset,电量读取路径,device-library/rules/2B0D-0168.json,known_receivers.cpp,#5163,,未验证
+两批申请,3299:2725,新增,Crave Pro Wireless,Headset,电量读取路径,device-library/rules/3299-2725.json,known_receivers.cpp,#5163,,未验证
+两批申请,38A6:0002,新增,AULA A7,Headset,电量读取路径,device-library/rules/38A6-0002.json,known_receivers.cpp,#5163,,未验证
+两批申请,38A6:0020,新增,AULA A8,Headset,电量读取路径,device-library/rules/38A6-0020.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A008,新增,HECATE G5 Wireless,Headset,电量读取路径,device-library/rules/35BB-A008.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A213,新增,HECATE AIR 3,Headset,电量读取路径,device-library/rules/35BB-A213.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A217,新增,HECATE GX03 Ultra,Headset,电量读取路径,device-library/rules/35BB-A217.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A220,新增,HECATE G3 Wireless,Headset,电量读取路径,device-library/rules/35BB-A220.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A221,新增,HECATE GX05 Master,Headset,电量读取路径,device-library/rules/35BB-A221.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A226,新增,HECATE G3 Max Wireless,Headset,电量读取路径,device-library/rules/35BB-A226.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A228,新增,HECATE G5 Max,Headset,电量读取路径,device-library/rules/35BB-A228.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A22B,新增,HECATE G3 Max,Headset,电量读取路径,device-library/rules/35BB-A22B.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A22D,新增,HECATE G4 Max,Headset,电量读取路径,device-library/rules/35BB-A22D.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A239,新增,HECATE G2 Max Wireless,Headset,电量读取路径,device-library/rules/35BB-A239.json,known_receivers.cpp,#5163,,未验证
+两批申请,35BB:A250,新增,HECATE SX50,Headset,电量读取路径,device-library/rules/35BB-A250.json,known_receivers.cpp,#5163,,未验证
+两批申请,3206:0861,新增,Fuxi-H6,Windows COM,电量读取路径,device-library/rules/atk-serial.json,atk_serial.cpp,#5163,,未验证
+两批申请,3206:0871,新增,Edge Wireless,Windows COM,电量读取路径,device-library/rules/atk-serial.json,atk_serial.cpp,#5163,,未验证
+两批申请,3206:0881,新增,H898 Wireless,Windows COM,电量读取路径,device-library/rules/atk-serial.json,atk_serial.cpp,#5163,,未验证
+两批申请,1532:0568,新增,Razer Kraken V4 Pro,Vendor,电量读取路径,device-library/rules/1532-0568.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:056C,新增,Razer Kraken V4,Vendor,电量读取路径,device-library/rules/1532-056C.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:056E,新增,Razer BlackShark V2 HyperSpeed,Vendor,电量读取路径,device-library/rules/1532-056E.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:0588,新增,Razer Kraken Kitty V3 Pro,Vendor,电量读取路径,device-library/rules/1532-0588.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:0A51,新增,Razer BlackShark V3 for Xbox,Vendor,电量读取路径,device-library/rules/1532-0A51.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:0A58,新增,Razer BlackShark V3 for Xbox,Vendor,电量读取路径,device-library/rules/1532-0A58.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:0A5B,新增,Razer BlackShark V3 X for Xbox,Vendor,电量读取路径,device-library/rules/1532-0A5B.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:101C,新增,Razer BlackShark V3 Pro for PlayStation,Vendor,电量读取路径,device-library/rules/1532-101C.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:101E,新增,Razer BlackShark V3 for PlayStation,Vendor,电量读取路径,device-library/rules/1532-101E.json,razer_headset.cpp,#5163,,未验证
+两批申请,1532:1021,新增,Razer BlackShark V3 X for PlayStation,Vendor,电量读取路径,device-library/rules/1532-1021.json,razer_headset.cpp,#5163,,未验证
+两批申请,03F0:0AC1,新增,HyperX Cloud Flight 2 Wireless,Vendor,电量读取路径,device-library/rules/03F0-0AC1.json,hyperx.cpp,#5163,,未验证
+两批申请,03F0:0CBD,新增,HyperX Pulsefire Haste 2 Pro,Vendor,电量读取路径,device-library/rules/03F0-0CBD.json,hyperx.cpp,#5163,,未验证
+两批申请,046A:01D3,新增,CHERRY M50 Wireless,Vendor,电量读取路径,device-library/rules/046A-01D3.json,known_receivers.cpp,#5163,,未验证
+两批申请,12D1:10D8,新增,HUAWEI Mouse CD26-R,Vendor,电量读取路径,device-library/rules/12D1-10D8.json,known_receivers.cpp,#5163,,未验证
+两批申请,24AE:186A,新增,Rapoo NearLink mouse,Vendor,电量读取路径,device-library/rules/24AE-186A.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:ED00,已有,Receiver · 363C:ED00,Receiver,电量读取路径,device-library/rules/363C-ED00.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:FF93,新增,G04 Air,Vendor,电量读取路径,device-library/rules/363C-FF93.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:FF99,新增,G03 Pro 8K,Vendor,电量读取路径,device-library/rules/363C-FF99.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:FF9B,新增,G04 Pro 8K,Vendor,电量读取路径,device-library/rules/363C-FF9B.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:FF9D,新增,G04 Ultra 8K,Vendor,电量读取路径,device-library/rules/363C-FF9D.json,known_receivers.cpp,#5163,,未验证
+两批申请,363C:FF9F,新增,G03 Ultra 8K,Vendor,电量读取路径,device-library/rules/363C-FF9F.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0014,新增,L8 Max 8K,Vendor,电量读取路径,device-library/rules/369B-0014.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0023,新增,Thunderobot ML903,Vendor,电量读取路径,device-library/rules/369B-0023.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0044,新增,L8 Max,Vendor,电量读取路径,device-library/rules/369B-0044.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:00B3,新增,Metapanda P1,Vendor,电量读取路径,device-library/rules/369B-00B3.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0144,新增,L8 Max,Vendor,电量读取路径,device-library/rules/369B-0144.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0184,新增,IQUNIX Q101 MS,Vendor,电量读取路径,device-library/rules/369B-0184.json,known_receivers.cpp,#5163,,未验证
+两批申请,369B:0304,新增,BlackShark mouse,Vendor,电量读取路径,device-library/rules/369B-0304.json,known_receivers.cpp,#5163,,未验证
+两批申请,3973:0213,新增,X7s Pro Max,Vendor,电量读取路径,device-library/rules/3973-0213.json,known_receivers.cpp,#5163,,未验证
+两批申请,A8A9:2222,新增,AJAZZ wireless mouse,Vendor,电量读取路径,device-library/rules/A8A9-2222.json,known_receivers.cpp,#5163,,未验证
+两批申请,331A:503F,新增,Zircon 880 Pro,Shared,电量读取路径,device-library/rules/331A-503F.json,eweadn.cpp,#5163,,未验证
+两批申请,372E:101C,新增,ML9 MINI 8K,Shared,电量读取路径,device-library/rules/372E-101C.json,eweadn.cpp,#5163,,未验证
+两批申请,372E:103F,新增,RK MG5,Shared,电量读取路径,device-library/rules/372E-103F.json,eweadn.cpp,#5163,,未验证
+两批申请,372E:106E,新增,EWEADN S7 Ultra,Shared,电量读取路径,device-library/rules/372E-106E.json,eweadn.cpp,#5163,,未验证
+两批申请,372E:10C5,新增,PIAO 88 Pro,Shared,电量读取路径,device-library/rules/372E-10C5.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A302,新增,Valkyrie M1 Pro,Shared,电量读取路径,device-library/rules/374A-A302.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A305,新增,Valkyrie M2,Shared,电量读取路径,device-library/rules/374A-A305.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A307,新增,Valkyrie M2 Pro,Shared,电量读取路径,device-library/rules/374A-A307.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A308,新增,Valkyrie M2 Pro,Shared,电量读取路径,device-library/rules/374A-A308.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A312,新增,Valkyrie M3,Shared,电量读取路径,device-library/rules/374A-A312.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A313,新增,Valkyrie M3,Shared,电量读取路径,device-library/rules/374A-A313.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A315,新增,Valkyrie M3 Pro,Shared,电量读取路径,device-library/rules/374A-A315.json,eweadn.cpp,#5163,,未验证
+两批申请,374A:A316,新增,Valkyrie M3 Pro,Shared,电量读取路径,device-library/rules/374A-A316.json,eweadn.cpp,#5163,,未验证
+两批申请,41E4:1001,新增,MCHOSE G7 Max,Shared,电量读取路径,device-library/rules/41E4-1001.json,eweadn.cpp,#5163,,未验证
+两批申请,24AE:1423,已有,Rapoo VT2 Max,Rapoo,电量读取路径,device-library/rules/24AE-1423.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1601,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1601.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1844,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1844.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1846,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1846.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1847,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1847.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1849,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1849.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1851,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1851.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1870,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1870.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:1871,新增,Rapoo wireless mouse,Rapoo,电量读取路径,device-library/rules/24AE-1871.json,rapoo.cpp,#5163,,未验证
+两批申请,24AE:4616,已有,Rapoo VT7 Max,Rapoo,电量读取路径,device-library/rules/24AE-4616.json,rapoo.cpp,#5163,,未验证
+两批申请,258A:02D7,新增,LB Hi87 Pro,HID,电量读取路径,device-library/rules/258A-02D7.json,vgn_table.inc,#5163,,未验证
+两批申请,3837:2015,新增,MCHOSE G87 V2,Board,电量读取路径,device-library/rules/3837-2015.json,mchose_keyboard.cpp,#5163,,未验证
+两批申请,3837:2020,新增,MCHOSE K99 V3,Board,电量读取路径,device-library/rules/3837-2020.json,mchose_keyboard.cpp,#5163,,未验证
+两批申请,3837:2021,新增,MCHOSE G75 V2,Board,电量读取路径,device-library/rules/3837-2021.json,mchose_keyboard.cpp,#5163,,未验证
+两批申请,391D:2A06,新增,VGN V87Pro V2,HID,电量读取路径,device-library/rules/391D-2A06.json,vgn_table.inc,#5163,,未验证
+两批申请,391D:2A0A,新增,VGN V98Pro V4 8K,HID,电量读取路径,device-library/rules/391D-2A0A.json,vgn_table.inc,#5163,,未验证
+两批申请,046A:0133,新增,CHERRY MW 5500,Vendor,电量读取路径,device-library/rules/046A-0133.json,known_receivers.cpp,#5163,,未验证
+两批申请,0BDA:FFE6,新增,L7 Mix 8K,Shared,电量读取路径,device-library/rules/0BDA-FFE6.json,misc_mice.cpp,#5163,,未验证
+两批申请,0BDA:FFE7,新增,AGM535R,Shared,电量读取路径,device-library/rules/0BDA-FFE7.json,misc_mice.cpp,#5163,,未验证
+两批申请,0DB0:CBE2,新增,MSI VERSA 300 WIRELESS,Vendor,电量读取路径,device-library/rules/0DB0-CBE2.json,known_receivers.cpp,#5163,,未验证
+两批申请,0DB0:E52E,新增,MSI VERSA WIRELESS MLG,Vendor,电量读取路径,device-library/rules/0DB0-E52E.json,known_receivers.cpp,#5163,,未验证
+两批申请,12D1:10D1,新增,HUAWEI Mouse CD26 SE,Vendor,电量读取路径,device-library/rules/12D1-10D1.json,known_receivers.cpp,#5163,,未验证
+两批申请,145F:0320,新增,Trust REDEX V2,Vendor,电量读取路径,device-library/rules/145F-0320.json,known_receivers.cpp,#5163,,未验证
+两批申请,17EF:61E7,新增,Lenovo MK9 Pro,Vendor,电量读取路径,device-library/rules/17EF-61E7.json,known_receivers.cpp,#5163,,未验证
+两批申请,3057:1007,新增,VAXEE XE-S,HID,电量读取路径,device-library/rules/3057-1007.json,vaxee.cpp,#5163,,未验证
+两批申请,373B:129E,已有,ATK ZERO+,Shared,电量读取路径,device-library/rules/373B-129E.json,known_receivers.cpp,#5163,,未验证
+两批申请,3770:0300,已有,Hitscan Hyperlight,HID,电量读取路径,device-library/rules/3770-0300.json,known_receivers.cpp,#5163,,未验证
+两批申请,38EE:0028,新增,Akko 8K wireless mouse,Vendor,电量读取路径,device-library/rules/38EE-0028.json,known_receivers.cpp,#5163,,未验证
+表内单独追加,1532:051E,新增,Razer Nari Essential,Vendor,电量读取路径,device-library/rules/1532-051E.json,razer_headset.cpp,#5162,,未验证
+表外补充,36A4:4000,新增,GAMEBOOSTER GB-WM18W,Shared,电量读取路径,device-library/rules/36A4-4000.json,gamebooster.cpp,#4689,,未验证
+表外补充,36A4:4001,新增,GAMEBOOSTER GB-WM18W,Shared,电量读取路径,device-library/rules/36A4-4001.json,gamebooster.cpp,#4689,,未验证
+表外补充,B6A4:4000,新增,GAMEBOOSTER GB-WM18W,Shared,电量读取路径,device-library/rules/B6A4-4000.json,gamebooster.cpp,#4689,,未验证
+表外补充,B6A4:4001,新增,GAMEBOOSTER GB-WM18W,Shared,电量读取路径,device-library/rules/B6A4-4001.json,gamebooster.cpp,#4689,,未验证
+表外补充,20BC:5145,新增,BEITONG KP40,SoundPad,电量读取路径,device-library/rules/20BC-5145.json,beitong.cpp,#4697,,未验证
+表外补充,20BC:5146,新增,BEITONG KP40,SoundPad,电量读取路径,device-library/rules/20BC-5146.json,beitong.cpp,#4697,,未验证
+表外补充,20DD:5145,新增,BEITONG KP40,SoundPad,电量读取路径,device-library/rules/20DD-5145.json,beitong.cpp,#4697,,未验证
+表外补充,20DD:5146,新增,BEITONG KP40,SoundPad,电量读取路径,device-library/rules/20DD-5146.json,beitong.cpp,#4697,,未验证
+表外补充,2717:50FC,新增,Mi Mouse 4 Pro,Shared,电量读取路径,device-library/rules/2717-50FC.json,xiaomi.cpp,#4721,,未验证
+表外补充,35BB:D3F8,新增,HECATE G5M PRO Dual 8K,Vendor,电量读取路径,device-library/rules/35BB-D3F8.json,hecate_g5m_pro.cpp,#4724,,未验证
+表外补充,35BB:D3F9,新增,HECATE G5M PRO Dual 8K,Vendor,电量读取路径,device-library/rules/35BB-D3F9.json,hecate_g5m_pro.cpp,#4724,,未验证
+表外补充,1B1C:3A3F,新增,SCUF Nemesis Pro,SoundPad,电量读取路径,device-library/rules/1B1C-3A3F.json,scuf.cpp,#4726,,未验证
+表外补充,1B1C:3A40,新增,SCUF Nemesis Pro,SoundPad,电量读取路径,device-library/rules/1B1C-3A40.json,scuf.cpp,#4726,,未验证
+表外补充,1B1C:3A41,新增,SCUF Nemesis Pro,SoundPad,电量读取路径,device-library/rules/1B1C-3A41.json,scuf.cpp,#4726,,未验证
+表外补充,1B1C:3A42,新增,SCUF Nemesis Pro,SoundPad,仅识别未配对,device-library/rules/1B1C-3A42.json,scuf.cpp,#4726,,未验证
+表外补充,373B:133F,已有,BitMouse,Shared,电量读取路径,device-library/rules/373B-133F.json,atk_bitmouse.cpp,#4765,,未验证
+表外补充,1D57:212C,新增,Attack Shark G3 Pro,Shared,电量读取路径,device-library/rules/1D57-212C.json,misc_mice.cpp,#4823,,未验证
+表外补充,25A7:2420,新增,Akko wireless keyboard,Keyboard,电量读取路径,device-library/rules/25A7-2420.json,akko_keyboard.cpp,#4995,,未验证
+表外补充,19F5:8F01,新增,NuPhy WH80,Board,电量读取路径,device-library/rules/19F5-8F01.json,nuphy.cpp,#5003,,未验证
+表外补充,3662:2012,新增,PUC Pro Symm 3 Wireless Mouse,Receiver,电量读取路径,device-library/rules/3662-2012.json,pwnage.cpp,#5013,,未验证
+表外补充,41E4:1101,新增,MCHOSE A5 V2 Ultra,Special,电量读取路径,device-library/rules/41E4-1101.json,mchose.cpp,#5030,,未验证
+表外补充,38B1:3411,新增,iKF-V11 Pro,SoundPad,电量读取路径,device-library/rules/38B1-3411.json,ikf.cpp,#5070,,未验证
+表外补充,38B1:3412,新增,iKF-King G,SoundPad,电量读取路径,device-library/rules/38B1-3412.json,ikf.cpp,#5070,,未验证
+表外补充,38B1:3418,新增,iKF-影刺 Pro,SoundPad,电量读取路径,device-library/rules/38B1-3418.json,ikf.cpp,#5070,,未验证
+表外补充,38B1:3419,新增,iKF-V11 Pro 2.0,SoundPad,电量读取路径,device-library/rules/38B1-3419.json,ikf.cpp,#5070,,未验证
+表外补充,38B1:341A,新增,iKF-V11 Turbo,SoundPad,电量读取路径,device-library/rules/38B1-341A.json,ikf.cpp,#5070,,未验证
+表外补充,093A:E010,新增,Ninjutso Sora V3,Special,电量读取路径,device-library/rules/093A-E010.json,ninjutso.cpp,2ce9044,,未验证
+表外补充,093A:EB02,新增,Ninjutso Sora V3,Special,电量读取路径,device-library/rules/093A-EB02.json,ninjutso.cpp,2ce9044,,未验证
+表外补充,413C:A529,新增,Alienware Pro Wireless Headset,SoundPad,电量读取路径,device-library/rules/413C-A529.json,alienware.cpp,2ce9044,,未验证
+表外补充,1038:2255,新增,SteelSeries Arctis Nova 5X,Vendor,电量读取路径,device-library/rules/1038-2255.json,steelseries.cpp,2f24c71,,未验证

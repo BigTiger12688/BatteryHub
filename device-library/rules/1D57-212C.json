@@ -1,0 +1,54 @@
+{
+  "adapter": "Shared",
+  "id": "1D57:212C",
+  "name": "Attack Shark G3 Pro",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "xenta:212C",
+        "name": "Attack Shark G3 Pro",
+        "kind": "mouse",
+        "page": 10,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 5,
+            "timeout": 1400,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,64,65,255],
+              [0,1,14,14,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "scale": 0,
+            "unknown": true,
+            "chargeAlways": true
+          }
+        ],
+        "models": [
+          [
+            14,
+            "xenta:212C",
+            "Attack Shark G3 Pro"
+          ]
+        ],
+        "modelAt": [0,1],
+        "listen": true,
+        "wired": true,
+        "grace": 1800,
+        "sizes": [
+          [0,5,65535]
+        ],
+        "stableInput": true,
+        "interface": 2
+      }
+    ]
+  }
+}

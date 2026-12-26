@@ -1,0 +1,73 @@
+{
+  "adapter": "Shared",
+  "id": "374A:A334",
+  "name": "VK M5 EVO",
+  "shared": "Rongyuan",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "Slots"
+    ],
+    "wireless": {
+      "slots": {
+        "report": "Slots",
+        "layout": {
+          "page": 65535,
+          "usage": 2,
+          "sizes": [
+            [2,7,128]
+          ],
+          "interface": 2
+        },
+        "waits": [0,100,100],
+        "delayMs": 20,
+        "nonzero": [2,7],
+        "key": "rongyuan",
+        "parts": [
+          {
+            "kind": "keyboard",
+            "frame": 0
+          },
+          {
+            "kind": "mouse",
+            "frame": 1
+          }
+        ]
+      }
+    }
+  },
+  "templates": {
+    "Slots": {
+      "collection": "FFFF:0002",
+      "request": [0,247],
+      "frames": [
+        {
+          "length": 7,
+          "when": [
+            [2,1,100],
+            [4,0]
+          ],
+          "charging": [],
+          "percent": 2,
+          "mask": 255
+        },
+        {
+          "length": 7,
+          "when": [
+            [3,1,100],
+            [5,0]
+          ],
+          "charging": [],
+          "percent": 3,
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 0,
+        "shift": 0
+      }
+    }
+  }
+}

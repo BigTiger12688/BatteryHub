@@ -83,7 +83,30 @@ impl Preference {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Overlay {
+    pub enabled: bool,
+    pub low_only: bool,
+    pub corner: String,
+    pub opacity: u8,
+    pub excluded: Vec<String>,
+}
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            low_only: true,
+            corner: "topRight".into(),
+            opacity: 85,
+            excluded: vec![],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
+    pub overlay: Overlay,
+    pub playstation_full_reports: bool,
     pub interval: u64,
     pub adaptive_poll: bool,
     #[serde(deserialize_with = "global_levels")]
@@ -115,6 +138,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            overlay: Overlay::default(),
+            playstation_full_reports: false,
             interval: 60,
             adaptive_poll: true,
             levels: DEFAULT_LEVELS,
@@ -174,6 +199,7 @@ impl Settings {
     pub fn configure_drivers(&self) {
         {
             crate::hid::traffic::configure(self);
+            crate::hid::playstation::enable(self.playstation_full_reports);
             crate::hid::ignore(&self.ignored);
             crate::hid::access::configure(&self.probe_exclusions);
             crate::hid::set_experimental(self.experimental || crate::TRY.get() == Some(&true));
@@ -468,6 +494,9 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
             continue;
         }
         if !(0..=100).contains(&d.percent) {
+            if d.percent != -1 {
+                d.charging = false
+            }
             d.percent = -1
         }
         // Drivers can report residual cell bytes together with sleep or
@@ -634,7 +663,7 @@ impl Cache {
                     && !d.asleep
                     && !d.replayed
                     && d.percent >= 0;
-                let charging = reported && d.charging;
+                let charging = reported && d.charging || d.fresh_charge_only();
                 if !reported {
                     d.percent = old.percent;
                     d.level.clone_from(&old.level);
@@ -651,6 +680,7 @@ impl Cache {
                 let mut stale = old.clone();
                 stale.cached_at = Some(*time);
                 stale.asleep = true;
+                stale.no_response = true;
                 stale.detail.clear();
                 clear_telemetry(&mut stale);
                 absent.push(stale);
@@ -1206,6 +1236,8 @@ impl Monitor {
                 self.warned.remove(&d.key);
                 self.alerts.forget(&d.key);
             }
+            // Observe a real power transition before grace can attach an old gauge.
+            self.alerts.observe_power(d);
             // An online flag can precede the first populated gauge. Resolve
             // this before energy accounting, calibration, history and alerts.
             let same_route = old.filter(|o| same_route(o, d));
@@ -1325,6 +1357,7 @@ impl Monitor {
                 checking.insert(old.key.clone(), prior.unwrap_or(now));
                 let mut pending = disconnect(old);
                 pending.connected = true;
+                pending.no_response = current.no_response || current.radio_silent;
                 pending.detail.clear();
                 pending.millivolts = 0;
                 pending.percent = -1;
@@ -1488,6 +1521,7 @@ impl Monitor {
             }
             d.connected = true;
             d.asleep = false;
+            d.no_response = false;
             // Input ends a sleep hold, but cannot validate the held battery
             // for tray ranking or carry old radio/charge flags into a wake.
             d.sleep_hold_until = None;
@@ -1730,11 +1764,39 @@ impl Monitor {
         self.devices.iter().filter(|d| self.settings.visible(d))
     }
 
+    /// Snapshot and public status share the same freshness and sample clock.
+    pub fn describe_reading(&self, d: &Device, now: i64, row: &mut serde_json::Value) {
+        d.describe_reading(
+            now,
+            self.last.get(&d.key).and_then(|l| l.time),
+            self.confirming(Feed::of(&d.key), &d.key),
+            row,
+        );
+    }
+
+    pub fn low_reading(&self, d: &Device) -> bool {
+        let limits = self.settings.display_levels(&d.key);
+        let low = if d.batteries.is_empty() {
+            !d.charging
+                && !d.full
+                && Severity::measured(&d.level, d.percent, limits, d.low_signal) != Severity::Normal
+        } else {
+            d.batteries.iter().any(|part| {
+                part.reporting()
+                    && !part.charging
+                    && !part.full
+                    && Severity::measured(&part.level, part.percent, limits, part.low_signal)
+                        != Severity::Normal
+            })
+        };
+        d.live() && low
+    }
     pub fn status(&self) -> serde_json::Value {
         let devices: Vec<_> = self
             .visible()
             .map(|d| {
                 let mut item = d.external_reading();
+                self.describe_reading(d, self.updated, &mut item);
                 item["name"] = self.settings.name(d).into();
                 item["live"] = d.live().into();
                 item["holding"] = d.holding().into();
@@ -1742,26 +1804,7 @@ impl Monitor {
                 let stats = self.forecast(d, self.updated);
                 item["remainingHours"] = stats.hours.into();
                 item["minutesToFull"] = stats.to_full.into();
-                let limits = self.settings.display_levels(&d.key);
-                let low = if d.batteries.is_empty() {
-                    !d.charging
-                        && !d.full
-                        && Severity::measured(&d.level, d.percent, limits, d.low_signal)
-                            != Severity::Normal
-                } else {
-                    d.batteries.iter().any(|part| {
-                        part.reporting()
-                            && !part.charging
-                            && !part.full
-                            && Severity::measured(
-                                &part.level,
-                                part.percent,
-                                limits,
-                                part.low_signal,
-                            ) != Severity::Normal
-                    })
-                };
-                item["low"] = (d.live() && low).into();
+                item["low"] = self.low_reading(d).into();
                 item["levelText"] = d.level.clone().into();
                 item
             })
@@ -2019,6 +2062,48 @@ mod tests {
         }
         m.accept(vec![], start + 601);
         assert!(m.cache[0].0.is_empty());
+    }
+    #[test]
+    fn missing_radio_and_reported_sleep_share_age_but_not_reason() {
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "radio".into(),
+            name: "Radio".into(),
+            percent: 62,
+            grace_sec: 600,
+            ..Default::default()
+        };
+        m.accept(vec![d.clone()], 100);
+        assert_eq!(m.status()["devices"][0]["readingState"], "current");
+        m.accept(vec![], 110);
+        m.accept(vec![], 580);
+        let row = &m.status()["devices"][0];
+        assert_eq!(row["readingState"], "lastKnown");
+        assert_eq!(row["readingReason"], "noResponse");
+        assert_eq!(row["asleep"], false);
+        assert_eq!(row["readingAgeSeconds"], 480);
+        m.accept(
+            vec![Device {
+                asleep: true,
+                percent: -1,
+                ..d.clone()
+            }],
+            590,
+        );
+        assert_eq!(m.status()["devices"][0]["readingReason"], "sleeping");
+        m.accept(
+            vec![Device {
+                percent: -1,
+                charging: true,
+                ..d
+            }],
+            600,
+        );
+        assert_eq!(m.status()["devices"][0]["readingReason"], "charging");
+        assert_eq!(m.status()["devices"][0]["lastReadingAt"], 100);
+        m.accept(vec![], 800);
+        m.accept(vec![], 810);
+        assert_eq!(m.status()["devices"][0]["readingState"], "disconnected");
     }
     #[test]
     fn charging_report_does_not_renew_a_retained_level() {

@@ -20,7 +20,7 @@
         },
         {
           "identifier": "battery-alert",
-          "windows": ["battery-alert"],
+          "windows": ["battery-alert", "battery-overlay"],
           "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
         },
         {

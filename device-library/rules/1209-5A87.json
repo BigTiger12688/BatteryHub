@@ -1,0 +1,46 @@
+{
+  "adapter": "Vendor",
+  "id": "1209:5A87",
+  "name": "EWEADN 8K mouse",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:1209:5A87",
+        "name": "EWEADN 8K mouse",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [16],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,48,165,11,46,1,1,1],
+            "min": 10,
+            "timeout": 1000,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,48,48,255],
+              [0,8,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      }
+    ]
+  }
+}

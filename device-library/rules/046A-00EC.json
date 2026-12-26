@@ -1,0 +1,54 @@
+{
+  "adapter": "Keyboard",
+  "id": "046A:00EC",
+  "name": "CHERRY MX 8.2 TKL Wireless",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "cherry:mx82",
+        "name": "CHERRY MX 8.2 TKL Wireless",
+        "kind": "keyboard",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,114,0,26,3,0,0,85],
+            "min": 10,
+            "timeout": 400,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255]
+            ],
+            "attempts": 2,
+            "padOutput": true,
+            "reject": [
+              [0,1,114,114,255],
+              [0,2,0,0,255],
+              [0,4,3,3,255],
+              [0,7,85,85,255],
+              [0,8,0,0,255],
+              [0,9,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "wired": false,
+        "cableCharge": false,
+        "grace": 1800
+      }
+    ]
+  }
+}

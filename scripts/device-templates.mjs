@@ -11,21 +11,11 @@ export function researchInput({key,release,type,layouts}) {
 const fixture = name => JSON.parse(readFileSync("tests/fixtures/device-trials/"+name,"utf8"))
 const hex = bytes => bytes.map(b=>b.toString(16).padStart(2,"0")).join(" ").toUpperCase()
 const modes = {
-  usb:/^USB(?: HID)?$/i,
   "2.4g":/^2\.4\s*g(?:hz)?(?: receiver| 接收器)?$/i
 }
 const normalize = text => text.trim().toLowerCase().replace(/\s+/g," ")
 const signature = ({iface,page,usage,sizes}) => [iface,page,usage,...sizes].join("/")
 const exact = {
-  // EVision mouse, not the keyboard probe with the same collection. See #7.
-  "17EF:627F": {
-    revision:0x110, names:["Lenovo Legion M220 Wireless RGB Gaming Mouse","Lenovo Legion M220","联想拯救者 M220"],
-    file:"BatteryHub-7-b1c23d6acfab92d0.json", mode:"usb",
-    layout:[[0,1,2,8,0,65],[1,1,128,2,0,0],[1,12,1,3,0,0],[1,0xff1c,146,64,64,0],
-      [1,0xffef,0,64,64,0],[1,0xfffe,145,64,64,0]],
-    frames:[[4,1,0,26,0,0,0,0,72,0],[4,1,1,26,0,0,0,0,49,1],[4,1,2,26,0,0,0,0,101,0],
-      [4,1,3,26,0,0,0,0,54,3]], expected:[72,49,-1,-1]
-  },
   // VK HUB CommonRyDongle F7. Mouse-only slot, no charging inference. See #10.
   "374A:A337": {
     revision:0x800, names:["VK M5 Super","Valkyrie VK M5 Super"],
@@ -45,12 +35,11 @@ export function selectTemplate(data, result) {
   if (rule && type==="mouse" && release===rule.revision && modes[rule.mode].test(connection) &&
       rule.names.some(n=>normalize(n)===normalize(model)) &&
       rule.layout.map(x=>x.join("/")).sort().join(";")===layouts.map(signature).sort().join(";") &&
-      (["needs-capture","vendor","auto-detect"].includes(result.status) ||
-       (key==="17EF:627F" && result.typeConflict && result.status==="model-review"))) {
+      ["needs-capture","vendor","auto-detect"].includes(result.status)) {
     return {...rule,profile:fixture(rule.file),automatic:true}
   }
   // A new PID needs an explicit maintainer decision on this exact issue body.
-  // Never generalize the two mouse protocols or simplify multi-step BY flows.
+  // Never generalize mouse protocols or simplify multi-step BY flows.
   if (result.status!=="pid-add" || result.drivers.join()!=="SONiX" || type!=="keyboard" ||
       !modes["2.4g"].test(connection) || /F99\s*MAX/i.test(model+" "+data.product) ||
       layouts.filter(c=>c.page===0xff60 && c.usage===97).length!==1) return
@@ -67,7 +56,7 @@ export function selectTemplate(data, result) {
 // Only a known timeout variant may be suggested. Never infer new bytes from comments.
 export function checkTrial(template, number, retry=false, report) {
   const profile=structuredClone(template.profile)
-  // Preserve the fingerprints of the two existing owner-supplied trials.
+  // Preserve the fingerprint of an existing owner-supplied trial.
   if (template.file && !template.file.startsWith("BatteryHub-"+number+"-"))
     profile.name=profile.name.replace(/ \(Issue \d+ trial\)$/,"")
   if (retry) {

@@ -25,6 +25,10 @@ pub(super) struct Pipe {
     ignore: Vec<u8>,
     #[serde(default)]
     text: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    charging_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sequence_pair: Option<[u8; 2]>,
     #[serde(default)]
     settle: u8,
     #[serde(default)]
@@ -42,6 +46,13 @@ impl Pipe {
             && self.size <= 1024
             && self.reads <= 64
             && self.flush <= 32
+            && self
+                .sequence_pair
+                .is_none_or(|[a, b]| a > 0 && a < b && u16::from(b) < self.size)
+            && self
+                .charging_key
+                .as_ref()
+                .is_none_or(|k| self.text.is_some() && !k.is_empty())
             && valid(&self.ack, 1)
             && self
                 .text
@@ -87,7 +98,13 @@ impl Stream {
                     if value.len() > 4 || !value.bytes().all(|b| b.is_ascii_digit()) {
                         return None;
                     }
-                    let r = vec![value.parse::<u8>().ok()?];
+                    let mut r = vec![value.parse::<u8>().ok()?];
+                    if let Some(key) = &p.charging_key
+                        && let Some((_, suffix)) = s.rsplit_once(key)
+                        && let Some((state @ ("0" | "1"), _)) = suffix.split_once('"')
+                    {
+                        r.push(u8::from(state == "1"));
+                    }
                     accept(&r).then_some(r)
                 })
                 .last();
@@ -150,6 +167,13 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
         }
         let mut packet = q.to_vec();
         packet.resize(pipe.size.into(), 0);
+        if let Some([a, b]) = pipe.sequence_pair {
+            use std::sync::atomic::{AtomicU8, Ordering};
+            static MESSAGE: AtomicU8 = AtomicU8::new(1);
+            let id = MESSAGE.fetch_add(1, Ordering::Relaxed);
+            packet[usize::from(a)] = id;
+            packet[usize::from(b)] = id;
+        }
         if pipe.output {
             dev.output(&packet)?;
             if let Some(r) = read_until(input.as_ref()?, step.timeout.into(), |r| {
@@ -182,7 +206,9 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
                 continue;
             }
             if let Some(v) = stream.feed(pipe, &raw, accept) {
-                if pipe.settle == 0 {
+                // Stealth 600 sends charging in a later fragment. Keep
+                // the level if that optional field never arrives.
+                if pipe.settle == 0 && (pipe.charging_key.is_none() || v.len() > 1) {
                     return Some(v);
                 }
                 result = Some(v);
@@ -243,6 +269,22 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stealth_600_retains_level_while_waiting_for_optional_power_fragment() {
+        let cfg = engine::config("10F5:2232");
+        let s = &cfg.flows[0].steps[0];
+        let mut stream = Stream::default();
+        let mut feed = |bytes: &[u8]| {
+            let mut raw = vec![7, bytes.len() as u8, 0];
+            raw.extend(bytes);
+            stream.feed(s.pipe.as_ref().unwrap(), &raw, &|r| s.accepts(r))
+        };
+        assert_eq!(feed(br#""GSI":{"240":"121","240":"5"#), None);
+        assert_eq!(feed(br#"7","250":""#), Some(vec![57]));
+        assert_eq!(feed(br#"1"}"#), Some(vec![57, 1]));
+        let charged = cfg.flows[0].simulate(&[57, 1]).unwrap().1;
+        assert_eq!((charged.percent, charged.charging), (57, true));
+    }
     #[test]
     fn stream_reassembles_ack_filters_stale_data_and_extracts_text() {
         let feed = |id: &str, frames: &[&[u8]]| {

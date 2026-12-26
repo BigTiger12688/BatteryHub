@@ -259,8 +259,12 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
     receivers.devices = crate::hid::system::controllers()
         .into_iter()
         .filter_map(|(id, src)| {
-            let [vid, pid] = src.product?;
-            if crate::hid::custom::native::deleted(&id) || crate::hid::ignored(vid, pid) {
+            if crate::hid::custom::native::deleted(&id)
+                || src
+                    .product
+                    .is_some_and(|[vid, pid]| crate::hid::ignored(vid, pid))
+                || (src.product.is_none() && id != "gamesir-g8")
+            {
                 return None;
             }
             Some(Receiver {

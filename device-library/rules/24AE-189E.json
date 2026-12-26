@@ -1,0 +1,39 @@
+{
+  "adapter": "Rapoo",
+  "id": "24AE:189E",
+  "name": "Rapoo VT9SE PLUS",
+  "config": {
+    "reports": [
+      "VT"
+    ],
+    "icon": "mouse",
+    "notification": {
+      "template": "VT",
+      "lengths": [
+        [8,1024]
+      ],
+      "timeout": 2000,
+      "key": "rapoo:{pid}",
+      "kind": "mouse",
+      "trigger": [65282,1,9]
+    }
+  },
+  "templates": {
+    "VT": {
+      "collection": "FF01:0001",
+      "request": [0,128,1,0,0,0,0,0,126],
+      "frames": [
+        {
+          "length": 3,
+          "percent": 2,
+          "when": [
+            [0,6],
+            [1,86]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

@@ -19,6 +19,7 @@ function installMock() {
   window.snapshots = []
   window.analysis = 0
   window.actions = []
+  window.patches = []
   window.releases = []
   window.fire = (event, payload) => events.get(event)?.({ event, payload })
   window.hide = hidden => {
@@ -30,6 +31,7 @@ function installMock() {
   const devices = Array.from({length: 18}, (_,i) => ({
     key: "k"+i, title: "Test "+i, name: "Test "+i, via:"HID", kind:"mouse", percent: 83-i,
     level:i===3?"Normal":undefined, live:i!==0 && i!==3, pendingReading:i===0 || i===3, charging:i===0, hardwareLow:i===0, connected:true,
+    ...(i===0 ? {readingReason:"noResponse",readingState:"lastKnown",readingAgeSeconds:480}:{}),
     cachedAt:1700000000, pref:{order:0, alias:"", charge_limit:0, query_mode:"normal"},
   }))
   window.__TAURI_INTERNALS__ = {
@@ -42,6 +44,8 @@ function installMock() {
       }
       if (cmd==="window_release") window.releases.push(args)
       if (cmd==="window_ready") window.ready=true
+      if (cmd==="settings") { window.patches.push(args.patch); window.fire("changed"); return }
+      if (cmd==="overlay_data") return {opacity:85,rows:[{name:"预览 · 鼠标",value:"15%",low:true},{name:"Long wireless controller name",value:"83%",low:false}]}
       if (cmd==="profiles") return []
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="action") {
@@ -66,7 +70,7 @@ function installMock() {
         }
         const value = {
           devices:structuredClone(devices), updated:window.snapshots.length,
-          settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView, ignored:[], experimental:[]},
+          settings:{...window.patches.at(-1),levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView, ignored:[], experimental:[]},
           demo:!window.fakeCapture, version:"test", locale:"zh-CN", languages:[], startupStatus:"off",
         }
         if (args.detailKey==="k1") value.devices[1].name="Loaded detail"
@@ -133,6 +137,7 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal(await page.locator(".peek").count(),18)
     const pending=page.locator(".peek").first()
     assert.match(await pending.innerText(), /上次电量/)
+    assert.match(await pending.innerText(), /设备未响应.*8\s*分钟前/)
     assert.equal(await pending.locator(".gauge").count(),0)
     await page.locator(".peek").nth(1).locator("svg .gauge-fill").waitFor()
     assert(await preview.evaluate(p=>parseFloat(getComputedStyle(p).borderRadius)>0 && p.scrollWidth<=p.clientWidth))
@@ -222,6 +227,28 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.evaluate(()=>window.fire("route","settings"))
       await page.waitForFunction(()=>window.snapshots.at(-1).page==="settings")
       await page.locator(".settings-page").waitFor()
+      const previewButton=page.getByRole("button",{name:"预览浮层",exact:true})
+      await previewButton.click()
+      await page.waitForFunction(()=>window.actions.some(a=>a.name==="previewOverlay"))
+      assert.equal(await page.evaluate(()=>window.patches.length),0)
+      await page.getByLabel("全屏时显示电量",{exact:true}).press("Space")
+      await page.waitForFunction(()=>window.patches.at(-1)?.overlay?.enabled)
+      assert.equal(await page.evaluate(()=>window.patches.at(-1).overlay.low_only),true)
+      await page.waitForFunction(()=>document.querySelector('[aria-label="全屏时显示电量"]')?.checked)
+      await page.locator(".overlay-devices summary").click()
+      await page.locator(".overlay-devices").getByLabel("Test 1",{exact:true}).press("Space")
+      await page.waitForFunction(()=>window.patches.at(-1)?.overlay?.excluded.includes("k1"))
+      await page.locator(".overlay-devices summary").click()
+      if(process.env.RENDERER_SCREENSHOTS) {
+        for(const dark of [false,true]) {
+          await page.setViewportSize({width:dark?760:1120,height:758})
+          await page.evaluate(v=>{window.darkView=v;window.fire("changed")},dark)
+          await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,dark?"dark":"light")
+          await page.getByText("仅显示低电量设备").scrollIntoViewIfNeeded()
+          await page.screenshot({path:resolve(outDir,"settings-"+(dark?"dark":"light")+".png")})
+        }
+        await page.setViewportSize({width:1120,height:758})
+      }
       for (const [target, selector] of [
         ["library",".bh-panel"], ["profiles",".bh-stack"], ["help",".bh-help"],
         ["author",".bh-author"], ["history",".history-page"], ["overview",".tile-inner"],
@@ -255,6 +282,15 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
+      await page.setViewportSize({width:236,height:76})
+      await page.goto("http://127.0.0.1/index.html?overlay#battery-overlay")
+      const list=page.locator(".overlay-levels")
+      await list.waitFor()
+      assert.equal(await list.locator("strong").first().innerText(),"15%")
+      assert.equal(await page.locator(".shell").count(),0)
+      assert.equal(await page.evaluate(()=>window.snapshots.length),0)
+      assert(await list.evaluate(e=>e.scrollWidth<=e.clientWidth && e.clientHeight===76 && getComputedStyle(e).pointerEvents==="none"))
+      if(process.env.RENDERER_SCREENSHOTS) await page.screenshot({path:resolve(outDir,"overlay.png"),omitBackground:true})
     }
   }
   assert.deepEqual(errors,[])

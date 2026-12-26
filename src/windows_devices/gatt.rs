@@ -332,40 +332,84 @@ pub fn paired_notify(
     feed: &super::sessions::Feed,
 ) -> Option<crate::Device> {
     let cfg = crate::hid::system::source(rule)?;
-    let end = Instant::now() + Duration::from_secs(7);
-    let dev = Address {
-        number: address,
-        ty: None,
-    }
-    .device(end, feed)?;
-    if !dev
-        .DeviceInformation()
-        .ok()?
-        .Pairing()
-        .ok()?
-        .IsPaired()
-        .ok()?
-        || !dev
-            .Name()
+    let end = Instant::now() + Duration::from_secs(10);
+    let service_id = uuid((*cfg.values.first()?).try_into().ok()?);
+    let char_id = uuid((*cfg.values.get(1)?).try_into().ok()?);
+    let (dev, svc, ch) = if address == 0 {
+        if rule != "gamesir-g8" || cfg.prefix != "gamesir-g8+" {
+            return None;
+        }
+        let addr = scan(
+            Filter::Prefix(cfg.prefix.to_ascii_uppercase()),
+            Instant::now() + Duration::from_millis(2500),
+            feed,
+        )?;
+        let dev = addr
+            .device(end, feed)
+            .or_else(|| Address { ty: None, ..addr }.device(end, feed))?;
+        let name = dev.Name().ok()?.to_string_lossy().to_ascii_lowercase();
+        if !name.is_empty() && !name.starts_with(&cfg.prefix) {
+            return None;
+        }
+        // G8+ returns no results on a direct uncached UUID query. Populate
+        // WinRT's service table, then select exactly one service and endpoint.
+        let result = wait(
+            || dev.GetGattServicesWithCacheModeAsync(Cache::Uncached),
+            end,
+            Some(feed),
+        )?;
+        if result.Status().ok()? != Status::Success {
+            return None;
+        }
+        let mut services = result
+            .Services()
             .ok()?
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .starts_with(&cfg.prefix)
-    {
-        return None;
-    }
-    let svc = service(
-        &dev,
-        uuid((*cfg.values.first()?).try_into().ok()?),
-        end,
-        feed,
-    )?;
-    let ch = characteristic(
-        &svc,
-        uuid((*cfg.values.get(1)?).try_into().ok()?),
-        end,
-        feed,
-    )?;
+            .into_iter()
+            .filter(|s| s.Uuid() == Ok(service_id));
+        let svc = services.next()?;
+        if services.next().is_some() {
+            return None;
+        }
+        let result = wait(
+            || svc.GetCharacteristicsForUuidWithCacheModeAsync(char_id, Cache::Cached),
+            end,
+            Some(feed),
+        )?;
+        if result.Status().ok()? != Status::Success {
+            return None;
+        }
+        let list = result.Characteristics().ok()?;
+        if list.Size().ok()? != 1 {
+            return None;
+        }
+        (dev, svc, list.GetAt(0).ok()?)
+    } else {
+        let dev = Address {
+            number: address,
+            ty: None,
+        }
+        .device(end, feed)?;
+        if !dev
+            .DeviceInformation()
+            .ok()?
+            .Pairing()
+            .ok()?
+            .IsPaired()
+            .ok()?
+            || !dev
+                .Name()
+                .ok()?
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with(&cfg.prefix)
+        {
+            return None;
+        }
+        let svc = service(&dev, service_id, end, feed)?;
+        let ch = characteristic(&svc, char_id, end, feed)?;
+        (dev, svc, ch)
+    };
+    let _keep_alive = (dev, svc);
     notifications(
         &ch,
         &ch,
@@ -650,11 +694,17 @@ mod tests {
         assert_eq!(cyclone(&buf), None);
         buf[0] = 0xc9;
         assert_eq!(cyclone(&buf), Some((81, false)));
+        let g8 =
+            |b: &[u8]| crate::hid::system::decode("gamesir-g8", b).map(|d| (d.percent, d.charging));
+        assert_eq!(g8(&buf), Some((81, false)));
+        assert_eq!(g8(&buf[..18]), None);
         buf[1] = 0xc9;
         assert_eq!(cyclone(&buf[1..]), Some((81, false)));
         buf[19] = 255;
         assert_eq!(cyclone(&buf[1..]), Some((-1, true)));
+        assert_eq!(g8(&buf[1..]), Some((-1, true)));
         buf[19] = 101;
+        assert_eq!(g8(&buf), None);
         for offset in 0..=20 {
             assert_eq!(cyclone(&buf[offset..]), None)
         }

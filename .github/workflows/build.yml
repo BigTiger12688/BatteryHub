@@ -60,6 +60,13 @@ jobs:
         run: |
           npm --prefix frontend ci --no-audit --no-fund
           npm --prefix frontend run build
+      - name: Run browser tests against the UI and mocked device sessions
+        if: contains(fromJSON('["web","check","package"]'), steps.plan.outputs.mode)
+        working-directory: frontend
+        run: |
+          if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
+          ./node_modules/.bin/playwright install --with-deps chromium --only-shell
+          npm test
       - name: Summarize checks
         env:
           MODE: ${{ steps.plan.outputs.mode }}

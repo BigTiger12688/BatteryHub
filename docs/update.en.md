@@ -50,7 +50,7 @@ Clients that support independent rules use `/device-library/standalone/latest.js
 | --- | --- |
 | `manifest.json` | UTF-8 manifest of up to 2 KiB containing `schema`, `version`, `length`, `count` and `sha256` |
 | `manifest.json.sig` | A 64-byte Ed25519 signature over the original bytes of the manifest |
-| `library.json` | Up to 8 MiB and 2,048 device rules. The version and rule count must match the manifest. |
+| `library.json` | Up to 8 MiB with no fixed rule count limit. The version and rule count must match the manifest. |
 
 If no manifest is available, BatteryHub continues using the bundled library. The app and library have separate public keys.
 

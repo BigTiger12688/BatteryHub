@@ -5,16 +5,16 @@ atk_serial	src/windows_devices/atk_serial.rs	ported	N9 Pro、初代 Ultra 的四
 ble_adverts	src/windows_devices/earbuds.rs	ported	WinRT 短时被动扫描与缓存，JBL、Armor X 在 gatt.rs 按需主动扫描
 fastpair	src/windows_devices/earbuds.rs	ported	按配对地址解析 FE2C 电量广播，消息流的型号、地址、分量电量在 protocols.rs
 galaxy_buds	src/windows_devices/rfcomm.rs	ported	三星 Galaxy Buds 新旧三种 RFCOMM UUID，被动接收状态帧，校验 CRC16
-gamesir_ble	src/windows_devices/gatt.rs	ported	已配对的 GameSir Cyclone Pro，仅读 8650 服务的 865F 基础信息，结束恢复通知
+gamesir_ble	src/windows_devices/gatt.rs	ported	GameSir Cyclone Pro 和 G8+，G8+ 可在唯一主机与广播匹配时访问未配对服务。仅读 8650 服务的 865F 基础信息，结束恢复通知
 generic	src/windows_devices/generic.rs	ported	HID 标准电量用法与充电标志，蓝牙 HFP、BLE 缓存及容器聚合见 bluetooth.rs
 hid_battery_class	src/windows_devices/generic.rs	ported	仅对 QCY H3 Pro 3654:4A55 读取电池类容量、电压与充电状态
 huawei_freebuds	src/windows_devices/rfcomm.rs	ported	仅匹配 FreeBuds 6，SPP 电量 TLV 与充电状态，CRC16 校验
-jbl_speaker	src/windows_devices/gatt.rs	ported	Flip 7 厂商广播与 GATT，核对产品 ID 和经典蓝牙地址，多台候选时保守跳过
+jbl_speaker	src/windows_devices/gatt.rs	ported	Flip 7、Charge 6 厂商广播与 GATT，核对产品 ID 和经典蓝牙地址，多台候选时保守跳过
 marshall	src/windows_devices/gatt.rs	ported	Emberton II 经 Fast Pair 消息流核实型号和随机地址，读取两次 BLE 电量
 moto_buds	src/windows_devices/rfcomm.rs	ported	Moto Buds 两种服务 UUID，HEAD/TAIL 包长与 CRC32 校验，分量电量
-nothing_ear	src/windows_devices/rfcomm.rs	ported	Nothing Ear、CMF Buds 经 NT Link 读取电量，验证应答与推送 CRC
+nothing_ear	src/windows_devices/rfcomm.rs	ported	Nothing、CMF 经 NT Link 读取耳机、充电盒和单体电量，验证应答与推送 CRC
 phonelink	src/windows_devices/phonelink.rs	ported	本地只读解析手机连接英日文开始菜单卡片，拒绝歧义和异常数据，标记过期状态
 razer_kraken_v3pro	src/windows_devices/atk_serial.rs	ported	仅 1532:052C 串口与 HID 均存在且 Synapse 未运行时读取 HCI 电量
-sony_headphones	src/windows_devices/rfcomm.rs	ported	Sony MDR v1 和 v2 能力协商、转义与 ACK，按能力读取单体、双耳和充电盒
+sony_headphones	src/windows_devices/rfcomm.rs	ported	WH-1000XM6 保留系统单体读数，其他 Sony MDR v1 和 v2 能力协商、转义与 ACK，按能力读取单体、双耳和充电盒
 soundcore	src/windows_devices/rfcomm.rs	ported	厂商服务、Fast Pair 与 SPP，按型号换算电量，回退至状态帧
 xinput	src/windows_devices/controllers.rs	ported	Windows.Gaming.Input 容量与 XInput 档位回退，包括手柄耳机及重复过滤

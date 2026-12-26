@@ -372,6 +372,7 @@ export type NativeRule = {
   engine: string
   icon?: string | null
   baseName?: string
+  serialModels?: string[]
   enabled?: boolean
   product: string
   deleted?: boolean

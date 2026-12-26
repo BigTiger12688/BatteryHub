@@ -113,6 +113,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
       r.id,
       r.name,
       r.baseName,
+      ...(r.serialModels?.flatMap(model => [model, model.replace(":", "")]) ?? []),
       r.product,
       r.product.replace(":", ""),
       r.engine,
@@ -287,7 +288,9 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                   />
                   <div className="library-description">
                     <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
-                    {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}
+                    {term && r.serialModels?.filter(model => matches(model, model.replace(":", "")))
+                      .map(model => <p key={model}>{model}</p>)}
+                      {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}
                     {r.personal && <p>{t("设备正在使用个人规则")}</p>}
                     <p dir="ltr">
                       {r.product} · {r.engine}

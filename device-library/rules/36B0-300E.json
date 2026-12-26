@@ -1,0 +1,67 @@
+{
+  "driver": {
+    "interface": -1,
+    "type": "Sonix"
+  },
+  "name": "EVO80",
+  "product": "36B0:300E",
+  "config": {
+    "reports": [
+      "Sonix"
+    ],
+    "icon": "keyboard",
+    "endpoints": [
+      {
+        "collection": [65376,97],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "kind": "keyboard",
+        "key": "keyboard:{id}",
+        "name": "EVO80",
+        "wired": false,
+        "interface": -1,
+        "exclude": [
+          "F99 MAX Dongle"
+        ],
+        "reads": [
+          {
+            "template": "Sonix",
+            "waits": [500,500]
+          }
+        ],
+        "prefix": [32,1,0],
+        "offlineOnInvalid": true,
+        "productName": true
+      }
+    ]
+  },
+  "templates": {
+    "Sonix": {
+      "collection": "FF60:0061",
+      "request": [0,32,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,33],
+      "frames": [
+        {
+          "length": 4,
+          "percent": 3,
+          "when": [
+            [0,32],
+            [1,1],
+            [2,0],
+            [3,1,100]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 33,
+        "shift": 1,
+        "output": 33
+      }
+    }
+  }
+}

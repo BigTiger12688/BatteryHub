@@ -1,0 +1,67 @@
+{
+  "adapter": "SoundPad",
+  "id": "10F5:2267",
+  "name": "Turtle Beach Stealth 700X Gen 3",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "turtlebeach:stealth700",
+        "name": "Turtle Beach Stealth 700X Gen 3",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,6,0,5,90,2,0,66,153],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 300,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 0,
+              "flush": 5
+            }
+          },
+          {
+            "op": "pipe",
+            "request": [6,14,0,5,90,10,0,2,153,64,1,0,1,179,71,83,73],
+            "min": 1,
+            "timeout": 700,
+            "accept": [
+              [0,0,0,100,255]
+            ],
+            "delay": 30,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 30,
+              "flush": 5,
+              "chunk": [3,1],
+              "text": [
+                "\"GSI\"",
+                "\"240\":\""
+              ],
+              "title": "Turtle Beach"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,0]
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 300,
+        "wired": false,
+        "sleepOnTimeout": true
+      }
+    ]
+  }
+}

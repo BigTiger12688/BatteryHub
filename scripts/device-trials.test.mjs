@@ -1,5 +1,6 @@
 // Real Windows classifier, importer, decoder and library validation. GitHub writes are simulated.
 import {test} from "node:test"
+import {createHash} from "node:crypto"
 import assert from "node:assert/strict"
 import {classify,parse,triage} from "./device-request.mjs"
 import {checkTrial,selectTemplate,researchInput} from "./device-templates.mjs"
@@ -53,12 +54,32 @@ test("only exact reviewed hardware can auto-issue a known query",()=>{
   }
   assert.equal(selectTemplate(parse(raw),{status:"layout-match"}),undefined)
   assert.doesNotMatch(JSON.stringify(researchInput(parse(raw))),/VK|untrusted/)
-  for (const [device,number,prefix] of [[vk,10,"550fd1c30d09c105"],[m220,7,"b1c23d6acfab92d0"]]){
-    const text=form(device), template=selectTemplate(parse(text),classify(text))
-    const checked=checkTrial(template,number)
-    assert.equal(checked.filename,"BatteryHub-"+number+"-"+prefix+".json")
-    assert.throws(()=>checkTrial({...template,expected:[1,2,-1]},number))
+  const template=selectTemplate(parse(raw),result)
+  const checked=checkTrial(template,10)
+  assert.equal(checked.filename,"BatteryHub-10-550fd1c30d09c105.json")
+  assert.throws(()=>checkTrial({...template,expected:[1,2,-1]},10))
+})
+
+test("native M220 never issues a new trial and retires a matching managed receipt",async()=>{
+  const f=fixture(m220)
+  const d=parse(f.issue.body)
+  assert.equal(classify(f.issue.body).status,"layout-match")
+  for (const status of ["model-review","auto-detect","needs-capture","layout-match"]) {
+    assert.equal(selectTemplate(d,{status,typeConflict:true}),undefined)
   }
+  await f.run()
+  assert.ok(f.labels().includes("status:layout-match"))
+  assert.equal(f.profiles.length,0)
+  assert.doesNotMatch(f.comments[0].body,/Trial profile|Download profile|Try a proposed profile/)
+  const binding=createHash("sha256").update(JSON.stringify([f.issue.number,d.key,d.release,d.layouts,d.type,d.model,d.product,d.connection])).digest("hex")
+  f.issue.labels=[{name:"device-request"},{name:"trial:managed"},{name:"status:awaiting-hardware-test"},{name:"device:17ef-627f"}]
+  f.comments[0].body="<!-- batteryhub-request-v1 -->\n<!-- trial-v1 "+binding+" "+"a".repeat(64)+" "+"c".repeat(40)+" 0 -->"
+  await f.run("issue_comment")
+  assert.deepEqual(f.labels(),["device-request","device:17ef-627f","status:layout-match"])
+  assert.match(f.comments[0].body,/Disable the old trial profile/)
+  assert.doesNotMatch(f.comments[0].body,/trial-v1|Download profile/)
+  assert.equal(f.profiles.length,0)
+  assert.equal(f.drafts.length,0)
 })
 
 test("feedback is scoped, accumulated and checked by Rust before staging",async()=>{
@@ -136,9 +157,9 @@ test("no trial for missing consent, stale input or a contradictory reading",asyn
   stale.store.current=async()=>false
   await assert.rejects(stale.run(),/Stale/)
   assert.equal(stale.profiles.length,0)
-  const f=fixture(m220)
+  const f=fixture(vk)
   await f.run()
-  f.feedback([sample(55,"normal",0x110),{...sample(60,"charging",0x110),reference:"67%"}])
+  f.feedback([sample(55),{...sample(60),reference:"67%"},sample(null,"offline")])
   await f.run("issue_comment")
   assert.ok(f.labels().includes("status:trial-failed"))
   assert.equal(f.drafts.length,0)
