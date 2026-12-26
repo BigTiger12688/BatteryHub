@@ -4,8 +4,9 @@ use std::ptr::null_mut;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT},
     Graphics::Gdi::{
-        ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-        MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
+        ClientToScreen, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, EnumDisplayDevicesW,
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+        MONITORINFOEXW, MonitorFromWindow,
     },
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
@@ -52,12 +53,83 @@ pub(super) struct Host {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Screen {
+    // A Windows output number can change when displays are reconnected.
+    // Persist the monitor interface when there is one unambiguous target.
     pub id: String,
+    pub name: String,
     pub primary: bool,
     pub area: Bounds,
     pub work: Bounds,
     pub dpi: u32,
     pub host: Option<Host>,
+}
+
+impl Screen {
+    pub fn matches(&self, monitor: &str) -> bool {
+        // Legacy positions used the GDI output name, e.g. \\.\DISPLAY2.
+        self.id.eq_ignore_ascii_case(monitor) || self.name.eq_ignore_ascii_case(monitor)
+    }
+
+    pub fn number(&self, index: usize) -> usize {
+        self.name
+            .strip_prefix(r"\\.\DISPLAY")
+            .and_then(|n| n.parse().ok())
+            .filter(|n| *n != 0)
+            .unwrap_or(index + 1)
+    }
+
+    pub fn edge(&self) -> Option<&'static str> {
+        let bar = self.host.as_ref()?.area;
+        Some(if bar.w >= bar.h {
+            if bar.y + bar.h / 2 < self.area.y + self.area.h / 2 {
+                "top"
+            } else {
+                "bottom"
+            }
+        } else if bar.x + bar.w / 2 < self.area.x + self.area.w / 2 {
+            "left"
+        } else {
+            "right"
+        })
+    }
+}
+
+fn interface_name(output: &[u16; 32]) -> Option<String> {
+    if !output.contains(&0) {
+        return None;
+    }
+    let mut id = None;
+    for index in 0..32 {
+        let mut monitor = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: output is a terminated GDI name from MONITORINFOEXW.
+        // The system copies the interface name into a stack-owned buffer.
+        if unsafe {
+            EnumDisplayDevicesW(
+                output.as_ptr(),
+                index,
+                &mut monitor,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+        } == 0
+        {
+            break;
+        }
+        if monitor.StateFlags & DISPLAY_DEVICE_ACTIVE == 0 {
+            continue;
+        }
+        let length = monitor.DeviceID.iter().position(|v| *v == 0)?;
+        let path = String::from_utf16_lossy(&monitor.DeviceID[..length]);
+        // Cloned outputs can address multiple panels. Avoid binding the
+        // whole group to an arbitrary member or saving a truncated path.
+        if id.is_some() || path.is_empty() || path.len() > 256 {
+            return None;
+        }
+        id = Some(path);
+    }
+    id
 }
 
 unsafe extern "system" fn screen(hm: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
@@ -77,10 +149,12 @@ unsafe extern "system" fn screen(hm: HMONITOR, _: HDC, _: *mut RECT, data: LPARA
             .iter()
             .position(|c| *c == 0)
             .unwrap_or(info.szDevice.len());
+        let name = String::from_utf16_lossy(&info.szDevice[..n]);
         dest.push((
             hm,
             Screen {
-                id: String::from_utf16_lossy(&info.szDevice[..n]),
+                id: interface_name(&info.szDevice).unwrap_or_else(|| name.clone()),
+                name,
                 primary: info.monitorInfo.dwFlags & 1 != 0,
                 area: info.monitorInfo.rcMonitor.into(),
                 work: info.monitorInfo.rcWork.into(),
@@ -120,7 +194,7 @@ unsafe extern "system" fn control(hwnd: HWND, data: LPARAM) -> i32 {
     1
 }
 
-pub(super) fn list() -> Vec<Screen> {
+pub(super) fn list(with_controls: bool) -> Vec<Screen> {
     let mut screens: Vec<(HMONITOR, Screen)> = Vec::new();
     // SAFETY: use shell HWNDs as opaque values only. The callbacks finish before
     // their output vectors leave scope. A shell restart can invalidate any HWND.
@@ -161,8 +235,10 @@ pub(super) fn list() -> Vec<Screen> {
                     },
                     controls: Vec::new(),
                 };
-                EnumChildWindows(h, Some(control), (&raw mut host) as LPARAM);
-                host.controls.sort_unstable_by_key(|b| (b.x, b.y, b.w, b.h));
+                if with_controls {
+                    EnumChildWindows(h, Some(control), (&raw mut host) as LPARAM);
+                    host.controls.sort_unstable_by_key(|b| (b.x, b.y, b.w, b.h));
+                }
                 s.host = Some(host);
             }
         }
@@ -225,5 +301,81 @@ pub(super) fn buttons(hosts: &[isize]) -> Vec<(isize, Bounds)> {
         let areas = read(hosts).unwrap_or_default();
         CoUninitialize();
         areas
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renumbered_monitor_matches_its_interface_and_current_legacy_name() {
+        let mut display = Screen {
+            id: r"\\?\DISPLAY#panel-a".into(),
+            name: r"\\.\DISPLAY4".into(),
+            primary: true,
+            dpi: 144,
+            area: Bounds {
+                x: -1920,
+                y: -120,
+                w: 1920,
+                h: 1080,
+            },
+            work: Bounds::default(),
+            host: None,
+        };
+        assert!(display.matches(r"\\?\display#PANEL-A"));
+        assert!(display.matches(r"\\.\DISPLAY4"));
+        assert!(!display.matches(r"\\?\DISPLAY#panel-b"));
+        assert_eq!(display.number(0), 4);
+        assert_eq!(display.edge(), None);
+        display.name = r"\\.\DISPLAY9".into();
+        assert!(display.matches(r"\\?\DISPLAY#panel-a"));
+        assert!(!display.matches(r"\\.\DISPLAY4"));
+        assert_eq!(display.number(1), 9);
+        for (edge, x, y, w, h) in [
+            ("left", -1920, -120, 60, 1080),
+            ("top", -1920, -120, 1920, 60),
+            ("bottom", -1920, 900, 1920, 60),
+            ("right", -60, -120, 60, 1080),
+        ] {
+            display.host = Some(Host {
+                hwnd: 1,
+                area: Bounds { x, y, w, h },
+                controls: vec![],
+            });
+            assert_eq!(display.edge(), Some(edge));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an active Windows desktop"]
+    fn attached_output_metadata_matches_the_taskbar_placement_scan() {
+        let visible = list(false);
+        let native = list(true);
+        assert!(visible.first().is_some_and(|s| s.primary));
+        assert_eq!(visible.len(), native.len());
+        for (index, screen) in visible.iter().enumerate() {
+            eprintln!(
+                "Display {} primary={} DPI={} x={} y={} {}x{} edge={:?} interface={}",
+                screen.number(index),
+                screen.primary,
+                screen.dpi,
+                screen.area.x,
+                screen.area.y,
+                screen.area.w,
+                screen.area.h,
+                screen.edge(),
+                screen.id != screen.name
+            );
+            assert_eq!(screen.id, native[index].id);
+            assert_eq!(screen.edge(), native[index].edge());
+            assert!(screen.id.len() <= 256 && !screen.id.is_empty());
+            assert_eq!(visible.iter().filter(|s| s.matches(&screen.id)).count(), 1);
+            assert_eq!(
+                visible.iter().filter(|s| s.matches(&screen.name)).count(),
+                1
+            );
+        }
     }
 }

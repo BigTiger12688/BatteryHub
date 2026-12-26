@@ -42,6 +42,7 @@ pub(super) struct Status {
     display: usize,
     floating: bool,
     temporary: bool,
+    position: DockPosition,
 }
 
 impl Bar {
@@ -61,19 +62,21 @@ impl Bar {
             .filter_map(|(key, entry)| {
                 let actual = &entry.placement.saved.monitor;
                 let index = desktop.screens.iter().position(|s| &s.id == actual)?;
+                let screen = &desktop.screens[index];
                 let floating = entry.win.parent == 0;
                 let temporary = (floating && !entry.item.floating)
                     || entry
                         .item
                         .anchor
                         .as_ref()
-                        .is_some_and(|p| &p.monitor != actual);
+                        .is_some_and(|p| !screen.matches(&p.monitor));
                 Some((
                     key.clone(),
                     Status {
-                        display: index + 1,
+                        display: screen.number(index),
                         floating,
                         temporary,
+                        position: entry.placement.saved.clone(),
                     },
                 ))
             })
@@ -94,6 +97,26 @@ struct Item {
     badge: Badge,
     anchor: Option<DockPosition>,
     floating: bool,
+}
+
+impl Item {
+    fn priority(&self, old: Option<(&Item, usize)>, screens: &[Screen]) -> (bool, usize, bool) {
+        // A badge temporarily displaced from another display cannot take
+        // the slot of a resident. Place edited badges after unchanged ones
+        // so enlarging one canvas only moves that badge.
+        let missing = self
+            .anchor
+            .as_ref()
+            .is_some_and(|a| !screens.iter().any(|s| s.matches(&a.monitor)));
+        let order = old
+            .filter(|(previous, _)| {
+                previous.anchor == self.anchor
+                    && previous.floating == self.floating
+                    && previous.badge.size(96, 1024) == self.badge.size(96, 1024)
+            })
+            .map_or(usize::MAX, |(_, order)| order);
+        (missing, order, self.anchor.is_none())
+    }
 }
 
 fn items(app: &AppHandle) -> Vec<Item> {
@@ -120,13 +143,20 @@ fn items(app: &AppHandle) -> Vec<Item> {
 
 #[tauri::command]
 pub(super) fn taskbars() -> Vec<serde_json::Value> {
-    screens::list()
+    screens::list(false)
         .into_iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(index, s)| {
             serde_json::json!({
                 "monitor": s.id,
+                "name": s.name,
+                "number": s.number(index),
                 "primary": s.primary,
                 "available": s.host.is_some(),
+                "edge": s.edge(),
+                "left": s.area.x,
+                "top": s.area.y,
+                "dpi": s.dpi,
                 "width": s.area.w,
                 "height": s.area.h
             })
@@ -194,6 +224,7 @@ struct Entry {
     win: Window,
     item: Item,
     placement: Place,
+    order: usize,
 }
 
 struct Drag {
@@ -263,7 +294,7 @@ impl Desktop {
             .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
             .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme"))
             .map_or(self.light, |v| v != 0);
-        let screens = screens::list();
+        let screens = screens::list(true);
         if screens != self.screens
             || self
                 .scanned
@@ -279,18 +310,15 @@ impl Desktop {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        // Keep unchanged entries in their own slots even if a neighbour
-        // disappears, changes size or is dragged to a different screen.
-        desired.sort_by_key(|item| {
-            let changed = self
-                .entries
-                .get(&item.key)
-                .is_none_or(|e| e.item.anchor != item.anchor || e.item.floating != item.floating);
-            (changed, item.anchor.is_none())
+        // Retain allocation order on subsequent ticks. Sorting by the
+        // device list again would undo collision resolution a second later.
+        desired.sort_by_cached_key(|item| {
+            let previous = self.entries.get(&item.key).map(|e| (&e.item, e.order));
+            item.priority(previous, &self.screens)
         });
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
-        for item in desired {
+        for (order, item) in desired.into_iter().enumerate() {
             let Some(primary) = self.screens.first() else {
                 break;
             };
@@ -301,7 +329,7 @@ impl Desktop {
                 .map(|e| e.placement.saved.clone());
             let anchor = item.anchor.as_ref().or(prior.as_ref());
             let screen = anchor
-                .and_then(|a| self.screens.iter().find(|s| s.id == a.monitor))
+                .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
                 .unwrap_or(primary);
             let target = Target {
                 screen,
@@ -346,6 +374,7 @@ impl Desktop {
                     win,
                     item,
                     placement: place,
+                    order,
                 },
             );
         }
@@ -607,6 +636,95 @@ fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn residents_keep_their_positions_when_a_canvas_grows_or_a_display_disappears() {
+        use crate::shell_tray::dock::example_layout;
+        use batteryhub::monitor::Settings;
+        let display = Screen {
+            id: "main".into(),
+            name: "DISPLAY2".into(),
+            primary: true,
+            dpi: 96,
+            area: Bounds {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            work: Bounds {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1032,
+            },
+            host: Some(screens::Host {
+                hwnd: 5,
+                area: Bounds {
+                    x: 0,
+                    y: 1032,
+                    w: 1920,
+                    h: 48,
+                },
+                controls: vec![],
+            }),
+        };
+        let monitors = std::slice::from_ref(&display);
+        let demo = batteryhub::demo();
+        let make = |n: usize, width, x, monitor: &str| {
+            let mut settings = Settings::default();
+            let d = &demo[n];
+            settings.edit(&d.key).dock_layout = Some(example_layout(width, 32, "shape"));
+            Item {
+                key: d.key.clone(),
+                title: d.name.clone(),
+                badge: Badge::new(d, &settings),
+                anchor: Some(DockPosition {
+                    monitor: monitor.into(),
+                    x,
+                    y: 10_000,
+                }),
+                floating: false,
+            }
+        };
+        let small = make(0, 64, 2000, "main");
+        let enlarged = make(0, 300, 2000, "main");
+        let resident = make(1, 64, 2700, "main");
+        let absent = make(0, 64, 2700, "unplugged");
+        let ideal = |item: &Item| {
+            Target {
+                screen: &display,
+                buttons: &[],
+                taken: &[],
+            }
+            .place(item, item.anchor.as_ref(), None, false)
+            .rect
+        };
+        let reserved = ideal(&resident);
+        assert!(!ideal(&small).overlaps(reserved));
+        assert!(ideal(&enlarged).overlaps(reserved));
+        assert!(ideal(&absent).overlaps(reserved));
+        for (changed, previous) in [(&enlarged, &small), (&absent, &absent)] {
+            assert!(
+                resident.priority(Some((&resident, 1)), monitors)
+                    < changed.priority(Some((previous, 0)), monitors)
+            );
+            let other = Target {
+                screen: &display,
+                buttons: &[],
+                taken: &[reserved],
+            }
+            .place(changed, changed.anchor.as_ref(), None, false);
+            assert_eq!(other.parent, 5);
+            assert!(!other.rect.overlaps(reserved));
+            // The next poll must keep this allocation even if the other
+            // badge was originally first in the overview.
+            assert!(
+                resident.priority(Some((&resident, 0)), monitors)
+                    < changed.priority(Some((changed, 1)), monitors)
+            );
+        }
+    }
 
     fn example_drag() -> Drag {
         Drag {

@@ -1,11 +1,13 @@
 """Interactive Windows smoke test. Requires pywinauto, pywin32, psutil.
 
 Run with Python 3 and a built BatteryHub.exe path. The default check uses
-UI Automation only. Pass --drag to move the real pointer for a window and
-cross-screen badge test. Run on an unlocked Chinese or English desktop.
+UI Automation only. Pass --map to check per-display placement without
+moving the pointer, or --drag for a real window and cross-screen drag.
+Run on an unlocked Chinese or English desktop.
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -161,7 +163,7 @@ def check_popup(pid, expected, other):
     print("Single device", expected, gui.GetWindowRect(popup))
 
 
-def check(pid, move):
+def check(pid, move, layout):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
 
@@ -177,7 +179,15 @@ def check(pid, move):
             try:
                 element.invoke()
             except (AttributeError, NoPatternInterfaceError):
-                element.toggle()
+                try:
+                    element.toggle()
+                except (AttributeError, NoPatternInterfaceError):
+                    # WebView2 maps aria-expanded to ExpandCollapse.
+                    pattern = element.wrapper_object().iface_expand_collapse
+                    if pattern.CurrentExpandCollapseState == 0:
+                        pattern.Expand()
+                    else:
+                        pattern.Collapse()
         time.sleep(0.35)
 
     if move:
@@ -201,6 +211,28 @@ def check(pid, move):
          "two native taskbar children")
     original = badges(pid)
     print("Primary", original)
+    other = primary
+    if layout:
+        secondary = [h for h in hosts() if h != primary]
+        if not secondary:
+            raise RuntimeError("--map requires at least one secondary taskbar")
+        design = "^(独立图标设计|Customize icons)$"
+        invoke(design, index=names.index(keyboard))
+        for other in secondary:
+            output = win32api.GetMonitorInfo(win32api.MonitorFromWindow(other, 2))["Device"]
+            number = re.search(r"(\d+)$", output).group(1)
+            display = rf"^(显示器|Display) {number} · .*%$"
+            invoke(display)
+            wait(lambda: badges(pid).get(keyboard, (None,))[0] == other, "map to taskbar " + number)
+            assert badges(pid)[pointer] == original[pointer]
+            print("Mapped keyboard to display", number, badges(pid)[keyboard])
+        invoke("^(移到桌面|Move to desktop)$")
+        wait(lambda: badges(pid).get(keyboard, (-1,))[0] == 0, "map to desktop")
+        assert badges(pid)[pointer] == original[pointer]
+        invoke("^(停靠任务栏|Dock on taskbar)$")
+        wait(lambda: badges(pid).get(keyboard, (None,))[0] == other, "map back to taskbar")
+        assert badges(pid)[pointer] == original[pointer]
+        invoke(design, index=names.index(keyboard))
     if move:
         other = next((h for h in hosts() if h != primary), None)
         if other is None:
@@ -218,7 +250,7 @@ def check(pid, move):
     invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
     wait(lambda: set(badges(pid)) == {pointer}, "taskbar to tray")
     invoke(taskbar, index=names.index(keyboard))
-    wait(lambda: badges(pid).get(keyboard, (None,))[0] == (other if move else primary),
+    wait(lambda: badges(pid).get(keyboard, (None,))[0] == other,
          "restored saved taskbar")
     print("PASS")
 
@@ -226,7 +258,9 @@ def check(pid, move):
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--drag", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--drag", action="store_true")
+    mode.add_argument("--map", action="store_true")
     args = parser.parse_args()
     if controller():
         raise RuntimeError("An isolated test demo is already running")
@@ -236,7 +270,7 @@ def run():
                                             WEBVIEW2_USER_DATA_FOLDER=profile))
         try:
             wait(lambda: owner(controller()) == process.pid, "test controller")
-            check(process.pid, args.drag)
+            check(process.pid, args.drag, args.map)
         finally:
             if process.poll() is None and owner(controller()) == process.pid:
                 window["user"].PostMessageW(controller(), 0x8003, 0, 0)

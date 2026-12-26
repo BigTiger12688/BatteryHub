@@ -235,6 +235,7 @@ mod tests {
             let bar_height = dpi as i32 / 2;
             let screen = Screen {
                 id: "left".into(),
+                name: "left".into(),
                 primary: false,
                 dpi,
                 area: Bounds {
@@ -322,6 +323,7 @@ mod tests {
         };
         let screen = Screen {
             id: "upper".into(),
+            name: "upper".into(),
             primary: false,
             dpi: 96,
             area: Bounds {
@@ -367,6 +369,7 @@ mod tests {
         item.badge = Badge::new(&batteryhub::demo()[0], &settings);
         let screen = Screen {
             id: "portrait".into(),
+            name: "portrait".into(),
             primary: false,
             dpi: 384,
             area: Bounds {

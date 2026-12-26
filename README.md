@@ -185,15 +185,18 @@ The default classic icon changes with the battery level. The five states below a
 
 In **Settings → Tray**, select **Tray only**, **Taskbar only**, **Both** or **Use defaults** beside each device. Changes apply immediately. For example, set your mouse and keyboard to Taskbar only, drag the keyboard to your second display's taskbar and choose Tray only for your microphone.
 
-- **Customize icons** sets the style, device symbol and color independently for each location. You can also import separate PNG, JPEG or WebP images. Only the resized icon pixels are saved. Each taskbar icon can show a reading and an optional name. Resetting one design preserves the other design and the position.
+- Open **Customize icons**, then **Design tray icon** or **Design taskbar icon**. Drag in a device symbol, reading, progress bar, text or picture. Resize layers with their corner handles and edit colors and fonts independently. PNG, JPEG and WebP imports store only resized pixels. Resetting one design preserves the other design and the position. If you started from device details, choose **Apply to details**, then save the device.
+- The map under **Taskbar position** follows your display layout. Click a screen to use its taskbar. Drag onto the strip to dock or into the screen to float. Nudge with the arrow keys, hold Shift for larger steps or press Esc to cancel a drag. You can set a position while a device is asleep.
 - **Taskbar** icons move independently. Drop an icon in a free taskbar area to dock it or on the desktop to float it. Click for device details, or right-click for its icon settings and display selector. BatteryHub avoids detected controls without moving shell buttons. When a taskbar is unavailable, full or refuses embedding, the icon floats temporarily. Disconnecting a display temporarily moves its devices to the primary display.
-- **Tray** icons may appear in the Windows overflow menu. Explicit tray assignments and custom tray designs get individual icons even in single-icon mode. Other devices using defaults share the lowest charge icon. Enable **Show on taskbar by default** to also show connected default devices on the taskbar. Taskbar-only devices still receive alerts. If all devices leave the tray, one entry remains for the application menu.
+- **Tray** icons may appear in the Windows overflow menu. Explicit tray assignments and custom tray designs get individual icons even in single-icon mode. Other devices using defaults share the lowest charge icon. Taskbar-only devices still receive alerts. If all devices leave the tray, one entry remains for the application menu.
+- **Disconnected and sleeping devices** keep their icons by default. Set visibility for each state in **Tray** or override either setting under **Customize icons** for an individual device. The original placement returns when it reconnects or wakes.
 
 ### Customize one device card
 
-1. Open **Settings → Card designer** and choose **Overview** or **Tray popup**. In **All devices**, the preview device only supplies sample readings for your shared design.
+1. Open **Settings → Card designer** and choose **Overview**, **Tray popup** or **Hover details**. In **All devices**, the preview device only supplies sample readings for your shared design.
 2. Choose **Specific device** and select the device to edit. Drag a large battery ring onto a mouse card or individual readings onto a headset card. Drag the corner handles to resize a layer. Under **Card → Custom outline**, drag the edge points to reshape the card.
-3. Switch between devices and views within the designer to work on multiple drafts. Choose **Apply designs** before leaving. To remove one override, select its device and view, choose **Use shared design**, then apply.
+3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
+4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared design**, then apply.
 
 **Settings → Themes** remembers one light and one dark palette. The 40 choices include [28 Ferloom palettes](https://ferloom.lol/batteryhub/) and 12 additional designs.
 

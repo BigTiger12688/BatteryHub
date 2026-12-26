@@ -69,10 +69,10 @@ function installMock() {
         window.canvasRequests.push(s)
         return new Uint8Array(s.width * s.height * 4).fill(127).buffer
       }
-      if (cmd==="taskbars") return [
-        {monitor:"main", primary:true, available:true, width:1920, height:1080},
-        {monitor:"second", primary:false, available:true, width:2560, height:1440},
-        {monitor:"nonative", primary:false, available:false, width:1080, height:1920},
+      if (cmd==="taskbars") return window.testDisplays ?? [
+        {monitor:"main",name:"DISPLAY1",number:1,primary:true,available:true,left:0,top:0,width:1920,height:1080,dpi:96,edge:"bottom"},
+        {monitor:"second",name:"DISPLAY2",number:2,primary:false,available:true,left:-2560,top:-360,width:2560,height:1440,dpi:144,edge:"bottom"},
+        {monitor:"nonative",name:"DISPLAY3",number:3,primary:false,available:false,left:1920,top:0,width:1080,height:1920,dpi:120,edge:null},
       ]
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="action") {
@@ -499,6 +499,101 @@ async function checkCardDrafts(page) {
   assert.equal(await studio.getAttribute("data-retain"),null)
 }
 
+async function checkDisplayMap(page,device,pref) {
+  const map=device.locator(".placement-map")
+  const position=device.locator(".display-position")
+  const marker=map.locator(".placement-marker")
+  const screen=n=>map.locator('[data-screen="'+n+'"]')
+  const move=async(n,x,y)=>{
+    const r=await screen(n).boundingBox()
+    await page.mouse.move(r.x+x*r.width,r.y+(y<0?r.height+y:y*r.height),{steps:5})
+  }
+  const start=async()=>{await marker.hover();await page.mouse.down()}
+  const other=await pref("k2")
+  await map.scrollIntoViewIfNeeded()
+  const left=await screen(2).boundingBox()
+  const primary=await screen(1).boundingBox()
+  assert(left.x < primary.x && left.y < primary.y && left.width > primary.width)
+  await screen(2).click()
+  assert.equal((await pref()).dock_position.monitor,"second")
+  assert.equal((await pref()).dock_floating,false)
+  await position.getByRole("button",{name:"移到桌面"}).click()
+  assert.equal((await pref()).dock_floating,true)
+  assert.equal((await pref()).dock_position.y,5000)
+  await position.getByRole("button",{name:"停靠任务栏"}).click()
+  assert.equal((await pref()).dock_position.y,10000)
+  assert.equal((await pref()).dock_floating,false)
+  await screen(1).click()
+  assert.equal((await pref()).dock_position.monitor,"main")
+  const before=await pref()
+  await start()
+  await move(2,.38,-8)
+  await screen(2).locator(".placement-marker").waitFor()
+  assert.deepEqual(await pref(),before,"preview must not submit before pointer up")
+  await page.mouse.up()
+  const pinned=await pref()
+  assert.equal(pinned.dock_position.monitor,"second")
+  assert.equal(pinned.dock_position.y,10000)
+  assert.equal(pinned.dock_floating,false)
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.screen),"2")
+  for(let i=0;i<9;i++) await page.keyboard.press("ArrowRight")
+  const shifted=await pref()
+  assert.equal(shifted.dock_position.x,pinned.dock_position.x+900)
+  await page.keyboard.down("ArrowLeft")
+  await page.keyboard.down("ArrowLeft")
+  assert.deepEqual(await pref(),shifted)
+  await page.keyboard.press("Escape")
+  await page.keyboard.up("ArrowLeft")
+  assert.deepEqual(await pref(),shifted)
+  await start()
+  await move(3,.5,.38)
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  assert.deepEqual(await pref(),shifted)
+  await start()
+  await move(3,.5,.38)
+  await page.mouse.up()
+  await position.getByText("桌面悬浮").waitFor()
+  assert.equal((await pref()).dock_floating,true)
+  assert.equal((await pref()).dock_position.monitor,"nonative")
+  assert.deepEqual(await pref("k2"),other)
+  await page.keyboard.down("ArrowLeft")
+  await page.keyboard.down("ArrowLeft")
+  const prior=await pref()
+  await page.keyboard.up("ArrowLeft")
+  assert.equal((await pref()).dock_position.x,prior.dock_position.x-200)
+  // Disconnect the saved screen, then reconnect it with a different
+  // display number. Refresh on focus must not overwrite the preference.
+  const original=await pref()
+  await page.evaluate(()=>{
+    window.testDisplays=[{
+      monitor:"main",name:"DISPLAY1",number:1,primary:true,available:true,edge:"top",
+      width:1920,height:1080,left:0,top:0,dpi:96,
+    }]
+    window.dispatchEvent(new Event("focus"))
+  })
+  await position.getByText("已保存的显示器未连接。").waitFor()
+  assert.equal(await marker.count(),0)
+  await page.evaluate(()=>{
+    window.testDisplays.push({
+      monitor:"nonative",name:"DISPLAY7",number:7,primary:false,available:true,edge:"left",
+      width:1080,height:1920,left:1920,top:0,dpi:192,
+    })
+    window.dispatchEvent(new Event("focus"))
+  })
+  await screen(7).locator(".placement-marker").waitFor()
+  assert.match(await position.locator(".select__trigger").innerText(),/显示器 7.*200%/)
+  assert.deepEqual(await pref(),original)
+  await screen(7).press("Enter")
+  await position.getByText("任务栏停靠").waitFor()
+  assert.deepEqual((await pref()).dock_position,{monitor:"nonative",x:0,y:5000})
+  await page.evaluate(()=>{window.testDisplays=undefined;window.dispatchEvent(new Event("focus"))})
+  await screen(2).waitFor()
+  await position.getByRole("button",{name:"重置到主屏"}).click()
+  await screen(1).locator(".placement-marker").waitFor()
+  assert.equal((await pref()).dock_position,null)
+}
+
 async function personalization(page) {
   const tab = name => page.getByRole("tab", {name, exact:true}).click()
   const button = name => page.getByRole("button", {name, exact:true})
@@ -641,6 +736,7 @@ async function personalization(page) {
   assert.equal((await pref()).dock_position,null)
   assert.equal((await pref()).dock_floating,false)
   assert.equal((await pref()).dock_color,"#9a16df")
+  await checkDisplayMap(page,device,pref)
   await page.evaluate(()=>window.fire("route","overview"))
   await page.locator('.shell[data-page="overview"]').waitFor()
   await page.evaluate(()=>window.fire("route","taskbar:k1"))

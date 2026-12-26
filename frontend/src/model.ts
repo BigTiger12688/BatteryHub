@@ -199,7 +199,7 @@ export type Energy = {
   }
 }
 export type Device = {
-  taskbar?: { display: number; floating: boolean; temporary: boolean }
+  taskbar?: { display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]> }
   hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
   reception?: Reception

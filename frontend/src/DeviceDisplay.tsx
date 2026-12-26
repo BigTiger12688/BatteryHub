@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react"
-import { Button, ListBox, Select, Switch } from "@heroui/react"
+import { Button, Switch } from "@heroui/react"
 import {
-  Battery, Check, ChevronDown, CircleGauge, Layers, Monitor, Moon, MousePointer2, PanelBottom, PencilRuler, RefreshCw, RotateCcw, Unplug,
+  Battery, Check, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { CustomIcon, ImageImport } from "./IconImage"
 import { IconPreview } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
+import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
 import { call, iconsVisible, type Device, type Preference, type Settings } from "./model"
@@ -21,9 +22,9 @@ type PanelProps = {
   patch: (changes: Partial<Preference>) => void
   applyDesign?: (changes: Partial<Preference>) => Promise<void>
   disabled?: boolean
+  positionDraft?: boolean
 }
 type Face = Settings["tray_style"]
-type Display = { monitor: string; primary: boolean; available: boolean; width: number; height: number }
 export const iconColors = ["#22c55e", "#34d4cf", "#58a6ff", "#9470ff", "#f472b6", "#ffb74d", "#f7f7f7"]
 const faces = [
   ["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"],
@@ -89,60 +90,6 @@ function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
           select={mode => patch({ [field]: mode === "default" ? null : mode === "show" })} />
       </div>
     })}
-  </div>
-}
-
-function Position({ d, patch, disabled }: PanelProps) {
-  const [displays, show] = useState<Display[]>([])
-  const [retry, refresh] = useState(0)
-  const [failed, fail] = useState(false)
-  useEffect(() => {
-    let closed = false
-    fail(false)
-    void call<Display[]>("taskbars").then(result => {
-      if (closed) return
-      show(result || [])
-      fail(!result?.length)
-    }).catch(() => { if (!closed) fail(true) })
-    return () => { closed = true }
-  }, [retry])
-  const { dock_position, dock_floating } = d.pref
-  const current = displays.find(m => dock_position ? m.monitor === dock_position.monitor : m.primary)
-  return <div className="display-position">
-    <div className="display-field">
-      <span>{t("任务栏位置")}</span>
-      <Button variant="ghost" size="sm" isDisabled={disabled}
-        onPress={() => patch({ dock_position: null, dock_floating: false })}>
-        <RotateCcw size={14} />{t("重置到主屏")}
-      </Button>
-    </div>
-    <div className="flex items-center gap-2">
-      <Select className="min-w-0 flex-1" aria-label={t("显示器")} isDisabled={disabled || !displays.length}
-        value={dock_floating ? null : current?.monitor ?? null} placeholder={t("显示器")}
-        onChange={monitor => {
-          if (typeof monitor === "string") patch({ dock_position: { monitor, x: 7500, y: 10000 }, dock_floating: false })
-        }}>
-        <Select.Trigger className="w-full"><Monitor size={15} /><Select.Value /><Select.Indicator /></Select.Trigger>
-        <Select.Popover><ListBox>
-          {displays.map((m, index) => {
-            const text = [t("显示器") + " " + (index + 1), m.primary && t("主屏"), m.width + " × " + m.height].filter(Boolean).join(" · ")
-            return <ListBox.Item key={m.monitor} id={m.monitor} textValue={text}>
-              <span title={m.monitor}>{text}</span><ListBox.ItemIndicator />
-            </ListBox.Item>
-          })}
-        </ListBox></Select.Popover>
-      </Select>
-      <Button size="sm" isIconOnly variant="secondary" aria-label={t("刷新显示器")} onPress={() => refresh(v => v + 1)}>
-        <RefreshCw size={15} />
-      </Button>
-    </div>
-    <p className="display-caption">
-      {failed ? t("无法读取显示器。") :
-       dock_position && !current && displays.length ? t("已保存的显示器未连接。") :
-       dock_floating ? t("桌面悬浮") : current?.available === false ? t("此屏幕没有可用任务栏，图标将悬浮显示。") :
-       d.taskbar?.temporary && d.taskbar.floating ? t("任务栏位置暂不可用，已临时悬浮。") :
-       current ? t("任务栏停靠") : null}
-    </p>
   </div>
 }
 
@@ -318,8 +265,12 @@ export function DeviceAppearance({ taskbarFirst, ...props }: PanelProps & { task
       <Channel {...props} dock />
       <DockControls {...props} />
     </div>
-    <p className="display-caption">{t("拖动单个图标可跨屏移动。松开在任务栏上可嵌入，松开在桌面上可悬浮。")}</p>
   </div>
+}
+
+function positionKey(pref: Partial<Preference>) {
+  const point = pref.dock_position
+  return JSON.stringify([point?.monitor, point?.x, point?.y, !!pref.dock_floating])
 }
 
 export function DeviceRow({ d, settings, inspect, focused, designHover }: {
@@ -331,6 +282,15 @@ export function DeviceRow({ d, settings, inspect, focused, designHover }: {
   // Reopening during that gap must edit the design that was just accepted.
   const [saved, remember] = useState<{ before: Preference; after: Preference }>()
   const shown = saved?.before === d.pref ? { ...d, pref: saved.after } : d
+  // Several arrow presses may arrive before the native snapshot catches up.
+  // Preserve the latest requested coordinate across intermediate readings.
+  const [move, setMove] = useState<{ patch: Partial<Preference>; previous: Set<string> }>()
+  const position = move ? positionKey(d.pref) : ""
+  const pending = move && position !== positionKey(move.patch) && move.previous.has(position)
+  // A new position from a native drag supersedes the map immediately, even
+  // if it happened before the renderer saw the previous write acknowledged.
+  useEffect(() => { if (move && !pending) setMove(undefined) }, [move, pending])
+  const preview = pending ? { ...shown, pref: { ...shown.pref, ...move.patch } } : shown
   const row = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!focused) return
@@ -343,7 +303,16 @@ export function DeviceRow({ d, settings, inspect, focused, designHover }: {
   const Icon = deviceIcon(d)
   function patch(changes: Partial<Preference>) {
     setError("")
-    void call("device", { key: d.key, patch: changes }).catch(e => setError(localizeMessage(e)))
+    if ("dock_position" in changes) {
+      const previous = new Set(pending ? move.previous : undefined)
+      previous.add(positionKey(d.pref))
+      if (pending) previous.add(positionKey(move.patch))
+      setMove({ patch: changes, previous })
+    }
+    void call("device", { key: d.key, patch: changes }).catch(e => {
+      setMove(request => request?.patch === changes ? undefined : request)
+      setError(localizeMessage(e))
+    })
   }
   return <div className="display-device" data-device-placement={d.key} ref={row}>
     <div className="display-row">
@@ -371,7 +340,8 @@ export function DeviceRow({ d, settings, inspect, focused, designHover }: {
       </div>
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {open && <div id={id}><DeviceAppearance d={shown} settings={settings} patch={patch} taskbarFirst={!!focused}
+    {open && <div id={id}><DeviceAppearance d={preview} settings={settings} patch={patch} taskbarFirst={!!focused}
+      positionDraft={preview !== shown}
       applyDesign={async changes => {
         setError("")
         await call("device", { key: d.key, patch: changes })
