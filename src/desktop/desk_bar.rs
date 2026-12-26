@@ -1,5 +1,6 @@
 //! Independent per-device taskbar children. A dedicated event loop owns all
 //! native badges so neither Explorer nor drawing can block the WebView thread.
+mod overlay;
 mod placement;
 mod screens;
 mod window;
@@ -31,6 +32,7 @@ use windows_sys::Win32::{
 
 #[derive(Default)]
 pub(super) struct Bar {
+    hud: overlay::Shared,
     thread: AtomicU32,
     reading: AtomicBool,
     buttons: Mutex<Vec<(isize, Bounds)>>,
@@ -46,6 +48,10 @@ pub(super) struct Status {
 }
 
 impl Bar {
+    pub(super) fn game_status(&self) -> serde_json::Value {
+        self.hud.status()
+    }
+
     pub(super) fn status(&self) -> BTreeMap<String, Status> {
         self.status
             .lock()
@@ -164,6 +170,30 @@ pub(super) fn taskbars() -> Vec<serde_json::Value> {
         .collect()
 }
 
+#[tauri::command]
+pub(super) fn game_overlay_action(app: AppHandle, action: String) -> Result<(), String> {
+    app.state::<Bar>().hud.request(&action)?;
+    sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn preview_game_overlay(
+    state: tauri::State<'_, Runtime>,
+    dpi: u32,
+    width: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let (config, badges) = {
+        let m = state.guard();
+        (m.settings.game_overlay.clone(), overlay::badges(&m, false))
+    };
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || overlay::preview(config, badges, dpi, width))
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 const WAKE: u32 = WM_APP + 81;
 
 fn wake(bar: &Bar) {
@@ -182,7 +212,7 @@ pub(super) fn sync(app: &AppHandle) {
         wake(&bar);
         return;
     }
-    if items(app).is_empty()
+    if (items(app).is_empty() && !bar.hud.needed(app))
         || bar
             .thread
             .compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Acquire)
@@ -556,6 +586,7 @@ fn run(app: AppHandle) {
     let bar = app.state::<Bar>();
     let rt = app.state::<Runtime>();
     let mut desktop = Desktop::default();
+    let mut hud = overlay::Overlay::default();
     let mut msg = MSG::default();
     // SAFETY: only this thread consumes messages from its own queue.
     unsafe {
@@ -572,6 +603,9 @@ fn run(app: AppHandle) {
         // SAFETY: messages are dispatched only on this GUI thread. No monitor
         // lock or UIA call is held while calling window procedures.
         while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            if hud.handle(&msg) {
+                continue;
+            }
             match msg.message {
                 WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => notified = true,
                 WM_QUIT => return,
@@ -606,6 +640,7 @@ fn run(app: AppHandle) {
             desktop.drag = None;
         }
         dirty |= notified;
+        let overlay_delay = hud.tick(&app, notified);
         dirty |= desktop.tick_drag(&app, released);
         let delay = if desktop.drag.is_some() {
             8
@@ -628,7 +663,13 @@ fn run(app: AppHandle) {
         // SAFETY: no event handles are supplied. Wake on queued input, IPC
         // updates, or the next display/Explorer check while badges exist.
         unsafe {
-            MsgWaitForMultipleObjectsEx(0, null(), delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(
+                0,
+                null(),
+                delay.min(overlay_delay),
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            );
         }
     }
 }

@@ -25,11 +25,11 @@ export function useSwatch(committed: string, setColor: (value: string) => void) 
 
 // The command returns before the next monitor snapshot. Keep choices made in
 // that gap visible to the designer, even when several writes are coalesced.
-// Only scalar appearance fields participate. Coordinates and saved canvases
-// have separate reconciliation rules.
+// Scalar preferences and explicitly opted-in lists of device IDs only.
+// Saved canvases have separate reconciliation rules.
 type Choice<T> = { key: keyof T; value: T[keyof T] | undefined; source: Partial<T> }
 
-export function usePendingAppearance<T extends object>(current: T) {
+export function usePendingAppearance<T extends object>(current: T, includeIds = false) {
   const [writes, setWrites] = useState<Choice<T>[]>([])
   useEffect(() => {
     setWrites(previous => {
@@ -38,15 +38,18 @@ export function usePendingAppearance<T extends object>(current: T) {
       // up to the newest matching choice, independently for each field.
       const matched = new Map<keyof T, number>()
       previous.forEach(({key,value}, index) => {
-        if ((current[key] ?? null) === (value ?? null)) matched.set(key, index)
+        const latest = current[key]
+        if ((latest ?? null) === (value ?? null) ||
+            (includeIds && Array.isArray(latest) && Array.isArray(value) &&
+              latest.length === value.length && latest.every((v,i) => v === value[i]))) matched.set(key, index)
       })
       return matched.size ? previous.filter(({key}, i) => i > (matched.get(key) ?? -1)) : previous
     })
-  }, [current])
+  }, [current, includeIds])
 
   function stage(source: Partial<T>) {
     const keys = (Object.keys(source) as Array<keyof T>).filter(key =>
-      source[key] == null || typeof source[key] !== "object")
+      source[key] == null || typeof source[key] !== "object" || (includeIds && Array.isArray(source[key])))
     if (!keys.length) return () => {}
     setWrites(previous => {
       const next = keys.filter(key => (current[key] ?? null) !== (source[key] ?? null)

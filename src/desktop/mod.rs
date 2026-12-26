@@ -44,6 +44,7 @@ struct Runtime {
     polling: AtomicBool,
     stopped: AtomicBool,
     game_active: AtomicBool,
+    game_session: Mutex<game::Session>,
     game_epoch: AtomicU64,
     idle: Mutex<batteryhub::idle::Watcher>,
     launch_history: bool,
@@ -72,6 +73,9 @@ fn present(app: &AppHandle) {
     let (tray, pinned, hover, locale) = {
         let m = rt.guard();
         let hidden = game::hide_overlays(&rt, &m.settings);
+        if rt.game_active.load(Ordering::Acquire) {
+            game::record(&rt, &m, true);
+        }
         (
             crate::shell_tray::TrayState::from_monitor(&m),
             m.settings.pinned && !hidden,
@@ -548,6 +552,10 @@ fn snapshot(
     // These rows are already JSON values. Move them instead of serializing
     // the full tree (including every imported image) a second time.
     result["devices"] = Value::Array(devices);
+    if !hover && need_startup {
+        result["gameSession"] = game::session(&state);
+        result["gameOverlay"] = bar.game_status();
+    }
     result
 }
 #[tauri::command]
@@ -830,13 +838,25 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
-        obj[k] = v.clone();
+        if k == "game_overlay" {
+            // Merge individual controls so a delayed slider update cannot
+            // reset another choice or a position just saved by native drag.
+            for (field, value) in v.as_object().ok_or("无效的设置")? {
+                if obj[k].get(field).is_none() {
+                    return Err("无效的设置".into());
+                }
+                obj[k][field] = value.clone();
+            }
+        } else {
+            obj[k] = v.clone();
+        }
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
     if !s.valid_tray_defaults()
         || (!patch["single_tray_layout"].is_null() && s.single_tray_layout.is_none())
         || (!patch["device_tray_layout"].is_null() && s.device_tray_layout.is_none())
         || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
+        || !s.game_overlay.valid()
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
@@ -1381,6 +1401,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         game_active: AtomicBool::new(false),
+        game_session: Mutex::default(),
         game_epoch: AtomicU64::new(0),
         idle: Mutex::default(),
         launch_history,
@@ -1401,6 +1422,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         preview_icon_layout,
         fonts::installed_fonts,
         desk_bar::taskbars,
+        desk_bar::game_overlay_action,
+        desk_bar::preview_game_overlay,
         window_lifecycle::window_ready,
         window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
@@ -1598,9 +1621,38 @@ mod personalization_tests {
         assert!(old.tray_auto_show);
         assert_eq!(old.tray_style, "classic");
         assert_eq!(old.game_mode, "off");
+        assert_eq!(old.game_overlay, Default::default());
         assert!(!old.dock_enabled);
         assert!(old.show_offline_icons && old.show_sleeping_icons);
         assert!(old.card_layouts.is_empty());
+    }
+
+    #[test]
+    fn game_overlay_patches_keep_positions_and_reject_invalid_combinations() {
+        let mut m = Monitor::open(true);
+        patch_settings(
+            &mut m,
+            &json!({ "game_overlay": {"enabled":true, "x":47, "devices":["a"]}}),
+        )
+        .unwrap();
+        patch_settings(&mut m, &json!({ "game_overlay": {"opacity":80}})).unwrap();
+        let overlay = m.settings.game_overlay.clone();
+        assert!(overlay.enabled && overlay.includes("a") && !overlay.includes("b"));
+        assert_eq!((overlay.x, overlay.opacity), (47, 80));
+        for patch in [
+            json!({"scale":0}),
+            json!({"mode":"shortcut"}),
+            json!({"monitor":3}),
+            json!({"y":10001}),
+            json!({"shortcut":"F5"}),
+            json!({"extra":1}),
+            json!(null),
+        ] {
+            assert!(patch_settings(&mut m, &json!({"game_overlay":patch})).is_err());
+            assert_eq!(m.settings.game_overlay, overlay);
+        }
+        patch_settings(&mut m, &json!({"game_overlay":{"devices":null}})).unwrap();
+        assert!(m.settings.game_overlay.includes("b"));
     }
 
     #[test]

@@ -49,7 +49,10 @@ function subscribe(notify: () => void) {
   }
 }
 const screens = () => list
-const describe = (m: Display) => [
+export function useDisplays() {
+  return useSyncExternalStore(subscribe, screens)
+}
+export const describe = (m: Display) => [
   t("显示器") + " " + m.number, m.primary && t("主屏"), m.width + " × " + m.height,
   Math.round(m.dpi * 100 / 96) + "%",
 ].filter(Boolean).join(" · ")
@@ -175,7 +178,7 @@ function DisplayMap({ displays, d, saved, patch, disabled }: MapProps) {
 }
 
 export function Position({ d, patch, disabled, positionDraft }: PositionProps) {
-  const displays = useSyncExternalStore(subscribe, screens)
+  const displays = useDisplays()
   const { dock_position, dock_floating } = d.pref
   const current = displays?.find(m => dock_position ? matches(m, dock_position.monitor) : m.primary)
   const actual = !positionDraft ? d.taskbar : undefined

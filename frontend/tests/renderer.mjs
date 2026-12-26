@@ -64,7 +64,9 @@ function installMock() {
         if (window.rejectInk && "device_tray_color" in args.patch) throw new Error("Color failed")
         if (window.rejectCards && "card_layouts" in args.patch) throw new Error("Card save failed")
         if (window.rejectDesign && (args.patch.single_tray_layout || args.patch.device_tray_layout)) throw new Error("Save failed")
-        Object.assign(window.preferences, args.patch)
+        const overlay=args.patch.game_overlay && {...window.preferences.game_overlay,...args.patch.game_overlay}
+        Object.assign(window.preferences,args.patch)
+        if (overlay) window.preferences.game_overlay=overlay
         window.fire("changed")
         return
       }
@@ -86,6 +88,20 @@ function installMock() {
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
         return {source:source?.key??null,icons:slots.map(key=>[key,new Array(64*64*4).fill(128)])}
+      }
+      if (cmd==="game_overlay_action") {
+        const preview=["preview","place"].includes(args.action)
+        window.hud={preview,editing:args.action==="place",visible:preview,display:2}
+        window.fire("changed")
+        return
+      }
+      if (cmd==="preview_game_overlay") {
+        const width=Math.round(178*args.dpi/96), height=Math.round(42*args.dpi/96)
+        const bytes=new Uint8Array(4+width*height*4).fill(104)
+        const header=new DataView(bytes.buffer)
+        header.setUint16(0,width,true)
+        header.setUint16(2,height,true)
+        return bytes.buffer
       }
       if (cmd==="preview_taskbar_icon") {
         window.badgeRequests.push(args)
@@ -155,6 +171,8 @@ function installMock() {
             device_tray_style:"device", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
           gameActive:window.preferences.game_mode==="on",
+          gameOverlay:window.hud,
+          gameSession:window.demoSession,
           demo:!window.fakeCapture, version:"test", locale:window.testLocale||"zh-CN", languages:[], startupStatus:"off",
         }
         if (args.detailKey==="k1") value.devices[1].name="Loaded detail"
@@ -1723,6 +1741,44 @@ async function personalization(page) {
   await page.locator(".game-status[data-active=true]").waitFor()
   await button("全屏自动").click()
   await page.getByText("等待全屏",{exact:true}).waitFor()
+  const game=page.locator(".game-overlay")
+  const config=()=>page.evaluate(()=>window.preferences.game_overlay)
+  await game.locator(":scope > .game-inline .switch__control").click()
+  await button("按键查看").click()
+  await game.locator(".game-key").waitFor()
+  assert.deepEqual(await config(),{enabled:true,mode:"shortcut",shortcut:"Ctrl+Alt+B"})
+  await button("试显 8 秒").click()
+  await button("结束试显").waitFor()
+  await button("拖动定位").click()
+  await button("取消定位").click()
+  await tab("位置和外观")
+  await button("左下角").click()
+  await button("带名称").click()
+  await button("纵向排列").click()
+  await game.locator(".game-field .select__trigger").click()
+  await page.getByRole("option",{name:/显示器 2/}).click()
+  assert.deepEqual(await config(),{enabled:true,mode:"shortcut",shortcut:"Ctrl+Alt+B",
+    x:150,y:9800,style:"name",vertical:true,monitor:"second"})
+  await tab("浮窗设备")
+  const picker=game.locator(".game-picker button")
+  const count=await picker.count()
+  assert(count>1)
+  await picker.nth(1).click()
+  await page.waitForFunction(n=>window.preferences.game_overlay.devices?.length===n-1,count)
+  assert.equal(await picker.nth(1).getAttribute("aria-pressed"),"false")
+  await picker.nth(0).click()
+  await page.waitForFunction(n=>window.preferences.game_overlay.devices?.length===n-2,count)
+  assert.equal(await picker.nth(1).getAttribute("aria-pressed"),"false")
+  assert.equal(await picker.nth(0).getAttribute("aria-pressed"),"false")
+  await button("全部设备").click()
+  await page.waitForFunction(()=>window.preferences.game_overlay.devices===null)
+  for(const width of [480,875,1120]){
+    await page.setViewportSize({width,height:600})
+    for (const name of ["显示与快捷键","位置和外观","浮窗设备"]){
+      await tab(name)
+      assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
+    }
+  }
   for (const width of [480, 620, 875, 1120]) {
     await page.setViewportSize({width, height: width===480 ? 360 : width===620 ? 430 : 758})
     for (const name of ["托盘","主题","游戏模式","卡片设计"]) {

@@ -1008,7 +1008,7 @@ export function SettingsPage({
       hoverRules={<HoverRules snap={snap} change={change} />} />],
     ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
       snap={snap} session={cards} entry={cardEntry} />],
-    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
+    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} save={save} />],
     [
       "levels",
       t("低电提醒"),

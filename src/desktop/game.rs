@@ -1,7 +1,13 @@
 //! Screen-aware quiet mode. Never enumerate processes, install input hooks,
 //! or change a device's polling/notification preferences.
 use super::{Runtime, Settings, battery_alerts, present};
-use std::{sync::atomic::Ordering, thread, time::Duration};
+use batteryhub::monitor::Monitor;
+use std::{
+    collections::BTreeMap,
+    sync::atomic::Ordering,
+    thread,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT, S_OK},
@@ -16,6 +22,76 @@ use windows_sys::Win32::{
         },
     },
 };
+
+#[derive(Default)]
+pub(super) struct Session {
+    started: Option<Instant>,
+    finished: Option<Instant>,
+    readings: BTreeMap<String, Charge>,
+}
+
+#[derive(serde::Serialize)]
+struct Charge {
+    start: i32,
+    last: i32,
+    charged: bool,
+}
+
+impl Session {
+    fn update(&mut self, m: &Monitor, active: bool, now: Instant) {
+        if active && (self.started.is_none() || self.finished.is_some()) {
+            self.started = Some(now);
+            self.finished = None;
+            self.readings.clear();
+        }
+        if self.started.is_none() || self.finished.is_some() {
+            return;
+        }
+        for d in m.visible().filter(|d| d.live() && d.level.is_empty()) {
+            let charge = self.readings.entry(d.key.clone()).or_insert(Charge {
+                start: d.percent,
+                last: d.percent,
+                charged: false,
+            });
+            charge.last = d.percent;
+            charge.charged |= d.charging;
+        }
+        if !active {
+            self.finished = Some(now);
+        }
+    }
+
+    fn view(&self, now: Instant) -> serde_json::Value {
+        let Some(start) = self.started else {
+            return serde_json::Value::Null;
+        };
+        let duration = self
+            .finished
+            .unwrap_or(now)
+            .saturating_duration_since(start);
+        serde_json::json!({
+            "seconds": duration.as_secs(),
+            "active": self.finished.is_none(),
+            "readings": self.readings,
+        })
+    }
+}
+
+// Kept only for the current process. This does not start a second poller,
+// request foreground process names or turn on persistent battery history.
+pub(super) fn record(rt: &Runtime, m: &Monitor, active: bool) {
+    rt.game_session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .update(m, active, Instant::now());
+}
+
+pub(super) fn session(rt: &Runtime) -> serde_json::Value {
+    rt.game_session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .view(Instant::now())
+}
 
 pub(super) fn hide_overlays(rt: &Runtime, s: &Settings) -> bool {
     rt.game_active.load(Ordering::Acquire) && s.game_hide
@@ -98,6 +174,7 @@ pub(super) fn refresh(app: &AppHandle) -> bool {
         {
             return false;
         }
+        record(&rt, &m, enabled);
     }
     if enabled {
         recheck_alerts(app);
@@ -137,6 +214,38 @@ pub(super) fn watch(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_uses_live_numeric_samples_and_freezes_on_exit() {
+        let mut m = Monitor::open(true);
+        m.devices = batteryhub::demo();
+        let first = m.devices[0].key.clone();
+        let named = m.devices[1].key.clone();
+        m.devices[1].level = "Low".into();
+        let mut session = Session::default();
+        let start = Instant::now();
+        assert!(session.view(start).is_null());
+        m.devices[0].percent = 82;
+        session.update(&m, true, start);
+        m.devices[0].percent = 74;
+        session.update(&m, true, start + Duration::from_secs(70));
+        m.devices[0].cached_at = Some(123);
+        m.devices[0].percent = 65;
+        session.update(&m, false, start + Duration::from_secs(81));
+        let report = session.view(start + Duration::from_secs(999));
+        assert_eq!(report["seconds"], 81);
+        assert_eq!(report["active"], false);
+        assert_eq!(report["readings"][&first]["start"], 82);
+        assert_eq!(report["readings"][&first]["last"], 74);
+        assert!(report["readings"][&named].is_null());
+        m.devices[0].cached_at = None;
+        m.devices[0].charging = true;
+        session.update(&m, true, start + Duration::from_secs(1000));
+        let next = session.view(start + Duration::from_secs(1005));
+        assert_eq!(next["seconds"], 5);
+        assert_eq!(next["readings"][&first]["start"], 65);
+        assert_eq!(next["readings"][&first]["charged"], true);
+    }
 
     #[test]
     fn manual_modes_do_not_poll_the_foreground() {

@@ -5,6 +5,8 @@ use super::{
     history::History,
 };
 use chrono::Utc;
+mod game_overlay;
+pub use game_overlay::{GameOverlay, parse_shortcut};
 mod icon_layout;
 pub use icon_layout::{
     ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image,
@@ -213,6 +215,7 @@ pub struct Settings {
     pub game_mode: String,
     pub game_emergency: bool,
     pub game_hide: bool,
+    pub game_overlay: GameOverlay,
     pub hover: bool,
     pub pinned: bool,
     pub hover_percent: bool,
@@ -265,6 +268,7 @@ impl Default for Settings {
             game_mode: "off".into(),
             game_emergency: true,
             game_hide: true,
+            game_overlay: GameOverlay::default(),
             hover: true,
             pinned: false,
             hover_percent: true,
@@ -369,6 +373,9 @@ impl Settings {
 
     fn read_from(dir: &Path) -> io::Result<Self> {
         let mut s: Self = load(&dir.join("settings.json"))?;
+        if !s.game_overlay.valid() {
+            s.game_overlay = GameOverlay::default();
+        }
         let defaults = Self::default();
         if !valid_icon_style(&s.tray_style) {
             s.tray_style = defaults.tray_style.clone();

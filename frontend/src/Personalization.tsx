@@ -8,6 +8,7 @@ import { t } from "./i18n"
 import { DeviceRow, IconVisibilityDefaults, Options, type DeviceFocus } from "./DeviceDisplay"
 import { TrayDefaults } from "./TrayDefaults"
 import { TaskbarDevices } from "./TaskbarDevices"
+import { GameOverlaySettings, SessionReadings } from "./GameOverlaySettings"
 import { call, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon } from "./Devices"
 import { designNames } from "./designNames"
@@ -162,7 +163,7 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
   </Tabs>
 }
 
-export function GameSettings({ snap, change }: Props) {
+export function GameSettings({ snap, change, save }: Props & { save: (p: Partial<Settings>) => Promise<void> }) {
   const s = snap.settings
   const live = snap.devices.filter(d => d.live && !d.pref.hidden)
   return <>
@@ -179,7 +180,7 @@ export function GameSettings({ snap, change }: Props) {
       <p className="text-muted">{t("全屏自动会跟随前台应用进入和退出，播放全屏视频也会触发。")}</p>
       <Setting label={t("保留即将耗尽提醒")} hint={t("遵循每台设备的最低提醒阈值和静音设置。")}
         value={s.game_emergency ?? true} set={game_emergency => change({game_emergency})} />
-      <Setting label={t("隐藏浮窗和任务栏图标")} hint={t("退出游戏模式后恢复原来的固定位置和显示设置。")}
+      <Setting label={t("收起桌面浮窗和任务栏图标")} hint={t("游戏电量浮窗单独控制。退出游戏模式后恢复桌面布局。")}
         value={s.game_hide ?? true} set={game_hide => change({game_hide})} />
       <div className="game-note"><ShieldCheck size={16} aria-hidden />
         <p>{t("监测继续，普通提醒和自动更新检查暂缓。退出后仅补发仍然有效且最紧急的一条提醒。")}</p>
@@ -194,14 +195,16 @@ export function GameSettings({ snap, change }: Props) {
       </div>
       {live.length > 0 ? <div className="game-devices">{live.map(d => {
         const Icon = deviceIcon(d)
-        const low = !d.charging && (lowReading(d, deviceLevels(d, s)[0]) || d.hardwareLow)
+        const low = d.hardwareLow || (!d.charging && !d.full && lowReading(d, deviceLevels(d, s)[0]))
         return <div key={d.key}>
           <Icon size={18} aria-hidden />
           <span className="min-w-0 flex-1">{d.title}</span>
-          <span className={low ? "text-danger" : "text-muted"}>{d.charging ? t("充电中") : low ? t("电量偏低") : ""}</span>
+          <span className={low ? "text-danger" : "text-muted"}>{low ? t("电量偏低") : d.charging && d.level !== "Charging" ? t("充电中") : ""}</span>
           <strong className={low ? "text-danger" : ""}>{formatReading(d)}</strong>
         </div>
       })}</div> : <p className="text-muted">{t("暂无实时读数")}</p>}
     </Card>
+    <GameOverlaySettings snap={snap} save={save} />
+    <SessionReadings snap={snap} />
   </>
 }

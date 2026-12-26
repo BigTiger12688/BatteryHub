@@ -53,10 +53,28 @@ impl Badge {
     }
 
     pub(crate) fn new(d: &Device, s: &Settings) -> Self {
-        let pref = s.devices.get(&d.key);
-        let composition = Composition::from_device(d, s, true);
+        Self::build(d, s, None)
+    }
+
+    pub(crate) fn game(d: &Device, m: &batteryhub::monitor::Monitor) -> Self {
+        match m.settings.game_overlay.style.as_str() {
+            "dock" => Self::from_monitor(d, m),
+            "name" => Self::build(d, &m.settings, Some("name")),
+            _ => Self::build(d, &m.settings, Some("value")),
+        }
+    }
+
+    fn build(d: &Device, s: &Settings, game_label: Option<&str>) -> Self {
+        let device = s.devices.get(&d.key);
+        let pref = device.filter(|_| game_label.is_none());
+        let composition = if game_label.is_some() {
+            None
+        } else {
+            Composition::from_device(d, s, true)
+        };
         let icon = pref
-            .and_then(|p| p.dock_icon.or(p.display_icon))
+            .and_then(|p| p.dock_icon)
+            .or_else(|| device.and_then(|p| p.display_icon))
             .or(d.icon)
             .unwrap_or_else(|| symbol(&d.kind));
         let style = pref
@@ -65,16 +83,20 @@ impl Badge {
         let color = pref
             .and_then(|p| p.dock_color.as_deref())
             .unwrap_or("#58a6ff");
-        let label = pref
-            .and_then(|p| p.dock_label.as_deref())
+        let label = game_label
+            .or_else(|| pref.and_then(|p| p.dock_label.as_deref()))
             .unwrap_or("value");
-        let height = match pref
-            .and_then(|p| p.dock_size.as_deref())
-            .unwrap_or(&s.dock_size)
-        {
-            "compact" => 26,
-            "large" => 42,
-            _ => 34,
+        let height = if game_label.is_some() {
+            34
+        } else {
+            match pref
+                .and_then(|p| p.dock_size.as_deref())
+                .unwrap_or(&s.dock_size)
+            {
+                "compact" => 26,
+                "large" => 42,
+                _ => 34,
+            }
         };
         let current = d.live() || d.holding();
         let named = !d.level.is_empty();
@@ -189,6 +211,10 @@ impl Badge {
     pub(crate) fn preview(&self, dpi: u32, light: bool, floating: bool) -> Vec<u8> {
         let (width, height) = self.size(dpi.clamp(96, 768), 384);
         let pixels = self.render(width, height, light, false, floating);
+        Self::preview_pixels(width, height, &pixels)
+    }
+
+    pub(crate) fn preview_pixels(width: i32, height: i32, pixels: &[u8]) -> Vec<u8> {
         let mut data = Vec::with_capacity(4 + pixels.len());
         data.extend_from_slice(&(width as u16).to_le_bytes());
         data.extend_from_slice(&(height as u16).to_le_bytes());

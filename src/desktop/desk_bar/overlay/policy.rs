@@ -1,0 +1,217 @@
+//! Game keys only exist on this thread for the duration of an active game.
+//! No hooks, input injection, or writes to game processes are needed.
+use batteryhub::monitor::{GameOverlay, parse_shortcut};
+use std::{
+    ptr::null_mut,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::UI::{
+    Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
+    WindowsAndMessaging::{MSG, WM_HOTKEY},
+};
+
+const HOTKEY_ID: i32 = 0x4247;
+
+#[derive(Default)]
+pub(super) struct Hotkey {
+    requested: Option<(u32, u32)>,
+    bound: bool,
+}
+
+impl Hotkey {
+    pub fn update(&mut self, config: Option<&GameOverlay>, retry: bool) {
+        let key = config
+            .and_then(|c| c.shortcut.as_deref())
+            .and_then(parse_shortcut);
+        if self.requested == key && (!retry || self.bound) {
+            return;
+        }
+        self.unbind();
+        self.requested = key;
+        if let Some((mods, key)) = key {
+            // SAFETY: bind to this thread's message queue, not a foreign window.
+            self.bound =
+                unsafe { RegisterHotKey(null_mut(), HOTKEY_ID, mods | MOD_NOREPEAT, key) != 0 };
+        }
+    }
+
+    pub fn matches(&self, msg: &MSG) -> bool {
+        msg.message == WM_HOTKEY
+            && msg.hwnd.is_null()
+            && msg.wParam == HOTKEY_ID as usize
+            && self.bound
+            && self.requested.is_some_and(|(mods, k)| {
+                let p = msg.lParam as u32;
+                p >> 16 == k && (p & 0xffff & !MOD_NOREPEAT) == mods
+            })
+    }
+
+    pub fn bound(&self) -> bool {
+        self.bound
+    }
+    pub fn conflict(&self) -> bool {
+        self.requested.is_some() && !self.bound
+    }
+    fn unbind(&mut self) {
+        if self.bound {
+            // SAFETY: only called for our own successful registration.
+            unsafe {
+                UnregisterHotKey(null_mut(), HOTKEY_ID);
+            }
+            self.bound = false;
+        }
+    }
+}
+impl Drop for Hotkey {
+    fn drop(&mut self) {
+        self.unbind();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Action {
+    Preview,
+    Place,
+    Cancel,
+    Retry,
+}
+
+#[derive(Default)]
+pub(super) struct Policy {
+    manual: Option<(bool, Instant)>,
+    peek: Option<Instant>,
+    pub suppressed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Content {
+    Hide,
+    All,
+    Low,
+}
+
+impl Policy {
+    pub fn reset_key(&mut self) {
+        self.suppressed = false;
+        self.peek = None;
+    }
+
+    pub fn key(&mut self, c: &GameOverlay, now: Instant) {
+        if self.manual.take().is_some() {
+            return;
+        }
+        if c.mode == "always" {
+            self.suppressed = !self.suppressed;
+        } else if self.peek.take().is_none() {
+            self.peek = Some(now + Duration::from_secs(c.seconds.into()));
+        }
+    }
+
+    pub fn request(&mut self, action: Action, now: Instant) {
+        match action {
+            Action::Preview | Action::Place => {
+                let editing = action == Action::Place;
+                self.manual = Some((
+                    editing,
+                    now + Duration::from_secs(if editing { 30 } else { 8 }),
+                ));
+                self.peek = None;
+            }
+            Action::Cancel => self.manual = None,
+            Action::Retry => {}
+        }
+    }
+
+    pub fn expire(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        if self.manual.is_some_and(|(_, end)| end <= now) {
+            self.manual = None;
+            changed = true;
+        }
+        if self.peek.is_some_and(|end| end <= now) {
+            self.peek = None;
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn deadline_ms(&self, now: Instant) -> u32 {
+        self.manual
+            .map(|(_, end)| end)
+            .or(self.peek)
+            .map_or(u32::MAX, |end| {
+                end.saturating_duration_since(now).as_millis().max(1) as u32
+            })
+    }
+
+    pub fn editing(&self) -> bool {
+        self.manual.is_some_and(|(edit, _)| edit)
+    }
+    pub fn testing(&self) -> bool {
+        self.manual.is_some()
+    }
+    pub fn content(&self, c: &GameOverlay, active: bool) -> Content {
+        if self.testing() {
+            return Content::All;
+        }
+        if !active || !c.enabled || self.suppressed {
+            return Content::Hide;
+        }
+        if self.peek.is_some() {
+            return Content::All;
+        }
+        match c.mode.as_str() {
+            "always" => Content::All,
+            "low" => Content::Low,
+            _ => Content::Hide,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn game_key_peeks_expire_and_never_resume_a_suppressed_window_by_accident() {
+        let mut p = Policy::default();
+        let now = Instant::now();
+        let mut c = GameOverlay {
+            enabled: true,
+            ..Default::default()
+        };
+        p.key(&c, now);
+        assert_eq!(p.content(&c, true), Content::Hide);
+        p.request(Action::Preview, now);
+        assert_eq!(p.content(&c, false), Content::All);
+        assert!(!p.editing());
+        assert!(p.expire(now + Duration::from_secs(8)));
+        assert_eq!(p.content(&c, true), Content::Hide);
+        p.reset_key();
+        assert_eq!(p.content(&c, true), Content::All);
+        for (mode, baseline) in [("low", Content::Low), ("shortcut", Content::Hide)] {
+            c.mode = mode.into();
+            assert_eq!(p.content(&c, true), baseline);
+            p.key(&c, now);
+            assert_eq!(p.content(&c, true), Content::All);
+            assert_eq!(p.deadline_ms(now), 6000);
+            assert!(p.expire(now + Duration::from_secs(6)));
+            assert_eq!(p.content(&c, true), baseline);
+            p.key(&c, now);
+            p.key(&c, now);
+            assert_eq!(p.content(&c, true), baseline);
+        }
+    }
+
+    #[test]
+    fn placement_times_out_even_when_game_mode_is_off() {
+        let mut p = Policy::default();
+        let c = GameOverlay::default();
+        let now = Instant::now();
+        p.request(Action::Place, now);
+        assert!(p.editing());
+        assert_eq!(p.content(&c, false), Content::All);
+        assert!(p.expire(now + Duration::from_secs(30)));
+        assert!(!p.editing());
+        assert_eq!(p.content(&c, false), Content::Hide);
+    }
+}

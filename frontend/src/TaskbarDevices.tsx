@@ -1,84 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { Button, Card } from "@heroui/react"
 import { deviceMatcher } from "./deviceMatcher"
 import { DeviceSearch } from "./DeviceSearch"
 import { ChevronRight, Monitor, PencilRuler } from "lucide-react"
 import { t } from "./i18n"
-import { call, hasDockDesign, type Device, type Settings, type Snapshot } from "./model"
+import { hasDockDesign, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon } from "./Devices"
-import { deviceLevels } from "./thresholds"
+import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
 import { useDarkMode } from "./useAppTheme"
-import { sameDesignData } from "./StudioLayers"
 import { IconStudio } from "./IconStudio"
 import { deviceId, useSavedDesigns } from "./useIconDesigns"
 import type { DeviceFocus } from "./DeviceDisplay"
 
-// Only draw badges on screen. Monitor snapshots also carry transport data,
-// so compare just the fields that can change this device's appearance.
 function BadgePreview({ d, settings, light }: { d: Device; settings: Settings; light: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  const [failed, fail] = useState(false)
-  const p = d.pref
-  const floating = d.taskbar?.floating ?? !!p.dock_floating
-  const deps = [d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
-    d.connected,d.live,d.asleep,d.holding,p.display_icon,p.dock_size ?? settings.dock_size,p.dock_label,
-    p.dock_icon,p.dock_color,p.dock_style,p.dock_layout,p.dock_image,deviceLevels(d,settings),
-    p.dock_layout?.items.some(l => l.kind === "history") && d.historyAt]
-  const previous = useRef(deps)
-  const refresh = useRef<() => void>(() => {})
-  useLayoutEffect(() => {
-    if (!sameDesignData(previous.current, deps)) {
-      previous.current = deps
-      refresh.current()
-    }
-  })
-  useEffect(() => {
-    const canvas = ref.current!
-    let closed = false, busy = false, dirty = true, visible = false, lastDpi = 0
-    const dpi = () => Math.max(96, Math.min(768, Math.round(devicePixelRatio * 96)))
-    async function paint() {
-      if (closed || !visible || !dirty || busy) return
-      busy = true
-      dirty = false
-      lastDpi = dpi()
-      try {
-        const payload = await call<ArrayBuffer>("preview_taskbar_icon", { key: d.key, dpi: lastDpi, light, floating })
-        if (closed || dirty) return
-        const header = new DataView(payload)
-        const width = header.getUint16(0,true), height = header.getUint16(2,true)
-        const pixels = new ImageData(new Uint8ClampedArray(payload,4), width, height)
-        canvas.width = width
-        canvas.height = height
-        canvas.style.width = width * 96 / lastDpi + "px"
-        canvas.getContext("2d")!.putImageData(pixels,0,0)
-        fail(false)
-      } catch {
-        if (!closed && !dirty) fail(true)
-      } finally {
-        busy = false
-        if (dirty) void paint()
-      }
-    }
-    const request = () => { dirty = true; void paint() }
-    refresh.current = request
-    function resize() {
-      if (lastDpi !== dpi()) request()
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting
-      if (visible) void paint()
-    })
-    observer.observe(canvas)
-    window.addEventListener("resize",resize)
-    return () => {
-      closed = true
-      observer.disconnect()
-      window.removeEventListener("resize",resize)
-    }
-  }, [d.key, light, floating])
+  const floating = d.taskbar?.floating ?? !!d.pref.dock_floating
   return <span className="taskbar-preview" data-light={light} aria-hidden>
-    <canvas ref={ref} width={28} height={28} style={{ opacity: failed ? 0 : 1 }} />
-    {failed && <span>{t("图标预览失败")}</span>}
+    <NativeBadgePreview command="preview_taskbar_icon" data={badgeData(d, settings)}
+      args={{ key: d.key, light, floating }} />
   </span>
 }
 

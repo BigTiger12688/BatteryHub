@@ -31,6 +31,21 @@ export type Preference = {
   charge_limit: number
   order: number
 }
+export type GameOverlay = {
+  enabled: boolean
+  mode: "always" | "low" | "shortcut"
+  style: "compact" | "name" | "dock"
+  vertical: boolean
+  light: boolean
+  opacity: number
+  scale: number
+  monitor: string
+  x: number
+  y: number
+  devices: string[] | null
+  shortcut: string | null
+  seconds: number
+}
 export type Settings = {
   interval: number
   adaptive_poll: boolean
@@ -64,6 +79,7 @@ export type Settings = {
   game_mode: "off" | "auto" | "on"
   game_emergency: boolean
   game_hide: boolean
+  game_overlay?: Partial<GameOverlay>
   hover: boolean
   pinned: boolean
   hover_percent: boolean
@@ -286,6 +302,15 @@ export type UpdateResult = {
 export type Snapshot = {
   hoverKey?: string | null
   gameActive?: boolean
+  gameOverlay?: {
+    visible: boolean; preview: boolean; editing: boolean; suppressed: boolean
+    hotkey: boolean; conflict: boolean; display: number | null; fallback: boolean
+    shown: number; total: number; failed: boolean
+  }
+  gameSession?: {
+    seconds: number; active: boolean
+    readings: Record<string, { start: number; last: number; charged: boolean }>
+  } | null
   updates?: {
     software: UpdateResult | null
     library: UpdateResult | null

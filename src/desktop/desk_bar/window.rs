@@ -162,7 +162,7 @@ impl Window {
             }
             if dirty {
                 let pixels = badge.render(rect.w, rect.h, light, hover, self.parent == 0);
-                if !paint(self.hwnd, rect, &pixels) {
+                if !paint(self.hwnd, rect, &pixels, 255) {
                     return false;
                 }
                 self.paint = Some((badge.clone(), light, hover));
@@ -176,7 +176,7 @@ impl Window {
     }
 }
 
-fn paint(hwnd: HWND, bounds: Bounds, pixels: &[u8]) -> bool {
+pub(super) fn paint(hwnd: HWND, bounds: Bounds, pixels: &[u8], opacity: u8) -> bool {
     let (w, h) = (bounds.w, bounds.h);
     if w <= 0 || h <= 0 || pixels.len() != w as usize * h as usize * 4 {
         return false;
@@ -196,7 +196,7 @@ fn paint(hwnd: HWND, bounds: Bounds, pixels: &[u8]) -> bool {
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: 255,
+        SourceConstantAlpha: opacity,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     // SAFETY: a top-down 32-bit DIB has exactly width*height*4 bytes. Windows
