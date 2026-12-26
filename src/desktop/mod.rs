@@ -600,7 +600,7 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
         .collect()
 }
 #[tauri::command]
-fn preview_meters(
+async fn preview_meters(
     state: State<'_, Runtime>,
     levels: [i32; 3],
     style: Option<String>,
@@ -608,7 +608,7 @@ fn preview_meters(
     percent: Option<i32>,
     kind: Option<String>,
     light: Option<bool>,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<tauri::ipc::Response, String> {
     batteryhub::alerts::validate_levels(levels)?;
     let (style, color) = {
         let m = state.guard();
@@ -623,14 +623,22 @@ fn preview_meters(
             color.unwrap_or_else(|| defaults.1.clone()),
         )
     };
-    Ok(crate::shell_tray::preview_meters_on(
-        levels,
-        &style,
-        &color,
-        percent,
-        kind.as_deref(),
-        light.unwrap_or(true),
-    ))
+    // Several palettes are visible at once. Pass contiguous RGBA bytes
+    // directly to WebView2 rather than serializing every pixel to JSON.
+    let pixels = tauri::async_runtime::spawn_blocking(move || {
+        crate::shell_tray::preview_meters_on(
+            levels,
+            &style,
+            &color,
+            percent,
+            kind.as_deref(),
+            light.unwrap_or(true),
+        )
+        .concat()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
 }
 
 #[derive(serde::Serialize)]

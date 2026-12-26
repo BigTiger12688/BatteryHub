@@ -10,17 +10,31 @@ export { deviceLevels, warningLabel } from "./thresholds"
 
 const initial: Levels = [20, 10, 5]
 
-// Render the Windows tray's own RGBA buffer, including its antialiased edges.
-export function Meter({ pixels, size }: { pixels?: number[]; size: number }) {
+const side = 64
+const stride = side * side * 4
+export type MeterImage = Uint8ClampedArray<ArrayBuffer>
+
+export async function previewMeters(args: {
+  levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean
+}): Promise<MeterImage[]> {
+  const bytes = await call<ArrayBuffer>("preview_meters", args)
+  const count = args.percent == null ? 3 : 1
+  if (bytes.byteLength !== count * stride) throw new Error("Invalid tray preview")
+  return Array.from({length: count}, (_, i) => new Uint8ClampedArray(bytes, i * stride, stride))
+}
+
+// Keep the native 64px image in the backing store at every Windows scale.
+export function Meter({ pixels, size }: { pixels?: MeterImage | number[]; size: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d")
     if (!ctx) return
-    ctx.clearRect(0, 0, 32, 32)
-    if (pixels?.length === 32 * 32 * 4)
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), 32, 32), 0, 0)
+    if (pixels?.length === stride) {
+      const bytes = Array.isArray(pixels) ? new Uint8ClampedArray(pixels) : pixels
+      ctx.putImageData(new ImageData(bytes, side, side), 0, 0)
+    } else ctx.clearRect(0, 0, side, side)
   }, [pixels])
-  return <canvas ref={canvas} width={32} height={32} style={{ width: size, height: size }} aria-hidden />
+  return <canvas ref={canvas} width={side} height={side} style={{ width: size, height: size }} aria-hidden />
 }
 
 type EditorProps = {
@@ -34,7 +48,7 @@ type EditorProps = {
 
 export function LevelEditor({ levels, onChange, deviceName, settings, kind, compact = false }: EditorProps) {
   const dark = useDarkMode(settings.dark)
-  const [images, setImages] = useState<number[][][]>()
+  const [images, setImages] = useState<MeterImage[][]>()
   const [failed, setFailed] = useState(false)
   const [active, setActive] = useState(0)
   const [full, setFull] = useState(false)
@@ -53,11 +67,10 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
     let ignore = false
     setFailed(false)
     void Promise.all([true, false].map(light =>
-      call<number[][]>("preview_meters", { levels: [a, b, c], light, kind })
+      previewMeters({ levels: [a, b, c], light, kind })
     ))
       .then((meters) => {
         if (ignore) return
-        if (meters.some(group => group.length !== 3 || group.some(x => x.length !== 4096))) throw new Error()
         setImages(meters)
       })
       .catch(() => {

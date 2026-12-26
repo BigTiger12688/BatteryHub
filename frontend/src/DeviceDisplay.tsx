@@ -11,7 +11,7 @@ import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
-import { Meter } from "./Levels"
+import { Meter, previewMeters, type MeterImage } from "./Levels"
 import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Preference, type Settings } from "./model"
 import { IconPicker } from "./ProfileEditor"
 import { deviceIcon } from "./Devices"
@@ -100,13 +100,13 @@ function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
 // Render from the same native rasterizer as the Windows notification area.
 // Use one reference level so a low-battery alert never masks a color choice.
 function useSamples(kind: string, color: string, dark: boolean, enabled: boolean) {
-  const [samples, setSamples] = useState<Partial<Record<Face, number[]>>>({})
+  const [samples, setSamples] = useState<Partial<Record<Face, MeterImage>>>({})
   useEffect(() => {
     if (!enabled) return
     let stopped = false
     const timer = setTimeout(() => {
       void Promise.all(faces.map(async ([style]) => {
-        const [pixels] = await call<number[][]>("preview_meters", {
+        const [pixels] = await previewMeters({
           levels: [20, 10, 5], kind, color, style, percent: 76, light: !dark,
         })
         return [style, pixels] as const

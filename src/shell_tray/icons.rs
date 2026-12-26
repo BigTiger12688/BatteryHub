@@ -1,4 +1,4 @@
-//! Each shape is drawn on a 16-unit grid without depending on installed fonts.
+//! Shapes use a 16-unit grid. Numerals use measured Windows glyphs.
 //! Windows can downsample the native bitmap at every scale through 400%.
 use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
@@ -57,7 +57,7 @@ pub(super) fn accent(color: &str) -> Rgb {
     [r, g, b]
 }
 
-pub(super) fn contrast(rgb: Rgb) -> Rgb {
+fn luminance(rgb: Rgb) -> f32 {
     let [r, g, b] = rgb.map(|c| {
         let v = c as f32 / 255.;
         if v <= 0.04045 {
@@ -66,25 +66,40 @@ pub(super) fn contrast(rgb: Rgb) -> Rgb {
             ((v + 0.055) / 1.055).powf(2.4)
         }
     });
-    if 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.19 {
-        DARK
-    } else {
-        LIGHT
-    }
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-// Very light or very dark custom colours otherwise disappear against
-// Explorer. Keep the hue when moving them away from the taskbar surface.
+pub(super) fn contrast(rgb: Rgb) -> Rgb {
+    if luminance(rgb) >= 0.19 { DARK } else { LIGHT }
+}
+
+// The thin track and symbol need contrast with both the taskbar and the
+// unfilled rail. Compare linear-light luminance: an arithmetic brightness
+// cap leaves saturated green and cyan almost invisible on a pale taskbar.
 pub(super) fn visible_ink(ink: Rgb, light: bool) -> Rgb {
-    let [r, g, b] = ink.map(f32::from);
-    let brightness = 0.299 * r + 0.587 * g + 0.114 * b;
-    if light && brightness > 172. {
-        ink.map(|c| (f32::from(c) * 172. / brightness).round() as u8)
-    } else if !light && brightness < 106. {
-        ink.map(|c| (255. - f32::from(255 - c) * 149. / (255. - brightness)).round() as u8)
-    } else {
-        ink
+    let legible = |c| {
+        if light {
+            luminance(c) <= 0.22
+        } else {
+            luminance(c) >= 0.23
+        }
+    };
+    if legible(ink) {
+        return ink;
     }
+    // Find the smallest mix with black or white that preserves legibility.
+    let toward = if light { 0u16 } else { 255 };
+    let mix = |a: u16| ink.map(|c| ((u16::from(c) * (255 - a) + toward * a + 127) / 255) as u8);
+    let (mut lo, mut hi) = (1, 255);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if legible(mix(mid)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    mix(lo)
 }
 
 impl Face {
@@ -126,11 +141,7 @@ pub(super) fn foreground(light: bool) -> Rgb {
 }
 
 pub(super) fn rail(light: bool) -> Rgb {
-    if light {
-        [179, 190, 202]
-    } else {
-        [91, 102, 118]
-    }
+    if light { [202, 211, 222] } else { [64, 76, 90] }
 }
 
 fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
@@ -143,11 +154,7 @@ impl Painted {
     pub(super) fn image(self, side: usize) -> Image<'static> {
         let Self(face, light) = self;
         let main = foreground(light);
-        let track = if light {
-            [188, 199, 211]
-        } else {
-            [81, 92, 108]
-        };
+        let track = rail(light);
         match face {
             Face::Classic(meter) => meter.image(side),
             Face::Device(meter, ink, kind) => {
@@ -292,7 +299,7 @@ fn supersample<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell_tray::{DEFAULT_LEVELS, SIDE, preview_meters};
+    use crate::shell_tray::{DEFAULT_LEVELS, preview_meters};
     use std::collections::HashSet;
 
     #[test]
@@ -381,15 +388,13 @@ mod tests {
                 Some(pct),
                 Some("keyboard"),
             );
-            let (top, bottom) = pixels[0].split_at(SIDE * 26 * 4);
+            let (top, bottom) = pixels[0].split_at(NATIVE_SIDE * (13 * NATIVE_SIDE / 16) * 4);
             if body.is_empty() {
                 body.extend_from_slice(top);
             }
             assert_eq!(top, body);
-            let count = bottom
-                .chunks_exact(4)
-                .filter(|px| px[..3] == [34, 197, 94])
-                .count();
+            let ink = visible_ink([34, 197, 94], true);
+            let count = bottom.chunks_exact(4).filter(|px| px[..3] == ink).count();
             assert!(count > last);
             last = count;
         }
@@ -471,10 +476,16 @@ mod tests {
         for style in ["classic", "battery", "number", "ring", "device", "glyph"] {
             let sample = preview_meters(DEFAULT_LEVELS, style, "#12fe56", Some(76), None);
             assert_eq!(sample.len(), 1);
-            assert_eq!(sample[0].len(), SIDE * SIDE * 4);
+            assert_eq!(sample[0].len(), NATIVE_SIDE * NATIVE_SIDE * 4);
             assert!(samples.insert(sample[0].clone()));
             if style != "classic" {
-                assert!(sample[0].chunks_exact(4).any(|p| p == [18, 254, 86, 255]));
+                let rgb = [18, 254, 86];
+                let [r, g, b] = if style == "number" {
+                    rgb
+                } else {
+                    visible_ink(rgb, true)
+                };
+                assert!(sample[0].chunks_exact(4).any(|p| p == [r, g, b, 255]));
             }
             let thresholds = preview_meters(DEFAULT_LEVELS, style, "#12fe56", None, None);
             assert_eq!(thresholds.into_iter().collect::<HashSet<_>>().len(), 3);
@@ -487,7 +498,33 @@ mod tests {
         assert_eq!(contrast(accent("#000000")), LIGHT);
         assert_eq!(contrast(accent("#ffffff")), DARK);
         assert_eq!(accent("#gggggg"), [34, 197, 94]);
-        assert_eq!(visible_ink([255; 3], true), [172; 3]);
-        assert_eq!(visible_ink([0; 3], false), [106; 3]);
+        assert_eq!(visible_ink([255; 3], true), [129; 3]);
+        assert_eq!(visible_ink([0; 3], false), [132; 3]);
+        for stage in [Severity::Low, Severity::Critical, Severity::Emergency] {
+            let ink = warning_ink(stage).unwrap();
+            assert_eq!(visible_ink(ink, false), ink);
+        }
+    }
+
+    #[test]
+    fn automatic_ink_separates_the_fill_from_the_rail_and_taskbar() {
+        let ratio = |a, b| {
+            let x = luminance(a) + 0.05;
+            let y = luminance(b) + 0.05;
+            x.max(y) / x.min(y)
+        };
+        for light in [false, true] {
+            let surface = if light { [237, 240, 244] } else { [32, 37, 44] };
+            for r in (0..=255).step_by(17) {
+                for g in (0..=255).step_by(17) {
+                    for b in (0..=255).step_by(17) {
+                        let ink = visible_ink([r, g, b], light);
+                        assert!(ratio(ink, surface) >= 3.0);
+                        assert!(ratio(ink, rail(light)) >= 2.3);
+                        assert_eq!(visible_ink(ink, light), ink);
+                    }
+                }
+            }
+        }
     }
 }

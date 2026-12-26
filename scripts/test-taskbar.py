@@ -4,13 +4,18 @@ Run with Python 3 and a built BatteryHub.exe path. The default check uses
 UI Automation only. Pass --map to check per-display placement without
 moving the pointer, or --drag for a real window and cross-screen drag.
 Add --tray to verify native tray handles and independent defaults.
+Use --visible-tray on Windows 11 with room for all six demo icons to
+also verify their actual notification-area positions.
 Run on an unlocked Chinese or English desktop.
 """
 import argparse
+import ctypes as c
+from ctypes import wintypes as w
 import os
 import re
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -47,6 +52,38 @@ def tray_icons(pid):
 
     gui.EnumWindows(inspect, 0)
     return handles
+
+
+class NotifyId(c.Structure):
+    _fields_ = [("size", w.DWORD), ("window", w.HWND), ("uid", w.UINT), ("guid", c.c_ubyte * 16)]
+
+
+def visible_positions(pid, expected):
+    """Only query this demo's tray windows. A collapsed group shares the chevron rectangle."""
+    handles = tray_icons(pid)
+    if len(handles) != expected:
+        return None
+    rect_for = c.windll.shell32.Shell_NotifyIconGetRect
+    rect_for.argtypes = [c.POINTER(NotifyId), c.POINTER(w.RECT)]
+    rect_for.restype = c.c_long
+    host = gui.FindWindow(host_classes[0], None)
+    if not host:
+        return None
+    left, top, right, bottom = gui.GetWindowRect(host)
+    positions = set()
+    for hwnd in handles:
+        # tray-icon uses process-local monotonically increasing IDs.
+        # Only a small bounded range can occur in this fresh test process.
+        for uid in range(128):
+            query, bounds = NotifyId(c.sizeof(NotifyId), hwnd, uid), w.RECT()
+            if rect_for(c.byref(query), c.byref(bounds)) != 0:
+                continue
+            x = (bounds.left + bounds.right) // 2
+            y = (bounds.top + bounds.bottom) // 2
+            if left <= x < right and top <= y < bottom and bounds.right > bounds.left and bounds.bottom > bounds.top:
+                positions.add((x, y))
+            break
+    return sorted(positions) if len(positions) == expected else None
 
 
 def badges(pid):
@@ -176,12 +213,12 @@ def check_popup(pid, expected, other):
     print("Single device", expected, gui.GetWindowRect(popup))
 
 
-def check(pid, move, layout, tray=False):
+def check(pid, move, layout, tray=False, verify_visibility=False):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
 
-    def invoke(label, tab=False, index=0):
-        role = "TabItem" if tab else "Button"
+    def invoke(label, tab=False, index=0, menu=False):
+        role = "TabItem" if tab else "MenuItem" if menu else "Button"
         element = app.child_window(title_re=label, control_type=role, found_index=index)
         element.wait("exists", timeout=10)
         if owner(main) != pid:
@@ -235,11 +272,36 @@ def check(pid, move, layout, tray=False):
             current = tray_icons(pid)
             assert original_icon <= current, "permanent menu entry was replaced"
             print("Tray", reason, len(current), sorted(current))
+            if verify_visibility and expected > 1:
+                locations = wait(lambda: visible_positions(pid, expected), "visible icons: " + reason)
+                print("Independent notification area positions", locations)
 
         invoke(icons, tab=True)
         invoke("^(数字|Digits)$")
         invoke(individual)
         count(total, "separate icons")
+        if verify_visibility:
+            auto = "^(自动显示托盘图标|Show device icons outside overflow)$"
+            invoke(auto)
+            invoke(auto)
+            count(total, "automatic expansion restored")
+        # Go straight to the second device. Then reopen it using its icon,
+        # remove the override and verify only that device follows again.
+        select = "^(选择设备设计|Choose a device)$"
+        keyboard_item = "^" + re.escape(keyboard) + r"\s+(跟随通用|Shared)$"
+        invoke(select)
+        invoke(keyboard_item, menu=True)
+        invoke("^(载入预设|Load preset)$")
+        invoke("^(数字|Digits)$", menu=True)
+        invoke("^(保存设计|Save design)$")
+        invoke("^(设计托盘图标|Design tray icon) · " + re.escape(keyboard) + "$")
+        follow = "^(恢复跟随|Use shared)$"
+        invoke(follow)
+        invoke(follow)
+        invoke(select)
+        invoke(keyboard_item, menu=True)
+        invoke("^(取消设计|Cancel)$")
+        count(total, "keyboard follows shared again")
         invoke("^(圆环|Ring)$")
         invoke(single)
         count(1, "back to combined")
@@ -322,16 +384,23 @@ def run():
     mode.add_argument("--drag", action="store_true")
     mode.add_argument("--map", action="store_true")
     parser.add_argument("--tray", action="store_true")
+    parser.add_argument("--visible-tray", action="store_true")
     args = parser.parse_args()
     if controller():
         raise RuntimeError("An isolated test demo is already running")
     with tempfile.TemporaryDirectory(prefix="batteryhub-taskbar-", ignore_cleanup_errors=True) as profile:
-        process = subprocess.Popen([str(args.exe.resolve(strict=True)), "--demo"],
+        binary = args.exe.resolve(strict=True)
+        tray = args.tray or args.visible_tray
+        if tray:
+            # Windows keys icon visibility by full executable path. Isolate
+            # that preference as well as WebView2 and demo settings.
+            binary = Path(shutil.copyfile(binary, Path(profile) / "BatteryHub.exe"))
+        process = subprocess.Popen([str(binary), "--demo"],
                                    env=dict(os.environ, BATTERYHUB_TEST_DEMO="1",
                                             WEBVIEW2_USER_DATA_FOLDER=profile))
         try:
             wait(lambda: owner(controller()) == process.pid, "test controller")
-            check(process.pid, args.drag, args.map, args.tray)
+            check(process.pid, args.drag, args.map, tray, args.visible_tray)
         finally:
             if process.poll() is None and owner(controller()) == process.pid:
                 window["user"].PostMessageW(controller(), 0x8003, 0, 0)

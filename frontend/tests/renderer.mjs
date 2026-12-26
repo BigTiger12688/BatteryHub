@@ -65,7 +65,7 @@ function installMock() {
       }
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
-        return Array(args.percent == null ? 3 : 1).fill(new Array(4096).fill(128))
+        return new Uint8Array((args.percent == null ? 3 : 1)*64*64*4).fill(128).buffer
       }
       if (cmd==="preview_tray_slots") {
         const s=window.preferences
@@ -73,7 +73,7 @@ function installMock() {
         const live=rows.filter(d=>d.live || d.holding)
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
-        return {source:source?.key??null,icons:slots.map(key=>[key,new Array(4096).fill(128)])}
+        return {source:source?.key??null,icons:slots.map(key=>[key,new Array(64*64*4).fill(128)])}
       }
       if (cmd==="preview_icon_layout") {
         const s = args.sample
@@ -307,6 +307,10 @@ async function checkTrayModes(page) {
   assert.equal(await tray.innerText(),"")
   await press("查看原尺寸")
   assert.equal((await tray.locator("canvas").boundingBox()).width,16)
+  await page.waitForFunction(()=>[".tray-current",".tray-faces"].every(s=>{
+    const canvas=document.querySelector(s+" canvas")
+    return canvas?.width===64 && canvas.height===64 && canvas.getContext("2d").getImageData(63,63,1,1).data[3]===128
+  }))
   await press("放大至两倍")
   await focus("Test 2")
   await tray.getByRole("img",{name:/^Test 2 · /}).waitFor()

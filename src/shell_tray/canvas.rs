@@ -549,7 +549,7 @@ mod tests {
         }
         first(&mut c).color = "#ffffff".into();
         first(&mut c).tone = Some("adaptive".into());
-        assert_eq!(at(&c.render_on(64, 64, true), 30, 30), [172, 172, 172, 255]);
+        assert_eq!(at(&c.render_on(64, 64, true), 30, 30), [129, 129, 129, 255]);
         assert_eq!(at(&c.render(64, 64), 30, 30), [255; 4]);
         let mut overlay = first(&mut c).clone();
         overlay.id = "contrast".into();

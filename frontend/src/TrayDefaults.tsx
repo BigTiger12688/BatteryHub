@@ -6,7 +6,7 @@ import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFac
 import { ConfirmAction } from "./Feedback"
 import { IconPreview, type IconLayout } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
-import { Meter } from "./Levels"
+import { Meter, previewMeters, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
 import { localizeMessage, t } from "./i18n"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
@@ -59,13 +59,13 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   style: Face; color: string; kind?: string; dark: boolean
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
-  const [samples, setSamples] = useState<number[][]>([])
+  const [samples, setSamples] = useState<MeterImage[]>([])
   const [color, paint, flush] = useSwatch(committed, setColor)
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
       const sample = async (style: Face, symbol?: string) =>
-        (await call<number[][]>("preview_meters", { levels: [20, 10, 5], style, color, kind: symbol, percent: 76, light: !dark }))[0]
+        (await previewMeters({ levels: [20, 10, 5], style, color, kind: symbol, percent: 76, light: !dark }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
         ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map(icon => sample(style, icon))),

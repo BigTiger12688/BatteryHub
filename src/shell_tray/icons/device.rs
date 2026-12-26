@@ -125,7 +125,7 @@ pub(super) fn image(
     };
     let track = super::rail(light);
     // Leave rows 12 and 13 completely clear on a 16px taskbar. A one-pixel
-    // gap gets blended away when Explorer reduces the 32px source bitmap.
+    // gap gets blended away when Explorer reduces the 64px source bitmap.
     const RAIL: f32 = 14.;
     const MID: f32 = 14.94;
     let fill = RAIL * f32::from(meter.pct.unwrap_or_default()) / 100.;

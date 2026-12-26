@@ -47,6 +47,7 @@ const TIMER: usize = 0x42485452;
 const SHOW_DELAY: Duration = Duration::from_millis(250);
 const HIDE_DELAY: Duration = Duration::from_millis(450);
 const PREVIEW_CACHE: Duration = Duration::from_secs(30);
+#[cfg(test)]
 const SIDE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +173,7 @@ pub(super) fn preview_meters(
     preview_meters_on(levels, style, color, percent, kind, true)
 }
 
-/// Render the same shapes at a fixed size for the settings canvases.
+/// Give Windows and the settings canvases the same high-DPI source.
 pub(super) fn preview_meters_on(
     levels: [i32; 3],
     style: &str,
@@ -186,7 +187,7 @@ pub(super) fn preview_meters_on(
         let meter = Meter::from_level(Some(pct), levels);
         icons::Face::new(meter, style, color, false, Some(symbol))
             .on_light(light)
-            .image(SIDE)
+            .image(icons::NATIVE_SIDE)
             .rgba()
             .to_vec()
     };
@@ -1415,10 +1416,12 @@ mod tests {
         assert_eq!(previews.len(), 3);
         for (index, pct) in levels.into_iter().enumerate() {
             let pixels = &previews[index];
-            assert_eq!(pixels.len(), 32 * 32 * 4);
+            assert_eq!(pixels.len(), icons::NATIVE_SIDE * icons::NATIVE_SIDE * 4);
             assert_eq!(
                 pixels.as_slice(),
-                Meter::from_level(Some(pct), levels).image(SIDE).rgba()
+                Meter::from_level(Some(pct), levels)
+                    .image(icons::NATIVE_SIDE)
+                    .rgba()
             );
             assert!(
                 pixels

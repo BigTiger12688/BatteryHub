@@ -449,7 +449,7 @@ impl TrayState {
             .take(8)
             .map(|mut slot| {
                 slot.light = light;
-                let pixels = slot.raster(32).rgba().to_vec();
+                let pixels = slot.image().rgba().to_vec();
                 (slot.key, pixels)
             })
             .collect()
@@ -866,7 +866,7 @@ mod tests {
         let sample = TrayState::from_monitor(&m).samples(false, 0);
         assert_eq!(sample.len(), 1);
         assert_eq!(sample[0].0, None);
-        assert_eq!(sample[0].1, combined[ID].raster(32).rgba());
+        assert_eq!(sample[0].1, combined[ID].image().rgba());
         m.settings.tray_focus = Some("demo:mouse".into());
         let preferred = slots(&m, None);
         assert_eq!(
@@ -907,7 +907,7 @@ mod tests {
         assert!(
             samples
                 .iter()
-                .all(|(key, pixels)| key.is_some() && pixels.len() == 4096)
+                .all(|(key, pixels)| key.is_some() && pixels.len() == NATIVE_SIDE * NATIVE_SIDE * 4)
         );
         m.settings.tray_mode = "single".into();
         assert_eq!(slots(&m, None), preferred);
