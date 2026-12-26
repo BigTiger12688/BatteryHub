@@ -71,7 +71,6 @@ export type Settings = {
   check_hours: number
   idle_minutes: number
   language: string | null
-  devices: Record<string, Preference>
 }
 export type Cell = {
   status?: string

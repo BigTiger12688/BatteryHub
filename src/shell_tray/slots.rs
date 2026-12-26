@@ -9,7 +9,7 @@ use batteryhub::{
     Device, DeviceIcon,
     monitor::{Monitor, Settings, hardware_warning},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{collections::BTreeMap, sync::Mutex};
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
@@ -225,6 +225,57 @@ impl<'a> Layouts<'a> {
             hover: local.hover.or(global.hover),
         }
     }
+}
+
+// Do not send every user's dashboard and artwork to the small preview
+// WebView. Keep both the shared and local fallbacks: the frontend resolves
+// invalid layers, legacy tray cards and intentionally empty canvases.
+pub(crate) fn popup_layouts<'k>(
+    text: &str,
+    focused: bool,
+    keys: impl Iterator<Item = &'k str>,
+) -> String {
+    #[derive(Serialize)]
+    struct Pair<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tray: Option<&'a RawValue>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hover: Option<&'a RawValue>,
+    }
+    #[derive(Serialize)]
+    struct View<'a> {
+        version: u8,
+        #[serde(flatten)]
+        shared: Pair<'a>,
+        #[serde(rename = "byDevice", skip_serializing_if = "BTreeMap::is_empty")]
+        local: BTreeMap<&'a str, Pair<'a>>,
+    }
+    let root = Layouts::read(text);
+    if root.version != 1 {
+        return String::new();
+    }
+    let shared = Pair {
+        tray: root.tray,
+        hover: root.hover.filter(|_| focused),
+    };
+    let local = keys
+        .filter_map(|key| {
+            let raw = root.by_device.get(key)?;
+            let pair = serde_json::from_str::<Layouts>(raw.get()).ok()?;
+            let tray = pair.tray;
+            let hover = pair.hover.filter(|_| focused);
+            (tray.is_some() || hover.is_some()).then_some((key, Pair { tray, hover }))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if shared.tray.is_none() && shared.hover.is_none() && local.is_empty() {
+        return String::new();
+    }
+    serde_json::to_string(&View {
+        version: 1,
+        shared,
+        local,
+    })
+    .unwrap_or_default()
 }
 
 impl Slot {

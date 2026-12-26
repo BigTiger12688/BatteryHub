@@ -11,7 +11,7 @@ mod slots;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
 pub(crate) use icons::symbol as device_symbol;
-pub(super) use slots::{TrayState, hover_target};
+pub(super) use slots::{TrayState, hover_target, popup_layouts};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},

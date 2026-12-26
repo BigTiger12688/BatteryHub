@@ -373,6 +373,37 @@ fn poller(app: AppHandle, feed: Feed) {
         }
     });
 }
+// Settings on disk contain every device's original artwork. The main
+// renderer already receives a preference per visible row, and a hover
+// preview only needs its card layers. Never change the stored settings.
+fn view_settings<'a>(
+    settings: &Settings,
+    hover: bool,
+    focused: bool,
+    keys: impl Iterator<Item = &'a str>,
+) -> Settings {
+    let mut view = Settings {
+        devices: Default::default(),
+        ..settings.clone()
+    };
+    if hover {
+        view.card_layouts = crate::shell_tray::popup_layouts(&settings.card_layouts, focused, keys);
+    }
+    view
+}
+
+fn view_preference(settings: &Settings, key: &str, hover: bool) -> Value {
+    if !hover && let Some(pref) = settings.devices.get(key) {
+        return json!(pref);
+    }
+    let mut pref = settings.pref(key);
+    pref.tray_image = None;
+    pref.tray_layout = None;
+    pref.dock_image = None;
+    pref.dock_layout = None;
+    json!(pref)
+}
+
 #[tauri::command]
 fn snapshot(
     state: State<'_, Runtime>,
@@ -401,36 +432,42 @@ fn snapshot(
     };
     // Resolve the target once. A taskbar-only device has no tray slot and
     // must be matched by identity before the aggregate tray filter is used.
-    let hover_key = if page.as_deref() == Some("hover") && !m.settings.pinned {
+    let hover = page.as_deref() == Some("hover");
+    let hover_key = if hover && !m.settings.pinned {
         crate::shell_tray::hover_target()
     } else {
         None
     };
+    let visible = m.devices.iter().filter(|d| {
+        batteryhub::hid::custom::native::visible(d)
+            && (!hover
+                || hover_key.as_ref().map_or_else(
+                    || m.settings.in_tray(d),
+                    |key| key == &d.key && m.settings.icons_visible(d),
+                ))
+    });
+    let view = view_settings(
+        &m.settings,
+        hover,
+        hover_key.is_some(),
+        visible.clone().map(|d| d.key.as_str()),
+    );
     let need_forecasts = m.settings.record
         // The editor can preview a runtime layer before a design is saved.
         && (page.as_deref() == Some("settings")
-            || m.settings.card_runtime
+            || (!hover && m.settings.card_runtime)
             || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
             || layout_runtime(
-                &m.settings.card_layouts,
+                &view.card_layouts,
                 page.as_deref(),
                 hover_key.as_deref(),
             ));
-    let locations = bar.status();
-    let devices: Vec<_> = m
-        .devices
-        .iter()
-        .filter(|d| batteryhub::hid::custom::native::visible(d))
-        .filter(|d| match page.as_deref() {
-            Some("hover") => {
-                m.settings.visible(d)
-                    && m.settings.icons_visible(d)
-                    && hover_key
-                        .as_ref()
-                        .map_or_else(|| m.settings.in_tray(d), |key| key == &d.key)
-            }
-            _ => true,
-        })
+    let locations = if hover {
+        Default::default()
+    } else {
+        bar.status()
+    };
+    let devices: Vec<_> = visible
         .map(|d| {
             let mut row = json!(d);
             row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
@@ -471,23 +508,24 @@ fn snapshot(
             row["canCapture"] =
                 (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
-            row["pref"] = json!(m.settings.pref(&d.key));
+            row["pref"] = view_preference(&m.settings, &d.key, hover);
             if let Some(status) = locations.get(&d.key) {
                 row["taskbar"] = json!(status);
             }
             row
         })
         .collect();
-    json!({
-        "devices": devices,
+    let (minimum, updated, demo, error) = (m.minimum(), m.updated, m.demo, m.error.clone());
+    drop(m);
+    let mut result = json!({
         "hoverKey": hover_key,
-        "minimum": m.minimum(),
-        "updates": state.checks.lock().unwrap_or_else(|e|e.into_inner()).view(),
-        "settings": m.settings,
+        "minimum": minimum,
+        "updates": (!hover).then(|| state.checks.lock().unwrap_or_else(|e|e.into_inner()).view()),
+        "settings": view,
         "gameActive": state.game_active.load(Ordering::Acquire),
-        "updated": m.updated,
-        "demo": m.demo,
-        "error": m.error,
+        "updated": updated,
+        "demo": demo,
+        "error": error,
         "polling": state.polling.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "startup": matches!(startup,"on"|"external"|"other"|"duplicate"),
@@ -496,7 +534,11 @@ fn snapshot(
         "locale": locale,
         "languages": batteryhub::localize::languages(),
         "history": state.launch_history,
-    })
+    });
+    // These rows are already JSON values. Move them instead of serializing
+    // the full tree (including every imported image) a second time.
+    result["devices"] = Value::Array(devices);
+    result
 }
 #[tauri::command]
 fn history(
@@ -1326,6 +1368,101 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
 #[cfg(test)]
 mod personalization_tests {
     use super::*;
+
+    #[test]
+    fn popup_projection_preserves_card_inheritance_and_omits_unrelated_layouts() {
+        let raw = json!({
+            "version":1,
+            "overview":{"items":[{"kind":"name"}]},
+            "hover":{"height":120,"items":[{"kind":"runtime"}]},
+            "tray":{"height":64,"items":[{"kind":"name"}]},
+            "byDevice":{
+                "mouse":{"overview":{"items":[]}, "tray":{"height":96,"items":[]}},
+                "__proto__":{"hover":{"width":256,"height":48,"items":[]}},
+                "keyboard":{"tray":{"height":80,"items":[]}, "hover":{"items":[]}},
+                "broken":"malformed",
+                "other":{"tray":{"height":92,"items":[{"kind":"runtime"}]}}
+            }
+        });
+        let serialized = raw.to_string();
+        let project = |focused, keys: &[&str]| {
+            let text = crate::shell_tray::popup_layouts(&serialized, focused, keys.iter().copied());
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let list = project(false, &["mouse", "keyboard", "broken", "__proto__"]);
+        assert_eq!(
+            list,
+            json!({
+                "version":1, "tray":raw["tray"],
+                "byDevice":{
+                    "mouse":{"tray":raw["byDevice"]["mouse"]["tray"]},
+                    "keyboard":{"tray":raw["byDevice"]["keyboard"]["tray"]}
+                }
+            })
+        );
+        assert!(!layout_runtime(&list.to_string(), Some("hover"), None));
+        let mouse = project(true, &["mouse"]);
+        assert_eq!(mouse["hover"], raw["hover"]);
+        assert_eq!(
+            mouse["byDevice"],
+            json!({"mouse":{"tray":raw["byDevice"]["mouse"]["tray"]}})
+        );
+        assert!(layout_runtime(
+            &mouse.to_string(),
+            Some("hover"),
+            Some("mouse")
+        ));
+        let custom = project(true, &["__proto__"]);
+        assert_eq!(
+            custom["byDevice"]["__proto__"],
+            raw["byDevice"]["__proto__"]
+        );
+        assert!(!layout_runtime(
+            &custom.to_string(),
+            Some("hover"),
+            Some("__proto__")
+        ));
+        assert_eq!(project(true, &["broken"])["tray"], raw["tray"]);
+        assert!(
+            crate::shell_tray::popup_layouts("bad json", true, ["mouse"].into_iter()).is_empty()
+        );
+        assert!(
+            crate::shell_tray::popup_layouts(
+                r#"{"version":1,"overview":{"items":[]}}"#,
+                false,
+                [].into_iter()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn preview_payload_excludes_icon_pixels_without_changing_saved_settings() {
+        let mut settings = Settings::default();
+        let pixels = std::sync::Arc::<str>::from("10a0b4ff".repeat(64 * 64));
+        for index in 0..32 {
+            let pref = settings.edit(&format!("mouse:{index}"));
+            pref.tray_image = Some(pixels.clone());
+            pref.dock_image = Some(pixels.clone());
+            pref.levels = Some([25, 10, 5]);
+            pref.show_offline_icons = Some(false);
+        }
+        let key = "mouse:7";
+        let before = json!([settings, settings.pref(key)]);
+        let preview = view_settings(&settings, true, true, [key].into_iter());
+        let pref = view_preference(&settings, key, true);
+        assert!(pref["tray_image"].is_null() && pref["dock_image"].is_null());
+        assert_eq!(pref["levels"], json!([25, 10, 5]));
+        assert_eq!(pref["show_offline_icons"], false);
+        let old_size = before.to_string().len();
+        let new_size = json!([preview, pref]).to_string().len();
+        eprintln!("Hover settings and one row's preferences: {old_size} -> {new_size} bytes");
+        assert!(new_size < 4_096 && old_size > 2 * 1024 * 1024);
+        let main = view_settings(&settings, false, false, [].into_iter());
+        assert!(main.devices.is_empty());
+        assert_eq!(view_preference(&settings, key, false), before[1]);
+        assert_eq!(before, json!([settings, settings.pref(key)]));
+    }
 
     #[test]
     fn existing_installations_keep_builtin_cards_and_one_icon() {
