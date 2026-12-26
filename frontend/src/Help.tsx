@@ -9,7 +9,10 @@ import { copy } from "./clipboard"
 import "./help-tree.css"
 
 function normalized(text: string) {
-  return text.normalize("NFKC").toLowerCase().replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+  return text.normalize("NFKC").toLowerCase()
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*|`([^`]+)`/g, "$1$2")
+    .replace(/\s+/g, " ")
 }
 function contents(locale: string) {
   const pages = guidePages(locale, t)
@@ -117,8 +120,12 @@ export function Help({ route }: { route: (to: string) => void }) {
   )
   const active =
     (opened === parent?.index && children.length > 0 ? parent : rows.find((c) => c.index === opened)) ??
+    rows.find((c) => c.heading.includes(search)) ??
     rows.find((c) => matches(c.heading)) ??
     children.find((c) => parent && matches(parent.heading + " " + c.heading)) ??
+    // Prefer a complete UI label over a FAQ with its words scattered across the answer.
+    rows.find((c) => c.questions.some((q) => q.search.includes(search))) ??
+    rows.find((c) => c.search.includes(search)) ??
     rows.find((c) => c.questions.length) ??
     rows[0]
   function select(index: number) {

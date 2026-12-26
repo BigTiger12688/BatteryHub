@@ -13,13 +13,45 @@
 
 ### Check battery levels from the taskbar
 
-Hover over the battery icon in the system tray to see your devices. If you can’t find the icon, click the small arrow near the clock. Select the pin to keep the list on screen.
+Hover over the combined icon to see the list of devices in the tray. Click it for the Dashboard. Individual icons show details for their own devices. If an icon is missing, expand the hidden icons near the clock.
 
-The tray icon shows the lowest valid battery level among connected devices you haven’t hidden. A slash means there is no current reading. A value marked “Last known” can be out of date if the device is asleep or offline.
+The combined icon uses the lowest valid online reading by default. Pick a preferred device in **Settings → Tray → Tray icons → Battery source**. A slash on the classic battery means there is no current reading. A value marked “Last known” can be out of date if the device is asleep or offline.
 
-Click the tray icon to open the main window. Closing the window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose Exit.
+Closing the main window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose **Exit**.
 
 ![Five tray icon states on light and dark taskbars](screenshots-en/tray.png)
+
+## Tray, taskbar and card design
+
+### Change only your keyboard’s tray icon
+
+1. In **Settings → Tray → Tray icons**, select **One per device**. Click the keyboard icon in this panel, or open **Choose a device** and select it by name. You can prepare its design while it is asleep.
+2. Check the name under **Editing**. Try **Load preset → Digits**, or drag in a device symbol, battery reading, bar or history chart. Drag a corner to resize a layer. Select text to choose a font. Check the icon at actual size, then click **Save design**.
+3. **Design shared style** applies only to devices using the shared style. To return to it, select the keyboard and choose **Use shared**. The combined icon has its own design. Switching modes preserves both.
+
+**Icon + bar** shows the remaining charge in a colored bar under the device. **Icon only** fills the available space with the device symbol and changes color at low charge. Choose **Digits** for a numerical reading.
+
+### Keep the mouse on the main display and move the keyboard to a second display
+
+1. Open **Settings → Tray → Device settings** and select **Configure device** beside each device. Set your mouse and keyboard to **Taskbar only** and your microphone to **Tray only**. Select **Both** to show a device in both places.
+2. Drag the keyboard icon onto an empty spot on the second taskbar. You can also open **Taskbar and displays**, click **Position** for the keyboard and pick the second display. A drop on the desktop makes the icon float. It also floats temporarily if the target taskbar is full or refuses docking.
+3. Click a device icon in **Taskbar and displays** to design its taskbar icon. Use **Copy from device** to reuse another design. The mouse stays in place and the keyboard keeps its separate tray design.
+
+### Show just your custom hover card
+
+1. In **Settings → Tray → Visibility**, enable **Show on hover** and disable **Pin device list**. Under **Device settings → Configure device → Edit hover**, choose **Card only** to remove the title and all buttons.
+2. Drag in the connection type, battery information, low alert or update time. Clicking an element looks for free space. Dragging places it where you release it. Select the canvas background and drag the bottom right corner to resize the whole popup.
+3. Choose **Apply designs** or press Ctrl + S to save all edited cards. Hover over an individual tray or taskbar icon to check it. The combined icon and pinned panel use the device list.
+
+Right-click a Dashboard card, or focus it and press Shift + F10, then choose **Design this card**. You can also open **Settings → Card designer → Specific device** and pick a device and view. If another device has a design for that view, use **Copy from device** to reuse its layout with readings from the current device.
+
+Select a covered layer from the layer list. Choose **Move to free space** when available. If **Move below and grow** appears, the number shows how much height will be added. Press Ctrl + Z to undo and Ctrl + Y to redo.
+
+### Themes and game mode
+
+**Settings → Themes** offers 40 palettes and remembers your light and dark choices separately. USB capture keeps its black and green colors.
+
+**Settings → Game mode** can activate on full screen, including full-screen video. Monitoring continues while regular alerts and automatic update checks pause. You can keep emergency alerts and hide the pinned panel and taskbar icons. They return to their previous positions on exit.
 
 ## AirPods and Beats battery levels
 

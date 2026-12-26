@@ -68,7 +68,7 @@ Charge state and battery percentage are separate fields. Some devices report onl
 
 ### How do I know which device the tray icon represents?
 
-Hover over the battery and find the lowest current percentage among online devices. Sleeping, offline, hidden and cached-only entries do not count. Select the device to see its details. Hiding percentages in the pop-up does not change the calculation.
+An individual icon belongs to one device. The combined icon defaults to the lowest current charge among devices in the tray. Choose a preferred device under **Settings → Tray → Tray icons → Battery source**. If its reading is unavailable, the lowest valid reading takes over. Sleeping, offline, hidden and cached-only entries are excluded from the minimum.
 
 ### Why does the list stay closed when the tray menu closes?
 
@@ -76,11 +76,11 @@ The list stays hidden while the menu is open so it cannot cover Settings or Exit
 
 ### Where is the tray icon and why is there no hover list?
 
-Expand hidden icons next to the Windows clock. Open Settings → General and enable Show on hover. If the list is pinned elsewhere, unpin it. Close any other running copies of BatteryHub and try again.
+Check the device’s placement and **Sleep and offline** rules under **Settings → Tray → Device settings**. In **Visibility**, turn on **Show on hover** and turn off **Pin device list**. If Windows puts icons in the overflow menu near the clock, check **Show device icons outside overflow** in **One per device** mode or drag them into the notification area. Game mode can temporarily hide the popup and taskbar icons.
 
 ### Why did I miss a low-battery notification?
 
-Confirm that the level is current. Check notifications in Settings → Low battery alert, then look for a muted device or custom thresholds in its details. Check Windows notifications and Do not disturb. The same level is not repeated on every poll. If several thresholds are crossed, the most urgent one takes priority.
+Confirm the reading is current. Check **Settings → Low battery alert**, the device’s mute state and thresholds, and Windows notifications and Do not disturb. Game mode postpones regular alerts. On exit, only the most urgent alert that still applies is delivered. BatteryHub avoids repeating the same alert on each poll.
 
 ### How should I choose the three warning levels?
 

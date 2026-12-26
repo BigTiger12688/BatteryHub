@@ -183,7 +183,7 @@ The default classic icon changes with the battery level. The five states below a
 
 ![Five battery icon states on light and dark taskbars](docs/screenshots-en/tray.png)
 
-In **Settings → Tray**, choose **Tray icons** to set the icon mode, **Taskbar and displays** to see where devices appear or **Visibility** to manage hover, pinning and icon visibility.
+In **Settings → Tray**, choose **Tray icons** for icon count and style, **Taskbar and displays** to design and position taskbar icons, or **Visibility** to manage hover, pinning and icon visibility.
 
 In **Device settings**, click **Configure device** and select **Tray only**, **Taskbar only**, **Both** or **Use defaults** beside each device. Changes apply immediately. For example, set your mouse and keyboard to Taskbar only, drag the keyboard to your second display's taskbar and choose Tray only for your microphone.
 
@@ -191,16 +191,16 @@ In **Device settings**, click **Configure device** and select **Tray only**, **T
 - In **Position and size**, the map under **Taskbar position** follows your display layout. Click a screen to use its taskbar. Drag onto the strip to dock or into the screen to float. Nudge with the arrow keys, hold Shift for larger steps or press Esc to cancel a drag. You can set a position while a device is asleep.
 - **Taskbar** icons move independently. Drop an icon in a free taskbar area to dock it or on the desktop to float it. Click for device details, or right-click for its icon settings and display selector. BatteryHub avoids detected controls without moving shell buttons. When a taskbar is unavailable, full or refuses embedding, the icon floats temporarily. Disconnecting a display temporarily moves its devices to the primary display.
 - **Single icon** combines all tray devices and shows the lowest available charge. Pick a preferred **Battery source** to display it whenever its reading is available. Hover to see the list or click for the overview. Use **Design combined icon** to edit its canvas.
-- **One per device** gives each tray device its own reading and hover details. **Design default device icon** edits a template for devices without individual designs. The two modes retain separate colors, presets and layers when you switch.
-- **Tray** icons may appear in the Windows overflow menu. Taskbar-only devices still receive alerts. If all devices leave the tray, one entry remains for the application menu.
+- **One per device** gives each tray device its own reading and hover details. To change just the keyboard, click its icon in the settings panel or select it by name under **Choose a device**. Switch devices under **Editing**. **Design shared style** applies only to devices using that style. Switching to a single icon preserves these designs.
+- **Show device icons outside overflow** is on by default. If Windows keeps any BatteryHub icons in the overflow menu, drag them into the notification area. If all devices leave the tray, one entry remains for the application menu.
 - **Disconnected and sleeping devices** keep their icons by default. Set each state in **Visibility** or override either setting under **Sleep and offline** for an individual device. The original placement returns when it reconnects or wakes.
 
 ### Customize one device card
 
-1. Open **Settings → Card designer** and choose **Overview**, **Tray popup** or **Hover details**. In **All devices**, the preview device only supplies sample readings for your shared design.
-2. Choose **Specific device** and select the device to edit. Drag a large battery ring onto a mouse card or individual readings onto a headset card. Drag the corner handles to resize a layer. Under **Card → Custom outline**, drag the edge points to reshape the card.
+1. Right-click a Dashboard card and choose **Design this card**. You can also open **Settings → Card designer**, choose **Dashboard**, **Tray popup** or **Hover details**, then **Specific device**. In **All devices**, the selected device supplies sample readings for your shared design.
+2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag corners to resize a layer or use **Card → Custom outline** to reshape the card. **Copy from device** reuses another device’s design for the same view with readings from your selected device.
 3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
-4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared design**, then apply.
+4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
 
 **Settings → Themes** remembers one light and one dark palette. The 40 choices include [28 Ferloom palettes](https://ferloom.lol/batteryhub/) and 12 additional designs.
 
