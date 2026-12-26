@@ -2,14 +2,15 @@ import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, 
 import { AlertDialog, Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
-  Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
+  ChartArea, Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
   RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { ImageImport } from "./IconImage"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
+import { ChartTools } from "./ChartTools"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, type Shape } from "./StudioLayers"
+import { baseChart, changeShape, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
@@ -36,6 +37,7 @@ const labels: Record<IconKind, [LucideIcon, string]> = {
   icon: [Mouse, "设备图案"], reading: [Percent, "电量读数"], bar: [Minus, "进度条"],
   ring: [CircleGauge, "圆形进度"], text: [Type, "文字"], name: [CaseSensitive, "设备名称"],
   image: [ImageIcon, "图片"], shape: [Square, "图形"],
+  history: [ChartArea, "历史电量图"],
 }
 const nameOf = (k: IconKind) => t(labels[k][1])
 const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
@@ -68,6 +70,8 @@ function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string,
     size: kind === "ring" ? (dock ? 3 : 5) : Math.round(side * .38), bold: true,
     percent: dock, align: "center", color, track: "#485366", font: fonts[0],
     text: "BT", opacity: 100, radius: 4, icon: null,
+    ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
+      w: layout.width * .88, h: layout.height * .68 }),
     warning: kind === "bar" || kind === "reading" || kind === "ring", ...patch,
   })
 }
@@ -154,7 +158,8 @@ function Color({ label, value, set }: { label: string; value: string; set: (v: s
   </label>
 }
 
-function Properties({ item, layout, image, baseIcon, update, picture }: {
+function Properties({ item, layout, image, baseIcon, update, picture, d, record }: {
+  d: Device; record: boolean
   item: IconLayer; layout: IconLayout; image: string | null; baseIcon: string
   update: (changes: Partial<IconLayer>, merge?: string) => void
   picture: (value: string | null) => void
@@ -200,6 +205,8 @@ function Properties({ item, layout, image, baseIcon, update, picture }: {
       value={item.size} min={1} max={128} set={size => update({ size })} />}
     {type === "shape" && <ShapeInspector value={item.geometry}
       change={(geometry, merge) => update({ geometry }, merge)} />}
+    {item.chart && <ChartTools value={item.chart} native d={d} record={record}
+      change={(chart, merge) => update({ chart }, merge)} />}
     {((type === "shape" && (item.geometry?.type ?? "rect") === "rect") || type === "bar") && <Scale label={t("圆角")}
       value={item.radius} min={0} max={160} set={radius => update({ radius })} />}
     {type !== "image" && <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
@@ -327,7 +334,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (JSON.stringify(layer) === JSON.stringify(item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "align", "percent", "warning", "icon", "geometry"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "align", "percent", "warning", "icon", "geometry", "chart"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function resize(frame: Frame) {
@@ -612,6 +619,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                     <Tool label={t("删除图层")} icon={Trash2} danger onPress={remove} />
                   </div>
                   <Properties key={item.id} layout={layout} item={preview?.items[index] ?? item} image={image} update={update}
+                    d={d} record={settings.record}
                     baseIcon={baseIcon} picture={v => commit(layout, "", v)} />
                 </>}
               </section>

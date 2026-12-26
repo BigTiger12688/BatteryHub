@@ -83,6 +83,18 @@ function installMock() {
         {monitor:"second",name:"DISPLAY2",number:2,primary:false,available:true,left:-2560,top:-360,width:2560,height:1440,dpi:144,edge:"bottom"},
         {monitor:"nonative",name:"DISPLAY3",number:3,primary:false,available:false,left:1920,top:0,width:1080,height:1920,dpi:120,edge:null},
       ]
+      if (cmd==="history_series") {
+        window.chartRequests ??= []
+        window.chartRequests.push(args)
+        if (window.pauseChart===args.key) {
+          window.pauseChart=null
+          await new Promise(resolve=>{ window.resumeChart=resolve })
+        }
+        if (window.chartError) throw new Error("Unavailable")
+        return [[0,85],[640,80],[1430,73],[1750,71],[2600,65],[3340,63],[4520,54],[5920,50],[6150,46],[7000,49],
+          [7500,58],[8050,70],[8470,82],[9210,94],[9600,93],[10000,args.key==="k1"?86:90]]
+          .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===7}))
+      }
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="action") {
         window.actions.push(args)
@@ -579,6 +591,72 @@ async function iconCanvas(page, device, pref) {
   assert.deepEqual((await pref()).dock_layout,{...dock,width:138})
 }
 
+async function checkChartTools(page,studio,art) {
+  const press = (name, area=studio) => area.getByRole("button",{name,exact:true}).click()
+  const pick = async (field,name) => {
+    await studio.locator('button[aria-label="'+field+'"]').click()
+    await page.getByRole("option",{name,exact:true}).click()
+  }
+  const chart = art.locator("[data-chart-kind]")
+  const label = () => chart.getAttribute("aria-label")
+  const before = await page.evaluate(()=>window.preferences.card_layouts)
+  await page.evaluate(()=>{
+    window.chartRequests=[]
+    window.setDeviceState(1,{historyAt:1700000001})
+    window.setDeviceState(2,{historyAt:1700000022})
+    window.pauseChart="k1"
+  })
+  await press("清空画布")
+  await studio.locator("[data-add=history]").click()
+  await pick("预览设备","Test 1")
+  await page.waitForFunction(()=>!!window.resumeChart)
+  await pick("预览设备","Test 2")
+  await chart.waitFor()
+  assert.match(await label(),/^Test 2/)
+  await page.evaluate(()=>window.resumeChart())
+  assert.match(await label(),/^Test 2/)
+  assert.equal(await chart.getAttribute("data-chart-runs"),"2")
+  assert.equal(await page.evaluate(()=>window.chartRequests.length),2)
+  await press("参考线")
+  await press("采样点")
+  await press("充电着色")
+  await studio.getByLabel("充电段颜色",{exact:true}).fill("#40dd56")
+  for (const [name,mode] of [["阶梯","step"],["柱状","bars"],["折线","line"],["面积","area"]]) {
+    await press(name)
+    assert.equal(await chart.getAttribute("data-chart-kind"), mode)
+    assert.equal(await chart.locator('g[stroke="#40dd56"]').count(),1)
+    assert.equal(await chart.locator("line").count(),3)
+  }
+  assert.equal(await page.evaluate(()=>window.chartRequests.length),2,"styling a layer must not refetch its data")
+  await pick("历史范围","7 天")
+  await chart.waitFor()
+  assert.match(await label(),/7 天/)
+  await page.evaluate(()=>{ window.chartCount=1; window.setDeviceState(2,{historyAt:1700000024}) })
+  await art.getByText("仅有 1 次记录").waitFor()
+  await page.evaluate(()=>{ window.chartCount=0; window.setDeviceState(2,{historyAt:1700000025}) })
+  await art.getByText("该时段暂无记录").waitFor()
+  await page.evaluate(()=>{ window.chartError=true; window.setDeviceState(2,{historyAt:1700000026}) })
+  await art.getByText("历史读取失败").waitFor()
+  await page.evaluate(()=>{ window.chartError=false; window.chartCount=16;window.setDeviceState(2,{historyAt:undefined}) })
+  await art.getByText("暂无电量记录").waitFor()
+  await page.evaluate(()=>{ window.preferences.record=false; window.fire("changed") })
+  await art.getByText("未开启电量记录").waitFor()
+  await page.evaluate(()=>{ delete window.preferences.record; window.setDeviceState(2,{historyAt:1700000027}) })
+  await chart.waitFor()
+  await studio.locator("[data-add=historyStats]").click()
+  await pick("统计内容","净变化")
+  await art.getByText("净变化 +5 个百分点").waitFor()
+  await pick("预览设备","示例数据")
+  assert.match(await label(),/^示例数据/)
+  await press("放弃草稿")
+  await press("放弃草稿",page.getByRole("alertdialog"))
+  assert.equal(await page.evaluate(()=>window.preferences.card_layouts),before)
+  await page.evaluate(()=>{
+    window.setDeviceState(1,{historyAt:undefined})
+    window.setDeviceState(2,{historyAt:undefined})
+  })
+}
+
 async function checkShapeTools(page, studio, art) {
   const press = (name, area=studio) => area.getByRole("button",{name,exact:true}).click()
   const shelf = studio.locator(".shape-shelf")
@@ -667,6 +745,7 @@ async function checkCardDrafts(page) {
   await press("悬停详情")
   await checkLayerCapture(page, studio, art)
   await checkShapeTools(page, studio, art)
+  await checkChartTools(page, studio, art)
   await press("只保留卡片")
   await studio.locator("[data-add=text]").click()
   await studio.getByLabel("文字内容").fill("My draft")

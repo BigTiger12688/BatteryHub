@@ -32,6 +32,21 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
 }
 
 impl Composition {
+    pub(crate) fn load_charts(&mut self, m: &batteryhub::monitor::Monitor, key: &str) {
+        self.charts.clear();
+        for chart in self
+            .layout
+            .items
+            .iter()
+            .filter(|l| l.opacity > 0)
+            .filter_map(|l| l.chart.as_ref())
+        {
+            self.charts
+                .entry(chart.hours)
+                .or_insert_with(|| m.chart(key, chart.hours));
+        }
+    }
+
     pub(super) fn from_group(d: &Device, s: &Settings) -> Option<Self> {
         Self::compose(
             d,
@@ -85,6 +100,7 @@ impl Composition {
         let current = d.live() || d.holding();
         Some(Self {
             layout: layout.clone(),
+            charts: Default::default(),
             image,
             icon: icon
                 .or_else(|| s.devices.get(&d.key).and_then(|p| p.display_icon))

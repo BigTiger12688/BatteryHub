@@ -1,4 +1,4 @@
-import { parseGeometry, type Geometry, type Point } from "./StudioLayers.ts"
+import { baseChart, chartMetrics, parseChart, parseGeometry, type ChartMetric, type ChartStyle, type Geometry, type Point } from "./StudioLayers.ts"
 export type { Point }
 
 /**
@@ -8,6 +8,7 @@ export type { Point }
 export const kinds = [
   "icon", "name", "status", "connection", "reading", "bar", "ring",
   "cells", "runtime", "health", "voltage", "batteryInfo", "lowAlert", "updated", "text", "shape",
+  "history", "historyStats",
   "hoverTitle", "refresh", "pin", "settings", "inspect", "open",
 ] as const
 export type Kind = typeof kinds[number]
@@ -18,6 +19,8 @@ export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAl
 export type Layer = {
   kind: Kind
   geometry?: Geometry
+  chart?: ChartStyle
+  metric?: ChartMetric
   x: number
   y: number
   w: number
@@ -59,6 +62,7 @@ const sizes: Record<Kind, [number, number, number]> = {
   health: [134, 22, 12], voltage: [74, 22, 13], updated: [88, 22, 12],
   batteryInfo: [220, 22, 12], lowAlert: [148, 22, 12],
   text: [108, 24, 15], shape: [80, 36, 12],
+  history: [196, 62, 12], historyStats: [158, 22, 12],
   hoverTitle: [172, 32, 14], refresh: [32, 32, 15], pin: [32, 32, 15],
   settings: [88, 32, 13], inspect: [128, 32, 13], open: [124, 32, 13],
 }
@@ -71,6 +75,7 @@ export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = 
     kind, x, y, w, h, size, bold: kind === "name" || kind === "reading",
     align: hoverControls.includes(kind) && kind !== "hoverTitle" ? "center" : "left",
     color: "", opacity: kind === "shape" ? 25 : 100, text: "",
+    ...(kind === "history" || kind === "historyStats" ? { chart: baseChart } : {}),
     ...(kind === "refresh" || kind === "pin" ? { showLabel: false } : {}),
     ...patch,
   }
@@ -188,6 +193,7 @@ export function resizePopup(base: Design, w: number, h: number, scale: boolean):
     ...l, x: l.x * sx, y: l.y * sy, w: l.w * sx, h: l.h * sy,
     size: l.kind === "ring" ? l.size : clamp(l.size * sizeFactor, l.size ? 1 : 0, 64),
     ...(l.geometry?.width && { geometry: { ...l.geometry, width: clamp(l.geometry.width * sizeFactor, 1, 32) } }),
+    ...(l.chart && l.kind === "history" && { chart: { ...l.chart, width: clamp(l.chart.width * sizeFactor, 1, 16) } }),
   } : l, "hover", height, nextWidth))
   return { ...base, width: nextWidth, height, items }
 }
@@ -221,6 +227,8 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
       ...(item.kind === "shape" && value.geometry ? { geometry: parseGeometry(value.geometry) } : {}),
+      ...(item.chart && { chart: parseChart(value.chart) }),
+      ...(item.kind === "historyStats" && chartMetrics.some(m => m === value.metric) ? { metric: value.metric as ChartMetric } : {}),
       size: clamp(number(value.size, item.size), 0, 64),
       align: value.align === "center" || value.align === "right" ? value.align : "left",
       bold: value.bold === true, color: color(value.color),

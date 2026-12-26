@@ -6,10 +6,12 @@ import {
   Bold, CaseSensitive, Check, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
   BatteryFull, BellRing, Mouse, MousePointer2, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
   AppWindow, ChevronsDownUp, Heading, MoveDiagonal2, Pin, RefreshCw, Settings2, SquareMousePointer,
-  Wifi, Zap, type LucideIcon,
+  ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
+import { ChartTools } from "./ChartTools"
+import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
 import { changeShape, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
@@ -34,6 +36,7 @@ const names: Record<Kind, [LucideIcon, string, string]> = {
   bar: [BatteryMedium, "电量条", "Bar"], ring: [CircleGauge, "电量环", "Ring"],
   cells: [BatteryCharging, "分电池", "Cells"], runtime: [Gauge, "续航", "Runtime"],
   health: [HeartPulse, "健康度", "Health"], voltage: [Zap, "电压", "Voltage"],
+  history: [ChartArea, "历史电量图", "History chart"], historyStats: [ArrowLeftRight, "历史统计", "History stats"],
   batteryInfo: [BatteryFull, "电池信息", "Battery info"], lowAlert: [BellRing, "低电提醒", "Low alert"],
   updated: [Clock, "更新时间", "Updated"], text: [Type, "文字", "Text"], shape: [Square, "图形", "Shape"],
   hoverTitle: [Heading, "弹窗标题", "Title"], refresh: [RefreshCw, "刷新", "Refresh"],
@@ -134,7 +137,8 @@ function PopupDimensions({ design, scale, setScale, update }: {
   </div>
 }
 
-function Inspector({ design, index, target, update, select, scale, setScale }: {
+function Inspector({ design, index, target, update, select, scale, setScale, source }: {
+  source: Source
   design: Design; index: number; target: Target
   update: (design: Design, merge?: string) => void
   select: (index: number) => void
@@ -155,7 +159,7 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
     update({ ...design, items })
     select(to)
   }
-  const typography = item && !["icon", "bar", "ring", "shape"].includes(item.kind)
+  const typography = item && !["icon", "bar", "ring", "shape", "history"].includes(item.kind)
   return (
     <aside className="studio-inspector">
       <div className="studio-line">
@@ -221,6 +225,9 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
         </div>
         {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
+        {item.chart && <ChartTools value={item.chart} {...source}
+          metric={item.metric} selectMetric={item.kind === "historyStats" ? metric => edit({ metric }) : undefined}
+          change={(chart, merge) => edit({ chart }, merge)} />}
         {hoverControls.includes(item.kind) && <>
           <div className="studio-line studio-control-mode">
             {([
@@ -268,7 +275,7 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
         </div>}
         {item.kind === "shape" && <ShapeInspector key={index} value={item.geometry}
           change={(geometry, merge) => edit({ geometry }, merge)} />}
-        {item.kind !== "icon" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
+        {item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
           <Range title={hoverControls.includes(item.kind) ? tr("图标与字号", "Icon and text size") : typography ? tr("字号", "Text size") :
           item.kind === "ring" ? tr("环宽", "Thickness") : tr("圆角", "Radius")}
           min={typography ? 8 : item.kind === "ring" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
@@ -724,6 +731,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
           </p>
         </div>
         <Inspector key={JSON.stringify([scope, target])} design={design} index={index} target={target}
+          source={{ d, record: snap.settings.record, updated: snap.updated }}
           update={update} select={i => {
             select(i)
             if (i >= 0) revealLayer(stage)

@@ -64,6 +64,7 @@
 .studio-content .studio-bar {
   height: 100%;
 }
+.studio-history-empty { text-align: center; opacity: .78 }
 .studio-bar {
   background: color-mix(in srgb, currentColor 16%, transparent);
 }

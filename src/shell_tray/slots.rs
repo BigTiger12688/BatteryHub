@@ -349,7 +349,13 @@ impl Slot {
         let composition = s.single_tray_layout.as_ref().and_then(|_| {
             selected
                 .or_else(|| m.visible().find(|d| s.in_tray(d)))
-                .and_then(|d| Composition::from_group(d, s))
+                .and_then(|d| {
+                    let mut composition = Composition::from_group(d, s)?;
+                    if selected.is_some() {
+                        composition.load_charts(m, &d.key);
+                    }
+                    Some(composition)
+                })
         });
         let meter = Meter {
             pct: selected.map(|d| d.percent as u8),
@@ -479,6 +485,9 @@ impl TrayState {
             }
             if !grouped {
                 let mut slot = Slot::device(d, s);
+                if let Some(composition) = &mut slot.composition {
+                    composition.load_charts(m, &d.key);
+                }
                 slot.hover_size = sizes.detail();
                 slots.push(slot);
             }
@@ -772,6 +781,61 @@ mod tests {
             combined[ID].face,
             Face::Device(_, _, DeviceIcon::Headset)
         ));
+    }
+
+    #[test]
+    fn charts_follow_the_actual_source_and_never_reuse_another_devices_trace() {
+        use crate::shell_tray::dock::example_layout;
+        use std::sync::Arc;
+        let mut m = Monitor::open(true);
+        let mut layout = example_layout(64, 64, "history");
+        let layers = &mut Arc::make_mut(&mut layout).items;
+        layers[0].chart = Some(batteryhub::monitor::ChartStyle {
+            hours: 24,
+            mode: "area".into(),
+            auto: true,
+            grid: false,
+            dots: false,
+            width: 3,
+            charging: "#30bb77".into(),
+        });
+        let mut other = layers[0].clone();
+        other.id = "step".into();
+        other.chart.as_mut().unwrap().mode = "step".into();
+        layers.push(other.clone());
+        other.id = "week".into();
+        other.chart.as_mut().unwrap().hours = 168;
+        layers.push(other);
+        m.settings.single_tray_layout = Some(layout.clone());
+        m.settings.device_tray_layout = Some(layout);
+        let mouse = m.chart("demo:mouse", 24);
+        let keyboard = m.chart("demo:keyboard", 24);
+        assert!(!mouse.is_empty() && !keyboard.is_empty() && mouse != keyboard);
+        let charts = |m: &Monitor| {
+            slots(m, None)[ID]
+                .composition
+                .as_ref()
+                .unwrap()
+                .charts
+                .clone()
+        };
+        assert_eq!(charts(&m)[&24], keyboard);
+        m.settings.tray_focus = Some("demo:mouse".into());
+        assert_eq!(charts(&m)[&24], mouse);
+        assert_eq!(charts(&m).len(), 2);
+        assert_eq!(charts(&m)[&168], m.chart("demo:mouse", 168));
+        m.settings.tray_mode = "device".into();
+        for slot in slots(&m, None).values() {
+            let trace = &slot.composition.as_ref().unwrap().charts[&24];
+            assert_eq!(*trace, m.chart(slot.key.as_deref().unwrap(), 24));
+        }
+        m.history.clear(Some("demo:mouse"));
+        m.settings.tray_mode = "single".into();
+        assert!(charts(&m)[&24].is_empty());
+        m.settings.tray_focus = None;
+        assert_eq!(charts(&m)[&24], keyboard);
+        m.settings.record = false;
+        assert!(charts(&m)[&24].is_empty());
     }
 
     #[test]

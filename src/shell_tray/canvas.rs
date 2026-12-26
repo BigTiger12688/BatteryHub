@@ -1,6 +1,7 @@
 //! The editor, notification area and taskbar all rasterize the same logical
 //! layout. Pixels here are straight RGBA; only the Windows window compositor
 //! converts to premultiplied BGRA.
+mod chart;
 mod vector;
 
 use super::{Severity, artwork, dock, icons};
@@ -21,6 +22,7 @@ pub(crate) struct Composition {
     pub reading: String,
     pub pct: Option<u8>,
     pub severity: Severity,
+    pub charts: std::collections::BTreeMap<u16, Vec<batteryhub::history::ChartPoint>>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +146,16 @@ impl Composition {
         let progress = f32::from(self.pct.unwrap_or(0).min(100)) / 100.;
         let size = (f32::from(item.size) * scale).max(1.);
         match kind {
+            "history" => {
+                if let Some(style) = &item.chart {
+                    let points = self
+                        .charts
+                        .get(&style.hours)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    canvas.chart(area, item, style, points, ink, scale);
+                }
+            }
             "icon" | "image" => {
                 let area = area.square();
                 let image = if kind == "image" {
@@ -275,6 +287,7 @@ mod tests {
             reading: "25%".into(),
             pct: Some(25),
             severity: Severity::Normal,
+            charts: Default::default(),
         }
     }
 
@@ -285,6 +298,60 @@ mod tests {
     fn at(pixels: &[u8], x: usize, y: usize) -> &[u8] {
         let offset = (64 * y + x) * 4;
         &pixels[offset..offset + 4]
+    }
+
+    #[test]
+    fn history_modes_respect_breaks_charge_color_and_missing_samples() {
+        use batteryhub::{history::ChartPoint, monitor::ChartStyle};
+        let mut c = sample("history");
+        first(&mut c).chart = Some(ChartStyle {
+            hours: 24,
+            mode: "line".into(),
+            auto: false,
+            grid: false,
+            dots: false,
+            charging: "#00ff00".into(),
+            width: 3,
+        });
+        let empty = c.render(64, 64);
+        assert!(at(&empty, 32, 32)[3] > 0);
+        assert_eq!(at(&empty, 10, 32), [0; 4]);
+        let values = [
+            (0, 40, false, false),
+            (2400, 25, false, false),
+            (7600, 25, true, true),
+            (10000, 65, true, false),
+        ];
+        let points = values
+            .iter()
+            .map(|&(at, percent, charging, gap)| ChartPoint {
+                at,
+                percent,
+                charging,
+                gap,
+            })
+            .collect();
+        c.charts.insert(24, points);
+        let mut results = std::collections::HashSet::new();
+        for mode in ["line", "area", "step", "bars"] {
+            first(&mut c).chart.as_mut().unwrap().mode = mode.to_owned();
+            assert!(c.layout.valid(false));
+            let pixels = c.render(64, 64);
+            assert!(pixels.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
+            assert!(pixels.chunks_exact(4).any(|p| p == [0, 255, 0, 255]));
+            for x in 24..40 {
+                assert!(
+                    (0..64).all(|y| at(&pixels, x, y) == [0; 4]),
+                    "bridged gap in {mode}"
+                );
+            }
+            assert!(results.insert(pixels));
+            for side in [16, 20, 24, 28, 32, 96, 128] {
+                assert!(c.render(side, side).chunks_exact(4).any(|p| p[3] > 80));
+            }
+        }
+        first(&mut c).chart.as_mut().unwrap().hours = 6;
+        assert_eq!(c.render(64, 64), empty);
     }
 
     #[test]

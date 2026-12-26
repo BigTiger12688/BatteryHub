@@ -91,6 +91,7 @@
   user-select: none;
 }
 .icon-materials button:active { cursor: grabbing }
+.icon-materials button[data-add=history] { grid-column: 1 / -1; min-height: 36px; flex-direction: row; gap: 7px }
 .icon-materials button:disabled { cursor: default; opacity: .5 }
 .icon-materials button svg { color: var(--accent); pointer-events: none }
 .icon-stack { grid-area: stack; display: flex; flex-direction: column; gap: 8px }
@@ -275,7 +276,8 @@
   }
   .icon-workspace .icon-library { padding-block: 8px }
   .icon-library h3, .icon-library p { display: inline; margin-right: 10px }
-  .icon-materials { grid-template-columns: repeat(8, minmax(0, 1fr)); margin-top: 6px }
+  .icon-materials { grid-template-columns: repeat(9, minmax(0, 1fr)); margin-top: 6px }
+  .icon-materials button[data-add=history] { grid-column: auto; flex-direction: column; gap: 4px }
   .icon-materials button { min-height: 46px }
   .icon-space { border: none }
   .icon-stage { flex: none; height: clamp(175px, 36dvh, 350px) }
@@ -295,6 +297,7 @@
     grid-template-rows: repeat(4, max-content);
   }
   .icon-materials { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .icon-materials button[data-add=history] { grid-column: 1 / -1; flex-direction: row }
   .icon-materials button { min-height: 36px; flex-direction: row; gap: 3px }
   .icon-materials button svg { width: 14px; flex-shrink: 0 }
   .icon-stack-items { flex-direction: row; max-height: none; overflow-x: auto }

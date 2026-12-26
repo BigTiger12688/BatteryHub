@@ -499,6 +499,11 @@ fn snapshot(
                 }
             }
             row["health"] = d.health().into();
+            if m.settings.record
+                && let Some(at) = m.history.latest_sample_at(&d.key)
+            {
+                row["historyAt"] = at.into();
+            }
             if need_forecasts && d.live() {
                 row["forecast"] = json!(m.forecast(d, now));
             }
@@ -571,6 +576,22 @@ fn history(
     }
     Ok(stats)
 }
+#[tauri::command]
+fn history_series(
+    state: State<'_, Runtime>,
+    key: String,
+    hours: u16,
+) -> Result<Vec<batteryhub::history::ChartPoint>, String> {
+    let m = state.guard();
+    if !m.devices.iter().any(|d| d.key == key) {
+        return Err("设备已移除".into());
+    }
+    if !batteryhub::history::CHART_WINDOWS.contains(&hours) {
+        return Err("无效的时间范围".into());
+    }
+    Ok(m.chart(&key, hours))
+}
+
 #[tauri::command]
 fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
     labels
@@ -662,8 +683,7 @@ async fn preview_icon_layout(
     {
         return Err("无效的设备设置".into());
     }
-    let levels = state.guard().settings.display_levels(&sample.key);
-    let composition = crate::shell_tray::canvas::Composition {
+    let mut composition = crate::shell_tray::canvas::Composition {
         layout: sample.layout,
         image: sample.image,
         icon: crate::shell_tray::device_symbol(&sample.kind),
@@ -675,8 +695,17 @@ async fn preview_icon_layout(
             .collect(),
         reading: format!("{}%", sample.percent),
         pct: Some(sample.percent),
-        severity: batteryhub::alerts::Severity::at(i32::from(sample.percent), levels),
+        severity: batteryhub::alerts::Severity::Normal,
+        charts: Default::default(),
     };
+    {
+        let m = state.guard();
+        let levels = m.settings.display_levels(&sample.key);
+        composition.severity = batteryhub::alerts::Severity::at(i32::from(sample.percent), levels);
+        if m.devices.iter().any(|d| d.key == sample.key) {
+            composition.load_charts(&m, &sample.key);
+        }
+    }
     let pixels = tauri::async_runtime::spawn_blocking(move || {
         composition.render(sample.width, sample.height)
     })
@@ -1293,6 +1322,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         snapshot,
         history,
+        history_series,
         phrases,
         settings,
         device,

@@ -133,7 +133,7 @@ fn items(app: &AppHandle) -> Vec<Item> {
             Item {
                 key: d.key.clone(),
                 title: format!("BatteryHub · {}", s.name(d)),
-                badge: Badge::new(d, s),
+                badge: Badge::from_monitor(d, &m),
                 anchor: pref.and_then(|p| p.dock_position.clone()),
                 floating: pref.is_some_and(|p| p.dock_floating),
             }

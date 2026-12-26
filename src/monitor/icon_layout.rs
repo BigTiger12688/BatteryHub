@@ -52,6 +52,27 @@ impl Geometry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartStyle {
+    pub hours: u16,
+    pub mode: String,
+    pub auto: bool,
+    pub grid: bool,
+    pub dots: bool,
+    /// Empty means the entire line uses the layer's colour.
+    pub charging: String,
+    pub width: u8,
+}
+
+impl ChartStyle {
+    fn valid(&self) -> bool {
+        crate::history::CHART_WINDOWS.contains(&self.hours)
+            && matches!(self.mode.as_str(), "line" | "step" | "area" | "bars")
+            && (1..=16).contains(&self.width)
+            && (self.charging.is_empty() || color(&self.charging))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconLayout {
     pub version: u8,
     pub width: u16,
@@ -66,6 +87,8 @@ pub struct IconLayer {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<Geometry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartStyle>,
     pub x: u16,
     pub y: u16,
     pub w: u16,
@@ -115,8 +138,20 @@ impl IconLayout {
             && self.items.iter().enumerate().all(|(i, layer)| {
                 matches!(
                     layer.kind.as_str(),
-                    "icon" | "reading" | "bar" | "ring" | "name" | "text" | "shape" | "image"
+                    "icon"
+                        | "reading"
+                        | "bar"
+                        | "ring"
+                        | "name"
+                        | "text"
+                        | "shape"
+                        | "image"
+                        | "history"
                 ) && (1..=64).contains(&layer.id.len())
+                    && match &layer.chart {
+                        Some(chart) => layer.kind == "history" && chart.valid(),
+                        None => layer.kind != "history",
+                    }
                     && layer
                         .geometry
                         .as_ref()
@@ -184,6 +219,7 @@ mod tests {
                 id: format!("layer-{i}"),
                 kind: (*kind).into(),
                 geometry: None,
+                chart: None,
                 x: 0,
                 y: 0,
                 w: width,
@@ -207,6 +243,43 @@ mod tests {
             width,
             height,
             items,
+        }
+    }
+
+    #[test]
+    fn history_layouts_validate_windows_shapes_and_untrusted_paint() {
+        let mut icon = layout(64, 64, &["history"]);
+        assert!(!icon.valid(false));
+        let chart = super::ChartStyle {
+            hours: 24,
+            mode: "step".into(),
+            grid: true,
+            dots: true,
+            auto: false,
+            width: 2,
+            charging: "#3456af".into(),
+        };
+        icon.items[0].chart = Some(chart.clone());
+        assert!(icon.valid(false));
+        assert_eq!(
+            serde_json::from_value::<IconLayout>(json!(icon)).unwrap(),
+            icon
+        );
+        for patch in [
+            json!({"hours":2}),
+            json!({"hours":721}),
+            json!({"mode":"custom"}),
+            json!({"charging":"url(bad)"}),
+            json!({"width":0}),
+            json!({"width":17}),
+        ] {
+            let mut value = json!(chart);
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            icon.items[0].chart = Some(serde_json::from_value(value).unwrap());
+            assert!(!icon.valid_draft(false), "{patch}");
         }
     }
 

@@ -39,6 +39,7 @@ export const iconStudioStrings: Record<string, string> = {
   "设备名称": "Device name",
   "图片": "Image",
   "图形": "Shape",
+  "历史电量图": "History chart",
   "宽度": "Width",
   "高度": "Height",
   "图层颜色": "Layer color",

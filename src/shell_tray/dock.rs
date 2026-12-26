@@ -44,6 +44,14 @@ pub(crate) struct Badge {
 }
 
 impl Badge {
+    pub(crate) fn from_monitor(d: &Device, m: &batteryhub::monitor::Monitor) -> Self {
+        let mut badge = Self::new(d, &m.settings);
+        if let Some(composition) = &mut badge.composition {
+            composition.load_charts(m, &d.key);
+        }
+        badge
+    }
+
     pub(crate) fn new(d: &Device, s: &Settings) -> Self {
         let pref = s.devices.get(&d.key);
         let composition = Composition::from_device(d, s, true);
@@ -552,6 +560,7 @@ pub(crate) fn example_layout(
             id: "item".into(),
             kind: kind.into(),
             geometry: None,
+            chart: None,
             x: 1,
             y: 1,
             w: width - 2,
@@ -585,6 +594,40 @@ mod tests {
             percent,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn taskbar_uses_its_own_device_history_and_handles_missing_or_disabled_recording() {
+        use batteryhub::monitor::{ChartStyle, Monitor};
+        let mut m = Monitor::open(true);
+        let mut layout = example_layout(128, 32, "history");
+        std::sync::Arc::make_mut(&mut layout).items[0].chart = Some(ChartStyle {
+            hours: 24,
+            mode: "line".into(),
+            width: 2,
+            grid: true,
+            dots: false,
+            auto: false,
+            charging: String::new(),
+        });
+        for id in ["demo:keyboard", "demo:mouse"] {
+            m.settings.edit(id).dock_layout = Some(layout.clone());
+        }
+        let trace = |m: &Monitor, key: &str| {
+            let d = m.devices.iter().find(|d| d.key == key).unwrap();
+            let output = Badge::from_monitor(d, m).composition.unwrap();
+            assert_eq!(output.charts[&24], m.chart(key, 24));
+            output.render(160, 40)
+        };
+        let mouse = trace(&m, "demo:mouse");
+        let keyboard = trace(&m, "demo:keyboard");
+        assert_ne!(mouse, keyboard);
+        m.history.clear(Some("demo:mouse"));
+        let cleared = trace(&m, "demo:mouse");
+        assert_ne!(mouse, cleared);
+        assert_eq!(trace(&m, "demo:keyboard"), keyboard);
+        m.settings.record = false;
+        assert_eq!(trace(&m, "demo:keyboard"), cleared);
     }
 
     #[test]

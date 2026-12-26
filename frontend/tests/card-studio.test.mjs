@@ -1,6 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { changeShape, shapeNames, parseGeometry, turnPoint } from "../src/StudioLayers.ts"
+import {
+  baseChart, changeShape, chartBounds, chartMetrics, chartModes, chartRuns,
+  chartWindows, parseChart, shapeNames, parseGeometry, turnPoint,
+} from "../src/StudioLayers.ts"
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
@@ -35,6 +38,30 @@ test("shape geometry only accepts bounded coordinates and known catalogue entrie
   assert.equal(parseGeometry({type:"slash",width:0}).width,1)
   assert.equal(parseGeometry({type:"heart",hollow:true,width:0}).width,1)
   assert.equal(parseGeometry({...bad,vertices:Array(17).fill([0,0])}).vertices,undefined)
+})
+
+test("chart and independent statistics layers persist their period, paint and typography", () => {
+  const overview = template("overview")
+  overview.items = [
+    ...chartModes.map((mode,i) => layer("history",20,12, { chart: {
+      hours: chartWindows[i], mode, auto:true, charging:"#99aacc", grid:true, dots:true, width:3,
+    } })),
+    ...chartMetrics.map((metric,i) => layer("historyStats",34,90, { metric, font:"Georgia", bold:true,
+      chart: { ...baseChart, hours: chartWindows[i+3] } })),
+  ]
+  assert.deepEqual(readLayouts(writeLayouts({ overview })).overview,overview)
+  assert.deepEqual(parseChart({hours:123,mode:"path",charging:"url(http://example.org)",width:-8,grid:1}),
+    {...baseChart,width:1})
+  assert.deepEqual(parseChart(null),baseChart)
+})
+
+test("history plot respects explicit gaps and actual observed limits", () => {
+  const data = [41,45,46,45,44,43].map((percent,i)=>({at:i*1800,percent,gap:i===1||i===4,charging:i<2}))
+  assert.deepEqual(chartRuns(data),[data.slice(0,1),data.slice(1,4),data.slice(4)])
+  assert.deepEqual(chartBounds(data,true),[36,51])
+  assert.deepEqual(chartBounds(data,false),[0,100])
+  assert.deepEqual(chartBounds([],true),[0,100])
+  assert.deepEqual(chartBounds([{percent:100}],true),[95,100])
 })
 
 test("overview and tray have independent templates and reversible built-in defaults", () => {

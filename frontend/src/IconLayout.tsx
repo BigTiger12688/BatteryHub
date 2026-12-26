@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device } from "./model"
-import type { Geometry } from "./StudioLayers"
+import type { ChartStyle, Geometry } from "./StudioLayers"
 
-export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape"
+export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape" | "history"
 export type IconLayer = {
   id: string
   kind: IconKind
   geometry?: Geometry
+  chart?: ChartStyle
   x: number
   y: number
   w: number
@@ -49,7 +50,7 @@ export function IconPreview({ d, dock, layout, image, percent }: PreviewProps) {
   useLayoutEffect(() => {
     latest.current = request
     repaint.current()
-  }, [kind, name, d.key, dock, layout, percent, request.image])
+  }, [kind, name, d.key, dock, layout, percent, request.image, d.historyAt])
 
   useLayoutEffect(() => {
     const canvas = ref.current!

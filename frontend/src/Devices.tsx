@@ -1,5 +1,7 @@
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
+import { StudioHistory } from "./StudioHistory"
+import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { motion } from "motion/react"
@@ -355,6 +357,10 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
           (compact ? date.toLocaleTimeString(dateLocale()) : date.toLocaleString(dateLocale()))
       }
       case "text": return item.text
+      case "history":
+      case "historyStats": return <StudioHistory chart={item.chart ?? baseChart}
+        metric={item.kind === "historyStats" ? item.metric ?? "range" : undefined}
+        d={d} updated={updated} record={settings.record} w={item.w} h={item.h} />
       case "icon": return <Icon width="100%" height="100%" strokeWidth={1.75} aria-hidden />
       case "bar": return (
         <span className="studio-bar" style={{ borderRadius: unit(item.size) }} title={reading}>
@@ -398,7 +404,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
         const emptyEstimate = target === "hover" && item.kind === "runtime" && output === "—"
         const label = target === "hover" && detailLabel(item.kind)
         const tone = item.kind === "status" || (item.kind === "reading" && (!recent || d.hardwareLow || lowReading(d, limits[0]))) ? "var(--status)" :
-          ["bar", "ring", "icon", "shape"].includes(item.kind) ? "var(--meter)" :
+          ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
           label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
           <span key={i} className="studio-content" data-kind={item.kind} data-empty-estimate={emptyEstimate || undefined} style={{
@@ -527,7 +533,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
           {shown.map(d => {
             const design = resolveDesign(layouts, "overview", d.key)
             return <Tile d={d} design={design} settings={settings} key={d.key} open={inspect}
-              updated={design?.items.some(item => item.kind === "updated") ? updated : undefined} />
+              updated={design?.items.some(item => item.kind === "updated" || item.chart) ? updated : undefined} />
           })}
         </div>
       ) : (

@@ -6,7 +6,9 @@ use super::{
 };
 use chrono::Utc;
 mod icon_layout;
-pub use icon_layout::{Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image};
+pub use icon_layout::{
+    ChartStyle, Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image,
+};
 mod initial;
 #[cfg(test)]
 mod lifecycle;
@@ -1672,6 +1674,20 @@ impl Monitor {
         serde_json::json!({"version":1, "source":if self.demo{"demo"}else{"BatteryHub"},
             "updated":chrono::DateTime::from_timestamp(self.updated,0).map(|t|t.to_rfc3339()),
             "devices":devices})
+    }
+
+    /// Anchor the time window to the latest scan so different views of the
+    /// same device agree and a repaint alone cannot move historical samples.
+    pub fn chart(&self, key: &str, hours: u16) -> Vec<crate::history::ChartPoint> {
+        if !self.settings.record {
+            return Vec::new();
+        }
+        let now = if self.updated > 0 {
+            self.updated
+        } else {
+            Utc::now().timestamp()
+        };
+        self.history.chart(key, now, hours)
     }
 
     pub fn forecast(&self, d: &Device, now: i64) -> crate::history::Forecast {
