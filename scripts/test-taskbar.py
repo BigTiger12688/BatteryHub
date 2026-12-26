@@ -224,9 +224,14 @@ def check_fullscreen(pid, main, positions, before):
         con.WS_EX_LAYERED | con.WS_EX_TRANSPARENT | con.WS_EX_TOOLWINDOW,
         "Static", "BatteryHub fullscreen test", con.WS_POPUP, 0, 0, 90, 76, main, 0, 0, None)
 
-    def active():
+    def activated():
+        # Cross-thread activation of this owned window can be queued. Keep
+        # dispatching messages while waiting, just as during the actual test.
         gui.PumpWaitingMessages()
-        if gui.GetForegroundWindow() != dialog or owner(main) != pid:
+        return gui.GetForegroundWindow() == dialog and owner(main) == pid
+
+    def active():
+        if not activated():
             raise RuntimeError("Test window lost focus during --fullscreen")
         return positions()
 
@@ -235,7 +240,7 @@ def check_fullscreen(pid, main, positions, before):
         gui.ShowWindow(dialog, con.SW_SHOWNORMAL)
         if gui.GetForegroundWindow() == main:
             gui.SetActiveWindow(dialog)
-        wait(lambda: gui.GetForegroundWindow() == dialog, "activate test dialog", 2)
+        wait(activated, "activate test dialog", 2)
         for monitor, _, _ in win32api.EnumDisplayMonitors():
             left, top, right, bottom = win32api.GetMonitorInfo(monitor)["Monitor"]
 
