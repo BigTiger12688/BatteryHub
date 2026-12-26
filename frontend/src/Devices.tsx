@@ -6,7 +6,8 @@ import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, displayDesign, position, readLayouts, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { useCharge, useDeviceEffects } from "./useMotion"
-import { memo, useMemo, useRef, useState, type CSSProperties } from "react"
+import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
+import { PixelContext, PixelDevice } from "./PixelMark"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
@@ -40,9 +41,12 @@ export function deviceIcon(d: Device, override?: string) {
 }
 export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   const Icon = deviceIcon(d)
+  const pixel = useContext(PixelContext)
+  const kind = deviceSymbol(d.pref.display_icon ?? d.icon ?? d.kind) ?? "battery"
   return (
     <span className={"device-symbol" + (small ? " compact" : "") + (!d.live && !d.holding ? " quiet" : "")}>
-      <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />
+      {pixel ? <PixelDevice kind={kind} size={small ? 22 : 32} /> :
+        <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />}
     </span>
   )
 }
@@ -375,6 +379,8 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         metric={item.kind === "historyStats" ? item.metric ?? "range" : undefined}
         d={d} updated={updated} record={settings.record} w={item.w} h={item.h} />
       case "icon": {
+        if (item.pixel) return <PixelDevice size="100%" tinted
+          kind={deviceSymbol(item.icon ?? d.pref.display_icon ?? d.icon ?? d.kind) ?? "battery"} />
         const Icon = deviceIcon(d, item.icon)
         return <Icon width="100%" height="100%" strokeWidth={item.stroke ?? 1.75} aria-hidden />
       }

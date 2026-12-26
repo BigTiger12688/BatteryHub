@@ -1,7 +1,8 @@
 import { pollVisible } from "./visibility"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
+import { PixelContext } from "./PixelMark"
 import { AlertDialog, Button, Card, ListBox, Select, Spinner } from "@heroui/react"
 import {
   Activity,
@@ -144,6 +145,7 @@ function nearest(times: number[], target: number) {
 }
 
 function Chart({ data, device, compare }: { data: Data; device: Device; compare?: Device }) {
+  const pixel = useContext(PixelContext)
   const holder = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(660)
   const [cursor, setCursor] = useState<number | null>(null)
@@ -192,10 +194,13 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
               last = chunk[chunk.length - 1]
             if (chunk.length === 1)
               return (
-                <circle key={first.time} cx={x(first.time)} cy={y(first.percent)} r={3} fill={s.color} />
+                pixel ? <rect key={first.time} x={x(first.time)-3} y={y(first.percent)-3} width={6} height={6} fill={s.color} /> :
+                  <circle key={first.time} cx={x(first.time)} cy={y(first.percent)} r={3} fill={s.color} />
               )
-            const path =
-              "M" + chunk.map((p) => x(p.time).toFixed(2) + " " + y(p.percent).toFixed(2)).join("L")
+            const path = chunk.map((p, n) => {
+              const xx = x(p.time).toFixed(2), yy = y(p.percent).toFixed(2)
+              return !n ? "M" + xx + " " + yy : pixel ? "H" + xx + "V" + yy : "L" + xx + " " + yy
+            }).join("")
             return (
               <g key={first.time}>
                 {!i && (
@@ -210,8 +215,8 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                   stroke={s.color}
                   strokeWidth={i ? 1.75 : 2.4}
                   strokeOpacity={i ? 0.72 : 1}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
+                  strokeLinejoin={pixel ? "miter" : "round"}
+                  strokeLinecap={pixel ? "square" : "round"}
                   strokeDasharray={i ? "5 5" : undefined}
                   fill="none"
                 />
@@ -228,7 +233,9 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                         />
                       ),
                   )}
-                {last === s.points.at(-1) && (
+                {last === s.points.at(-1) && (pixel ?
+                  <rect x={x(last.time)-4} y={y(last.percent)-4} width={8} height={8} fill={s.color}
+                    stroke="var(--surface)" strokeWidth={2} /> :
                   <circle
                     cx={x(last.time)}
                     cy={y(last.percent)}
@@ -243,7 +250,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
           })}
         </g>
       )),
-    [lines, width, t0, t1],
+    [lines, width, t0, t1, pixel],
   )
 
   return (
@@ -339,7 +346,9 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                   />
                   {readings.map(
                     (s, i) =>
-                      s.point && (
+                      s.point && (pixel ?
+                        <rect key={i} x={x(time)-4} y={y(s.point.percent)-4} width={8} height={8}
+                          strokeWidth={2} stroke="var(--surface)" fill={s.color} /> :
                         <circle
                           key={i}
                           cx={x(time)}

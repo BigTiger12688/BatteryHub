@@ -1,5 +1,6 @@
 //! A device's native taskbar badge. No HWND, WebView or graphics resources
 //! live in the snapshot, so it is cheap to compare before repainting.
+mod pixels;
 use super::{
     Meter, Severity,
     canvas::Composition,
@@ -33,6 +34,7 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Badge {
     face: Face,
+    pixel: Option<pixels::Skin>,
     composition: Option<Composition>,
     artwork: Option<std::sync::Arc<str>>,
     severity: Severity,
@@ -132,7 +134,19 @@ impl Badge {
                 .as_ref()
                 .map_or_else(|| reading(d, s), |c| c.reading.clone())
         };
+        let pixel = if composition.is_some()
+            || pref.is_some_and(|p| {
+                p.dock_style.is_some()
+                    || p.dock_color.is_some()
+                    || p.dock_image.is_some()
+                    || p.dock_layout.is_some()
+            }) {
+            None
+        } else {
+            pixels::Skin::selected(s, icon)
+        };
         Self {
+            pixel,
             face: Face::new(meter, style, color, named, Some(icon)),
             composition,
             artwork: pref.and_then(|p| p.dock_image.clone()),
@@ -267,7 +281,12 @@ impl Badge {
         }
         let layout = self.layout(height);
         let mut image = vec![0; width as usize * height as usize * 4];
-        plate(&mut image, width, height, light, hover, floating);
+        let light = self.pixel.map_or(light, |p| p.light);
+        if let Some(skin) = self.pixel {
+            skin.plate(&mut image, width, height, hover);
+        } else {
+            plate(&mut image, width, height, light, hover, floating);
+        }
 
         let side = layout.side.min(width).min(height);
         let left = layout.left.min(width - side);
@@ -285,6 +304,10 @@ impl Badge {
                     },
                     light,
                 )
+            })
+            .or_else(|| {
+                self.pixel
+                    .map(|p| p.image(side as usize, self.current, self.severity))
             })
             .unwrap_or_else(|| self.face.on_light(light).image(side as usize));
         for (index, rgba) in icon.rgba().chunks_exact(4).enumerate() {
@@ -316,17 +339,27 @@ impl Badge {
             } else {
                 (available - layout.value).max(0)
             };
-            let mask = text_mask(
-                &self.name,
-                &self.value,
-                available,
-                height,
-                layout.font,
-                value_x,
-                "Segoe UI",
-                FW_SEMIBOLD as i32,
-                "center",
-            );
+            let ink = self
+                .pixel
+                .map_or(ink, |p| p.text(self.current, self.severity));
+            let muted = self.pixel.map_or(muted, |p| p.text(false, self.severity));
+            let mask = self
+                .pixel
+                .filter(|_| self.name.is_empty())
+                .and_then(|_| pixels::digits(&self.value, available, height, layout.font))
+                .unwrap_or_else(|| {
+                    text_mask(
+                        &self.name,
+                        &self.value,
+                        available,
+                        height,
+                        layout.font,
+                        value_x,
+                        "Segoe UI",
+                        FW_SEMIBOLD as i32,
+                        "center",
+                    )
+                });
             for (i, alpha) in mask.into_iter().enumerate() {
                 if alpha == 0 {
                     continue;
@@ -627,6 +660,7 @@ pub(crate) fn example_layout(
             opacity: 50,
             icon: None,
             icon_fit: None,
+            pixel: false,
             text: String::new(),
             warning: false,
         }],
@@ -734,6 +768,37 @@ mod tests {
         pref.dock_label = Some("icon".into());
         assert_eq!(Badge::new(&d, &s).size(144, 96), (63, 63));
         assert_eq!(Badge::new(&d, &s).size(144, 52), (52, 52));
+    }
+
+    #[test]
+    fn pixel_themes_apply_only_to_stock_badges_and_never_repaint_a_user_design() {
+        let d = mouse(76);
+        let mut settings = Settings::default();
+        let draw = |settings: &Settings| {
+            let badge = Badge::new(&d, settings);
+            let (w, h) = badge.size(144, 56);
+            badge.render(w, h, false, false, false)
+        };
+        let normal = draw(&settings);
+        settings.dark = Some(false);
+        settings.theme_light = "mint-sprout".into();
+        let stock = draw(&settings);
+        assert_ne!(stock, normal);
+        assert!(
+            stock
+                .chunks_exact(4)
+                .all(|p| p[3] >= 1 && p[..3].iter().all(|c| *c <= p[3]))
+        );
+        settings.edit(&d.key).dock_style = Some("number".into());
+        let chosen = draw(&settings);
+        assert_ne!(chosen, stock);
+        settings.theme_light = "snow".into();
+        assert_eq!(draw(&settings), chosen);
+        settings.edit(&d.key).dock_style = None;
+        settings.edit(&d.key).dock_layout = Some(example_layout(64, 34, "shape"));
+        let custom = draw(&settings);
+        settings.theme_light = "berry-soda".into();
+        assert_eq!(draw(&settings), custom);
     }
 
     #[test]

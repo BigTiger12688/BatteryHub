@@ -23,6 +23,7 @@ export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAl
 export type Layer = {
   kind: Kind
   icon?: string
+  pixel?: boolean
   stroke?: number
   geometry?: Geometry
   chart?: ChartStyle
@@ -316,6 +317,7 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
       ...(icon && { icon }),
       ...(item.kind === "icon" && value.stroke != null && { stroke: clamp(number(value.stroke, 1.75)*4, 3, 16) / 4 }),
+      ...(item.kind === "icon" && value.pixel === true && { pixel: true }),
       ...(item.kind === "shape" && value.geometry ? { geometry: parseGeometry(value.geometry) } : {}),
       ...(item.chart && { chart: parseChart(value.chart) }),
       ...(item.gauge && {

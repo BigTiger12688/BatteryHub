@@ -24,4 +24,7 @@ export const batteryRuleStrings = {
   "匹配设备上报的电量等级。按具体百分比切换请添加电量区间。": "Matches the level reported by the device. Add a battery range to match percentages.",
   "仅在此状态下使用这份设计，恢复后自动切回。": "This design only applies while the device is in this state.",
   "{n} 个条件": "{n} conditions",
+  "图案风格": "Icon artwork",
+  "线条": "Outline",
+  "像素": "Pixel",
 }

@@ -231,6 +231,8 @@ impl Composition {
                         return;
                     };
                     image
+                } else if item.pixel {
+                    icons::pixel::tinted(area.w, area.h, item.icon.unwrap_or(self.icon), ink)
                 } else {
                     icons::glyph(
                         area.w,
@@ -739,6 +741,34 @@ mod tests {
         assert_eq!(at(&rgba, 15, 32), [255, 0, 0, 255]);
         assert_eq!(at(&rgba, 16, 32), [0, 0, 255, 255]);
         assert_eq!(at(&rgba, 0, 0), [0; 4]);
+    }
+
+    #[test]
+    fn custom_pixel_layers_keep_selected_symbol_ink_alpha_and_bounds() {
+        let mut c = sample("icon");
+        first(&mut c).pixel = true;
+        first(&mut c).icon = Some(DeviceIcon::Microphone);
+        first(&mut c).color = "#58ccee".into();
+        assert!(c.layout.valid(false));
+        let reference = c.render(64, 64);
+        assert!(reference.chunks_exact(4).any(|p| p == [88, 204, 238, 255]));
+        for (w, h, fit) in [
+            (16, 16, None),
+            (20, 20, None),
+            (64, 48, Some("wide")),
+            (102, 37, Some("stretch")),
+        ] {
+            first(&mut c).icon_fit = fit.map(str::to_owned);
+            let image = c.render(w, h);
+            assert_eq!(image.len(), (4 * w * h) as usize);
+            assert!(image.chunks_exact(4).all(|p| matches!(p[3], 0 | 255)));
+            assert!(image.chunks_exact(4).any(|p| p[3] == 255));
+        }
+        first(&mut c).icon = Some(DeviceIcon::Gamepad);
+        assert_ne!(reference, c.render(64, 64));
+        first(&mut c).kind = "shape".into();
+        first(&mut c).icon_fit = None;
+        assert!(!c.layout.valid(false));
     }
 
     #[test]

@@ -149,6 +149,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
     </>}
     {type === "icon" && <>
       <IconPicker layer kind={baseIcon} value={item.icon ?? undefined}
+        pixel={item.pixel} setPixel={pixel => update({ pixel: pixel || undefined })}
         disabled={false} change={icon => update({ icon: icon ?? null })} />
       <div className="icon-fit" role="group" aria-label={t("图案比例")}>
         {([["square", "方形"], ["wide", "横向"], ["stretch", "拉伸"]] as const).map(([id, label]) => {
@@ -379,7 +380,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     if (sameDesignData(layer, item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "font", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "font", "fitText", "align", "percent", "warning", "icon", "pixel", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function loadPreset(face?: Settings["tray_style"]) {

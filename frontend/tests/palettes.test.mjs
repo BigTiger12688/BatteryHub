@@ -1,6 +1,18 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { palettePatch, palettes, selectedPalette } from "../src/palettes.ts"
+import pixelDevices from "../src/PixelDevices.json" with { type: "json" }
+import { deviceSymbol } from "../src/deviceSymbols.ts"
+
+test("each device has a distinct 16 by 16 pixel drawing shared with native badges", () => {
+  assert.equal(Object.keys(pixelDevices).length,10)
+  assert.equal(new Set(Object.values(pixelDevices).map(rows=>rows.join(""))).size,10)
+  for (const [key, rows] of Object.entries(pixelDevices)) {
+    assert.equal(deviceSymbol(key),key)
+    assert.equal(rows.length,16)
+    for (const row of rows) assert.match(row,/^[#.ao@+]{16}$/)
+  }
+})
 
 function luminance(hex) {
   const channels = hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16) / 255)

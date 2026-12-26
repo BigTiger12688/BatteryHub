@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 import { useAppTheme } from "./useAppTheme"
+import { selectedPalette } from "./palettes"
+import { PixelContext } from "./PixelMark"
 import { MotionContext, useAppMotion } from "./useMotion"
 import { listen } from "@tauri-apps/api/event"
 import { Hover } from "./Devices"
@@ -102,12 +104,14 @@ function usePopupSnapshot(page: "hover") {
     }
   }, [page])
 
-  useAppTheme(snap?.settings)
   return snap
 }
 
 export function TrayPreview() {
   const snap = usePopupSnapshot("hover")
+  const dark = useAppTheme(snap?.settings)
   const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
-  return snap ? <MotionContext value={mode}><Hover snap={snap} /></MotionContext> : null
+  return snap ? <MotionContext value={mode}>
+    <PixelContext value={!!selectedPalette(snap.settings, dark).pixel}><Hover snap={snap} /></PixelContext>
+  </MotionContext> : null
 }

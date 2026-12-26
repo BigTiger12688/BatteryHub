@@ -153,6 +153,8 @@ pub struct IconLayer {
     pub icon: Option<DeviceIcon>,
     #[serde(rename = "iconFit", default, skip_serializing_if = "Option::is_none")]
     pub icon_fit: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pixel: bool,
     pub text: String,
     pub warning: bool,
 }
@@ -231,6 +233,7 @@ impl IconLayout {
                         layer.kind != "image"
                             && matches!(tone, "adaptive" | "foreground" | "contrast")
                     })
+                    && (!layer.pixel || layer.kind == "icon")
                     && layer
                         .icon_fit
                         .as_deref()
@@ -313,6 +316,7 @@ mod tests {
                 opacity: 80,
                 icon: Some(DeviceIcon::Headset),
                 icon_fit: None,
+                pixel: false,
                 text: "电量".into(),
                 warning: true,
             })

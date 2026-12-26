@@ -3,6 +3,7 @@
 use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
 mod device;
+pub(super) mod pixel;
 
 pub(crate) fn symbol(kind: &str) -> DeviceIcon {
     match kind {

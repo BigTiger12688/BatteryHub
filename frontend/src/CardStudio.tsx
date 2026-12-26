@@ -248,9 +248,10 @@ function Inspector({ design, separated, index, target, update, select, scale, se
         </p>}
         {item.kind === "icon" && <>
           <IconPicker layer value={item.icon} kind={source.d.pref.display_icon ?? source.d.icon ?? source.d.kind}
+            pixel={item.pixel} setPixel={pixel => edit({ pixel: pixel || undefined })}
             disabled={false} change={icon => edit({ icon })} />
-          <Range title={t("图标线宽")} value={item.stroke ?? 1.75} min={.75} max={4} step={.25}
-            set={stroke => edit({ stroke }, "stroke")} />
+          {!item.pixel && <Range title={t("图标线宽")} value={item.stroke ?? 1.75} min={.75} max={4} step={.25}
+            set={stroke => edit({ stroke }, "stroke")} />}
         </>}
         {item.chart && <ChartTools value={item.chart} {...source}
           metric={item.metric} selectMetric={item.kind === "historyStats" ? metric => edit({ metric }) : undefined}

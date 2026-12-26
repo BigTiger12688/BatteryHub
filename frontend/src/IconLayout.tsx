@@ -29,6 +29,7 @@ export type IconLayer = {
   radius: number
   opacity: number
   icon: string | null
+  pixel?: boolean
   iconFit?: "wide" | "stretch"
   text: string
   warning: boolean

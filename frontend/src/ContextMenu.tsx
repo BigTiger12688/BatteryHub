@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AlertDialog, Button, Input, Modal } from "@heroui/react"
 import {
@@ -9,6 +9,8 @@ import {
 import { t, localizeMessage } from "./i18n"
 import { action, call, type Device, type Snapshot, type Preference } from "./model"
 import { deviceIcon } from "./Devices"
+import { PixelContext, PixelDevice } from "./PixelMark"
+import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
 import { formatReading } from "./reading"
 import { copy } from "./clipboard"
 import "./context-menu.css"
@@ -39,6 +41,7 @@ type Target = {
   host: HTMLElement
   title?: string
   symbol?: LucideIcon
+  pixelSymbol?: DeviceSymbol
   items: Items
 }
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -140,6 +143,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
     const card = el.closest<HTMLElement>("[data-device-key]")
     const selected = document.getSelection()
     let owner = el, title: string | undefined, symbol: LucideIcon | undefined, items: Items
+    let pixelSymbol: DeviceSymbol | undefined
     if (field && !field.disabled && !/^(checkbox|radio|range|file|button|submit|color|hidden)$/.test(field.type)) {
       owner = field
       items = textItems(field)
@@ -155,6 +159,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
       owner = card
       title = d.title
       symbol = deviceIcon(d)
+      pixelSymbol = deviceSymbol(d.pref.display_icon ?? d.icon ?? d.kind) ?? "battery"
       items = deviceItems(d)
     } else if (rule) {
       owner = rule
@@ -170,7 +175,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
         { label: t("设置"), icon: Settings, run: () => route("settings") },
       ]
     }
-    show({ owner, x, y, keyboard, items, title, symbol, host: modal ?? document.body })
+    show({ owner, x, y, keyboard, items, title, symbol, pixelSymbol, host: modal ?? document.body })
   })
   useEffect(() => {
     function mouse(e: MouseEvent) {
@@ -243,6 +248,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
 }
 
 function Popup({ menu, close, error }: { menu: Target; close: () => void; error: (e: unknown) => void }) {
+  const pixel = useContext(PixelContext)
   const ref = useRef<HTMLDivElement>(null)
   const invoke = (item: Item) => {
     close()
@@ -328,7 +334,8 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     dir={/^(ar|fa|he)\b/.test(document.documentElement.lang) ? "rtl" : "ltr"}
     className="bh-context" onMouseDown={e => e.preventDefault()}>
     {menu.title && <header>
-      {menu.symbol && <menu.symbol size={15} aria-hidden />}
+      {pixel && menu.pixelSymbol ? <PixelDevice kind={menu.pixelSymbol} size={16} /> :
+        menu.symbol && <menu.symbol size={15} aria-hidden />}
       <strong title={menu.title} dir="auto">{menu.title}</strong>
     </header>}
     {menu.items.map((item, i) => item ? (

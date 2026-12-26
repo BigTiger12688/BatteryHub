@@ -1,5 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from "react"
 import { selectedPalette, type PaletteSettings } from "./palettes"
+import "./pixel-theme.css"
 
 const media = matchMedia("(prefers-color-scheme: dark)")
 function subscribe(onChange: () => void) {

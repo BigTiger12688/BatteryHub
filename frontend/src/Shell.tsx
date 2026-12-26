@@ -7,8 +7,7 @@ import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
 import { MotionContext, useAppMotion } from "./useMotion"
 import { selectedPalette } from "./palettes"
-import { PixelScene } from "./PixelMark"
-import "./pixel-theme.css"
+import { PixelContext, PixelScene } from "./PixelMark"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import {
   Database,
@@ -321,9 +320,11 @@ function App() {
     )
   const studied = snap.devices.find(d => d.key === study)
   const chosen = snap.devices.find((d) => d.key === inspect)
+  const palette = selectedPalette(snap.settings, dark)
   return (
     <NavigationContext value={navigation}>
     <MotionContext value={mode}>
+    <PixelContext value={page !== "capture" && !!palette.pixel}>
     <MotionConfig reducedMotion={mode === "full" ? "never" : "always"}>
     <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
@@ -352,7 +353,7 @@ function App() {
             </button>
           ))}
         </nav>
-        {page !== "capture" && <PixelScene palette={selectedPalette(snap.settings, dark)} />}
+        {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
           {page !== "capture" && <ThemeButton dark={dark} save={save} />}
@@ -451,6 +452,7 @@ function App() {
       {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
     </MotionConfig>
+    </PixelContext>
     </MotionContext>
     </NavigationContext>
   )

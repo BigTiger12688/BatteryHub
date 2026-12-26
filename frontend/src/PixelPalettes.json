@@ -1,0 +1,12 @@
+[
+  {"name":"Mint Sprout","zh":"薄荷新芽","dark":false,"background":"#e1f5cd","foreground":"#13372b","accent":"#106344","sprite":"sprout","highlight":"#88c548"},
+  {"name":"Berry Soda","zh":"草莓汽水","dark":false,"background":"#ffe4ee","foreground":"#4b1935","accent":"#a31c4b","sprite":"berry","highlight":"#66b557"},
+  {"name":"Tide Shell","zh":"潮汐贝壳","dark":false,"background":"#dcf5ff","foreground":"#172c4d","accent":"#115292","sprite":"shell","highlight":"#ffa469"},
+  {"name":"Sun Meadow","zh":"向阳花田","dark":false,"background":"#fff1bf","foreground":"#472a19","accent":"#853f02","sprite":"bloom","highlight":"#ffba23"},
+  {"name":"Quartz Bloom","zh":"紫晶矿洞","dark":false,"background":"#f0e5ff","foreground":"#30224e","accent":"#6337a4","sprite":"quartz","highlight":"#47c6d1"},
+  {"name":"Glow Cap","zh":"荧光蘑菇","dark":true,"background":"#0c1d21","foreground":"#e1fff7","accent":"#6cf6ba","sprite":"cap","highlight":"#fa83cc"},
+  {"name":"Campfire","zh":"山间篝火","dark":true,"background":"#25141c","foreground":"#ffece0","accent":"#ff9654","sprite":"fire","highlight":"#ffdc5d"},
+  {"name":"Orbit","zh":"深空飞船","dark":true,"background":"#091732","foreground":"#f5faff","accent":"#64dcff","sprite":"ship","highlight":"#ffac50"},
+  {"name":"Arcade Pulse","zh":"霓虹街机","dark":true,"background":"#211134","foreground":"#fff2fa","accent":"#ff85d6","sprite":"pad","highlight":"#6dfbe2"},
+  {"name":"Moon Dune","zh":"沙海弯月","dark":true,"background":"#1d1b34","foreground":"#fff9ef","accent":"#ffe183","sprite":"moon","highlight":"#b39aff"}
+]
