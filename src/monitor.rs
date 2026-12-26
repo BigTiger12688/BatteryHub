@@ -6,7 +6,7 @@ use super::{
 };
 use chrono::Utc;
 mod icon_layout;
-pub use icon_layout::{IconLayer, IconLayout, valid_icon_image};
+pub use icon_layout::{Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image};
 mod initial;
 #[cfg(test)]
 mod lifecycle;

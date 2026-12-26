@@ -1,0 +1,97 @@
+.shape-shelf {
+  margin-top: 10px;
+  border-top: 1px solid var(--separator);
+  padding-top: 6px;
+}
+.shape-shelf summary, .shape-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  min-height: 28px;
+}
+.shape-shelf summary { cursor: pointer; font-weight: 550; list-style: none }
+.shape-shelf summary svg:last-child, .shape-command span { margin-inline-start: auto }
+.shape-command span:first-child { margin-inline: 0 auto }
+.shape-shelf[open] summary svg:last-child { transform: rotate(180deg) }
+.shape-command code { font-size: 11px; color: var(--muted) }
+.shape-command input[type=color] {
+  width: 25px;
+  height: 25px;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.shape-command input::-webkit-color-swatch-wrapper { padding: 0 }
+.shape-command input::-webkit-color-swatch { border: 1px solid var(--border); border-radius: 8px }
+.shape-swatches {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.shape-shelf .shape-swatches { grid-template-columns: repeat(auto-fit, minmax(30px, 1fr)); margin-top: 6px }
+.studio-editor .shape-shelf .shape-swatches { grid-template-columns: repeat(10, minmax(0, 1fr)) }
+.shape-swatches button {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--surface-secondary);
+  color: var(--muted);
+  cursor: pointer;
+}
+.shape-swatches button span { width: min(16px, 70%); display: block; pointer-events: none }
+.shape-swatches button:hover:enabled { background: var(--surface-tertiary); color: var(--foreground) }
+.shape-swatches button[aria-pressed=true] {
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.shape-shelf button { touch-action: none; cursor: grab }
+.shape-shelf button:active { cursor: grabbing }
+.shape-shelf button:disabled { opacity: .45; cursor: default }
+.shape-inspector { display: grid; gap: 10px; min-width: 0 }
+.shape-mode { display: flex; flex-wrap: wrap; gap: 3px }
+.shape-mode .button { flex: 1 0 auto; font-size: 12px; padding-inline: 6px; min-width: 0 }
+.shape-width { width: 100%; font-size: 12px }
+.shape-width :is(.label,output) { font-size: 12px }
+.shape-vertices { padding-top: 4px }
+.shape-edit-frame {
+  position: relative;
+  height: 100px;
+  border-radius: 5px;
+  background-color: var(--surface-secondary);
+  background-image: radial-gradient(var(--border) .9px, transparent 1px);
+  background-size: 10px 10px;
+  margin: 8px 10px 12px;
+  touch-action: none;
+}
+.shape-edit-frame svg { color: var(--accent); opacity: .24 }
+.shape-edit-frame button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  cursor: move;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  touch-action: none;
+}
+.shape-edit-frame button::after { content: ""; position: absolute; inset: -5px }
+.shape-edit-frame button[aria-pressed=true] { background: var(--accent); z-index: 1 }
+.shape-shelf summary:focus-visible, .shape-swatches button:focus-visible, .shape-edit-frame button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@container studio (max-width: 410px) {
+  .studio-editor .shape-shelf .shape-swatches { grid-template-columns: repeat(5, minmax(0,1fr)) }
+}
+@container iconstudio (min-width: 876px) {
+  .icon-workspace .icon-library { max-height: max(282px, 96dvh - 280px); overflow: auto }
+  .icon-library .shape-shelf .shape-swatches { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+}

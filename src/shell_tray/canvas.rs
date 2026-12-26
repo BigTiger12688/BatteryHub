@@ -1,6 +1,8 @@
 //! The editor, notification area and taskbar all rasterize the same logical
 //! layout. Pixels here are straight RGBA; only the Windows window compositor
 //! converts to premultiplied BGRA.
+mod vector;
+
 use super::{Severity, artwork, dock, icons};
 use batteryhub::{
     DeviceIcon,
@@ -191,6 +193,9 @@ impl Composition {
                 }
             }
             "shape" | "bar" => {
+                if let Some(g) = &item.geometry {
+                    return canvas.shape(area, item, g, ink, scale);
+                }
                 let track = icons::accent(&item.track);
                 let (cx, cy) = (area.w as f32 * 0.5, area.h as f32 * 0.5);
                 let radius = (f32::from(item.radius) * scale).min(cx.min(cy));
@@ -280,6 +285,60 @@ mod tests {
     fn at(pixels: &[u8], x: usize, y: usize) -> &[u8] {
         let offset = (64 * y + x) * 4;
         &pixels[offset..offset + 4]
+    }
+
+    #[test]
+    fn shape_catalog_has_distinct_visible_symbols_and_handles_fractional_dpi() {
+        use batteryhub::monitor::{Geometry, shapes};
+        let mut c = sample("shape");
+        let mut images = std::collections::HashSet::new();
+        for (kind, spec) in shapes() {
+            let item = first(&mut c);
+            item.w = 58;
+            item.h = 42;
+            item.radius = 5;
+            item.geometry = Some(Geometry {
+                kind: kind.clone(),
+                width: if spec.open { 5 } else { 0 },
+                ..Default::default()
+            });
+            assert!(c.layout.valid(false), "{kind}");
+            assert!(images.insert(c.render(64, 64)), "duplicate shape {kind}");
+            for side in [16, 20, 24, 32, 64, 80, 96] {
+                let pixels = c.render(side, side);
+                assert!(
+                    pixels.chunks_exact(4).any(|p| p[3] > 64),
+                    "{kind} at {side}px"
+                );
+                assert_eq!(&pixels[pixels.len() - 4..], &[0; 4]);
+            }
+        }
+    }
+
+    #[test]
+    fn custom_polygons_rotate_and_strokes_preserve_holes_colour_and_opacity() {
+        use batteryhub::monitor::Geometry;
+        let mut c = sample("shape");
+        first(&mut c).geometry = Some(Geometry {
+            kind: "custom".into(),
+            vertices: Some(vec![[0, 0], [100, 0], [0, 100]]),
+            width: 6,
+            stroke: "#0033ff".into(),
+            ..Default::default()
+        });
+        let data = c.render(64, 64);
+        assert_eq!(at(&data, 15, 3), [0, 51, 255, 255]);
+        assert_eq!(at(&data, 15, 15), [255, 0, 0, 255]);
+        assert_eq!(at(&data, 48, 48), [0; 4]);
+        let layer = first(&mut c);
+        layer.opacity = 60;
+        let g = layer.geometry.as_mut().unwrap();
+        g.turn = 2;
+        g.hollow = true;
+        let data = c.render(64, 64);
+        assert_eq!(at(&data, 15, 3), [0; 4]);
+        assert_eq!(at(&data, 48, 48), [0; 4]);
+        assert_eq!(at(&data, 48, 61), [255, 0, 0, 153]);
     }
 
     #[test]

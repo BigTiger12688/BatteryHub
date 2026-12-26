@@ -17,6 +17,7 @@ export function equal(a: Revision, b: Revision) {
     const r = b.items[i]
     return l === r || l.kind === r.kind && l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h &&
       l.size === r.size && l.align === r.align && l.color === r.color && l.bold === r.bold &&
+      JSON.stringify(l.geometry) === JSON.stringify(r.geometry) &&
       l.opacity === r.opacity && l.text === r.text && (l.font || "") === (r.font || "") &&
       (l.showLabel !== false) === (r.showLabel !== false) && (l.showIcon !== false) === (r.showIcon !== false)
   })

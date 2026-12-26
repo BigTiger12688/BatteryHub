@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device } from "./model"
+import type { Geometry } from "./StudioLayers"
 
 export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape"
 export type IconLayer = {
   id: string
   kind: IconKind
+  geometry?: Geometry
   x: number
   y: number
   w: number

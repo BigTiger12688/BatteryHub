@@ -38,7 +38,7 @@ export const iconStudioStrings: Record<string, string> = {
   "文字": "Text",
   "设备名称": "Device name",
   "图片": "Image",
-  "色块": "Shape",
+  "图形": "Shape",
   "宽度": "Width",
   "高度": "Height",
   "图层颜色": "Layer color",

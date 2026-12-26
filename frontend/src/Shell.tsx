@@ -397,7 +397,8 @@ function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.16 }}
           >
-            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling} settings={snap.settings} inspect={setInspect} />}
+            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
+              updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
             {page === "profiles" && (
               <>
                 <Onboarding demo={snap.demo} help={help} request={setRequest} />

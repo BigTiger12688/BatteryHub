@@ -1,3 +1,6 @@
+import { parseGeometry, type Geometry, type Point } from "./StudioLayers.ts"
+export type { Point }
+
 /**
  * All coordinates are logical design units. The renderer and pointer conversion
  * share the same box, including after moving a WebView to a different monitor.
@@ -12,9 +15,9 @@ export const hoverControls: readonly Kind[] = ["hoverTitle", "refresh", "pin", "
 export type Target = "overview" | "tray" | "hover"
 export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas", "Georgia", "Verdana"] as const
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
-export type Point = [number, number]
 export type Layer = {
   kind: Kind
+  geometry?: Geometry
   x: number
   y: number
   w: number
@@ -184,6 +187,7 @@ export function resizePopup(base: Design, w: number, h: number, scale: boolean):
   const items = base.items.map(l => fit(scale ? {
     ...l, x: l.x * sx, y: l.y * sy, w: l.w * sx, h: l.h * sy,
     size: l.kind === "ring" ? l.size : clamp(l.size * sizeFactor, l.size ? 1 : 0, 64),
+    ...(l.geometry?.width && { geometry: { ...l.geometry, width: clamp(l.geometry.width * sizeFactor, 1, 32) } }),
   } : l, "hover", height, nextWidth))
   return { ...base, width: nextWidth, height, items }
 }
@@ -216,6 +220,7 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
     const item = layer(value.kind as Kind, number(value.x, 0), number(value.y, 0))
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
+      ...(item.kind === "shape" && value.geometry ? { geometry: parseGeometry(value.geometry) } : {}),
       size: clamp(number(value.size, item.size), 0, 64),
       align: value.align === "center" || value.align === "right" ? value.align : "left",
       bold: value.bold === true, color: color(value.color),

@@ -551,6 +551,7 @@ pub(crate) fn example_layout(
         items: vec![IconLayer {
             id: "item".into(),
             kind: kind.into(),
+            geometry: None,
             x: 1,
             y: 1,
             w: width - 2,

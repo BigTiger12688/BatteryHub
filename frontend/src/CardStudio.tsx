@@ -9,6 +9,9 @@ import {
   Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { ShapeInspector, ShapeShelf } from "./ShapeTools"
+import { shapeLabel } from "./StudioShape"
+import { changeShape, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
@@ -140,10 +143,10 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
   const item = design.items[index]
   const items = design.items.slice()
   const resizing = useRef<Layer[] | null>(null)
-  function edit(patch: Partial<Layer>) {
+  function edit(patch: Partial<Layer>, merge?: string) {
     items[index] = fit({ ...item, ...patch }, target, design.height, design.width)
     const key = Object.keys(patch)[0]
-    update({ ...design, items }, ["size", "opacity", "text", "color"].includes(key) ? index + key : "")
+    update({ ...design, items }, merge ? index + merge : ["size", "opacity", "text", "color"].includes(key) ? index + key : "")
   }
   const outline = design.outline
   function reorder(to: number, copy = false) {
@@ -166,7 +169,7 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
           <Select.Popover>
             <ListBox>
               {items.map((l, i) => {
-                const label = (i + 1) + " · " + (l.text || name(l.kind, target))
+                const label = (i + 1) + " · " + (l.kind === "shape" ? shapeLabel(l.geometry?.type) : l.text || name(l.kind, target))
                 return <ListBox.Item key={i} id={String(i)} textValue={label}>
                   <span className="truncate">{label}</span><ListBox.ItemIndicator />
                 </ListBox.Item>
@@ -263,7 +266,10 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
           <Tool title={tr("居中", "Center")} icon={AlignCenter} active={item.align === "center"} run={() => edit({ align: "center" })} />
           <Tool title={tr("右对齐", "Align right")} icon={AlignRight} active={item.align === "right"} run={() => edit({ align: "right" })} />
         </div>}
-        {item.kind !== "icon" && <Range title={hoverControls.includes(item.kind) ? tr("图标与字号", "Icon and text size") : typography ? tr("字号", "Text size") :
+        {item.kind === "shape" && <ShapeInspector key={index} value={item.geometry}
+          change={(geometry, merge) => edit({ geometry }, merge)} />}
+        {item.kind !== "icon" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
+          <Range title={hoverControls.includes(item.kind) ? tr("图标与字号", "Icon and text size") : typography ? tr("字号", "Text size") :
           item.kind === "ring" ? tr("环宽", "Thickness") : tr("圆角", "Radius")}
           min={typography ? 8 : item.kind === "ring" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
           value={item.size} set={size => edit(typography ? { size, h: Math.max(item.h, size * 1.2) } : { size })} />}
@@ -279,7 +285,7 @@ type Gesture = {
   origin: Point; base: Design
   left: number; top: number
   resize?: { zoom: number; minHeight: number; stageTop: number }
-  add?: Kind; at?: number; corner?: string; point?: number
+  add?: Kind; shape?: Shape; at?: number; corner?: string; point?: number
 }
 
 export function CardStudio({ snap, session, hoverDevice }: {
@@ -297,7 +303,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
   const [preview, setPreview] = useState<Design>()
   const [scale, setScale] = useState(() => session.resume()?.scale ?? true)
   const [device, setDevice] = useState(() => hoverDevice ?? session.resume()?.device ?? "")
-  const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind }>()
+  const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind; shape?: Shape }>()
   const stage = useRef<HTMLDivElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
   const { drag, begin, cancel, followScroll } = useDesignDrag<Gesture>(() => {
@@ -402,10 +408,19 @@ export function CardStudio({ snap, session, hoverDevice }: {
     last.current.key = ""
     select(-1)
   }
-  function add(base: Design, kind: Kind, x = w / 2, y = base.height / 2) {
+  function add(base: Design, kind: Kind, x = w / 2, y = base.height / 2, shape?: Shape) {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
       : layer(kind, x, y, { text: kind === "text" ? tr("自定义文字", "Your text") : "" })
+    if (shape) {
+      item.geometry = changeShape(shape)
+      item.opacity = 100
+      item.size = 0
+      if (shape !== "rect" && shape !== "ellipse" && shape !== "line" && shape !== "wave") {
+        item.w = item.h = Math.min(52, base.height)
+      }
+      if (shape === "line") item.h = 12
+    }
     item.x = x - item.w / 2
     item.y = y - item.h / 2
     return { ...base, items: [...base.items, fit(item, target, base.height, base.width)] }
@@ -457,11 +472,11 @@ export function CardStudio({ snap, session, hoverDevice }: {
       next = resizePopup(base, base.width! + dx * 2 / zoom, height / zoom, scale)
     } else if (g.add) {
       if (Math.hypot(dx, dy) < 4) {
-        if (end) next = add(base, g.add)
+        if (end) next = add(base, g.add, undefined, undefined, g.shape)
       } else if (x >= 0 && x <= w && y >= 0 && y <= base.height) {
-        next = add(base, g.add, x, y)
+        next = add(base, g.add, x, y, g.shape)
       }
-      setGhost(next ? undefined : { x: e.clientX, y: e.clientY, kind: g.add })
+      setGhost(next ? undefined : { x: e.clientX, y: e.clientY, kind: g.add, shape: g.shape })
     } else if (point != null && base.outline) {
       const outline = base.outline.slice()
       outline[point] = [clamp(x / w * 100, 0, 100), clamp(y / base.height * 100, 0, 100)]
@@ -695,6 +710,8 @@ export function CardStudio({ snap, session, hoverDevice }: {
           {target === "hover" && <div className="studio-tools studio-actions" data-hover-fields="true">
             {hoverControls.map(material)}
           </div>}
+          <ShapeShelf disabled={atLimit} start={(e, shape) => start(e, { add: "shape", shape })}
+            insert={shape => insert(add(design, "shape", undefined, undefined, shape))} />
           <p className="studio-hint">
             {target === "hover" && (snap.settings.pinned ? tr("取消固定浮窗后可查看单设备悬停详情。", "Unpin the panel to view a device on hover.") :
               snap.settings.hover === false ? tr("请在“托盘 → 显示规则”中打开“悬停显示电量”。", "Enable hover previews in Tray → Visibility.") :
@@ -713,7 +730,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
           }} scale={scale} setScale={setScale} />
       </div>
       {ghost && createPortal(<div className="studio-ghost" style={{ left: ghost.x + 10, top: ghost.y + 10 }}>
-        {name(ghost.kind, target)}
+        {ghost.shape ? shapeLabel(ghost.shape) : name(ghost.kind, target)}
       </div>, document.body)}
     </Card>
   )

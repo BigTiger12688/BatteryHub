@@ -1,4 +1,5 @@
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
+import { StudioShape } from "./StudioShape"
 import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { motion } from "motion/react"
@@ -368,7 +369,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
             strokeWidth={stroke} transform="rotate(-90 50 50)" pathLength="100" strokeDasharray={fill + " 100"} />}
         </svg>
       }
-      case "shape": return <span className="studio-rect" style={{ borderRadius: unit(item.size) }} />
+      case "shape": return <StudioShape w={item.w} h={item.h} geometry={item.geometry} radius={item.size} />
     }
   }
   return (
@@ -430,14 +431,15 @@ function CustomTile({ open, ...props }: FaceProps & { open: (key: string) => voi
   )
 }
 
-const Tile = memo(function Tile({ d, settings, open, design }: {
+const Tile = memo(function Tile({ d, settings, open, design, updated }: {
   design?: Design
+  updated?: number
   d: Device
   settings: Snapshot["settings"]
   open: (key: string) => void
 }) {
   const limits = deviceLevels(d, settings)
-  if (design) return <CustomTile d={d} design={design} target="overview" settings={settings} open={open} />
+  if (design) return <CustomTile d={d} design={design} target="overview" settings={settings} updated={updated} open={open} />
   const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
@@ -472,8 +474,9 @@ const Tile = memo(function Tile({ d, settings, open, design }: {
   )
 })
 
-export const Overview = memo(function Overview({ devices, polling, settings, inspect }: {
+export const Overview = memo(function Overview({ devices, polling, settings, inspect, updated }: {
   devices: Device[]
+  updated: number
   polling: boolean
   settings: Snapshot["settings"]
   inspect: (key: string) => void
@@ -521,9 +524,11 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
       </section>
       {shown.length ? (
         <div className="devices">
-          {shown.map((d) => (
-            <Tile d={d} design={resolveDesign(layouts, "overview", d.key)} settings={settings} key={d.key} open={inspect} />
-          ))}
+          {shown.map(d => {
+            const design = resolveDesign(layouts, "overview", d.key)
+            return <Tile d={d} design={design} settings={settings} key={d.key} open={inspect}
+              updated={design?.items.some(item => item.kind === "updated") ? updated : undefined} />
+          })}
         </div>
       ) : (
         <div className="grid place-content-center justify-items-center gap-3 pt-24 text-center">

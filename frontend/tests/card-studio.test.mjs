@@ -1,10 +1,41 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { changeShape, shapeNames, parseGeometry, turnPoint } from "../src/StudioLayers.ts"
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
   cardOnly, editablePopup, hoverControls, resizePopup,
 } from "../src/CardStudioLayout.ts"
+
+test("all shapes, outline styles and custom vertices survive each surface and per-device storage", () => {
+  const designs = {}
+  for (const target of ["overview", "tray", "hover"]) {
+    const design = target === "hover" ? editablePopup(template(target)) : template(target)
+    design.items = shapeNames.map(type => layer("shape", 4, 6, { geometry: {
+      ...changeShape(type), turn: 3, width: 3, stroke: "#abc123",
+      ...(type === "custom" && { vertices: [[0,0],[100,50],[0,100]] }),
+    } }))
+    designs[target] = design
+  }
+  const config = { overview: undefined, tray: undefined, byDevice: { keyboard: designs } }
+  assert.deepEqual(readLayouts(writeLayouts(config)),config)
+  const d = designs.hover
+  const resized = resizePopup(d, d.width*2, d.height*2, true)
+  assert.equal(resized.items[0].geometry.width,6)
+  assert.deepEqual(resized.items.at(-1).geometry.vertices,d.items.at(-1).geometry.vertices)
+  let p = [27,66]
+  for (let turn = 0; turn < 4; turn++) p = turnPoint(...p, 1)
+  assert.deepEqual(p,[27,66])
+})
+
+test("shape geometry only accepts bounded coordinates and known catalogue entries", () => {
+  for (const type of ["__proto__","toString","photo",null,{},[]]) assert.equal(parseGeometry({type}),undefined)
+  const bad = {type:"custom",vertices:[[0, -4],[99,99],[Infinity,60]],stroke:"url(#not-a-color)",turn:36,width:150}
+  assert.deepEqual(parseGeometry(bad),{type:"custom",turn:0,width:32,stroke:"",hollow:false})
+  assert.equal(parseGeometry({type:"slash",width:0}).width,1)
+  assert.equal(parseGeometry({type:"heart",hollow:true,width:0}).width,1)
+  assert.equal(parseGeometry({...bad,vertices:Array(17).fill([0,0])}).vertices,undefined)
+})
 
 test("overview and tray have independent templates and reversible built-in defaults", () => {
   const overview = template("overview")

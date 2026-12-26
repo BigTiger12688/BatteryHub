@@ -7,6 +7,9 @@ import {
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { ImageImport } from "./IconImage"
+import { ShapeInspector, ShapeShelf } from "./ShapeTools"
+import { shapeLabel } from "./StudioShape"
+import { changeShape, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
@@ -27,12 +30,12 @@ type Draft = { layout: IconLayout; image: string | null }
 type Frame = Pick<IconLayout, "width" | "height">
 type Drag = {
   x: number; y: number; left: number; top: number
-  add?: IconKind; move?: IconLayer; edge?: string
+  add?: IconKind; shape?: Shape; move?: IconLayer; edge?: string
 }
 const labels: Record<IconKind, [LucideIcon, string]> = {
   icon: [Mouse, "设备图案"], reading: [Percent, "电量读数"], bar: [Minus, "进度条"],
   ring: [CircleGauge, "圆形进度"], text: [Type, "文字"], name: [CaseSensitive, "设备名称"],
-  image: [ImageIcon, "图片"], shape: [Square, "色块"],
+  image: [ImageIcon, "图片"], shape: [Square, "图形"],
 }
 const nameOf = (k: IconKind) => t(labels[k][1])
 const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
@@ -153,7 +156,7 @@ function Color({ label, value, set }: { label: string; value: string; set: (v: s
 
 function Properties({ item, layout, image, baseIcon, update, picture }: {
   item: IconLayer; layout: IconLayout; image: string | null; baseIcon: string
-  update: (changes: Partial<IconLayer>) => void
+  update: (changes: Partial<IconLayer>, merge?: string) => void
   picture: (value: string | null) => void
 }) {
   const type = item.kind
@@ -195,7 +198,9 @@ function Properties({ item, layout, image, baseIcon, update, picture }: {
     </>}
     {(words(type) || type === "ring") && <Scale label={t(type === "ring" ? "线宽" : "字号")}
       value={item.size} min={1} max={128} set={size => update({ size })} />}
-    {(type === "shape" || type === "bar") && <Scale label={t("圆角")}
+    {type === "shape" && <ShapeInspector value={item.geometry}
+      change={(geometry, merge) => update({ geometry }, merge)} />}
+    {((type === "shape" && (item.geometry?.type ?? "rect") === "rect") || type === "bar") && <Scale label={t("圆角")}
       value={item.radius} min={0} max={160} set={radius => update({ radius })} />}
     {type !== "image" && <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
     {gauge && <Color label={t("轨道颜色")} value={item.track} set={track => update({ track })} />}
@@ -229,7 +234,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
   const [light, setLight] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [preview, setPreview] = useState<IconLayout>()
-  const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind }>()
+  const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind; shape?: Shape }>()
   const stage = useRef<HTMLDivElement>(null)
   const { drag, begin, cancel: cancelDrag, followScroll } = useDesignDrag<Drag>(() => {
     setPreview(undefined)
@@ -317,11 +322,12 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (!next.layout.items.some(l => l.id === selected)) select(undefined)
     stage.current?.focus({ preventScroll: true })
   }
-  function update(patch: Partial<IconLayer>) {
+  function update(patch: Partial<IconLayer>, group?: string) {
     const layer = fit(layout, { ...item, ...patch })
     if (JSON.stringify(layer) === JSON.stringify(item)) return
     const key = Object.keys(patch)[0]
-    const merge = ["bold", "align", "percent", "warning", "icon"].includes(key) ? "" : item.id + "/" + key
+    const merge = group ? item.id + "/" + group :
+      ["bold", "align", "percent", "warning", "icon", "geometry"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function resize(frame: Frame) {
@@ -343,8 +349,16 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     select(layer.id)
     stage.current?.focus({ preventScroll: true })
   }
-  function add(kind: IconKind, x = width / 2, y = height / 2) {
+  function add(kind: IconKind, x = width / 2, y = height / 2, shape?: Shape) {
     const layer = fresh(layout, kind, dock, color)
+    if (shape) {
+      layer.geometry = changeShape(shape)
+      layer.radius = 0
+      if (shape === "line" || shape === "ellipse" || shape === "wave") {
+        layer.w = Math.round(width * .8)
+        layer.h = Math.round(layer.h * (shape === "line" ? .35 : .68))
+      }
+    }
     const placed = fit(layout, { ...layer, x: x - layer.w / 2, y: y - layer.h / 2 })
     return { ...layout, items: [...items, placed] }
   }
@@ -413,11 +427,11 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (g.add) {
       const inside = (r: DOMRect) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
       if (Math.hypot(dx, dy) < 4) {
-        if (done) next = add(g.add)
+        if (done) next = add(g.add, undefined, undefined, g.shape)
       } else if (inside(rect) && inside(port.getBoundingClientRect()) && inside(pane.getBoundingClientRect())) {
-        next = add(g.add, (e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
+        next = add(g.add, (e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height, g.shape)
       }
-      setGhost(next ? undefined : { x: e.clientX + 12, y: e.clientY + 8, kind: g.add })
+      setGhost(next ? undefined : { x: e.clientX + 12, y: e.clientY + 8, kind: g.add, shape: g.shape })
     } else if (g.move) {
       const l = g.move
       const multiplier = e.shiftKey ? 4 : 1
@@ -514,6 +528,8 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                     </button>
                   })}
                 </div>
+                <ShapeShelf disabled={full} start={(e, shape) => start(e, { add: "shape", shape })}
+                  insert={shape => insert(add("shape", undefined, undefined, shape))} />
               </section>
               <section className="icon-stack">
                 <div className="icon-stack-head">
@@ -532,7 +548,8 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                     const Icon = labels[l.kind][0]
                     return <button key={l.id} type="button" data-layer-id={l.id} aria-pressed={l.id === selected}
                       onClick={() => { select(l.id); frameLayer(l, true) }}>
-                      <Icon size={15} /><span>{l.kind === "text" && l.text || nameOf(l.kind)}</span><small>{i + 1}</small>
+                      <Icon size={15} /><span>{l.kind === "shape" ? shapeLabel(l.geometry?.type) :
+                        l.kind === "text" && l.text || nameOf(l.kind)}</span><small>{i + 1}</small>
                     </button>
                   }).reverse()}
                 </div>
@@ -598,7 +615,9 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                     baseIcon={baseIcon} picture={v => commit(layout, "", v)} />
                 </>}
               </section>
-              {ghost && <div className="icon-ghost" style={{ left: ghost.x, top: ghost.y }}>{nameOf(ghost.kind)}</div>}
+              {ghost && <div className="icon-ghost" style={{ left: ghost.x, top: ghost.y }}>
+                {ghost.shape ? shapeLabel(ghost.shape) : nameOf(ghost.kind)}
+              </div>}
             </div>
           </Modal.Body>
           <AlertDialog.Backdrop isOpen={!!confirmClose} onOpenChange={open => { if (!open) setConfirmClose(undefined) }}

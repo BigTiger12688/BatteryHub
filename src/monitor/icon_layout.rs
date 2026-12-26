@@ -2,7 +2,54 @@
 //! or platform font handles are stored in the settings file.
 use crate::DeviceIcon;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
+
+/// Only the built-in catalogue may supply curve commands. User-defined
+/// polygons are plain vertices inside a 100 by 100 logical grid.
+#[derive(Debug, Deserialize)]
+pub struct ShapeSpec {
+    #[serde(default)]
+    pub path: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub open: bool,
+}
+
+pub fn shapes() -> &'static BTreeMap<String, ShapeSpec> {
+    static SHAPES: OnceLock<BTreeMap<String, ShapeSpec>> = OnceLock::new();
+    SHAPES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../frontend/src/StudioShapes.json"))
+            .expect("invalid built-in shape catalogue")
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Geometry {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub turn: u8,
+    pub width: u8,
+    pub stroke: String,
+    pub hollow: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertices: Option<Vec<[u8; 2]>>,
+}
+
+impl Geometry {
+    fn valid(&self) -> bool {
+        shapes().get(&self.kind).is_some_and(|spec| {
+            self.turn <= 3
+                && self.width <= 32
+                && (self.width > 0 || (!spec.open && !self.hollow))
+                && (self.stroke.is_empty() || color(&self.stroke))
+                && self.vertices.as_ref().is_none_or(|points| {
+                    (3..=16).contains(&points.len()) && points.iter().flatten().all(|v| *v <= 100)
+                })
+        })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconLayout {
@@ -17,6 +64,8 @@ pub struct IconLayout {
 pub struct IconLayer {
     pub id: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<Geometry>,
     pub x: u16,
     pub y: u16,
     pub w: u16,
@@ -68,6 +117,10 @@ impl IconLayout {
                     layer.kind.as_str(),
                     "icon" | "reading" | "bar" | "ring" | "name" | "text" | "shape" | "image"
                 ) && (1..=64).contains(&layer.id.len())
+                    && layer
+                        .geometry
+                        .as_ref()
+                        .is_none_or(|g| layer.kind == "shape" && g.valid())
                     && !self.items[..i].iter().any(|other| other.id == layer.id)
                     && layer.w > 0
                     && layer.h > 0
@@ -130,6 +183,7 @@ mod tests {
             .map(|(i, kind)| IconLayer {
                 id: format!("layer-{i}"),
                 kind: (*kind).into(),
+                geometry: None,
                 x: 0,
                 y: 0,
                 w: width,
@@ -154,6 +208,49 @@ mod tests {
             height,
             items,
         }
+    }
+
+    #[test]
+    fn stored_polygons_are_bounded_and_old_rectangles_remain_unchanged() {
+        let mut icon = layout(64, 64, &["shape"]);
+        let old = json!(icon);
+        assert!(old["items"][0].get("geometry").is_none());
+        assert_eq!(serde_json::from_value::<IconLayout>(old).unwrap(), icon);
+        let good = super::Geometry {
+            kind: "custom".into(),
+            turn: 2,
+            width: 4,
+            stroke: "#224477".into(),
+            hollow: true,
+            vertices: Some(vec![[0, 0], [95, 4], [50, 96]]),
+        };
+        icon.items[0].geometry = Some(good.clone());
+        assert!(icon.valid(false));
+        assert_eq!(
+            serde_json::from_value::<IconLayout>(json!(icon)).unwrap(),
+            icon
+        );
+        for patch in [
+            json!({"type":"path"}),
+            json!({"stroke":"url(missing)"}),
+            json!({"turn":4}),
+            json!({"width":33}),
+            json!({"width":0}),
+            json!({"vertices":[[0,0],[0,101],[50,20]]}),
+            json!({"vertices":[[1,1]]}),
+            json!({"vertices":vec![[1,1];17]}),
+        ] {
+            let mut value = json!(good);
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            icon.items[0].geometry = Some(serde_json::from_value(value).unwrap());
+            assert!(!icon.valid_draft(false), "{patch}");
+        }
+        icon.items[0].kind = "bar".into();
+        icon.items[0].geometry = Some(good);
+        assert!(!icon.valid_draft(false));
     }
 
     #[test]
