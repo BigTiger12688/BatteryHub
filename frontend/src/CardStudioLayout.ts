@@ -1,6 +1,7 @@
 import { baseChart, baseGauge, chartMetrics, parseChart, parseGauge, parseGeometry,
   type ChartMetric, type ChartStyle, type GaugeStyle, type Geometry, type Point } from "./StudioLayers.ts"
 import { deviceSymbol } from "./deviceSymbols.ts"
+import { fontName } from "./StudioFonts.ts"
 export type { Point }
 
 /**
@@ -16,7 +17,6 @@ export const kinds = [
 export type Kind = typeof kinds[number]
 export const hoverControls: readonly Kind[] = ["hoverTitle", "refresh", "pin", "settings", "inspect", "open"]
 export type Target = "overview" | "tray" | "hover"
-export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas", "Georgia", "Verdana"] as const
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
 export type Layer = {
   kind: Kind
@@ -233,6 +233,7 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
     if (control && !popup) continue
     const item = layer(value.kind as Kind, number(value.x, 0), number(value.y, 0))
     const icon = item.kind === "icon" && deviceSymbol(value.icon)
+    const font = fontName(value.font)
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
       ...(icon && { icon }),
@@ -250,7 +251,7 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
       bold: value.bold === true, color: color(value.color),
       opacity: clamp(number(value.opacity, 100), 5, 100),
       text: typeof value.text === "string" ? value.text.slice(0, 96) : "",
-      ...(fonts.some(font => value.font === font) ? { font: value.font as string } : {}),
+      ...(font && { font }),
       ...(typeof value.showLabel === "boolean" ? { showLabel: value.showLabel } : {}),
       ...(control && typeof value.showIcon === "boolean" ? { showIcon: value.showIcon } : {}),
       ...(control && value.showIcon === false && { showLabel: true }),

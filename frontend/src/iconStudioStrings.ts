@@ -89,6 +89,8 @@ export const iconStudioStrings: Record<string, string> = {
   "线宽": "Thickness",
   "文字内容": "Text content",
   "字体": "Font",
+  "系统默认": "System default",
+  "恢复默认字体": "Reset font",
   "字号": "Font size",
   "文字自动适应图层": "Fit text to layer",
   "加粗": "Bold",

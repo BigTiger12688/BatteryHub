@@ -18,6 +18,8 @@ import { action, iconsVisible, type Device, type Snapshot } from "./model"
 import { t, dateLocale } from "./i18n"
 import { deviceLevels, warningLabel } from "./thresholds"
 import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
+import { fontStyle, needsFontInfo } from "./StudioFonts"
+import { useStudioFonts } from "./useStudioFonts"
 import type { Levels } from "./model"
 
 const glyphs: Record<DeviceSymbol, LucideIcon> = {
@@ -306,6 +308,7 @@ function cellSummary(d: Device, percent: boolean) {
 // and geometry. Drag handles live outside this clipped drawing.
 export function CardFace({ d, design, target, settings, updated, popup }: FaceProps) {
   const limits = deviceLevels(d, settings)
+  const { faces } = useStudioFonts(design.items.some(item => needsFontInfo(item.font)))
   const known = d.percent >= 0 && d.percent <= 100
   const current = d.live && !d.holding && !d.pendingReading && d.cachedAt == null
   const recent = current || (d.holding && !d.pendingReading)
@@ -387,7 +390,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
         const style: CSSProperties = {
           ...position(item, target, design.height, design.width), opacity: item.opacity / 100,
           fontSize: unit(item.kind === "reading" && !current ? Math.min(item.size, item.w / 4.5) : item.size),
-          fontFamily: item.font || undefined, fontWeight: item.bold ? 600 : 400, textAlign: item.align,
+          ...fontStyle(faces, item.font, item.bold), textAlign: item.align,
         }
         if (control) return <PopupLayer key={i} item={item} control={control} deviceKey={d.key} popup={popup}
           style={{ ...style, color: item.color || design.ink || (item.kind === "inspect" || item.kind === "open"

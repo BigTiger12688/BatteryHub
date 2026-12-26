@@ -14,6 +14,7 @@ import { designNames } from "./designNames"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
 import { GaugeTools } from "./GaugeTools"
+import { StudioFontPicker } from "./StudioFontPicker"
 import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
 import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
@@ -26,7 +27,7 @@ import {
   type CardSession, type Draft, type History, type Revision,
 } from "./CardStudioSession"
 import {
-  cardOnly, clamp, detailKinds, devicePair, editablePopup, fit, fonts, heights, hoverControls, hoverField,
+  cardOnly, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
   hoverTemplate, kinds, layer, layerLimit, layoutByteLimit, popupBounds, position, readLayouts, resizePopup,
   template, width, writeLayouts,
   type Design, type Kind, type Layer, type Point, type Target,
@@ -263,19 +264,8 @@ function Inspector({ design, index, target, update, select, scale, setScale, sou
             </Switch.Content>
           </Switch>
         )}
-        {typography && <Select className="studio-fonts" aria-label={tr("字体", "Font")}
-          value={item.font || "#default"} onChange={key => { if (key != null) edit({ font: key === "#default" ? undefined : String(key) }) }}>
-          <Label>{tr("字体", "Font")}</Label>
-          <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-          <Select.Popover><ListBox>
-            <ListBox.Item id="#default" textValue={tr("系统默认", "System default")}>
-              {tr("系统默认", "System default")}<ListBox.ItemIndicator />
-            </ListBox.Item>
-            {fonts.map(font => <ListBox.Item key={font} id={font} textValue={font}>
-              <span style={{ fontFamily: font }}>{font}</span><ListBox.ItemIndicator />
-            </ListBox.Item>)}
-          </ListBox></Select.Popover>
-        </Select>}
+        {typography && <StudioFontPicker key={index} value={item.font}
+          change={font => edit({ font: font || undefined })} />}
         {typography && <div className="studio-line">
           <Tool title={tr("加粗", "Bold")} icon={Bold} active={item.bold} run={() => edit({ bold: !item.bold })} />
           <Tool title={tr("左对齐", "Align left")} icon={AlignLeft} active={item.align === "left"} run={() => edit({ align: "left" })} />
@@ -402,7 +392,12 @@ export function CardStudio({ snap, session, hoverDevice }: {
       { before: from.slice(0, -1), now: from.at(-1), after: [current.now, ...current.after] }
     replace(next)
     last.current.key = ""
-    select(-1)
+    // Inspector edits reuse untouched layers. Keep the selection when only
+    // its properties changed, but never jump to another layer after reorder.
+    const sameLayer = selected && next.now?.items[index]?.kind === selected.kind
+      && next.now.items.length === design.items.length
+      && next.now.items.every((layer, i) => i === index || layer === design.items[i])
+    if (!sameLayer) select(-1)
     stage.current?.focus({ preventScroll: true })
   }
   function save() {

@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { cssFamily, fontChoices, fontName, fontStyle, needsFontInfo } from "../src/StudioFonts.ts"
 import {
   baseChart, changeShape, chartBounds, chartMetrics, chartModes, chartRuns,
   chartWindows, parseChart, shapeNames, parseGeometry, turnPoint,
@@ -9,6 +10,35 @@ import {
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
   cardOnly, editablePopup, hoverControls, resizePopup,
 } from "../src/CardStudioLayout.ts"
+
+test("portable fonts survive reload even on another machine and never become a CSS expression", () => {
+  const names=["霞鹜文楷","B612 Mono","Bodoni MT","A Font-I Don't Have","Fira Code 01","界".repeat(31)]
+  const design={...template("overview"),items:names.map(font=>layer("text",0,0,{font}))}
+  const saved=readLayouts(writeLayouts({byDevice:{keyboard:{overview:design}}}))
+  assert.deepEqual(saved.byDevice.keyboard.overview.items.map(i=>i.font),names)
+  assert.equal(fontName("  Calibri "),"Calibri")
+  for (const input of ["",null,3,{},"@楷体","a\0B","Bad\ud800","url(a)","a,b","x\";color:red","a\\b","😀".repeat(16)]) {
+    assert.equal(fontName(input),undefined)
+    assert.equal(cssFamily(input),undefined)
+  }
+  assert.equal(cssFamily("inherit"),'"inherit"')
+  const choices=fontChoices(["arial","ARIAL"," 霞鹜文楷 ",null,"@test","url(a)","霞鹜文楷"])
+  assert.deepEqual(choices,[...fontChoices(null),{name:"霞鹜文楷"}])
+})
+
+test("family aliases preserve native weight, width and slant on web cards", () => {
+  const descriptor={name:"Demo Narrow Light",family:"Demo",weight:300,italic:true,stretch:3}
+  const faces=new Map([[descriptor.name.toLowerCase(),descriptor]])
+  assert.equal(needsFontInfo("Consolas"),false)
+  assert.equal(needsFontInfo(descriptor.name),true)
+  assert.deepEqual(fontStyle(faces,descriptor.name),{
+    fontFamily:'"Demo"', fontWeight:300,fontStyle:"italic",fontStretch:"condensed",
+  })
+  assert.deepEqual(fontStyle(faces,"Missing"),{fontFamily:'"Missing"',fontWeight:400})
+  assert.equal(fontStyle(faces,descriptor.name,true).fontWeight,600)
+  descriptor.weight=900
+  assert.equal(fontStyle(faces,descriptor.name,true).fontWeight,900)
+})
 
 test("each symbol can be automatic or fixed with its own stroke, across card surfaces", () => {
   const kinds = ["mouse","keyboard","microphone","headset","gamepad","speaker","tablet","phone","laptop","battery"]

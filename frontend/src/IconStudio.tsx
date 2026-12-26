@@ -8,7 +8,7 @@ import {
 import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
 import { iconReading } from "./reading"
 import {
-  clamp, denseGauge, fit, fitToCanvas, fonts, fresh, iconColor, maxItems, meterFaces, nextId,
+  clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, maxItems, meterFaces, nextId,
   readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
 } from "./IconPresets"
 import { ImageImport } from "./IconImage"
@@ -16,6 +16,8 @@ import { ConfirmAction } from "./Feedback"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
 import { GaugeTools } from "./GaugeTools"
+import { StudioFontPicker } from "./StudioFontPicker"
+import { defaultIconFont } from "./StudioFonts"
 import { shapeLabel } from "./StudioShape"
 import { changeShape, gaugeBounds, sameDesignData, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
@@ -152,15 +154,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       {type === "text" && <label>{t("文字内容")}
         <Input aria-label={t("文字内容")} maxLength={64} value={item.text} onChange={e => update({ text: e.target.value.replace(/\p{Cc}/gu, "") })} />
       </label>}
-      <label>{t("字体")}
-        <Input aria-label={t("字体")} maxLength={31} value={item.font}
-          onChange={e => update({ font: e.target.value.replace(/\p{Cc}/gu, "") })}
-          onBlur={() => { if (!item.font.trim()) update({ font: fonts[0] }) }} />
-      </label>
-      <div className="icon-fonts">
-        {fonts.map(font => <button type="button" key={font} style={{ fontFamily: font }} aria-pressed={item.font === font}
-          onClick={() => update({ font })}>{font}</button>)}
-      </div>
+      <StudioFontPicker value={item.font} reset={defaultIconFont} change={font => update({ font })} />
       <div className="icon-tools">
         <Tool label={t("加粗")} icon={Bold} active={item.bold} onPress={() => update({ bold: !item.bold })} />
         <Tool label={t("左对齐")} icon={AlignLeft} active={item.align === "left"} onPress={() => update({ align: "left" })} />
@@ -265,7 +259,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
   // A temporary blank family while the user types must not invalidate
   // native preview or hide every other layer in the draft.
   const active = painting.items.every(l => l.font.trim()) ? painting : {
-    ...painting, items: painting.items.map(l => l.font.trim() ? l : { ...l, font: fonts[0] }),
+    ...painting, items: painting.items.map(l => l.font.trim() ? l : { ...l, font: defaultIconFont }),
   }
   const index = items.findIndex(l => l.id === selected)
   const item = items[index]
@@ -353,7 +347,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     if (sameDesignData(layer, item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "font", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function loadPreset(face?: Settings["tray_style"]) {

@@ -1,11 +1,11 @@
 import type { IconKind, IconLayer, IconLayout } from "./IconLayout"
 import type { Device, Settings } from "./model"
 import { baseChart, baseGauge, baseShape, type GaugeStyle } from "./StudioLayers.ts"
+import { defaultIconFont } from "./StudioFonts.ts"
 
 export type Frame = Pick<IconLayout, "width" | "height">
 export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
 export const symbolFaces = [["device", "图标＋电量条"], ["glyph", "仅彩色图标"]] as const
-export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
 export const maxItems = 24
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
 export const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
@@ -69,7 +69,7 @@ export function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: 
     size: kind === "ring" ? (dock ? 4 : main ? 12 : 9) : Math.round(side * (reading ? .94 : .42)), bold: true,
     ...(words(kind) && { fitText: true }),
     ...((kind === "ring" || kind === "bar") && { gauge: baseGauge }),
-    percent: dock, align: "center", color, track: "#485366", font: fonts[0],
+    percent: dock, align: "center", color, track: "#485366", font: defaultIconFont,
     text: "BT", opacity: 100, radius: 4, icon: null,
     ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
       w: layout.width * .88, h: layout.height * .68 }),

@@ -76,7 +76,7 @@ export function saveShortcut(e: KeyboardEvent, button: RefObject<HTMLButtonEleme
   e.preventDefault()
   e.stopPropagation()
   if (!blocked && !e.repeat) {
-    if (e.target instanceof HTMLInputElement && e.target.type === "number") e.target.blur()
+    if (e.target instanceof HTMLInputElement && (e.target.type === "number" || e.target.closest(".studio-fonts"))) e.target.blur()
     requestAnimationFrame(() => {
       const target = button.current
       if (target && !target.matches(":disabled, [aria-disabled=true]")) target.click()

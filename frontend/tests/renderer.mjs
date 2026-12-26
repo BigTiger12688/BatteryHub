@@ -64,6 +64,13 @@ function installMock() {
         window.fire("changed")
         return
       }
+      if (cmd==="installed_fonts") {
+        window.fontRequests = (window.fontRequests || 0) + 1
+        return ["@vertical","url(a)","Arial","ARIAL","Calibri","霞鹜文楷",
+          ...Array.from({length:600}, (_,i) => "Studio Family " + String(i).padStart(3,"0"))]
+          .map(name => ({name, family:name === "霞鹜文楷" ? "LXGW WenKai" : name,
+            weight:name === "霞鹜文楷" ? 300 : 400, stretch:5, italic:false}))
+      }
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
         return new Uint8Array((args.percent == null ? 3 : 1)*64*64*4).fill(128).buffer
@@ -785,7 +792,16 @@ async function iconCanvas(page, device, pref) {
   await text.waitFor()
   await checkInterruptedDrag(page,text)
   await studio.getByLabel("文字内容",{exact:true}).fill("Mouse QA")
-  await studio.getByLabel("字体",{exact:true}).fill("Consolas")
+  const face = studio.getByRole("combobox",{name:"字体",exact:true})
+  await face.fill("Studio Family 599")
+  await face.press("ArrowDown")
+  await face.press("Enter")
+  await tool("恢复默认字体").click()
+  assert.equal(await face.inputValue(),"Segoe UI")
+  await tool("撤销").click()
+  assert.equal(await face.inputValue(),"Studio Family 599")
+  await face.fill("Consolas")
+  await face.press("Enter")
   await studio.getByLabel("图层颜色",{exact:true}).fill("#ac72ef")
   const size = studio.getByRole("slider",{name:"字号"})
   await size.press("ArrowRight")
@@ -1637,8 +1653,29 @@ async function personalization(page) {
   assert((await hit("connection").boundingBox()).y < oldY - 4)
   await page.keyboard.press("Alt+ArrowLeft")
   await studio.locator(".studio-label").click()
-  await studio.locator(".studio-fonts .select__trigger").click()
-  await page.getByRole("option",{name:"Consolas",exact:true}).click()
+  const face = studio.getByRole("combobox",{name:"字体",exact:true})
+  await studio.locator(".studio-fonts .combo-box__trigger").click()
+  const common = page.getByRole("option",{name:"Consolas",exact:true})
+  await common.waitFor()
+  assert(await page.getByRole("option").count()<40,"only mount visible font samples")
+  await common.click()
+  await face.fill("霞鹜")
+  await page.getByRole("option",{name:"霞鹜文楷",exact:true}).click()
+  assert.deepEqual(await art.locator('[data-kind="connection"]').evaluate(el=>{
+    const style=getComputedStyle(el)
+    return [style.fontFamily.replaceAll('"',""),style.fontWeight]
+  }),["LXGW WenKai","300"])
+  await click(studio,"恢复默认字体")
+  assert.equal(await face.inputValue(),"")
+  await click(studio,"撤销")
+  assert.equal(await face.inputValue(),"霞鹜文楷")
+  await click(studio,"撤销")
+  assert.equal(await face.inputValue(),"Consolas","undo selection without retaining the partial search")
+  await click(studio,"重做")
+  assert.equal(await face.inputValue(),"霞鹜文楷")
+  await face.fill("Studio Family")
+  await face.press("Escape")
+  assert.equal(await face.inputValue(),"霞鹜文楷")
   await click(studio,"加粗")
   await click(studio,"左对齐")
   await studio.locator('input[type=color]').fill("#37b78d")
@@ -1661,7 +1698,7 @@ async function personalization(page) {
   assert.deepEqual(items.map(l=>l.kind),["updated","batteryInfo","connection"])
   assert(items[0].y < items[1].y && items[1].y < items[2].y)
   assert.deepEqual([items[2].font,items[2].bold,items[2].color,items[2].align,items[2].w,items[2].showLabel],
-    ["Consolas",true,"#37b78d","left",293,false])
+    ["霞鹜文楷",true,"#37b78d","left",293,false])
   assert.deepEqual(result.byDevice.k2.hover.items,[])
   assert.deepEqual(result.tray,reset.tray)
   assert.deepEqual(result.overview,reset.overview)
@@ -1671,6 +1708,9 @@ async function personalization(page) {
   await hit("updated").waitFor()
   assert.equal(await art.locator(".studio-detail-label").count(),2)
   assert.equal(await hit("lowAlert").count(),0)
+  await hit("connection").click()
+  assert.equal(await face.inputValue(),"霞鹜文楷")
+  assert.equal(await page.evaluate(()=>window.fontRequests),1)
   await click(studio,"恢复跟随")
   await hit("lowAlert").waitFor()
   await click(studio,"应用设计")

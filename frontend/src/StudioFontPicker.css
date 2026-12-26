@@ -1,0 +1,20 @@
+.studio-fonts { position: relative; min-width: 0; width: 100% }
+.studio-fonts .combo-box, .studio-fonts .combo-box__input-group { min-width: 0 }
+.studio-fonts .label { font-size: 13px; line-height: 22px }
+.studio-fonts .combo-box .input { min-width: 0; font-size: 13px; margin: 0 }
+.studio-fonts .studio-font-reset {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-height: 22px;
+  height: 22px;
+  padding-inline: 5px;
+  font-size: 12px;
+}
+.studio-font-list.combo-box__popover {
+  width: min(310px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+}
+.studio-font-list .list-box { max-height: min(260px, 45vh); overflow-y: auto; font-size: 13px }
+.studio-font-list .list-box-item { height: 36px; gap: 8px }
+.studio-type-sample { flex: none; margin-inline: auto 8px; font-size: 16px; color: var(--muted) }

@@ -272,12 +272,8 @@
   padding-inline: 8px;
   gap: 4px;
 }
-.studio-fonts, .studio-label, .studio-fonts .select__trigger {
-  min-width: 0;
-  width: 100%;
-}
-.studio-fonts .label, .studio-fonts .select__trigger, .studio-label span { font-size: 13px }
-.studio-fonts .select__trigger { padding-inline: 10px }
+.studio-label { min-width: 0; width: 100% }
+.studio-label span { font-size: 13px }
 .studio-inspector .studio-slider {
   width: 100%;
 }

@@ -4,6 +4,7 @@ mod alert_placement;
 mod battery_alerts;
 mod desk_bar;
 mod display;
+mod fonts;
 mod game;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
@@ -1398,6 +1399,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         preview_tray_slots,
         preview_taskbar_icon,
         preview_icon_layout,
+        fonts::installed_fonts,
         desk_bar::taskbars,
         window_lifecycle::window_ready,
         window_lifecycle::window_release,
