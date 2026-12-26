@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { Button, Card, ListBox, Select } from "@heroui/react"
 import { Battery, Check, Layers, Mouse, PencilRuler, RotateCcw } from "lucide-react"
 import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
@@ -7,7 +7,8 @@ import { IconPreview, type IconLayout } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
 import { Meter } from "./Levels"
 import { sampleDevice } from "./StudioSample"
-import { t } from "./i18n"
+import { localizeMessage, t } from "./i18n"
+import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { call, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
 import { formatReading } from "./reading"
 import { useDarkMode } from "./useAppTheme"
@@ -55,27 +56,7 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
   const [samples, setSamples] = useState<number[][]>([])
-  const [swatch, setSwatch] = useState<string>()
-  const color = swatch ?? committed
-  const pending = useRef<{ timer: number; save: () => void } | undefined>(undefined)
-  function flush() {
-    const job = pending.current
-    if (!job) return
-    pending.current = undefined
-    clearTimeout(job.timer)
-    job.save()
-  }
-  // A native picker sends many changes. Flush the last one to the originating
-  // mode when it closes or the user switches modes immediately.
-  useEffect(() => () => flush(), [])
-  useEffect(() => { if (!pending.current) setSwatch(undefined) }, [committed])
-  function paint(next: string, now = false) {
-    setSwatch(next)
-    clearTimeout(pending.current?.timer)
-    const save = () => setColor(next)
-    pending.current = { timer: window.setTimeout(flush, 200), save }
-    if (now) flush()
-  }
+  const [color, paint, flush] = useSwatch(committed, setColor)
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
@@ -133,7 +114,19 @@ function template(single: boolean, layout: IconLayout | null, image: string | nu
 }
 
 function Profile({ snap, change, save }: Props) {
-  const { settings: s, devices } = snap
+  const { devices } = snap
+  const [s, stage] = usePendingAppearance(snap.settings)
+  const [error, fail] = useState("")
+  async function choose(patch: Partial<Settings>) {
+    const rollback = stage(patch)
+    fail("")
+    try {
+      await save(patch)
+    } catch (e) {
+      rollback()
+      fail(localizeMessage(e))
+    }
+  }
   const single = s.tray_mode !== "device"
   const dark = useDarkMode(s.dark)
   const [preview, show] = useState<Preview>()
@@ -146,8 +139,11 @@ function Profile({ snap, change, save }: Props) {
   const source = tray.find(d => d.key === preview?.source)
   const inherited = tray.filter(d => !hasTrayDesign(d.pref))
   const example = (single ? source : inherited[0]) ?? tray[0] ?? sampleDevice()
-  const sample: Device = { ...example, pref: { ...example.pref, tray_icon: null,
+  const sample: Device = { ...example, pref: { ...example.pref, tray_style: style, tray_icon: null,
     tray_color: color, tray_layout: layout, tray_image: image } }
+  // Hold the source steady when the lowest battery changes mid-edit.
+  // The same device can still receive new history while the studio is open.
+  const live = editing && devices.find(d => d.key === editing.key)
   const heading = t(single ? "合并图标" : "逐台默认图标")
   useEffect(() => {
     let disposed = false
@@ -193,6 +189,7 @@ function Profile({ snap, change, save }: Props) {
       </Button>
     </div>
     <div className="tray-design-profile">
+      {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="display-field">
         <strong>{heading}</strong>
         {layout && <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复预设")} description={heading}
@@ -207,15 +204,16 @@ function Profile({ snap, change, save }: Props) {
         </div>
         {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
           <div style={{ width: 56, height: 56 }}>
-            <IconPreview d={sample} dock={false} image={image} layout={layout} percent={76} />
+            <IconPreview d={sample} dock={false} image={image} layout={layout} percent={76} light={!onDark} />
           </div>
         </div>)}
       </div> : <Presets style={style} color={color} dark={dark}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
-        setStyle={face => change(single ? { tray_style: face } : { device_tray_style: face })}
-        setColor={ink => change(single ? { tray_color: ink } : { device_tray_color: ink })} />}
+        setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
+        setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
     </div>
-    {editing && <IconStudio d={editing} channelTitle={heading} settings={s} dock={false} deferred={false}
+    {editing && <IconStudio d={live ? { ...live, pref: editing.pref } : editing}
+      channelTitle={heading} settings={s} dock={false} deferred={false}
       onClose={() => edit(undefined)}
       onSave={async (next, artwork) => {
         await save(template(single, next, artwork))

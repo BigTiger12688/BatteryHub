@@ -94,7 +94,18 @@ pub struct IconLayer {
     pub w: u16,
     pub h: u16,
     pub color: String,
+    /// Absent on user-picked, literal colors, including existing designs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
     pub track: String,
+    #[serde(rename = "trackAuto", default, skip_serializing_if = "Option::is_none")]
+    pub track_auto: Option<bool>,
+    #[serde(
+        rename = "trackOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub track_opacity: Option<u8>,
     pub font: String,
     pub size: u16,
     pub bold: bool,
@@ -103,6 +114,8 @@ pub struct IconLayer {
     pub radius: u16,
     pub opacity: u8,
     pub icon: Option<DeviceIcon>,
+    #[serde(rename = "iconFit", default, skip_serializing_if = "Option::is_none")]
+    pub icon_fit: Option<String>,
     pub text: String,
     pub warning: bool,
 }
@@ -167,6 +180,17 @@ impl IconLayout {
                     && matches!(layer.align.as_str(), "left" | "center" | "right")
                     && color(&layer.color)
                     && color(&layer.track)
+                    && layer.tone.as_deref().is_none_or(|tone| {
+                        layer.kind != "image"
+                            && matches!(tone, "adaptive" | "foreground" | "contrast")
+                    })
+                    && layer
+                        .icon_fit
+                        .as_deref()
+                        .is_none_or(|fit| layer.kind == "icon" && matches!(fit, "wide" | "stretch"))
+                    && ((layer.track_auto.is_none() && layer.track_opacity.is_none())
+                        || (matches!(layer.kind.as_str(), "bar" | "ring")
+                            && layer.track_opacity.unwrap_or(100) <= 100))
                     && !layer.font.trim().is_empty()
                     && layer.font.encode_utf16().count() <= 31
                     && !layer.font.chars().any(char::is_control)
@@ -225,7 +249,10 @@ mod tests {
                 w: width,
                 h: height,
                 color: "#CaB384".into(),
+                tone: None,
                 track: "#102030".into(),
+                track_auto: None,
+                track_opacity: None,
                 font: "Microsoft YaHei UI".into(),
                 size: 16,
                 bold: true,
@@ -234,6 +261,7 @@ mod tests {
                 radius: 6,
                 opacity: 80,
                 icon: Some(DeviceIcon::Headset),
+                icon_fit: None,
                 text: "电量".into(),
                 warning: true,
             })
@@ -492,6 +520,39 @@ mod tests {
             bad["items"][0][field] = invalid;
             let layout: IconLayout = serde_json::from_value(bad).unwrap();
             assert!(!layout.valid_draft(false), "{field}");
+        }
+    }
+
+    #[test]
+    fn color_and_track_overrides_are_optional_and_specific_to_the_layer() {
+        let mut design = layout(64, 64, &["icon", "bar", "image"]);
+        let old = json!(design);
+        for key in ["tone", "trackAuto", "trackOpacity", "iconFit"] {
+            assert!(old["items"][0].get(key).is_none());
+        }
+        design.items[0].icon_fit = Some("wide".into());
+        design.items[0].tone = Some("foreground".into());
+        design.items[1].track_auto = Some(true);
+        design.items[1].track_opacity = Some(0);
+        design.items[1].tone = Some("adaptive".into());
+        let stored = json!(design);
+        assert!(design.valid(false));
+        assert_eq!(
+            serde_json::from_value::<IconLayout>(stored.clone()).unwrap(),
+            design
+        );
+        for (idx, field, value) in [
+            (0, "tone", json!("unknown")),
+            (0, "iconFit", json!("raw")),
+            (0, "trackAuto", json!(true)),
+            (1, "iconFit", json!("wide")),
+            (1, "trackOpacity", json!(101)),
+            (2, "tone", json!("contrast")),
+        ] {
+            let mut bad = stored.clone();
+            bad["items"][idx][field] = value;
+            let draft: IconLayout = serde_json::from_value(bad).unwrap();
+            assert!(!draft.valid_draft(false), "{field}");
         }
     }
 

@@ -401,7 +401,7 @@ impl Slot {
 
     fn raster(&self, side: usize) -> Image<'static> {
         if let Some(composition) = &self.composition {
-            let pixels = composition.render(side as u32, side as u32);
+            let pixels = composition.render_on(side as u32, side as u32, self.light);
             if pixels.len() == side * side * 4 {
                 return Image::new_owned(pixels, side as u32, side as u32);
             }

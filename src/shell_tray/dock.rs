@@ -198,7 +198,7 @@ impl Badge {
             return Vec::new();
         }
         if let Some(composition) = &self.composition {
-            let mut rgba = composition.render(width as u32, height as u32);
+            let mut rgba = composition.render_on(width as u32, height as u32, light);
             if rgba.len() == width as usize * height as usize * 4 {
                 // The canvas owns its background, even when floating. Preserve
                 // clear pixels as near-transparent drag targets for Explorer.
@@ -566,7 +566,10 @@ pub(crate) fn example_layout(
             w: width - 2,
             h: height - 2,
             color: "#c87828".into(),
+            tone: None,
             track: "#222222".into(),
+            track_auto: None,
+            track_opacity: None,
             font: "Segoe UI".into(),
             size: 14,
             bold: true,
@@ -575,6 +578,7 @@ pub(crate) fn example_layout(
             radius: 0,
             opacity: 50,
             icon: None,
+            icon_fit: None,
             text: String::new(),
             warning: false,
         }],

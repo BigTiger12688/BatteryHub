@@ -72,7 +72,18 @@ fn mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
     }
 }
 
-pub(super) fn glyph(side: usize, ink: Rgb, kind: DeviceIcon) -> Image<'static> {
+pub(in crate::shell_tray) fn glyph(
+    width: usize,
+    height: usize,
+    ink: Rgb,
+    kind: DeviceIcon,
+    wide: bool,
+) -> Image<'static> {
+    if wide {
+        return super::rasterize_box(width, height, |x, y| {
+            wide_mark(kind, x, (y + 8.) * 0.75).then_some(ink)
+        });
+    }
     // Use the space freed by the rail for taller silhouettes.
     let scale = match kind {
         DeviceIcon::Phone | DeviceIcon::Mouse | DeviceIcon::Microphone | DeviceIcon::Speaker => {
@@ -81,9 +92,29 @@ pub(super) fn glyph(side: usize, ink: Rgb, kind: DeviceIcon) -> Image<'static> {
         DeviceIcon::Headset => 1.16,
         _ => 1.,
     };
-    rasterize(side, |x, y| {
+    super::rasterize_box(width, height, |x, y| {
         mark(kind, x / scale, y / scale + 6.4).then_some(ink)
     })
+}
+
+// The 4:3 layer and the symbol above the built-in rail share one drawing.
+fn wide_mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
+    let height = match kind {
+        DeviceIcon::Keyboard
+        | DeviceIcon::Gamepad
+        | DeviceIcon::Laptop
+        | DeviceIcon::Tablet
+        | DeviceIcon::Battery => 0.97,
+        DeviceIcon::Headset | DeviceIcon::Microphone => 0.94,
+        DeviceIcon::Phone | DeviceIcon::Speaker => 0.95,
+        _ => 0.92,
+    };
+    let x = if kind == DeviceIcon::Phone {
+        x / 1.06
+    } else {
+        x
+    };
+    mark(kind, x, y / height)
 }
 
 pub(super) fn image(
@@ -95,40 +126,19 @@ pub(super) fn image(
 ) -> Image<'static> {
     let main = if meter.pct.is_none() {
         [135, 146, 161]
-    } else if light {
-        [34, 42, 54]
     } else {
-        [246, 248, 252]
+        super::foreground(light)
     };
-    let track = if light {
-        [179, 190, 202]
-    } else {
-        [91, 102, 118]
-    };
+    let track = super::rail(light);
     // Leave rows 12 and 13 completely clear on a 16px taskbar. A one-pixel
     // gap gets blended away when Explorer reduces the 32px source bitmap.
-    let height = match kind {
-        DeviceIcon::Keyboard
-        | DeviceIcon::Gamepad
-        | DeviceIcon::Laptop
-        | DeviceIcon::Tablet
-        | DeviceIcon::Battery => 0.97,
-        DeviceIcon::Headset | DeviceIcon::Microphone => 0.94,
-        DeviceIcon::Phone | DeviceIcon::Speaker => 0.95,
-        _ => 0.92,
-    };
     const RAIL: f32 = 12.;
     const MID: f32 = 14.94;
     let fill = RAIL * f32::from(meter.pct.unwrap_or_default()) / 100.;
     rasterize(side, |x, y| {
         let y = y + 8.;
         if y < 12. {
-            let x = if kind == DeviceIcon::Phone {
-                x / 1.06
-            } else {
-                x
-            };
-            return mark(kind, x, y / height).then_some(main);
+            return wide_mark(kind, x, y).then_some(main);
         }
         if meter.pct.is_none() {
             let dot = x.abs();

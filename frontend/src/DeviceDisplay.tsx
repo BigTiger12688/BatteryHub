@@ -7,6 +7,8 @@ import { localizeMessage, t } from "./i18n"
 import { CustomIcon, ImageImport } from "./IconImage"
 import { IconPreview } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
+import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
+import { meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
@@ -26,8 +28,7 @@ type PanelProps = {
 }
 type Face = Settings["tray_style"]
 export const iconColors = ["#22c55e", "#34d4cf", "#58a6ff", "#9470ff", "#f472b6", "#ffb74d", "#f7f7f7"]
-export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
-export const symbolFaces = [["device", "图标＋电量条"], ["glyph", "仅彩色图标"]] as const
+export { meterFaces, symbolFaces }
 const faces = [...meterFaces, ...symbolFaces]
 export const faceHint = (face: Face) => t(face === "device"
   ? "彩色条越长，剩余电量越多。低电时电量条变色。"
@@ -130,7 +131,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
   const style = (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style) || "device"
-  const color = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
+  const baseColor = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
+  const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
   const label = p.dock_label ?? "value"
   const colorTitle = t(style === "device" && !image && !inherited ? "电量条颜色" : "图标颜色")
@@ -186,7 +188,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       </div>
       {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
         <div style={{ width: dock ? layout.width : 48, aspectRatio: layout.width / layout.height }}>
-          <IconPreview d={d} dock={dock} image={image} layout={layout} percent={76} />
+          <IconPreview d={d} dock={dock} image={image} layout={layout} percent={76} light={!onDark} />
         </div>
       </div>)}
     </div> : <div className="channel-preview" data-size={dock ? size : "normal"}>
@@ -234,11 +236,11 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       <div className="tray-swatches mt-1" role="group" aria-label={colorTitle}>
         {iconColors.map(c => <button key={c} type="button" disabled={disabled} aria-label={c}
           aria-pressed={!image && style !== "classic" && color.toLowerCase() === c}
-          style={{ background: c }} onClick={() => paint(c)}>
+          style={{ background: c }} onClick={() => swatch(c, true)}>
           {!image && style !== "classic" && color.toLowerCase() === c && <Check size={14} color="#14181b" strokeWidth={3} />}
         </button>)}
         <input type="color" disabled={disabled} value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
-          onChange={e => paint(e.target.value)} />
+          onChange={e => swatch(e.target.value, !props.applyDesign)} onBlur={flush} />
       </div>
       <p className="display-caption mt-1">{!image && !inherited && (style === "device" || style === "glyph")
         ? faceHint(style) : t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
@@ -321,7 +323,9 @@ export function DeviceRow({ d, settings, inspect, focused, expand, designHover }
   // The device command can resolve one frame before the changed snapshot.
   // Reopening during that gap must edit the design that was just accepted.
   const [saved, remember] = useState<{ before: Preference; after: Preference }>()
-  const shown = saved?.before === d.pref ? { ...d, pref: saved.after } : d
+  const [appearance, stage] = usePendingAppearance(d.pref)
+  const shown = saved?.before === d.pref ? { ...d, pref: saved.after }
+    : appearance === d.pref ? d : { ...d, pref: appearance }
   // Several arrow presses may arrive before the native snapshot catches up.
   // Preserve the latest requested coordinate across intermediate readings.
   const [move, setMove] = useState<{ patch: Partial<Preference>; previous: Set<string> }>()
@@ -356,7 +360,9 @@ export function DeviceRow({ d, settings, inspect, focused, expand, designHover }
       if (pending) previous.add(positionKey(move.patch))
       setMove({ patch: changes, previous })
     }
+    const rollback = "dock_position" in changes || "dock_floating" in changes ? undefined : stage(changes)
     void call("device", { key: d.key, patch: changes }).catch(e => {
+      rollback?.()
       setMove(request => request?.patch === changes ? undefined : request)
       setError(localizeMessage(e))
     })

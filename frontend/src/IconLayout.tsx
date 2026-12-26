@@ -14,7 +14,10 @@ export type IconLayer = {
   w: number
   h: number
   color: string
+  tone?: "foreground" | "adaptive" | "contrast"
   track: string
+  trackAuto?: boolean
+  trackOpacity?: number
   font: string
   size: number
   bold: boolean
@@ -23,6 +26,7 @@ export type IconLayer = {
   radius: number
   opacity: number
   icon: string | null
+  iconFit?: "wide" | "stretch"
   text: string
   warning: boolean
 }
@@ -34,23 +38,24 @@ type PreviewProps = {
   layout: IconLayout
   image?: string | null
   percent: number
+  light?: boolean
 }
 
 // Use exactly the same glyphs, Windows fonts, alpha and battery colors as
 // the installed icon. Keep only the latest pending drag frame per canvas.
-export function IconPreview({ d, dock, layout, image, percent }: PreviewProps) {
+export function IconPreview({ d, dock, layout, image, percent, light = false }: PreviewProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const repaint = useRef<() => void>(() => {})
   const [failed, fail] = useState(false)
   const kind = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const name = d.pref.alias?.trim() || d.name || d.title
-  const request = { key: d.key, kind, name, dock, layout, percent,
+  const request = { key: d.key, kind, name, dock, layout, percent, light,
     image: layout.items.some(item => item.kind === "image") ? image : null }
   const latest = useRef(request)
   useLayoutEffect(() => {
     latest.current = request
     repaint.current()
-  }, [kind, name, d.key, dock, layout, percent, request.image, d.historyAt])
+  }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt])
 
   useLayoutEffect(() => {
     const canvas = ref.current!

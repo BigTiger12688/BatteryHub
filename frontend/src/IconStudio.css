@@ -240,6 +240,10 @@
 .icon-inspect .input { display: block; width: 100%; margin-top: 4px; font-size: 13px }
 .icon-inspect label, .icon-scale .label, .icon-scale output { font-size: 12px }
 .icon-inspect .icon-tools { justify-content: space-between }
+.icon-inspect .select { width: 100%; min-width: 0 }
+.icon-inspect .select__trigger { min-width: 0; font-size: 13px }
+.icon-fit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px }
+.icon-fit .button { min-width: 0; padding-inline: 4px; font-size: 12px }
 .icon-scale { width: 100%; font-variant-numeric: tabular-nums; gap: 4px }
 .icon-number, .icon-color { display: flex; align-items: center; gap: 6px; font-size: 12px }
 .icon-number { justify-content: space-between; background: var(--surface-secondary); padding: 6px 8px; border-radius: 8px }

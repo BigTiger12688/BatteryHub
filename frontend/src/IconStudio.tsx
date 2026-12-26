@@ -1,16 +1,17 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
-import { AlertDialog, Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
-  ChartArea, Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
+  ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
   RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
+import { clamp, fit, fonts, fresh, maxItems, meterFaces, nextId, starter, symbolFaces, words, type Frame } from "./IconPresets"
 import { ImageImport } from "./IconImage"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
 import { shapeLabel } from "./StudioShape"
-import { baseChart, changeShape, type Shape } from "./StudioLayers"
+import { changeShape, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
@@ -28,7 +29,6 @@ type Props = {
   onSave: (layout: IconLayout, image: string | null) => void | Promise<void>
 }
 type Draft = { layout: IconLayout; image: string | null }
-type Frame = Pick<IconLayout, "width" | "height">
 type Drag = {
   x: number; y: number; left: number; top: number
   add?: IconKind; shape?: Shape; move?: IconLayer; edge?: string
@@ -40,72 +40,16 @@ const labels: Record<IconKind, [LucideIcon, string]> = {
   history: [ChartArea, "历史电量图"],
 }
 const nameOf = (k: IconKind) => t(labels[k][1])
-const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
-const maxItems = 24
-const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
-const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
-function fit(frame: Frame, item: IconLayer): IconLayer {
-  const w = clamp(item.w, 1, frame.width), h = clamp(item.h, 1, frame.height)
-  return { ...item, w, h, x: clamp(item.x, 0, frame.width - w), y: clamp(item.y, 0, frame.height - h) }
-}
-function nextId(items: IconLayer[]) {
-  const ids = new Set(items.map(i => i.id))
-  let n = 1
-  while (ids.has("l" + n)) n++
-  return "l" + n
-}
+const tones = [
+  ["manual", "固定颜色"], ["adaptive", "随任务栏调亮度"],
+  ["foreground", "跟随任务栏文字"], ["contrast", "与下层颜色对比"],
+] as const
+
 function bounds(layout: IconLayout, item: IconLayer) {
   return {
     left: item.x / layout.width * 100 + "%", top: item.y / layout.height * 100 + "%",
     width: item.w / layout.width * 100 + "%", height: item.h / layout.height * 100 + "%",
   }
-}
-
-function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string, patch: Partial<IconLayer> = {}) {
-  const side = Math.min(layout.width, layout.height)
-  const w = kind === "bar" || words(kind) ? layout.width * .7 : side * .68
-  const h = kind === "bar" ? side * .13 : words(kind) ? side * .54 : side * .68
-  return fit(layout, {
-    kind, id: nextId(layout.items), w, h, x: (layout.width - w) / 2, y: (layout.height - h) / 2,
-    size: kind === "ring" ? (dock ? 3 : 5) : Math.round(side * .38), bold: true,
-    percent: dock, align: "center", color, track: "#485366", font: fonts[0],
-    text: "BT", opacity: 100, radius: 4, icon: null,
-    ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
-      w: layout.width * .88, h: layout.height * .68 }),
-    warning: kind === "bar" || kind === "reading" || kind === "ring", ...patch,
-  })
-}
-
-function starter(d: Device, dock: boolean, color: string, image: string | null): IconLayout {
-  const label = d.pref.dock_label ?? "value"
-  const layout: IconLayout = {
-    version: 1, width: dock ? (label === "icon" ? 32 : label === "name" ? 172 : 84) : 64,
-    height: dock ? 32 : 64, items: [],
-  }
-  function put(kind: IconKind, patch: Partial<IconLayer>) {
-    layout.items.push(fresh(layout, kind, dock, color, patch))
-  }
-  if (dock) {
-    put(image ? "image" : "icon", { x: 3, y: 3, w: 26, h: 26, icon: d.pref.dock_icon ?? null, warning: true })
-    if (label === "name") put("name", { x: 32, y: 2, w: 88, h: 23, size: 12, align: "left", color: "#d9e3ed" })
-    if (label !== "icon") {
-      put("reading", { x: layout.width - 52, y: 1, w: 50, h: 24, size: 15, color: "#f5f8ff" })
-      put("bar", { x: 33, y: 25, w: layout.width - 38, h: 4, radius: 2 })
-    }
-  } else if (image) {
-    put("image", { x: 0, y: 0, w: 64, h: 64 })
-  } else {
-    put("ring", { x: 1, y: 1, w: 62, h: 62, size: 5 })
-    put("reading", { x: 6, y: 12, w: 52, h: 40, size: 29, color: "#f5f8ff" })
-  }
-  // Windows and the app can use opposite palettes. Give the starter's
-  // light text contrast on both, as an ordinary, removable bottom layer.
-  if (layout.items.some(item => item.kind === "reading")) {
-    layout.items.unshift(fresh(layout, "shape", dock, "#172435", {
-      id: "base", x: 0, y: 0, w: layout.width, h: layout.height, radius: dock ? 9 : 32,
-    }))
-  }
-  return layout
 }
 
 function Tool({ label, icon: Icon, onPress, disabled, active, danger }: {
@@ -177,8 +121,17 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       <ImageImport layer image={image} change={picture} />
       <p>{t("此图标中的图片图层共用一张图片。")}</p>
     </>}
-    {type === "icon" && <IconPicker kind={baseIcon} value={item.icon ?? undefined}
-      disabled={false} change={icon => update({ icon: icon ?? null })} />}
+    {type === "icon" && <>
+      <IconPicker kind={baseIcon} value={item.icon ?? undefined}
+        disabled={false} change={icon => update({ icon: icon ?? null })} />
+      <div className="icon-fit" role="group" aria-label={t("图案比例")}>
+        {([["square", "方形"], ["wide", "横向"], ["stretch", "拉伸"]] as const).map(([id, label]) => {
+          const active = (item.iconFit ?? "square") === id
+          return <Button key={id} size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active}
+            onPress={() => update({ iconFit: id === "square" ? undefined : id })}>{t(label)}</Button>
+        })}
+      </div>
+    </>}
     {words(type) && <>
       {type === "text" && <label>{t("文字内容")}
         <Input aria-label={t("文字内容")} maxLength={64} value={item.text} onChange={e => update({ text: e.target.value.replace(/\p{Cc}/gu, "") })} />
@@ -209,8 +162,34 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       change={(chart, merge) => update({ chart }, merge)} />}
     {((type === "shape" && (item.geometry?.type ?? "rect") === "rect") || type === "bar") && <Scale label={t("圆角")}
       value={item.radius} min={0} max={160} set={radius => update({ radius })} />}
-    {type !== "image" && <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
-    {gauge && <Color label={t("轨道颜色")} value={item.track} set={track => update({ track })} />}
+    {type !== "image" && <>
+      <Select aria-label={t("配色方式")} value={item.tone ?? "manual"}
+        onChange={key => {
+          if (key != null) update({ tone: key === "manual" ? undefined : key as IconLayer["tone"] })
+        }}>
+        <Label>{t("配色方式")}</Label>
+        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+        <Select.Popover><ListBox>{tones.map(([id, label]) =>
+          <ListBox.Item key={id} id={id} textValue={t(label)}>
+            {t(label)}<ListBox.ItemIndicator />
+          </ListBox.Item>)}
+        </ListBox></Select.Popover>
+      </Select>
+      {(!item.tone || item.tone === "adaptive") &&
+        <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
+    </>}
+    {gauge && <>
+      <Switch aria-label={t("轨道跟随任务栏")} isSelected={!!item.trackAuto}
+        className="w-full" onChange={trackAuto => update({ trackAuto })}>
+        <Switch.Content className="w-full justify-between">
+          <span>{t("轨道跟随任务栏")}</span>
+          <Switch.Control><Switch.Thumb /></Switch.Control>
+        </Switch.Content>
+      </Switch>
+      {!item.trackAuto && <Color label={t("轨道颜色")} value={item.track} set={track => update({ track })} />}
+      <Scale label={t("轨道不透明度")} min={0} max={100} value={item.trackOpacity ?? 100}
+        set={trackOpacity => update({ trackOpacity })} />
+    </>}
     <Scale label={t("不透明度")} min={0} max={100} value={item.opacity} set={opacity => update({ opacity })} />
     {type !== "image" && <Switch aria-label={t("低电时使用警示色")} isSelected={item.warning}
       className="w-full" onChange={warning => update({ warning })}>
@@ -229,7 +208,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
   const [draft, setDraft] = useState<Draft>(() => {
     const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
     const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
-    return { layout: saved ?? starter(d, dock, color, image), image }
+    return { layout: saved ?? starter(d, settings, dock, color, image), image }
   })
   const [selected, select] = useState<string>()
   const initial = useRef(draft)
@@ -334,8 +313,13 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (JSON.stringify(layer) === JSON.stringify(item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "align", "percent", "warning", "icon", "geometry", "chart"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
+  }
+  function loadPreset(face?: Settings["tray_style"]) {
+    commit(starter(d, settings, dock, color, image, face))
+    select(undefined)
+    setZoom(1)
   }
   function resize(frame: Frame) {
     commit({ ...layout, ...frame, items: items.map(l => fit(frame, l)) })
@@ -494,7 +478,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
       }
     }
   }
-  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} />
+  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} light={light} />
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
@@ -508,10 +492,18 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
             <div className="icon-tools" onKeyDown={shortcut}>
               <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
               <Tool label={t("重做")} icon={Redo2} disabled={saving || !history.current.redo.length} onPress={() => undo(true)} />
-              <Tool label={t("重置设计")} icon={RotateCcw} disabled={saving} onPress={() => {
-                commit(starter(d, dock, color, image))
-                select(undefined)
-              }} />
+              <Tool label={t("重置设计")} icon={RotateCcw} disabled={saving} onPress={() => loadPreset()} />
+              <Dropdown>
+                <Button size="sm" variant="secondary" isDisabled={saving}>
+                  {t("载入预设")}<ChevronDown size={14} aria-hidden />
+                </Button>
+                <Dropdown.Popover>
+                  <Dropdown.Menu aria-label={t("载入预设")} onAction={id => loadPreset(id as Settings["tray_style"])}>
+                    {[...symbolFaces, ...meterFaces].map(([id, name]) =>
+                      <Dropdown.Item key={id} id={id} textValue={t(name)}><Label>{t(name)}</Label></Dropdown.Item>)}
+                  </Dropdown.Menu>
+                </Dropdown.Popover>
+              </Dropdown>
               <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}>{t("取消设计")}</Button>
               <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
                 <Check size={15} />{t(deferred ? "应用到详情" : "保存设计")}

@@ -658,6 +658,8 @@ struct IconSample {
     kind: String,
     name: String,
     dock: bool,
+    #[serde(default)]
+    light: bool,
     percent: u8,
     layout: std::sync::Arc<batteryhub::monitor::IconLayout>,
     image: Option<std::sync::Arc<str>>,
@@ -707,7 +709,7 @@ async fn preview_icon_layout(
         }
     }
     let pixels = tauri::async_runtime::spawn_blocking(move || {
-        composition.render(sample.width, sample.height)
+        composition.render_on(sample.width, sample.height, sample.light)
     })
     .await
     .map_err(|e| e.to_string())?;

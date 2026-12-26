@@ -36,9 +36,7 @@ pub(super) enum Face {
 
 // The composition editor owns its background and foreground colours. Keep
 // the exact selected ink, including white and black, for these layers.
-pub(super) fn glyph(side: usize, ink: Rgb, kind: DeviceIcon) -> Image<'static> {
-    device::glyph(side, ink, kind)
-}
+pub(super) use device::glyph;
 
 pub(super) fn warning_ink(severity: Severity) -> Option<Rgb> {
     match severity {
@@ -59,7 +57,7 @@ pub(super) fn accent(color: &str) -> Rgb {
     [r, g, b]
 }
 
-fn contrast(rgb: Rgb) -> Rgb {
+pub(super) fn contrast(rgb: Rgb) -> Rgb {
     let [r, g, b] = rgb.map(|c| {
         let v = c as f32 / 255.;
         if v <= 0.04045 {
@@ -77,7 +75,7 @@ fn contrast(rgb: Rgb) -> Rgb {
 
 // Very light or very dark custom colours otherwise disappear against
 // Explorer. Keep the hue when moving them away from the taskbar surface.
-fn visible_ink(ink: Rgb, light: bool) -> Rgb {
+pub(super) fn visible_ink(ink: Rgb, light: bool) -> Rgb {
     let [r, g, b] = ink.map(f32::from);
     let brightness = 0.299 * r + 0.587 * g + 0.114 * b;
     if light && brightness > 172. {
@@ -123,6 +121,18 @@ impl Face {
 
 pub(super) struct Painted(Face, bool);
 
+pub(super) fn foreground(light: bool) -> Rgb {
+    if light { [34, 42, 54] } else { [246, 248, 252] }
+}
+
+pub(super) fn rail(light: bool) -> Rgb {
+    if light {
+        [179, 190, 202]
+    } else {
+        [91, 102, 118]
+    }
+}
+
 fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
     let dx = (x.abs() - w + r).max(0.);
     let dy = (y.abs() - h + r).max(0.);
@@ -132,7 +142,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
 impl Painted {
     pub(super) fn image(self, side: usize) -> Image<'static> {
         let Self(face, light) = self;
-        let main = if light { [34, 42, 54] } else { [246, 248, 252] };
+        let main = foreground(light);
         let track = if light {
             [188, 199, 211]
         } else {
@@ -143,7 +153,7 @@ impl Painted {
             Face::Device(meter, ink, kind) => {
                 device::image(side, meter, visible_ink(ink, light), kind, light)
             }
-            Face::Glyph(ink, kind) => device::glyph(side, visible_ink(ink, light), kind),
+            Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {
                 let ink = visible_ink(ink, light);
                 let width = 9.5 * f32::from(meter.pct.unwrap_or_default()) / 100.;
@@ -193,29 +203,39 @@ impl Painted {
     }
 }
 fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'static> {
+    rasterize_box(side, side, pixel)
+}
+
+fn rasterize_box(
+    width: usize,
+    height: usize,
+    pixel: impl Fn(f32, f32) -> Option<Rgb>,
+) -> Image<'static> {
     // Keep the native icon's 4x4 antialiasing. Large editor previews have
     // many more physical pixels per stroke, and redraw during every drag.
-    if side > 128 {
-        supersample::<2>(side, pixel)
+    if width.max(height) > 128 {
+        supersample::<2>(width, height, pixel)
     } else {
-        supersample::<4>(side, pixel)
+        supersample::<4>(width, height, pixel)
     }
 }
 
 fn supersample<const N: usize>(
-    side: usize,
+    width: usize,
+    height: usize,
     pixel: impl Fn(f32, f32) -> Option<Rgb>,
 ) -> Image<'static> {
-    let mut pixels = Vec::with_capacity(side * side * 4);
-    let axis = |coord: usize| (coord as f32 + 0.5) * (16. / N as f32) / side as f32 - 8.;
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    let axis =
+        |coord: usize, side: usize| (coord as f32 + 0.5) * (16. / N as f32) / side as f32 - 8.;
     let count = (N * N) as u16;
-    for row in 0..side {
-        for col in 0..side {
+    for row in 0..height {
+        for col in 0..width {
             let mut sum = [0u16; 3];
             let mut hits = 0u16;
             for j in 0..N {
                 for i in 0..N {
-                    if let Some(rgb) = pixel(axis(col * N + i), axis(row * N + j)) {
+                    if let Some(rgb) = pixel(axis(col * N + i, width), axis(row * N + j, height)) {
                         for k in 0..3 {
                             sum[k] += u16::from(rgb[k]);
                         }
@@ -227,7 +247,7 @@ fn supersample<const N: usize>(
             pixels.push(((hits * 255 + count / 2) / count) as u8);
         }
     }
-    Image::new_owned(pixels, side as u32, side as u32)
+    Image::new_owned(pixels, width as u32, height as u32)
 }
 
 // Rounded, proportional strokes, sampled at the same resolution as the shell.
