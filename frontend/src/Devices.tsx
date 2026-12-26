@@ -3,7 +3,7 @@ import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
 import { StudioHistory } from "./StudioHistory"
 import { baseChart } from "./StudioLayers"
-import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
+import { type Design, type Layer, type Target, displayDesign, position, readLayouts, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { motion } from "motion/react"
 import { memo, useMemo, useState, type CSSProperties } from "react"
@@ -534,7 +534,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
       {shown.length ? (
         <div className="devices">
           {shown.map(d => {
-            const design = resolveDesign(layouts, "overview", d.key)
+            const design = displayDesign(layouts, "overview", d)
             return <Tile d={d} design={design} settings={settings} key={d.key} open={inspect}
               updated={design?.items.some(item => item.kind === "updated" || item.chart) ? updated : undefined} />
           })}
@@ -576,7 +576,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
   const list = snap.devices
     .filter(d => iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
-    .map(d => ({ d, design: focused ? resolveHover(layouts, d.key, snap.settings) : resolveDesign(layouts, "tray", d.key) }))
+    .map(d => ({ d, design: displayDesign(layouts, focused ? "hover" : "tray", d, snap.settings) }))
   const first = list[0]
   if (focused && first?.design?.width) {
     const { d, design } = first

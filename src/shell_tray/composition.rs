@@ -5,7 +5,7 @@ use batteryhub::{
     Device, DeviceIcon,
     alerts::Alert,
     localize,
-    monitor::{IconLayout, Settings, hardware_warning, valid_icon_image},
+    monitor::{IconLayout, Settings, battery_rules, hardware_warning, valid_icon_image},
 };
 use std::sync::Arc;
 
@@ -124,6 +124,8 @@ impl Composition {
         icon: Option<DeviceIcon>,
     ) -> Option<Self> {
         let layout = layout.as_ref().filter(|layout| layout.valid(dock))?;
+        let (layout, artwork) = battery_rules::select(d, &layout.rules, |r| r.condition)
+            .map_or((layout, artwork), |r| (&r.design, &r.image));
         let image = if layout.needs_image() {
             Some(
                 artwork
@@ -175,6 +177,81 @@ mod tests {
         assert_eq!(tray.icon, DeviceIcon::Microphone);
         s.edit(&d.key).dock_layout = Some(example_layout(64, 64, "image"));
         assert!(Composition::from_device(d, &s, true).is_none());
+    }
+
+    #[test]
+    fn battery_rules_swap_artwork_across_all_icon_surfaces_and_restore_defaults() {
+        use batteryhub::monitor::{IconRule, battery_rules::Condition};
+        let mut s = Settings::default();
+        let mut d = Device {
+            key: "device-a".into(),
+            connected: true,
+            percent: 10,
+            ..Default::default()
+        };
+        let artwork: Arc<str> = "ff2222ff".repeat(4096).into();
+        let design = |dock| {
+            let mut layout = if dock {
+                example_layout(84, 28, "bar")
+            } else {
+                example_layout(64, 64, "bar")
+            };
+            Arc::make_mut(&mut layout).rules = vec![
+                IconRule {
+                    condition: Condition::Range { min: 0, max: 10 },
+                    design: if dock {
+                        example_layout(130, 34, "image")
+                    } else {
+                        example_layout(64, 64, "image")
+                    },
+                    image: Some(artwork.clone()),
+                },
+                IconRule {
+                    condition: Condition::Charging,
+                    design: if dock {
+                        example_layout(120, 24, "reading")
+                    } else {
+                        example_layout(64, 64, "reading")
+                    },
+                    image: None,
+                },
+            ];
+            layout
+        };
+        s.single_tray_layout = Some(design(false));
+        s.device_tray_layout = Some(design(false));
+        s.edit(&d.key).dock_layout = Some(design(true));
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        let all = |d: &Device, s: &Settings| {
+            [
+                Composition::from_group(d, s).unwrap(),
+                Composition::from_device(d, s, false).unwrap(),
+                Composition::from_device(d, s, true).unwrap(),
+            ]
+        };
+        let low = all(&d, &s);
+        assert_eq!(low[2].layout.width, 130);
+        assert!(low.iter().all(|c| c.image.as_ref() == Some(&artwork)));
+        d.charging = true;
+        let charging = all(&d, &s);
+        assert!(
+            charging
+                .iter()
+                .all(|c| c.image.is_none() && c.layout.items[0].kind == "reading")
+        );
+        d.charging = false;
+        d.percent = 11;
+        assert!(
+            all(&d, &s)
+                .iter()
+                .all(|c| c.image.is_none() && c.layout.items[0].kind == "bar")
+        );
+        d.percent = 0;
+        s.edit(&d.key).tray_layout = Some(example_layout(64, 64, "icon"));
+        let independent = all(&d, &s);
+        assert_eq!(independent[1].layout.items[0].kind, "icon");
+        assert_eq!(independent[0].layout.items[0].kind, "image");
+        assert_eq!(independent[2].layout.items[0].kind, "image");
     }
 
     #[test]

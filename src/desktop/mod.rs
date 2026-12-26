@@ -570,6 +570,9 @@ fn snapshot(
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
+            if !d.batteries.is_empty() {
+                row["reportedFull"] = (d.reported_full() == Some(true)).into();
+            }
             row["hardwareLow"] = batteryhub::monitor::hardware_warning(d).into();
             row["holding"] = d.holding().into();
             row["asleep"] = (d.asleep && !d.holding()).into();
@@ -770,6 +773,9 @@ enum IconReading {
     Device,
     Offline,
     Unknown,
+    Low,
+    Medium,
+    High,
 }
 
 #[derive(serde::Deserialize)]
@@ -832,6 +838,23 @@ async fn preview_icon_layout(
             }
             IconReading::Offline => composition.reading = "×".into(),
             IconReading::Unknown => {}
+            state @ (IconReading::Low | IconReading::Medium | IconReading::High) => {
+                let level = match state {
+                    IconReading::Low => "Low",
+                    IconReading::Medium => "Medium",
+                    _ => "High",
+                };
+                composition.use_device(
+                    &batteryhub::Device {
+                        connected: true,
+                        key: sample.key.clone(),
+                        level: level.into(),
+                        percent: 0,
+                        ..Default::default()
+                    },
+                    &m.settings,
+                );
+            }
         }
         if device.is_some() {
             composition.load_charts(&m, &sample.key);
@@ -855,10 +878,16 @@ fn layout_runtime(layouts: &str, page: Option<&str>, hover_key: Option<&str>) ->
     if root["version"] != 1 {
         return false;
     }
-    let has_runtime = |design: &Value| {
+    let has_layer = |design: &Value| {
         design["items"]
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item["kind"] == "runtime"))
+    };
+    let has_runtime = |design: &Value| {
+        has_layer(design)
+            || design["rules"]
+                .as_array()
+                .is_some_and(|rules| rules.iter().any(|rule| has_layer(&rule["design"])))
     };
     if let (Some("hover"), Some(key)) = (page, hover_key) {
         // A blank, explicitly saved hover canvas also overrides the legacy

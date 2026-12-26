@@ -3,14 +3,16 @@ import { t } from "./i18n"
 import { call, type Device, type Settings } from "./model"
 import { deviceLevels } from "./thresholds"
 import { sameDesignData } from "./StudioLayers"
+import { activeRule } from "./batteryRules"
 
 // Only draw badges on screen. Track the fields that affect the native renderer.
 export function badgeData(d: Device, settings: Settings) {
   const p = d.pref
+  const layout = activeRule(p.dock_layout?.rules, d)?.design ?? p.dock_layout
   return [d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
     d.connected,d.live,d.asleep,d.holding,p.display_icon,p.dock_size ?? settings.dock_size,p.dock_label,
     p.dock_icon,p.dock_color,p.dock_style,p.dock_layout,p.dock_image,deviceLevels(d,settings),
-    p.dock_layout?.items.some(l => l.kind === "history") && d.historyAt]
+    d.reportedFull,layout?.items.some(l => l.kind === "history") && d.historyAt]
 }
 
 type Props = {

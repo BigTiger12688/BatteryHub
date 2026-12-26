@@ -599,6 +599,7 @@ pub(crate) fn example_layout(
     use batteryhub::monitor::{IconLayer, IconLayout};
     std::sync::Arc::new(IconLayout {
         version: 1,
+        rules: Vec::new(),
         width,
         height,
         items: vec![IconLayer {

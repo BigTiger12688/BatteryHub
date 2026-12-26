@@ -19,6 +19,10 @@ export function equal(a: Revision, b: Revision) {
   if (!a || !b || a.width !== b.width || a.height !== b.height || a.radius !== b.radius || a.background !== b.background ||
     a.gradient !== b.gradient || a.ink !== b.ink || a.items.length !== b.items.length ||
     !sameDesignData(a.outline, b.outline)) return false
+  if (a.rules !== b.rules && (a.rules?.length !== b.rules?.length || a.rules?.some((r, i) => {
+    const other = b.rules?.[i]
+    return !other || !sameDesignData(r.condition, other.condition) || !equal(r.design, other.design)
+  }))) return false
   return a.items.every((l, i) => {
     const r = b.items[i]
     return l === r || sameDesignData(normalized(l), normalized(r))
@@ -37,6 +41,7 @@ type Workspace = {
   drafts: Map<string, Draft>
   device: string
   scope: string | null
+  variant: number
   index: number
   scale: boolean
 }

@@ -1,4 +1,5 @@
 import { gameStrings } from "./gameStrings"
+import { batteryRuleStrings } from "./batteryRuleStrings"
 import { profileLabels } from "./profileLabels"
 import { personalizationLabels } from "./personalizationLabels"
 import { displayStrings } from "./displayStrings"
@@ -13,6 +14,7 @@ import { call } from "./model"
 import { palettes } from "./palettes"
 
 const labels: Record<string, string> = {
+  ...batteryRuleStrings,
   ...gameStrings,
   ...Object.fromEntries(palettes.map(item => [item.zh, item.name])),
   ...helpLabels,

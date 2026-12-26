@@ -1,5 +1,6 @@
 //! Device icon designs use logical coordinates. No paths, executable markup
 //! or platform font handles are stored in the settings file.
+use super::battery_rules;
 use crate::DeviceIcon;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
@@ -101,6 +102,16 @@ pub struct IconLayout {
     pub height: u16,
     /// Back to front in painting order.
     pub items: Vec<IconLayer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<IconRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconRule {
+    pub condition: battery_rules::Condition,
+    pub design: Arc<IconLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +185,13 @@ impl IconLayout {
         self.version == 1
             && size_ok
             && self.items.len() <= 24
+            && battery_rules::valid(self.rules.iter().map(|r| r.condition))
+            && self.rules.iter().all(|r| {
+                r.design.rules.is_empty()
+                    && r.design.valid(dock)
+                    && r.image.is_some() == r.design.needs_image()
+                    && r.image.as_deref().is_none_or(valid_icon_image)
+            })
             && self.items.iter().enumerate().all(|(i, layer)| {
                 matches!(
                     layer.kind.as_str(),
@@ -301,10 +319,33 @@ mod tests {
             .collect();
         IconLayout {
             version: 1,
+            rules: Vec::new(),
             width,
             height,
             items,
         }
+    }
+
+    #[test]
+    fn battery_rules_require_distinct_conditions_and_usable_non_nested_artwork() {
+        use super::{IconRule, battery_rules::Condition};
+        let mut icon = layout(64, 64, &["bar"]);
+        let low = IconRule {
+            condition: Condition::Range { min: 0, max: 10 },
+            design: Arc::new(layout(64, 64, &["image"])),
+            image: None,
+        };
+        icon.rules.push(low);
+        assert!(!icon.valid(false));
+        icon.rules[0].image = Some("55aaffff".repeat(4096).into());
+        assert!(icon.valid(false));
+        let nested = icon.clone();
+        icon.rules.push(icon.rules[0].clone());
+        assert!(!icon.valid(false));
+        icon.rules[1].condition = Condition::Charging;
+        assert!(icon.valid(false));
+        icon.rules[1].design = Arc::new(nested);
+        assert!(!icon.valid(false));
     }
 
     #[test]

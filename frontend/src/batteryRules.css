@@ -1,0 +1,51 @@
+.battery-rules { display: grid; gap: 5px; min-width: 0; container-type: inline-size; flex: none }
+.icon-studio .battery-rules { padding: 8px var(--studio-gap); border-bottom: var(--studio-divider) }
+.card-studio .battery-rules { border-block: 1px solid var(--separator); padding-block: 9px }
+.rule-row, .rule-chips, .rule-buttons, .battery-rules > p {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.rule-row { row-gap: 6px }
+.rule-row .button { flex-shrink: 0; font-size: 12px; height: 29px; min-height: 29px; gap: 4px }
+.rule-chips { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--separator) transparent }
+.rule-chips .button { font-variant-numeric: tabular-nums; padding-inline: 10px }
+.rule-chips .button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 650 }
+.rule-buttons { flex: none; margin-inline-start: auto }
+.rule-buttons .rule-mini { display: none }
+.rule-buttons .button > span { overflow: hidden; text-overflow: ellipsis }
+.battery-rules > p, .rule-dialog p { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0 }
+.battery-rules > p > svg { flex: none }
+.rule-popover { max-width: min(296px, 92vw) }
+.rule-dialog { display: grid; gap: 12px; padding: 16px; font-size: 13px; color: var(--foreground) }
+.rule-limits { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+.rule-limits label { min-width: 0; display: grid; gap: 6px; font-size: 12px }
+.rule-limits label span, .rule-dialog footer { display: flex; align-items: center; gap: 8px }
+.rule-limits .input { min-width: 0; width: 100%; height: 34px; font-variant-numeric: tabular-nums }
+.rule-dialog p[role=alert] { color: var(--danger) }
+.rule-dialog footer { justify-content: flex-end }
+@container (max-width: 520px) {
+  .rule-row { flex-wrap: wrap }
+  .rule-chips { flex: 1 1 120px }
+  .rule-buttons { flex-basis: 100%; margin: 0 }
+  .rule-buttons .button { flex: 1 }
+}
+@container iconstudio (max-height: 630px) {
+  .icon-studio .battery-rules > p { display: none }
+  .icon-studio .battery-rules { padding-block: 4px }
+  .icon-studio .rule-row { flex-wrap: nowrap; gap: 3px }
+  .icon-studio .rule-chips { scrollbar-width: none; flex: 0 1 auto }
+  .icon-studio .rule-chips[data-many=true] > [aria-pressed=false]:not(:first-child) { display: none }
+  .icon-studio .rule-chips[data-many=true]:has([aria-pressed=true]:not(:first-child)) > :first-child { display: none }
+  .icon-studio .rule-chips[data-many=true] > .button { max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+  .icon-studio .rule-buttons { flex: 0 0 auto; margin-inline-start: auto }
+  .icon-studio .rule-row .button { padding-inline: 6px }
+  .icon-studio .rule-buttons .button { max-width: 26cqw; text-overflow: ellipsis; overflow: hidden }
+  .icon-studio .rule-buttons svg { flex-shrink: 0 }
+}
+@container iconstudio (max-height: 630px) and (max-width: 420px) {
+  .icon-studio .rule-buttons .button { gap: 0; width: 40px; min-width: 40px }
+  .icon-studio .rule-buttons .button > span { display: none }
+  .icon-studio .rule-buttons .rule-mini { display: inline-block }
+}

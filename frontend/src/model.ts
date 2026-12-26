@@ -241,6 +241,7 @@ export type Device = {
   name: string
   title: string
   inferredFull?: boolean
+  reportedFull?: boolean
   full?: boolean
   via: string
   kind: string

@@ -19,6 +19,8 @@ import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
 import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
+import { BatteryRuleEditor } from "./BatteryRuleEditor"
+import { baseOnly, editVariant, example, withRules, type Rule } from "./batteryRules"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localizeMessage } from "./i18n"
 import type { Snapshot } from "./model"
@@ -330,6 +332,7 @@ export function CardStudio({ snap, session, entry }: {
   const [scope, setScope] = useState<string | null>(() => entry?.key ?? session.resume()?.scope ?? null)
   const [tooLarge, setTooLarge] = useState(false)
   const [index, select] = useState(() => entry ? -1 : session.resume()?.index ?? -1)
+  const [chosen, choose] = useState(() => entry ? -1 : session.resume()?.variant ?? -1)
   const [preview, setPreview] = useState<Design>()
   const [scale, setScale] = useState(() => session.resume()?.scale ?? true)
   const [device, setDevice] = useState(() => entry?.key ?? session.resume()?.device ?? "")
@@ -355,9 +358,14 @@ export function CardStudio({ snap, session, entry }: {
   const edits = scope == null ? global : drafts.get(scope) ?? histories(devicePair(saved, scope))
   const current = edits[target]
   const base = current.now ?? global[target].now
-  const source = target === "hover"
+  const root = useMemo(() => target === "hover"
     ? editablePopup(base ?? hoverTemplate(edits.tray.now ?? global.tray.now, snap.settings))
-    : base ?? template(target)
+    : base ?? template(target), [target, base, edits.tray.now, global.tray.now, snap.settings])
+  const rules = root.rules ?? []
+  const variant = rules[chosen] ? chosen : -1
+  const rule = rules[variant]
+  const source = useMemo(() => rule?.design ?? baseOnly(root), [rule, root])
+  const sample = useMemo(() => rule ? example(d, rule.condition) : d, [rule, d])
   const design = preview ?? source
   const selected = design.items[index]
   const overlapped = selected && design.items.some((layer, i) => i > index &&
@@ -387,13 +395,14 @@ export function CardStudio({ snap, session, entry }: {
   }), [choices, scope, saved, drafts, target])
   const { retain } = session
   useLayoutEffect(() => {
-    retain(changed ? { target, global, drafts, device, scope, index, scale } : null)
-  }, [changed, target, global, drafts, device, scope, index, scale, retain])
+    retain(changed ? { target, global, drafts, device, scope, variant, index, scale } : null)
+  }, [changed, target, global, drafts, device, scope, variant, index, scale, retain])
   const starter = !changed && !base
   const limit = layerLimit(target)
   const atLimit = source.items.length >= limit
   function switchScope(key: string | null) {
     cancel()
+    choose(-1)
     if (key != null) setDevice(key)
     setScope(key)
     last.current.key = ""
@@ -405,7 +414,7 @@ export function CardStudio({ snap, session, entry }: {
     else setDrafts(new Map(drafts).set(scope, draft))
     setTooLarge(false)
   }
-  function update(now: Revision, merge = "") {
+  function updateRoot(now: Revision, merge = "") {
     if (equal(current.now, now)) return
     const at = performance.now()
     const combine = merge && merge === last.current.key && at - last.current.at < 550
@@ -414,6 +423,20 @@ export function CardStudio({ snap, session, entry }: {
       before: combine ? current.before : [...current.before.slice(-49), current.now],
       now, after: [],
     })
+  }
+  function changeRule(id: number) {
+    cancel()
+    choose(id)
+    select(-1)
+    last.current.key = ""
+  }
+  function changeRules(next: Rule<Design>[], id: number) {
+    changeRule(id)
+    updateRoot(withRules(root, next))
+  }
+  function update(now: Revision, merge = "") {
+    if (!now) changeRule(-1)
+    updateRoot(now && editVariant(root, variant, now), merge && variant + "/" + merge)
   }
   function undo(redo = false) {
     const from = redo ? current.after : current.before
@@ -425,9 +448,11 @@ export function CardStudio({ snap, session, entry }: {
     last.current.key = ""
     // Inspector edits reuse untouched layers. Keep the selection when only
     // its properties changed, but never jump to another layer after reorder.
-    const sameLayer = selected && next.now?.items[index]?.kind === selected.kind
-      && next.now.items.length === design.items.length
-      && next.now.items.every((layer, i) => i === index || layer === design.items[i])
+    const previous = next.now?.rules?.[variant]?.design ?? next.now
+    if (!next.now?.rules?.[variant]) choose(-1)
+    const sameLayer = selected && previous?.items[index]?.kind === selected.kind
+      && previous.items.length === design.items.length
+      && previous.items.every((layer, i) => i === index || layer === design.items[i])
     if (!sameLayer) select(-1)
     stage.current?.focus({ preventScroll: true })
   }
@@ -439,9 +464,9 @@ export function CardStudio({ snap, session, entry }: {
     const pairs = new Map(Object.entries(saved.byDevice || {}))
     for (const [key, draft] of drafts) pairs.set(key, designs(draft))
     if (starter) {
-      if (scope == null) data[target] = design
-      else pairs.set(scope, { ...pairs.get(scope), [target]: design })
-      update(design)
+      if (scope == null) data[target] = root
+      else pairs.set(scope, { ...pairs.get(scope), [target]: root })
+      updateRoot(root)
     }
     const card_layouts = writeLayouts({ ...data, byDevice: Object.fromEntries(pairs) })
     if (new TextEncoder().encode(card_layouts).length > layoutByteLimit) {
@@ -452,6 +477,7 @@ export function CardStudio({ snap, session, entry }: {
   }
   function discard() {
     cancel()
+    choose(-1)
     setGlobal(histories(saved))
     setDrafts(new Map())
     setTooLarge(false)
@@ -631,6 +657,7 @@ export function CardStudio({ snap, session, entry }: {
               aria-pressed={target === key} onPress={() => {
                 cancel()
                 setTarget(key)
+                choose(-1)
                 last.current.key = ""
                 select(-1)
               }}>
@@ -682,7 +709,8 @@ export function CardStudio({ snap, session, entry }: {
               const item = copies.find(item => item.key === key)
               if (!item) return
               cancel()
-              update(structuredClone(item.layout))
+              changeRule(-1)
+              updateRoot(structuredClone(item.layout))
               select(-1)
             }}>
               <Dropdown.Section>
@@ -723,6 +751,10 @@ export function CardStudio({ snap, session, entry }: {
           </AlertDialog.Backdrop>
         </AlertDialog>}
       </div>
+      <BatteryRuleEditor rules={rules} selected={variant} change={changeRule} disabled={session.saving}
+        add={condition => changeRules([...rules, { condition, design: structuredClone(source) }], rules.length)}
+        edit={condition => changeRules(rules.map((r, i) => i === variant ? { ...r, condition } : r), variant)}
+        remove={() => changeRules(rules.filter((_, i) => i !== variant), -1)} />
       {session.error && <p role="alert">{localizeMessage(session.error)}</p>}
       {tooLarge && <p role="alert">{t("设计总大小超过 2 MiB，请减少图层或恢复部分设备跟随。")}</p>}
       <div className="studio-workbench">
@@ -746,7 +778,7 @@ export function CardStudio({ snap, session, entry }: {
           <div className="studio-stage" onPointerDown={() => select(-1)}>
             <div className="studio-art" ref={stage} tabIndex={0} aria-label={title}
               style={{ aspectRatio: w + "/" + design.height, maxWidth: w * 1.35 }}>
-              <CardFace design={design} target={target} settings={snap.settings} d={d} updated={snap.updated} />
+              <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} />
               {design.items.map((item, i) => (
                 <button type="button" key={i} className="studio-hit" style={position(item, target, design.height, design.width)}
                   data-layer-kind={item.kind} aria-label={name(item.kind, target) + " " + (i + 1)} aria-pressed={i === index}

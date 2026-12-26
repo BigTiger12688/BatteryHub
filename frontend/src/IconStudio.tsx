@@ -7,6 +7,8 @@ import {
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
 import { iconReading } from "./reading"
+import { BatteryRuleEditor, ruleTitle } from "./BatteryRuleEditor"
+import { baseOnly, editVariant, withRules, type Rule } from "./batteryRules"
 import {
   clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, maxItems, meterFaces, nextId,
   readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
@@ -45,6 +47,12 @@ type Props = {
   onSave: (layout: IconLayout, image: string | null) => void | Promise<void>
 }
 type Draft = { layout: IconLayout; image: string | null }
+const hasImage = (layout: IconLayout) => layout.items.some(l => l.kind === "image")
+function issue(layout: IconLayout, image?: string | null) {
+  if (!image && hasImage(layout)) return t("请为图片图层导入图片，或删除该图层。")
+  if (layout.items.some(l => !l.font.trim())) return t("请选择一个有效的字体名称。")
+  return layout.items.some(l => l.opacity && (l.kind !== "text" || l.text.trim())) ? "" : t("请添加一个可见图层。")
+}
 type Drag = {
   x: number; y: number; left: number; top: number
   add?: IconKind; shape?: Shape; move?: IconLayer; edge?: string
@@ -226,6 +234,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const [draft, setDraft] = useState<Draft>(() => readIconDesign(d, settings, dock))
+  const [chosen, choose] = useState(-1)
   const [selected, selectLayer] = useState<string>()
   const [panel, showPanel] = useState<typeof panels[number][0]>("library")
   const inspector = useRef<HTMLElement>(null)
@@ -253,7 +262,11 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     setGhost(undefined)
   })
   const history = useRef({ undo: [] as Draft[], redo: [] as Draft[], last: "", time: 0 })
-  const { layout, image } = draft
+  const rules = draft.layout.rules ?? []
+  const variant = rules[chosen] ? chosen : -1
+  const rule = rules[variant]
+  const layout = rule?.design ?? baseOnly(draft.layout)
+  const image = rule ? rule.image ?? null : draft.image
   const { items, width, height } = layout
   const painting = preview ?? layout
   // A temporary blank family while the user types must not invalidate
@@ -265,10 +278,9 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
   const item = items[index]
   const hit = active.items.find(l => l.id === selected)
   const full = items.length >= maxItems
-  const missing = !image && items.some(l => l.kind === "image")
-  const problem = missing ? t("请为图片图层导入图片，或删除该图层。") :
-    items.some(l => !l.font.trim()) ? t("请选择一个有效的字体名称。") :
-    !items.some(l => l.opacity && (l.kind !== "text" || l.text.trim())) ? t("请添加一个可见图层。") : ""
+  const problem = issue(layout, image) || (rule && issue(draft.layout, draft.image)
+    ? ruleTitle() + " · " + issue(draft.layout, draft.image) : "") ||
+    rules.map(r => issue(r.design, r.image) && ruleTitle(r.condition) + " · " + issue(r.design, r.image)).find(Boolean)
 
   // Zoom the work area independently of the Windows-size preview. Keep a
   // selected layer in view without snapping the viewport on each edit.
@@ -315,10 +327,28 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
 
   async function save(after = onClose) {
     if (problem) return
-    await persist(() => onSave(layout, items.some(l => l.kind === "image") ? image : null), after)
+    await persist(() => onSave(draft.layout, hasImage(draft.layout) ? draft.image : null), after)
   }
 
   function commit(next: IconLayout, merge = "", picture = image) {
+    const nextLayout = editVariant(draft.layout, variant, next, hasImage(next) ? picture : null)
+    commitAll(nextLayout, merge && variant + "/" + merge, rule ? draft.image : picture)
+  }
+  function changeRule(id: number, list = rules) {
+    cancelDrag()
+    choose(id)
+    select(undefined)
+    setZoom(1)
+    setReading("sample")
+    const condition = list[id]?.condition
+    setPercent(condition?.kind === "range" ? Math.round((condition.min + condition.max) / 2) : 76)
+    history.current.last = ""
+  }
+  function changeRules(next: Rule<IconLayout>[], id: number) {
+    changeRule(id, next)
+    commitAll(withRules(draft.layout, next))
+  }
+  function commitAll(next: IconLayout, merge = "", picture = draft.image) {
     const h = history.current
     const time = performance.now()
     if (!merge || merge !== h.last || time - h.time > 560) {
@@ -337,7 +367,9 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     ;(redo ? h.undo : h.redo).push(draft)
     h.last = ""
     setDraft(next)
-    if (!next.layout.items.some(l => l.id === selected)) select(undefined)
+    const other = next.layout.rules?.[variant]
+    if (!other && rule) changeRule(-1)
+    else if (!(other?.design ?? next.layout).items.some(l => l.id === selected)) select(undefined)
     stage.current?.focus({ preventScroll: true })
   }
   function update(patch: Partial<IconLayer>, group?: string) {
@@ -361,7 +393,8 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     if (!source || source.key === d.key) return
     const design = readIconDesign(source, settings, dock)
     if (sameDesignData(design, draft)) return
-    commit(structuredClone(design.layout), "", design.image)
+    changeRule(-1)
+    commitAll(structuredClone(design.layout), "", design.image)
     select(undefined)
     setZoom(1)
     showPanel("stack")
@@ -421,7 +454,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
       return
     }
     const old = initial.current
-    if (old.image !== image || !sameDesignData(old.layout, layout)) setConfirmClose({ proceed, switching })
+    if (!sameDesignData(old, draft)) setConfirmClose({ proceed, switching })
     else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
@@ -525,7 +558,13 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
       }
     }
   }
-  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} reading={reading} light={light} />
+  const c = rule?.condition
+  const state = c?.kind
+  const band = c?.kind === "range" ? c : undefined
+  const level = !state ? reading : state === "sleep" ? "unknown" :
+    state === "range" || state === "charging" || state === "full" ? "sample" : state
+  const pct = state === "full" ? 100 : band ? clamp(percent, band.min, band.max) : percent
+  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={pct} reading={level} light={light} />
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
@@ -580,6 +619,11 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
               </Button>
             </div>
           </Modal.Header>
+          <BatteryRuleEditor rules={rules} selected={variant} change={changeRule} disabled={saving}
+            add={condition => changeRules([...rules, { condition, design: structuredClone(layout),
+              ...(hasImage(layout) && image ? { image } : {}) }], rules.length)}
+            edit={condition => changeRules(rules.map((r, i) => i === variant ? { ...r, condition } : r), variant)}
+            remove={() => changeRules(rules.filter((_, i) => i !== variant), -1)} />
           {(error || problem) && <div role="alert" className="icon-save-error">{error || problem}</div>}
           <Modal.Body className="icon-body">
             <div className="icon-workspace" data-panel={panel} inert={saving} onKeyDown={keys} onPointerMove={e => move(e, false)}
@@ -687,7 +731,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
                   <div style={{ width: dock ? width : 16, height: dock ? height : 16 }}>{render}</div>
                 </div>
                 <div className="icon-reading-control">
-                  <Dropdown>
+                  {c ? <span>{ruleTitle(c)}</span> : <Dropdown>
                     <Button variant="ghost" size="sm" aria-label={t("预览状态") + " · " + t(readings[reading])}>
                       {t(readings[reading])}<ChevronDown size={13} />
                     </Button>
@@ -699,14 +743,14 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
                           </Dropdown.Item>)}
                       </Dropdown.Menu>
                     </Dropdown.Popover>
-                  </Dropdown>
-                  {reading === "sample" ?
-                    <Slider aria-label={t("示例电量")} value={percent} minValue={0} maxValue={100}
+                  </Dropdown>}
+                  {level === "sample" && state !== "full" && (!band || band.min !== band.max) ?
+                    <Slider aria-label={t("示例电量")} value={pct} minValue={band?.min ?? 0} maxValue={band?.max ?? 100}
                       onChange={n => typeof n === "number" && setPercent(n)}>
                       <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
                     </Slider> : <span className="truncate" title={d.title}>{d.title}</span>}
-                  <span>{reading === "sample" ? percent + "%" : reading === "device" ? iconReading(d) :
-                    reading === "offline" ? "×" : "—"}</span>
+                  <span>{level === "sample" ? pct + "%" : level === "device" ? iconReading(d) :
+                    level === "offline" ? "×" : level === "unknown" ? "—" : ""}</span>
                 </div>
               </section>
               <section className="icon-properties" ref={inspector}>

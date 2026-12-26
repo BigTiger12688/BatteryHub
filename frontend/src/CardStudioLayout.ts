@@ -2,6 +2,8 @@ import { baseChart, baseGauge, chartMetrics, openSpot, parseChart, parseGauge, p
   type ChartMetric, type ChartStyle, type GaugeStyle, type Geometry, type Point } from "./StudioLayers.ts"
 import { deviceSymbol } from "./deviceSymbols.ts"
 import { fontName } from "./StudioFonts.ts"
+import { accepts, activeRule, baseOnly, type Condition, type Rule } from "./batteryRules.ts"
+import type { Device } from "./model"
 export type { Point }
 
 /**
@@ -43,6 +45,7 @@ export type Layer = {
   showIcon?: boolean
 }
 export type Design = {
+  rules?: Rule<Design>[]
   // A hover design with a width describes the entire popup, edge to edge.
   // Previously only the inner 326px card was stored.
   width?: number
@@ -201,6 +204,10 @@ export function hoverField(kind: Kind) {
 // A previous tray design becomes the starting point, never a nested, locked
 // card. Once edited, the whole canvas is saved independently of the list.
 export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
+  if (tray?.rules?.length) return {
+    ...hoverTemplate(baseOnly(tray), settings),
+    rules: tray.rules.map(r => ({ condition: r.condition, design: hoverTemplate(r.design, settings) })),
+  }
   const runtime = settings?.record && settings.hover_runtime
   const base = tray ?? {
     height: 68, radius: 14, background: "", gradient: "", ink: "",
@@ -230,6 +237,10 @@ export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
 // another device must not save a new design or change any inheritance.
 export function editablePopup(body: Design): Design {
   if (body.width != null) return body
+  if (body.rules?.length) return {
+    ...editablePopup(baseOnly(body)),
+    rules: body.rules.map(r => ({ condition: r.condition, design: editablePopup(r.design) })),
+  }
   const height = body.height + 112
   return {
     ...body, width: 344, height,
@@ -287,7 +298,7 @@ function color(value: unknown) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : ""
 }
 
-function parseDesign(input: unknown, target: Target): Design | undefined {
+function parseDesign(input: unknown, target: Target, allowRules = true): Design | undefined {
   if (!object(input) || !Array.isArray(input.items)) return
   const popup = target === "hover" && typeof input.width === "number" && Number.isFinite(input.width)
   const canvasWidth = popup ? clamp(Number(input.width), ...popupBounds.width) : width[target]
@@ -334,6 +345,17 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
       input.outline.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) {
     d.outline = input.outline.map(([x, y]) => [clamp(x, 0, 100), clamp(y, 0, 100)])
   }
+  if (allowRules && Array.isArray(input.rules)) {
+    const rules: Rule<Design>[] = []
+    for (const raw of input.rules.slice(0, 109)) {
+      if (!object(raw) || !object(raw.condition)) continue
+      const c = raw.condition as Condition
+      if (!accepts(rules, c)) continue
+      const design = parseDesign(raw.design, target, false)
+      if (design) rules.push({ condition: c.kind === "range" ? { kind: c.kind, min: c.min, max: c.max } : { kind: c.kind }, design })
+    }
+    if (rules.length) d.rules = rules
+  }
   return d
 }
 
@@ -358,6 +380,15 @@ export function resolveDesign(layouts: Layouts, target: Target, key: string) {
 
 export function resolveHover(layouts: Layouts, key: string, settings?: HoverSettings): Design {
   return resolveDesign(layouts, "hover", key) ?? hoverTemplate(resolveDesign(layouts, "tray", key), settings)
+}
+
+export function displayDesign(layouts: Layouts, target: Target, d: Device, settings?: HoverSettings) {
+  const root = resolveDesign(layouts, target, d.key)
+  if (root) return activeRule(root.rules, d)?.design ?? root
+  if (target === "hover") {
+    const tray = resolveDesign(layouts, "tray", d.key)
+    return hoverTemplate(tray && (activeRule(tray.rules, d)?.design ?? baseOnly(tray)), settings)
+  }
 }
 
 function hasDesign(pair: Pair) {

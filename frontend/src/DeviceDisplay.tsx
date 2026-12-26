@@ -6,6 +6,8 @@ import {
 import { localizeMessage, t } from "./i18n"
 import { CustomIcon, ImageImport } from "./IconImage"
 import { IconPreview } from "./IconLayout"
+import { activeRule } from "./batteryRules"
+import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { meterFaces, symbolFaces } from "./IconPresets"
@@ -129,6 +131,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const p = d.pref
   const inherited = !dock && !hasTrayDesign(p) && !!settings.device_tray_layout
   const layout = dock ? p.dock_layout : inherited ? settings.device_tray_layout : p.tray_layout
+  const rule = activeRule(layout?.rules, d)
+  const shown = rule?.design ?? layout
   const dark = useDarkMode(settings.dark)
   const base = p.display_icon ?? d.icon ?? d.kind
   const icon = dock ? p.dock_icon : p.tray_icon
@@ -181,15 +185,16 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
         <Button variant="ghost" size="sm" isDisabled={disabled}>{resetLabel}</Button>
       </ConfirmAction> : <Button variant="ghost" size="sm" isDisabled={disabled || !custom} onPress={reset}>{resetLabel}</Button>}
     </div>
-    {layout ? <div className="channel-result">
+    {layout && shown ? <div className="channel-result">
       <div className="display-field display-caption">
-        <span className="flex items-center gap-1"><Layers size={13} />{t("图层")} · {layout.items.length}</span>
-        <span>{t("预览")} · 76%</span>
-        <span>{layout.width} × {layout.height}</span>
+        <span className="flex items-center gap-1"><Layers size={13} />{t("图层")} · {shown.items.length}</span>
+        <span>{layout.rules?.length ? ruleTitle(rule?.condition) : t("预览") + " · 76%"}</span>
+        <span>{shown.width} × {shown.height}</span>
       </div>
       {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
-        <div style={{ width: dock ? layout.width : 48, aspectRatio: layout.width / layout.height }}>
-          <IconPreview d={d} dock={dock} image={image} layout={layout} percent={76} light={!onDark} />
+        <div style={{ width: dock ? shown.width : 48, aspectRatio: shown.width / shown.height }}>
+          <IconPreview d={d} dock={dock} image={rule ? rule.image : image} layout={shown} percent={76}
+            reading={layout.rules?.length ? "device" : "sample"} light={!onDark} />
         </div>
       </div>)}
     </div> : <div className="channel-preview" data-size={dock ? size : "normal"}>

@@ -5,12 +5,14 @@ use super::{
     history::History,
 };
 use chrono::Utc;
+pub mod battery_rules;
 mod game_overlay;
 pub mod sounds;
 pub use game_overlay::{GameOverlay, parse_shortcut};
 mod icon_layout;
 pub use icon_layout::{
-    ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image,
+    ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, IconRule, ShapeSpec, shapes,
+    valid_icon_image,
 };
 mod initial;
 #[cfg(test)]

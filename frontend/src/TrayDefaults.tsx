@@ -7,6 +7,7 @@ import { deviceIcon } from "./Devices"
 import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
 import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
+import { activeRule } from "./batteryRules"
 import { IconStudio } from "./IconStudio"
 import { Meter, previewMeters, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
@@ -152,7 +153,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const example = (single ? source : inherited[0]) ?? tray[0] ?? sampleDevice()
   const shared = (d: Device): Device => ({ ...d, pref: { ...d.pref, tray_style: style, tray_icon: null,
     tray_color: color, tray_layout: layout, tray_image: image } })
-  const varies = layout?.items.some(l => l.kind === "name" || l.kind === "history" || (l.kind === "icon" && !l.icon))
+  const varies = layout?.rules?.length || layout?.items.some(l => l.kind === "name" || l.kind === "history" || (l.kind === "icon" && !l.icon))
   const samples = !single && varies && inherited.length ? inherited.slice(0, 5).map(shared) : [shared(example)]
   // Hold the source steady when the lowest battery changes mid-edit.
   // The same device can still receive new history while the studio is open.
@@ -288,12 +289,16 @@ function Profile({ snap, names: labels, change, save }: Props) {
       {layout ? <div className="channel-result">
         <div className="display-field display-caption">
           <span className="flex items-center gap-1"><Layers size={14} />{t("图层")} · {layout.items.length}</span>
-          <span>{t("示例电量")} · 76%</span>
+          <span>{layout.rules?.length ? t("{n} 个条件").replace("{n}", String(layout.rules.length)) : t("示例电量") + " · 76%"}</span>
         </div>
         {[true, false].map(onDark => <div className="channel-backdrop tray-template-samples" key={String(onDark)} data-dark={onDark}>
-          {samples.map(sample => <div key={sample.key} title={sample.title}>
-            <IconPreview d={sample} dock={false} image={image} layout={layout} percent={76} light={!onDark} />
-          </div>)}
+          {samples.map(sample => {
+            const rule = activeRule(layout.rules, sample)
+            return <div key={sample.key} title={sample.title}>
+              <IconPreview d={sample} dock={false} image={rule ? rule.image : image} layout={rule?.design ?? layout}
+                reading={layout.rules?.length && sample.key ? "device" : "sample"} percent={76} light={!onDark} />
+            </div>
+          })}
         </div>)}
       </div> : <Presets style={style} color={color} dark={dark}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}

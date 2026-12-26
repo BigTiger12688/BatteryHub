@@ -7,7 +7,7 @@ use super::{
 };
 use batteryhub::{
     Device, DeviceIcon,
-    monitor::{Monitor, Settings, hardware_warning},
+    monitor::{Monitor, Settings, battery_rules, hardware_warning},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -142,6 +142,77 @@ struct LayoutSizes {
     hover: Option<PopupSize>,
 }
 
+// Parse shared dimensions once per refresh, even when many devices inherit
+// the same set of artwork. The WebView matches the exact same condition.
+struct ConditionalSizes {
+    base: LayoutSizes,
+    tray: Vec<(battery_rules::Condition, LayoutSizes)>,
+    hover: Vec<(battery_rules::Condition, LayoutSizes)>,
+}
+
+impl ConditionalSizes {
+    fn read(pair: &Layouts<'_>) -> Self {
+        #[derive(Deserialize)]
+        struct Rules<'a> {
+            #[serde(borrow)]
+            rules: Vec<&'a RawValue>,
+        }
+        #[derive(Deserialize)]
+        struct Rule<'a> {
+            condition: battery_rules::Condition,
+            #[serde(borrow)]
+            design: &'a RawValue,
+        }
+        let parse = |card: Option<&RawValue>, hover: bool| {
+            let Some(rules) = card
+                .filter(|raw| raw.get().contains("\"rules\""))
+                .and_then(|raw| serde_json::from_str::<Rules>(raw.get()).ok())
+            else {
+                return Vec::new();
+            };
+            let mut parsed = Vec::new();
+            for raw in rules.rules.into_iter().take(109) {
+                let Ok(rule) = serde_json::from_str::<Rule>(raw.get()) else {
+                    continue;
+                };
+                let sizes = Layouts {
+                    tray: (!hover).then_some(rule.design),
+                    hover: hover.then_some(rule.design),
+                    ..Default::default()
+                }
+                .sizes();
+                if (sizes.tray.is_some() || sizes.hover.is_some())
+                    && battery_rules::valid(
+                        parsed
+                            .iter()
+                            .map(|&(condition, _)| condition)
+                            .chain([rule.condition]),
+                    )
+                {
+                    parsed.push((rule.condition, sizes));
+                }
+            }
+            parsed
+        };
+        Self {
+            base: pair.sizes(),
+            tray: parse(pair.tray, false),
+            hover: parse(pair.hover, true),
+        }
+    }
+
+    fn select(&self, d: &Device) -> LayoutSizes {
+        LayoutSizes {
+            tray: battery_rules::select(d, &self.tray, |r| r.0)
+                .and_then(|r| r.1.tray)
+                .or(self.base.tray),
+            hover: battery_rules::select(d, &self.hover, |r| r.0)
+                .and_then(|r| r.1.hover)
+                .or(self.base.hover),
+        }
+    }
+}
+
 impl LayoutSizes {
     fn row(self) -> i32 {
         self.tray.unwrap_or(DEFAULT_ROW)
@@ -212,12 +283,13 @@ impl<'a> Layouts<'a> {
         LayoutSizes { tray, hover }
     }
 
-    fn for_device(&self, key: &str, global: LayoutSizes) -> LayoutSizes {
+    fn for_device(&self, device: &Device, global: &ConditionalSizes) -> LayoutSizes {
+        let global = global.select(device);
         let Some(local) = self
             .by_device
-            .get(key)
+            .get(&device.key)
             .and_then(|raw| serde_json::from_str::<Layouts>(raw.get()).ok())
-            .map(|pair| pair.sizes())
+            .map(|pair| ConditionalSizes::read(&pair).select(device))
         else {
             return global;
         };
@@ -458,7 +530,7 @@ impl TrayState {
     pub(crate) fn from_monitor(m: &Monitor) -> Self {
         let s = &m.settings;
         let layouts = Layouts::read(&s.card_layouts);
-        let global = layouts.sizes();
+        let global = ConditionalSizes::read(&layouts);
         let mut slots = Vec::new();
         let mut badges = BTreeMap::new();
         let mut shared = false;
@@ -472,7 +544,7 @@ impl TrayState {
             if !in_tray && !on_taskbar {
                 continue;
             }
-            let sizes = layouts.for_device(&d.key, global);
+            let sizes = layouts.for_device(d, &global);
             if on_taskbar {
                 badges.insert(d.key.clone(), sizes.detail());
             }
@@ -1261,6 +1333,55 @@ mod tests {
         assert_eq!(focus(Source::Taskbar("unknown")), None);
         ICONS.take();
         BADGES.take();
+    }
+
+    #[test]
+    fn popup_sizes_follow_independent_local_and_inherited_battery_rules() {
+        let raw = r#"{"version":1,
+            "tray":{"height":70,"items":[],"rules":[
+                {"condition":{"kind":"range","min":0,"max":10},"design":{"height":120,"items":[]}}]},
+            "byDevice":{"k":{"hover":{"width":100,"height":60,"items":[],"rules":[
+                {"condition":{"kind":"range","min":0,"max":10},"design":{"width":222,"height":155,"items":[]}},
+                {"condition":{"kind":"charging"},"design":{"width":200,"height":50,"items":[]}}
+            ]}}}}"#;
+        let pair = Layouts::read(raw);
+        let global = ConditionalSizes::read(&pair);
+        let sizes = |d: &Device| pair.for_device(d, &global);
+        let mut device = Device {
+            connected: true,
+            key: "k".into(),
+            percent: 10,
+            ..Device::default()
+        };
+        assert_eq!(sizes(&device).row(), 128);
+        assert_eq!(
+            sizes(&device).detail(),
+            PopupSize::Canvas {
+                width: 222,
+                height: 155
+            }
+        );
+        device.charging = true;
+        assert_eq!(
+            sizes(&device).detail(),
+            PopupSize::Canvas {
+                width: 200,
+                height: 50
+            }
+        );
+        device.charging = false;
+        device.percent = 11;
+        assert_eq!(
+            sizes(&device).detail(),
+            PopupSize::Canvas {
+                width: 100,
+                height: 60
+            }
+        );
+        assert_eq!(sizes(&device).row(), 78);
+        device.key = "no-override".into();
+        device.percent = 0;
+        assert_eq!(sizes(&device).detail(), Framed(128 + DETAIL_HEIGHT));
     }
 
     #[test]

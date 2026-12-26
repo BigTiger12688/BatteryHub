@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device } from "./model"
 import type { ChartStyle, GaugeStyle, Geometry } from "./StudioLayers"
+import type { Rule } from "./batteryRules"
 
 export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape" | "history"
 export type IconLayer = {
@@ -32,7 +33,7 @@ export type IconLayer = {
   text: string
   warning: boolean
 }
-export type IconLayout = { version: 1; width: number; height: number; items: IconLayer[] }
+export type IconLayout = { version: 1; width: number; height: number; items: IconLayer[]; rules?: Rule<IconLayout>[] }
 
 export type PreviewReading = "sample" | "device" | "offline" | "unknown"
 type PreviewProps = {
@@ -41,7 +42,7 @@ type PreviewProps = {
   layout: IconLayout
   image?: string | null
   percent: number
-  reading?: PreviewReading
+  reading?: PreviewReading | "low" | "medium" | "high"
   light?: boolean
 }
 
@@ -61,7 +62,8 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
     latest.current = request
     repaint.current()
   }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt, reading,
-    live?.connected, live?.live, live?.holding, live?.level, live?.percent, live?.charging, live?.full, live?.hardwareLow])
+    live?.connected, live?.live, live?.holding, live?.level, live?.percent, live?.charging, live?.full, live?.hardwareLow,
+    live?.reportedFull, live?.asleep])
 
   useLayoutEffect(() => {
     const canvas = ref.current!

@@ -1570,10 +1570,87 @@ async function alertSounds(page,tab,button) {
   await page.setViewportSize({width:1120,height:758})
 }
 
+async function conditionalDesigns(page, tab) {
+  const card = page.locator(".card-studio"), icon = page.locator(".icon-studio")
+  const click = (area, name) => area.getByRole("button", { name, exact: true }).click()
+  const addBand = async area => {
+    await click(area, "添加电量区间")
+    const box = page.locator(".rule-dialog")
+    assert.equal(await box.getByLabel("最低电量").inputValue(), "0")
+    assert.equal(await box.getByLabel("最高电量").inputValue(), "10")
+    await click(box, "创建设计")
+    await box.waitFor({ state: "detached" })
+  }
+  const fill = async (area, text) => {
+    await click(area, "清空画布")
+    await area.locator("[data-add=text]").click()
+    await area.getByLabel("文字内容", { exact: true }).fill(text)
+  }
+  const clear = await page.evaluate(() => window.preferences.card_layouts)
+  await tab("卡片设计")
+  await addBand(card)
+  await fill(card, "only 0 to 10")
+  await click(card, "添加电量区间")
+  const box = page.locator(".rule-dialog")
+  await box.getByLabel("最低电量").fill("10")
+  assert(await box.getByRole("button",{name:"创建设计"}).isDisabled())
+  await click(box, "取消")
+  await click(card, "添加设备状态")
+  await page.getByRole("menuitem", { name: "充电中", exact: true }).click()
+  await fill(card, "only charging")
+  await click(card, "应用设计")
+  await card.getByRole("button", {name:"已应用", exact:true}).waitFor()
+  await page.evaluate(() => {
+    window.setDeviceState(1, { percent: 10, level: "" })
+    window.fire("route", "overview")
+  })
+  const text = name => page.locator('.studio-tile[data-device-key="k1"]').getByText(name)
+  await text("only 0 to 10").waitFor()
+  await page.evaluate(() => window.setDeviceState(1, { charging: true }))
+  await text("only charging").waitFor()
+  await page.evaluate(() => window.setDeviceState(1, { charging: false, percent: 11 }))
+  await text("11%").first().waitFor()
+  assert.equal(await page.getByText("only 0 to 10").count(), 0)
+  await page.evaluate(original => {
+    window.preferences.card_layouts = original
+    window.setDeviceState(1, { charging:false, percent:82, level:undefined })
+    window.fire("route", "settings")
+  }, clear)
+  await tab("托盘")
+  await tab("任务栏与屏幕")
+  const open = n => click(page, "设计任务栏图标 · Test " + n)
+  await open(2)
+  await addBand(icon)
+  await fill(icon, "conditional icon")
+  await click(icon, "删除条件设计")
+  await click(icon, "撤销")
+  await click(icon, "0–10%")
+  await click(icon, "保存设计")
+  await icon.waitFor({ state: "detached" })
+  await open(1)
+  assert.equal(await icon.getByText("0–10%").count(), 0)
+  await click(icon, "取消设计")
+  await icon.waitFor({ state: "detached" })
+  await open(2)
+  await click(icon, "0–10%")
+  assert.equal(await icon.locator(".icon-hit").count(), 1)
+  await icon.locator(".icon-hit").click()
+  assert.equal(await icon.getByLabel("文字内容",{ exact: true }).inputValue(), "conditional icon")
+  await click(icon, "取消设计")
+  await icon.waitFor({ state: "detached" })
+  await page.evaluate(() => {
+    delete window.devicePrefs.k2.dock_layout
+    delete window.devicePrefs.k2.dock_image
+    window.fire("changed")
+  })
+  await tab("托盘图标")
+}
+
 async function personalization(page) {
   const tab = name => page.getByRole("tab", {name, exact:true}).click()
   const button = name => page.getByRole("button", {name, exact:true})
   await alertSounds(page,tab,button)
+  await conditionalDesigns(page, tab)
   await tab("主题")
   assert.equal(await page.getByRole("radio").count(), 50)
   const pixels = page.locator(".pixel-swatches")
