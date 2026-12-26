@@ -22,6 +22,10 @@ pub(in crate::desktop) struct Item {
     name: String,
     bytes: u64,
     duration: u32,
+    #[serde(default)]
+    pcm_hash: Option<String>,
+    #[serde(default, skip_deserializing)]
+    repaired: bool,
 }
 
 #[derive(Default)]
@@ -118,17 +122,19 @@ impl Library {
             return Err(BAD.into());
         }
         let name = std::str::from_utf8(&data[6..6 + n]).map_err(|_| BAD)?;
-        let ext = extension(name).ok_or(BAD)?;
+        extension(name).ok_or(BAD)?;
         let (source, pcm) = data[6 + n..].split_at(original);
         if pcm.len() > MAX_PCM || !pcm.len().is_multiple_of(2) || !pcm.iter().any(|&b| b != 0) {
             return Err(BAD.into());
         }
         let id = format!("local-{:x}", Sha256::digest(source));
-        let item = Item {
+        let mut item = Item {
             id: id.clone(),
             name: name.into(),
             bytes: original as u64,
             duration: (pcm.len() * 500 / RATE) as u32,
+            pcm_hash: Some(format!("{:x}", Sha256::digest(pcm))),
+            repaired: false,
         };
         let Some(root) = self.root.as_ref() else {
             return Ok(self
@@ -139,11 +145,18 @@ impl Library {
                 .clone());
         };
         let dir = root.join(&id);
-        if let Some(existing) = info(&dir, &id)
-            && self.samples(&id).is_ok()
-        {
-            return Ok(existing);
+        let repairing = directory(&dir);
+        if let Some(existing) = info(&dir, &id) {
+            let ext = extension(&existing.name).ok_or(BAD)?;
+            if self.samples(&id).is_ok()
+                && read(&dir.join(format!("original.{ext}")), MAX_ORIGINAL).as_deref()
+                    == Some(source)
+            {
+                return Ok(existing);
+            }
+            item.name = existing.name;
         }
+        let ext = extension(&item.name).ok_or(BAD)?;
         // Publish a directory only after all three files are safely written.
         // Never open the original path, even when another entry has the same name.
         let write_new = || -> io::Result<()> {
@@ -160,7 +173,20 @@ impl Library {
                 write(&paths[0], source)?;
                 write(&paths[1], pcm)?;
                 write(&paths[2], &serde_json::to_vec(&item)?)?;
-                fs::rename(&scratch, &dir)
+                if !repairing {
+                    return fs::rename(&scratch, &dir);
+                }
+                // A damaged entry may already be assigned to several devices.
+                // Replace only our three files, with the metadata published last.
+                // Keep other files in the folder and preserve its catalogue ID.
+                if !directory(&dir) {
+                    return Err(io::Error::other("sound folder unavailable"));
+                }
+                for file in &paths {
+                    let dest = dir.join(file.file_name().unwrap());
+                    fs::rename(file, dest)?;
+                }
+                fs::remove_dir(&scratch)
             })();
             if result.is_err() {
                 for p in paths {
@@ -171,6 +197,7 @@ impl Library {
             result
         };
         write_new().map_err(|_| "sound_write")?;
+        item.repaired = repairing;
         Ok(item)
     }
 
@@ -180,10 +207,13 @@ impl Library {
         }
         let data = if let Some(root) = &self.root {
             let path = root.join(id);
-            if info(&path, id).is_none() {
-                return Err(NO_SOUND.into());
-            }
-            read(&path.join("audio.pcm"), MAX_PCM)
+            let meta = info(&path, id).ok_or(NO_SOUND)?;
+            read(&path.join("audio.pcm"), MAX_PCM).filter(|pcm| {
+                (pcm.len() * 500 / RATE) as u32 == meta.duration
+                    && meta
+                        .pcm_hash
+                        .is_none_or(|hash| hash == format!("{:x}", Sha256::digest(pcm)))
+            })
         } else {
             self.temporary.get(id).map(|(_, data)| data.clone())
         };
@@ -274,6 +304,38 @@ mod tests {
         fs::remove_file(moved).unwrap();
         fs::remove_dir(root).unwrap();
         fs::remove_dir(test).unwrap();
+    }
+    #[test]
+    fn reimport_repairs_a_broken_copy_without_changing_assignments_or_neighboring_files() {
+        let root = std::env::temp_dir().join(format!("bh-repair-{:x}", getrandom::u64().unwrap()));
+        let mut bank = Library::new(Some(root.clone()));
+        let pcm = super::super::voice::builtin("air").unwrap();
+        let data = request("女声提示.wav", b"RIFFsame", &pcm);
+        let first = bank.import(&data).unwrap();
+        let path = root.join(&first.id);
+        fs::write(path.join("note.txt"), b"keep me").unwrap();
+        for file in ["audio.pcm", "original.wav", "sound.json"] {
+            fs::remove_file(path.join(file)).unwrap();
+            let repaired = bank.import(&data).unwrap();
+            assert!(repaired.repaired);
+            assert_eq!(repaired.id, first.id);
+            assert_eq!(bank.samples(&first.id).unwrap(), pcm);
+            assert_eq!(fs::read(path.join("original.wav")).unwrap(), b"RIFFsame");
+            assert!(!bank.import(&data).unwrap().repaired);
+        }
+        fs::write(path.join("audio.pcm"), vec![1; pcm.len()]).unwrap();
+        assert!(bank.samples(&first.id).is_err());
+        let renamed = bank
+            .import(&request("renamed.WAV", b"RIFFsame", &pcm))
+            .unwrap();
+        assert!(renamed.repaired);
+        assert_eq!(renamed.name, first.name);
+        assert_eq!(bank.samples(&first.id).unwrap(), pcm);
+        bank.remove(&first.id).unwrap();
+        assert_eq!(fs::read(path.join("note.txt")).unwrap(), b"keep me");
+        fs::remove_file(path.join("note.txt")).unwrap();
+        fs::remove_dir(path).unwrap();
+        fs::remove_dir(root).unwrap();
     }
     #[test]
     fn malformed_imports_do_not_create_a_sound() {

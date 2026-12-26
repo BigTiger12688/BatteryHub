@@ -31,7 +31,7 @@ const messages: Record<string,string> = {
   sound_output:"无法播放，请检查音频输出设备。",
 }
 type Entry = [string,string]
-type Player = { playing:string; play:(key:string, tone:string, volume:number) => void }
+type Player = { playing:string; play:(key:string, tone:string, volume:number) => void; stop:()=>void }
 type Props = { snap:Snapshot; save:(patch:Partial<Settings>) => Promise<void> }
 
 function Waveform({ data, playing }: { data?:[number[],number]; playing:boolean }) {
@@ -119,6 +119,7 @@ function DeviceSound({ d, name, profiles, entries, player, report }: {
   const [pref, stage] = usePendingAppearance(d.pref)
   const Icon = deviceIcon(d)
   function assign(k:Field,v:string) {
+    if (player.playing === k + ":" + d.key) player.stop()
     const patch = { [k]: v === "inherit" ? null : v }
     const rollback = stage(patch)
     report("")
@@ -145,6 +146,7 @@ export function SoundSettings({ snap, save }: Props) {
   const sequence = useRef(0)
   const input = useRef<HTMLInputElement>(null)
   const timer = useRef<number | undefined>(undefined)
+  const audition = useRef(false)
   const currentNormal = useMemo(() => ({ ...defaults.normal_sound, ...snap.settings.normal_sound }), [snap.settings.normal_sound])
   const currentGame = useMemo(() => ({ ...defaults.game_sound, ...snap.settings.game_sound }), [snap.settings.game_sound])
   const [normal, stageNormal] = usePendingAppearance(currentNormal)
@@ -156,35 +158,47 @@ export function SoundSettings({ snap, save }: Props) {
   }
   function patch(field:Field,next:Partial<SoundProfile>) {
     report("")
+    stop()
     const undo = (field === "normal_sound" ? stageNormal : stageGame)(next)
     void save({[field]:next}).catch(e=>{undo(); report(e)})
+  }
+  function stop() {
+    if (!audition.current) return
+    audition.current = false
+    sequence.current++
+    clearTimeout(timer.current)
+    timer.current = undefined
+    setPlaying("")
+    void call("audition_sound",{id:null,volume:0}).catch(()=>{})
   }
   useEffect(() => {
     let closed = false
     void call<Library>("sound_library").then(data => { if (!closed && data) show(data) }, report)
+    const hidden = () => { if (document.hidden) stop() }
+    document.addEventListener("visibilitychange", hidden)
     return () => {
       closed = true
-      sequence.current++
-      if (timer.current != null) {
-        clearTimeout(timer.current)
-        void call("audition_sound",{id:null,volume:0}).catch(()=>{})
-      }
+      document.removeEventListener("visibilitychange", hidden)
+      stop()
     }
   },[])
-  const player: Player = { playing, play:(key,id,volume) => {
+  useEffect(() => { stop() },[snap.gameActive])
+  const player: Player = { playing, stop, play:(key,id,volume) => {
+    if (key === playing) { stop(); return }
     const token = ++sequence.current
-    const stop = key === playing
     report("")
     clearTimeout(timer.current)
     timer.current = undefined
-    setPlaying(stop ? "" : key)
-    void call<number>("audition_sound", { id: stop ? null : id, volume }).then(duration => {
-      if (token !== sequence.current || stop) return
+    audition.current = true
+    setPlaying(key)
+    void call<number>("audition_sound", { id, volume }).then(duration => {
+      if (token !== sequence.current) return
       timer.current = window.setTimeout(() => {
         timer.current = undefined
+        audition.current = false
         setPlaying("")
       }, Math.max(duration,240))
-    },e=>{ if (token === sequence.current) {setPlaying(""); report(e)} })
+    },e=>{ if (token === sequence.current) {stop(); report(e)} })
   }}
   const files = library.entries
   const entries:Entry[] = tones.map(([id,name])=>[id,t(name)])
@@ -199,14 +213,14 @@ export function SoundSettings({ snap, save }: Props) {
       const {item,clipped} = await importSound(file)
       const duplicate = files.some(f=>f.id === item.id)
       show(await call<Library>("sound_library"))
-      const note = duplicate ? t("声音已在库中") : t("已加入声音库")
+      const note = item.repaired ? t("声音副本已修复，原有设置已保留") : duplicate ? t("声音已在库中") : t("已加入声音库")
       explain(note + " · " + item.name + (clipped ? " · " + t("提示时播放前 8 秒") : ""))
     } catch (e) { report(e) }
     finally { wait(false) }
   }
   async function remove(item:SoundFile) {
     report("")
-    if (playing === item.id) player.play(item.id,item.id,0)
+    if (playing === item.id) stop()
     try {
       await call("remove_sound",{id:item.id})
       show(await call<Library>("sound_library"))

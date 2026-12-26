@@ -141,4 +141,5 @@ export const gameStrings = {
   "副本位置": "Copy location",
   "设备提示音": "Device sounds",
   "每台设备可单独选声音。模式开关和设备静音仍然优先，试听不会更改设置。": "Choose a sound for each device. Mode switches and device mutes still apply. Listening leaves settings unchanged.",
+  "声音副本已修复，原有设置已保留": "Sound repaired. Your selections have been kept.",
 }

@@ -23,18 +23,20 @@ use tauri::{
 #[derive(Default)]
 struct Output {
     player: voice::Player,
-    recent: Option<(Instant, u8)>,
+    recent: Option<(Instant, u8, String)>,
 }
 impl Output {
     fn accept(&self, priority: u8, now: Instant) -> bool {
         self.recent
-            .is_none_or(|(until, previous)| now >= until || priority < previous)
+            .as_ref()
+            .is_none_or(|(until, previous, _)| now >= *until || priority < *previous)
     }
 }
 pub(super) struct Sounds {
     library: Mutex<Library>,
     output: Mutex<Output>,
     epoch: AtomicU64,
+    audition: AtomicU64,
 }
 impl Sounds {
     pub fn new(demo: bool) -> Self {
@@ -42,6 +44,7 @@ impl Sounds {
             library: Mutex::new(Library::new((!demo).then(|| data_dir().join("sounds")))),
             output: Default::default(),
             epoch: AtomicU64::new(0),
+            audition: AtomicU64::new(0),
         }
     }
 
@@ -56,12 +59,39 @@ impl Sounds {
     }
 
     pub fn stop(&self) {
-        self.epoch.fetch_add(1, Ordering::AcqRel);
         let mut output = self.output.lock().unwrap_or_else(|e| e.into_inner());
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.audition.fetch_add(1, Ordering::AcqRel);
         output.recent = None;
         output.player.stop();
     }
-    fn play(&self, id: &str, volume: u8, priority: Option<u8>, epoch: u64) -> Result<u32, String> {
+    // A delayed cleanup from the settings view must never silence a real
+    // battery event or cancel a newer audition.
+    fn stop_audition(&self, token: u64) {
+        let mut output = self.output.lock().unwrap_or_else(|e| e.into_inner());
+        if self.audition.load(Ordering::Acquire) == token && output.recent.is_none() {
+            output.player.stop();
+        }
+    }
+    pub fn alert_changed(&self, key: Option<&str>) {
+        let mut output = self.output.lock().unwrap_or_else(|e| e.into_inner());
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        if output
+            .recent
+            .as_ref()
+            .is_some_and(|(_, _, playing)| key.is_none_or(|k| playing == k))
+        {
+            output.recent = None;
+            output.player.stop();
+        }
+    }
+    fn play(
+        &self,
+        id: &str,
+        volume: u8,
+        alert: Option<(u8, &str)>,
+        token: u64,
+    ) -> Result<u32, String> {
         if !valid(id) || volume > 100 {
             return Err("sound_invalid".into());
         }
@@ -70,18 +100,24 @@ impl Sounds {
         let clip = voice::wave(&data, volume);
         let mut out = self.output.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if self.epoch.load(Ordering::Acquire) != epoch
-            || priority.is_some_and(|p| !out.accept(p, now))
+        let counter = if alert.is_some() {
+            &self.epoch
+        } else {
+            &self.audition
+        };
+        if counter.load(Ordering::Acquire) != token
+            || alert.is_some_and(|(p, _)| !out.accept(p, now))
         {
             return Ok(0);
         }
         if !out.player.play(clip) {
             return Err("sound_output".into());
         }
-        out.recent = priority.map(|p| {
+        out.recent = alert.map(|(p, key)| {
             (
                 now + Duration::from_millis(u64::from(duration.max(1250))),
                 p,
+                key.to_owned(),
             )
         });
         Ok(duration)
@@ -110,11 +146,11 @@ pub(super) fn on_alerts<'a>(
             .filter_map(|(key, event)| {
                 m.settings
                     .alert_sound(key, event, game)
-                    .map(|(id, volume)| (event.priority(), id.to_owned(), volume))
+                    .map(|(id, volume)| (event.priority(), id.to_owned(), volume, key.to_owned()))
             })
             .min_by_key(|c| c.0)
     };
-    if let Some((priority, id, volume)) = choice {
+    if let Some((priority, id, volume, key)) = choice {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let rt = handle.state::<Runtime>();
@@ -123,7 +159,7 @@ pub(super) fn on_alerts<'a>(
                 return;
             }
             let sounds = handle.state::<Sounds>();
-            let _ = sounds.play(&id, volume, Some(priority), epoch);
+            let _ = sounds.play(&id, volume, Some((priority, &key)), epoch);
         });
     }
 }
@@ -201,19 +237,17 @@ pub(super) async fn audition_sound(
     volume: u8,
 ) -> Result<u32, String> {
     main_only(&window)?;
-    let epoch = window
+    let token = window
         .state::<Sounds>()
-        .epoch
+        .audition
         .fetch_add(1, Ordering::AcqRel)
         + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let sounds = window.state::<Sounds>();
         if let Some(id) = id {
-            sounds.play(&id, volume, None, epoch)
+            sounds.play(&id, volume, None, token)
         } else {
-            if sounds.epoch.load(Ordering::Acquire) == epoch {
-                sounds.stop();
-            }
+            sounds.stop_audition(token);
             Ok(0)
         }
     })
@@ -228,13 +262,34 @@ mod tests {
     fn sound_bursts_are_coalesced_without_blocking_an_emergency() {
         let now = Instant::now();
         let out = Output {
-            recent: Some((now + Duration::from_secs(1), Alert::Low.priority())),
+            recent: Some((
+                now + Duration::from_secs(1),
+                Alert::Low.priority(),
+                "keyboard".into(),
+            )),
             ..Default::default()
         };
         assert!(out.accept(Alert::Emergency.priority(), now));
         assert!(!out.accept(Alert::Low.priority(), now));
         assert!(!out.accept(Alert::Full.priority(), now));
         assert!(out.accept(Alert::Low.priority(), now + Duration::from_secs(2)));
+    }
+    #[test]
+    fn leaving_sounds_cancels_queued_previews_without_cutting_off_a_battery_alert() {
+        let sounds = Sounds::new(true);
+        sounds.audition.store(2, Ordering::Release);
+        assert_eq!(sounds.play("glass", 35, None, 1).unwrap(), 0);
+        sounds.output.lock().unwrap().recent = Some((Instant::now(), 0, "mouse".into()));
+        sounds.stop_audition(2);
+        assert!(sounds.output.lock().unwrap().recent.is_some());
+        assert_eq!(sounds.epoch.load(Ordering::Acquire), 0);
+        sounds.alert_changed(Some("keyboard"));
+        assert!(sounds.output.lock().unwrap().recent.is_some());
+        sounds.alert_changed(Some("mouse"));
+        assert!(sounds.output.lock().unwrap().recent.is_none());
+        sounds.stop();
+        assert_eq!(sounds.play("wood", 35, None, 2).unwrap(), 0);
+        assert_eq!(sounds.play("wood", 35, Some((0, "mouse")), 0).unwrap(), 0);
     }
     #[test]
     fn library_protects_references_even_on_an_offline_device() {

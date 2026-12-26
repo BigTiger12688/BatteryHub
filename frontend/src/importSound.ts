@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
 export const audioTypes = ".wav,.mp3,.ogg,.flac,.m4a,.aac,.opus,.webm"
-export type SoundFile = { id: string; name: string; duration: number; bytes: number }
+export type SoundFile = { id: string; name: string; duration: number; bytes: number; repaired?: boolean }
 export type Library = { folder: string | null; entries: SoundFile[]; waves?:Record<string,[number[],number]> }
 
 const rate = 24000

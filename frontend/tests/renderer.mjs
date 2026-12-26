@@ -72,7 +72,11 @@ function installMock() {
         return
       }
       if (cmd==="sound_library") return {folder:null,entries:window.sounds??[]}
-      if (cmd==="audition_sound") { window.lastSound = args; return 420 }
+      if (cmd==="audition_sound") {
+        window.lastSound = args
+        if (args.id && window.delaySound) await new Promise(resolve => window.completeSound = resolve)
+        return 420
+      }
       if (cmd==="import_sound") {
         const v=new DataView(args.buffer), n=v.getUint16(0,true), bytes=v.getUint32(2,true)
         const name=new TextDecoder().decode(args.subarray(6,6+n))
@@ -1568,6 +1572,13 @@ async function alertSounds(page,tab,button) {
   await button("删除").click()
   await page.locator(".sound-import").waitFor({state:"detached"})
   await page.setViewportSize({width:1120,height:758})
+  // Leaving before playback has acknowledged must also cancel that audition.
+  await page.evaluate(()=>window.delaySound=true)
+  await page.locator(".sound-clip").last().click()
+  await page.waitForFunction(()=>window.lastSound.id==="click" && window.completeSound)
+  await tab("游戏模式")
+  await page.waitForFunction(()=>window.lastSound.id===null)
+  await page.evaluate(()=>{window.delaySound=false; window.completeSound()})
 }
 
 async function conditionalDesigns(page, tab) {

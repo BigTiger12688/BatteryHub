@@ -1002,6 +1002,14 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
     if patch.get("game_performance").is_some() {
         state.reschedule();
     }
+    let active_sound = if state.game_active.load(Ordering::Acquire) {
+        "game_sound"
+    } else {
+        "normal_sound"
+    };
+    if patch.get(active_sound).is_some() || patch.get("low_alerts").is_some() {
+        app.state::<sounds::Sounds>().alert_changed(None);
+    }
     present(&app);
     error.map_or(Ok(()), Err)
 }
@@ -1055,6 +1063,17 @@ fn device(
     drop(m);
     if changed || patch.get("keep_connected").is_some() {
         state.request()
+    }
+    let active_sound = if state.game_active.load(Ordering::Acquire) {
+        "game_sound"
+    } else {
+        "normal_sound"
+    };
+    if [active_sound, "hidden", "levels"]
+        .iter()
+        .any(|k| patch.get(k).is_some())
+    {
+        app.state::<sounds::Sounds>().alert_changed(Some(&key));
     }
     present(&app);
     error.map_or(Ok(()), Err)
