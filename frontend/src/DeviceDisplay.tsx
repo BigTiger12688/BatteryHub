@@ -246,7 +246,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     <Button className="channel-open-studio" variant="secondary" isDisabled={disabled} onPress={() => edit(true)}>
       <PencilRuler size={16} />{openLabel}
     </Button>
-    {editing && <IconStudio d={d} settings={settings} dock={dock} onClose={() => edit(false)}
+    {editing && <IconStudio d={d} settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
         onSave={async (next, artwork) => {
           const changes = dock ? { dock_layout: next, dock_image: artwork } : { tray_layout: next, tray_image: artwork }
           await (props.applyDesign ?? patch)(changes)

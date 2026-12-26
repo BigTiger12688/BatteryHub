@@ -1,6 +1,7 @@
 export const iconStudioStrings: Record<string, string> = {
   "图标设计器": "Icon designer",
   "保存设计": "Save design",
+  "应用到详情": "Apply to details",
   "取消设计": "Cancel",
   "放弃未保存的图标设计？": "Discard unsaved icon changes?",
   "继续编辑": "Keep editing",

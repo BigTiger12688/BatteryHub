@@ -16,6 +16,7 @@ import "./IconStudio.css"
 type Props = {
   d: Device
   dock: boolean
+  deferred: boolean
   settings: Settings
   onClose: () => void
   onSave: (layout: IconLayout, image: string | null) => void | Promise<void>
@@ -207,7 +208,7 @@ function Properties({ item, layout, image, baseIcon, update, picture }: {
   </div>
 }
 
-export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
+export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Props) {
   const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.tray_color ?? "#22c55e"
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const [draft, setDraft] = useState<Draft>(() => {
@@ -438,7 +439,7 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
               }} />
               <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}>{t("取消设计")}</Button>
               <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
-                <Check size={15} />{t("保存设计")}
+                <Check size={15} />{t(deferred ? "应用到详情" : "保存设计")}
               </Button>
             </div>
           </Modal.Header>

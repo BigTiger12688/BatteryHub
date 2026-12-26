@@ -1,6 +1,9 @@
 export const displayStrings: Record<string, string> = {
   "设计任务栏图标": "Design taskbar icon",
   "设计托盘图标": "Design tray icon",
+  "要保存对这台设备的修改吗？": "Save changes to this device?",
+  "图标设计尚未保存": "Unsaved icon design",
+  "保存并继续": "Save and continue",
   "清除这份图层设计？": "Remove this layered design?",
   "图标设置随设备详情一起保存。隐藏图标不影响监控，设备重新连接或唤醒后会自动恢复显示。": "Save device details to apply icon settings. Monitoring continues while icons are hidden. Icons return when the device reconnects or wakes.",
   "未连接时显示图标": "Show icons when disconnected",
