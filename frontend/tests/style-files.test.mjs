@@ -71,3 +71,58 @@ test("card documents include all condition-specific media exactly once and rejec
     assert.throws(()=>decodeStyle("card-"+target,JSON.stringify(json),parse))
   }
 })
+
+test("image contour sources travel once per file, including masks used only in alternate designs",()=>{
+  const shared={id:"e".repeat(64),mime:"image/png"}
+  const alternate={id:"a".repeat(64),mime:"image/svg+xml"}
+  const mask={media:shared,background:true,removeMatte:false}
+  for(const target of ["overview","tray","hover"]) {
+    const kind="card-"+target, parse=v=>cardFile(target,v)
+    const base={...template(target),mask,items:[layer("image",0,0,{media:shared})]}
+    const alt={...base,mask:{media:alternate,background:false,removeMatte:true}}
+    const design={...base,rules:[{condition:{kind:"charging"},design:alt}]}
+    const file=roundTrip(kind,design,parse)
+    assert.deepEqual(file.media,[shared,alternate])
+    const restored=decodeStyle(kind,file.json,parse)
+    assert.deepEqual(restored.assets.media,file.media)
+    assert.deepEqual(restored.data.mask,mask)
+    assert.deepEqual(restored.data.rules[0].design.mask,alt.mask)
+    for (const malformed of [{mask:{...mask,media:{...alternate,mime:"image/gif"}}},
+      {mask:{...mask,media:{...shared,mime:"image/webp"}}},{mask:{...mask,removeMatte:undefined}},
+      {mask:{...mask,path:"private-value"}},{outline:[[0,0],[50,100],[100,0]]}]) {
+      const bad={...design,rules:[{condition:{kind:"charging"},design:{...alt,...malformed}}]}
+      assert.throws(()=>encodeStyle(kind,bad,parse))
+      assert.throws(()=>decodeStyle(kind,JSON.stringify({...JSON.parse(file.json),data:bad}),parse))
+    }
+  }
+})
+
+test("independent backgrounds are portable when visible, hidden by the mask, or reused across designs",()=>{
+  const a={id:"1".repeat(64),mime:"image/jpeg"}, b={id:"2".repeat(64),mime:"image/webp"}
+  for (const target of ["overview","tray","hover"]) {
+    const kind="card-"+target, parse=v=>cardFile(target,v)
+    const face={...template(target),backgroundImage:b}
+    const plain=roundTrip(kind,face,parse)
+    assert.deepEqual(plain.media,[b])
+    const mask={media:a,background:true,removeMatte:false}
+    const masked=roundTrip(kind,{...face,mask},parse)
+    assert.deepEqual(masked.media,[a,b])
+    const loaded=decodeStyle(kind,masked.json,parse).data
+    assert.equal(loaded.mask.background,true)
+    assert.deepEqual(loaded.backgroundImage,b)
+    const inverse={...face,backgroundImage:a,mask:{...mask,media:b,background:false}}
+    const variant={condition:{kind:"offline"},design:inverse}
+    const file=roundTrip(kind,{...face,mask,rules:[variant],items:[layer("image",0,0,{media:a})]},parse)
+    assert.deepEqual(file.media,[a,b])
+    const same=roundTrip(kind,{...face,mask,backgroundImage:a},parse)
+    assert.deepEqual(same.media,[a])
+    const conditional=roundTrip(kind,{...template(target),rules:[{condition:{kind:"full"},design:face}]},parse)
+    assert.deepEqual(conditional.media,[b])
+    for (const invalid of [null,{...b,mime:"image/gif"},{...a,path:"private-value"},{...a,mime:"image/webp"}]) {
+      const old=JSON.parse(masked.json)
+      old.data.backgroundImage=invalid
+      assert.throws(()=>encodeStyle(kind,old.data,parse))
+      assert.throws(()=>decodeStyle(kind,JSON.stringify(old),parse))
+    }
+  }
+})

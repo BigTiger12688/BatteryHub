@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { AlertDialog, Button, Tooltip, toast } from "@heroui/react"
 import { Download, Upload } from "lucide-react"
 import { call } from "./model"
-import { refreshStudioMedia } from "./StudioMedia"
+import { mediaMessage, refreshStudioMedia } from "./StudioMedia"
 import { t } from "./i18n"
 import { decodeStyle, encodeStyle } from "./styleDocument"
 
@@ -10,13 +10,14 @@ type Props<T> = {
   kind: string
   data: unknown
   parse: (input: unknown) => T
+  validate?: (value:T) => Promise<void>
   apply: (value: T) => Promise<void> | void
   disabled?: boolean
   editor?: boolean
   compact?: boolean
 }
 
-export function StyleFiles<T>({ kind, data, parse, apply, editor, compact = editor, disabled }: Props<T>) {
+export function StyleFiles<T>({ kind, data, parse, validate, apply, editor, compact = editor, disabled }: Props<T>) {
   const [busy, setBusy] = useState<"import"|"export">()
   const [pending, confirm] = useState<ReturnType<typeof decodeStyle<T>>>()
   const active = useRef(true)
@@ -34,6 +35,14 @@ export function StyleFiles<T>({ kind, data, parse, apply, editor, compact = edit
       await call<void>("import_design_assets", input.assets)
       if (!active.current) return
       if (input.assets.media.length) refreshStudioMedia(input.assets.media)
+      if (validate) {
+        try { await validate(input.data) }
+        catch (e) {
+          if (active.current) toast.danger(mediaMessage(e))
+          return
+        }
+        if (!active.current) return
+      }
       await apply(input.data)
       toast.success(t(editor ? "已载入编辑器，保存后生效。" : "样式已导入"))
     } catch(e) { failed(e) }

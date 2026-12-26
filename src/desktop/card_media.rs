@@ -98,7 +98,7 @@ impl Store {
     }
 
     fn save(&self, kind: &str, path: &Path) -> Result<Asset, &'static str> {
-        let bytes = read(path, if kind == "svg" { MAX_SVG } else { MAX_IMAGE })?;
+        let bytes = read(path, file_limit(kind, path))?;
         let mime = validate(kind, path, &bytes)?;
         let id = digest(&bytes);
         self.store(&id, bytes, true)?;
@@ -193,10 +193,11 @@ impl Store {
 
 // Validate content with the same type-specific rules as the manual picker.
 // Names are fixed locally; a design file can never supply a path.
-pub(super) fn validate_design(mime: &str, bytes: &[u8]) -> Result<(), &'static str> {
-    if bytes.len() > MAX_IMAGE || (mime == "image/svg+xml" && bytes.len() > MAX_SVG) {
-        return Err(SIZE);
-    }
+pub(super) fn validate_design(
+    mime: &str,
+    bytes: &[u8],
+    static_only: bool,
+) -> Result<(), &'static str> {
     let (kind, name) = match mime {
         "image/png" => ("image", "media.png"),
         "image/jpeg" => ("image", "media.jpg"),
@@ -205,23 +206,45 @@ pub(super) fn validate_design(mime: &str, bytes: &[u8]) -> Result<(), &'static s
         "image/svg+xml" => ("svg", "media.svg"),
         _ => return Err(INVALID),
     };
-    validate(kind, Path::new(name), bytes).map(|_| ())
+    validate(
+        if static_only { "mask" } else { kind },
+        Path::new(name),
+        bytes,
+    )
+    .map(|_| ())
+}
+
+fn file_limit(kind: &str, path: &Path) -> usize {
+    if kind == "svg"
+        || (kind == "mask"
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")))
+    {
+        MAX_SVG
+    } else {
+        MAX_IMAGE
+    }
 }
 
 // Reject outsize image canvases before asking WebView2 to decode a frame.
 // The UI checks full codec support with img.decode() before adding the layer.
 fn validate(kind: &str, path: &Path, data: &[u8]) -> Result<&'static str, &'static str> {
+    if data.len() > file_limit(kind, path) {
+        return Err(SIZE);
+    }
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .ok_or(INVALID)?
         .to_ascii_lowercase();
     let (mime, w, h) = match (kind, ext.as_str()) {
-        ("svg", "svg") if svg(data) => return Ok("image/svg+xml"),
-        ("image", "png")
+        ("svg" | "mask", "svg") if svg(data) => return Ok("image/svg+xml"),
+        ("image" | "mask", "png")
             if data.len() >= 45
                 && data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
-                && data.ends_with(b"IEND\xaeB\x60\x82") =>
+                && data.ends_with(b"IEND\xaeB\x60\x82")
+                && (kind != "mask" || static_png(data)) =>
         {
             (
                 "image/png",
@@ -229,12 +252,16 @@ fn validate(kind: &str, path: &Path, data: &[u8]) -> Result<&'static str, &'stat
                 u32::from_be_bytes(data[20..24].try_into().unwrap()),
             )
         }
-        ("image", "jpeg" | "jpg") => {
+        ("image" | "mask", "jpeg" | "jpg") => {
             let (w, h) = jpeg(data).ok_or(INVALID)?;
             ("image/jpeg", w, h)
         }
-        ("image", "webp") => {
+        ("image" | "mask", "webp") => {
             let (w, h) = webp(data).ok_or(INVALID)?;
+            // WebP extended header bit 1 marks an animated canvas.
+            if kind == "mask" && &data[12..16] == b"VP8X" && data[20] & 0x02 != 0 {
+                return Err(INVALID);
+            }
             ("image/webp", w, h)
         }
         ("gif", "gif")
@@ -254,6 +281,25 @@ fn validate(kind: &str, path: &Path, data: &[u8]) -> Result<&'static str, &'stat
         return Err(SIZE);
     }
     Ok(mime)
+}
+
+// An outline must not depend on which frame happens to be decoded.
+// Inspect chunk names only: compressed pixel data may contain "acTL".
+fn static_png(data: &[u8]) -> bool {
+    let mut rest = &data[8..];
+    while rest.len() >= 12 {
+        let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        match &rest[4..8] {
+            b"acTL" | b"fcTL" | b"fdAT" => return false,
+            b"IEND" => return size == 0 && rest.len() == 12,
+            _ => {}
+        }
+        if size > rest.len() - 12 {
+            return false;
+        }
+        rest = &rest[12 + size..];
+    }
+    false
 }
 
 fn le16(s: &[u8]) -> u32 {
@@ -369,6 +415,7 @@ fn svg(data: &[u8]) -> bool {
                         | "object"
                         | "embed"
                         | "animate"
+                        | "animatecolor"
                         | "animatemotion"
                         | "animatetransform"
                         | "set"
@@ -461,14 +508,17 @@ fn svg(data: &[u8]) -> bool {
     }
 }
 
-fn pick(owner: HWND, kind: &str) -> Result<Option<PathBuf>, &'static str> {
+pub(super) fn pick(owner: HWND, kind: &str, store: &Store) -> Result<Option<Asset>, &'static str> {
     let filter = match kind {
         "image" => "PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0",
+        "mask" => "PNG, JPEG, WebP, SVG\0*.png;*.jpg;*.jpeg;*.webp;*.svg\0\0",
         "gif" => "GIF\0*.gif\0\0",
         "svg" => "SVG\0*.svg\0\0",
         _ => return Err(INVALID),
     };
-    pick_file(owner, filter)
+    pick_file(owner, filter)?
+        .map(|path| store.save(kind, &path))
+        .transpose()
 }
 
 pub(super) fn pick_file(owner: HWND, filter: &str) -> Result<Option<PathBuf>, &'static str> {
@@ -510,9 +560,7 @@ pub(super) async fn pick_card_media(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let owner = window.hwnd().map_err(|_| PICKER)?;
-        let asset = pick(owner.0, &kind)?
-            .map(|path| window.state::<Store>().save(&kind, &path))
-            .transpose()?;
+        let asset = pick(owner.0, &kind, &window.state::<Store>())?;
         notify_hover(&window, asset.as_slice());
         Ok::<_, String>(asset)
     })
@@ -566,7 +614,8 @@ mod tests {
         let source = root.join("电池 图案.SVG");
         fs::write(&source, SVG).unwrap();
         let demo = Store::new(true);
-        let asset = demo.save("svg", &source).unwrap();
+        let asset = demo.save("mask", &source).unwrap();
+        assert_eq!(demo.save("svg", &source).unwrap().id, asset.id);
         assert_eq!(asset.id, digest(SVG.as_bytes()));
         assert_eq!(asset.mime, "image/svg+xml");
         assert_eq!(demo.load(&asset.id).unwrap(), SVG.as_bytes());
@@ -600,6 +649,10 @@ mod tests {
         let oversized = File::create(&source).unwrap();
         oversized.set_len((MAX_SVG + 1) as u64).unwrap();
         assert_eq!(restarted.save("svg", &source).unwrap_err(), SIZE);
+        assert_eq!(restarted.save("mask", &source).unwrap_err(), SIZE);
+        assert_eq!(file_limit("mask", Path::new("example.webp")), MAX_IMAGE);
+        assert_eq!(file_limit("mask", Path::new("example.PnG")), MAX_IMAGE);
+        assert_eq!(file_limit("mask", Path::new("example.jpeg")), MAX_IMAGE);
         oversized.set_len((MAX_IMAGE + 1) as u64).unwrap();
         assert_eq!(restarted.save("image", &source).unwrap_err(), SIZE);
         drop(oversized);
@@ -617,6 +670,7 @@ mod tests {
             r#"<svg/><svg/>"#,
             r#"<!DOCTYPE svg><svg/>"#,
             r#"<svg><script/></svg>"#,
+            r#"<svg><animateColor attributeName="fill" dur="1s"/></svg>"#,
             r#"<svg><image href="https://example.org/"/></svg>"#,
             r#"<svg><use xlink:href="&#x68;ttps://example.org/a"/></svg>"#,
             r#"<svg><foreignObject/></svg>"#,
@@ -628,6 +682,10 @@ mod tests {
             r#"<svg><path style="fill:u\72l(file:///test)"/></svg>"#,
         ] {
             assert!(!svg(attack.as_bytes()), "{attack}");
+            assert_eq!(
+                validate("mask", Path::new("a.svg"), attack.as_bytes()),
+                Err(INVALID)
+            );
         }
     }
 
@@ -643,12 +701,45 @@ mod tests {
             ("gif", "a.gif", GIF, "image/gif"),
         ] {
             assert_eq!(validate(kind, Path::new(file), data), Ok(mime));
+            assert_eq!(
+                validate("mask", Path::new(file), data),
+                if kind == "gif" {
+                    Err(INVALID)
+                } else {
+                    Ok(mime)
+                }
+            );
+            assert_eq!(validate_design(mime, data, false), Ok(()));
             assert_eq!(validate("svg", Path::new(file), data), Err(INVALID));
             for end in 0..data.len() {
                 assert_eq!(validate(kind, Path::new(file), &data[..end]), Err(INVALID));
             }
         }
         assert_eq!(validate("image", Path::new("a.gif"), GIF), Err(INVALID));
+        assert_eq!(
+            validate("mask", Path::new("renamed.png"), GIF),
+            Err(INVALID)
+        );
+        let mut animated = png.to_vec();
+        animated.splice(33..33, *b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0");
+        assert_eq!(
+            validate("mask", Path::new("a.png"), &animated),
+            Err(INVALID)
+        );
+        assert_eq!(
+            validate("image", Path::new("a.png"), &animated),
+            Ok("image/png")
+        );
+        let mut extended = *b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x12\0\0\0\0\0\0\0\0\0";
+        assert_eq!(
+            validate("mask", Path::new("a.webp"), &extended),
+            Err(INVALID)
+        );
+        extended[20] = 0x10;
+        assert_eq!(
+            validate("mask", Path::new("a.webp"), &extended),
+            Ok("image/webp")
+        );
         assert_eq!(validate("gif", Path::new("a.gif"), png), Err(INVALID));
         let mut huge = GIF.to_vec();
         huge[6..10].fill(255);

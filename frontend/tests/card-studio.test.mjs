@@ -8,8 +8,66 @@ import {
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
-  cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, ringLabels, separateLayer,
+  cardOnly, cardSpot, displayDesign, editablePopup, hoverControls, resizePopup, ringLabels, separateLayer, validContourMedia,
 } from "../src/CardStudioLayout.ts"
+import { newRule, transfer, transferCard } from "../src/DesignTransfer.ts"
+
+test("image contours and independent backgrounds survive per-device saves, conditional designs and copies", () => {
+  for(const mime of ["image/png","image/jpeg","image/webp","image/svg+xml"]) {
+    const media={id:"a".repeat(64),mime}
+    assert(validContourMedia(media))
+    const mask={media,background:true,removeMatte:false}
+    const backgroundImage={id:"c".repeat(64),mime}
+    const base={...template("tray"),mask,backgroundImage}
+    const alternate=newRule({layout:base},{kind:"offline"})
+    alternate.design.mask.media.id="b".repeat(64)
+    alternate.design.mask.removeMatte=true
+    alternate.design.mask.background=false
+    alternate.design.backgroundImage.id="d".repeat(64)
+    assert.equal(backgroundImage.id,"c".repeat(64))
+    assert.equal(mask.removeMatte,false)
+    assert.equal(mask.media.id,"a".repeat(64))
+    const tray={...base,rules:[alternate]}
+    const layouts=readLayouts(writeLayouts({tray,byDevice:{mouse:{tray}}}))
+    const popup=editablePopup(resolveHover(layouts,"mouse"))
+    for(const card of [layouts.tray,layouts.byDevice.mouse.tray,popup,
+      resizePopup(popup,410,316,true),cardOnly(popup)]) {
+      assert.deepEqual(card.mask,mask)
+      assert.deepEqual(card.rules[0].design.mask,alternate.design.mask)
+      assert.deepEqual(card.backgroundImage,backgroundImage)
+      assert.deepEqual(card.rules[0].design.backgroundImage,alternate.design.backgroundImage)
+    }
+    assert.deepEqual(displayDesign(layouts,"tray",{key:"mouse",connected:false}).mask,alternate.design.mask)
+    for(const target of ["overview","tray","hover"]) {
+      const copy=transfer({layout:popup},-1,true,d=>transferCard(d,"hover",target)).layout
+      const saved=readLayouts(writeLayouts({[target]:copy}))[target]
+      assert.deepEqual(saved.mask,mask)
+      assert.deepEqual(saved.rules[0].design.mask,alternate.design.mask)
+      assert.deepEqual(saved.backgroundImage,backgroundImage)
+      assert.deepEqual(saved.rules[0].design.backgroundImage,alternate.design.backgroundImage)
+    }
+  }
+})
+
+test("bad masks and mixed outline types cannot become saved contours or compromise other cards",()=>{
+  const media={id:"e".repeat(64),mime:"image/png"}
+  const mask={media,background:true,removeMatte:true}
+  const base=template("overview"), tray=template("tray")
+  const failed=[null,{},[],{media}, {...mask,background:"false"}, {...mask,removeMatte:1},
+    {...mask,src:"blob:temporary"}]
+  for (const invalid of [null,{}, {...media,id:"../secret"}, {...media,mime:"image/gif"},
+    {...media,mime:"text/html"}, {...media,path:"file:///private"}]) {
+    assert.equal(validContourMedia(invalid),false)
+    const rejected=readLayouts(writeLayouts({overview:{...base,mask,backgroundImage:invalid}}))
+    assert.equal(rejected.overview,undefined)
+    failed.push({...mask,media:invalid})
+  }
+  for(const patch of [...failed.map(mask=>({mask})),{mask,outline:[[0,0],[100,0],[0,100]]}]) {
+    const layouts=readLayouts(writeLayouts({tray,overview:{...base,...patch}}))
+    assert.equal(layouts.overview,undefined)
+    assert.deepEqual(layouts.tray,tray)
+  }
+})
 
 test("decorations persist in each target without embedding local paths", () => {
   const items=[

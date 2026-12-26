@@ -23,7 +23,7 @@ import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
 import { deviceMatcher } from "./deviceMatcher"
 import { fontStyle, needsFontInfo } from "./StudioFonts"
 import { useStudioFonts } from "./useStudioFonts"
-import { StudioMedia } from "./StudioMedia"
+import { StudioMedia, useSurfaceImage } from "./StudioMedia"
 import { StudioDecoration } from "./StudioDecorations"
 import type { Levels } from "./model"
 
@@ -336,6 +336,10 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
   const fill = recent && known && !d.level ? charge : undefined
   const background = design.background || (target === "overview" || design.width ? "var(--surface)" : "var(--surface-secondary)")
   const unit = (n: number) => n * 100 / (design.width ?? width[target]) + "cqw"
+  const mask = useSurfaceImage(design.mask?.media, design.mask?.removeMatte ? "matte" : "alpha", face)
+  const asArt = design.mask?.background && mask
+  const picture = useSurfaceImage(design.mask?.background ? undefined : design.backgroundImage, false, face)
+  const paint = design.gradient ? `linear-gradient(120deg, ${background}, ${design.gradient})` : background
   const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
   const health = d.health != null && t("电池健康度") + " " + d.health + "%"
   const voltage = current && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V"
@@ -408,9 +412,19 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
     }
   }
   return (
+    <>
+    {/* Keep the original image below the masked content. Masking the artwork
+        a second time would square its alpha and darken translucent edges. */}
+    {asArt && <span aria-hidden className="studio-contour-fill"
+      style={{ backgroundImage: `url("${mask}")` }} />}
     <span ref={face} className={"studio-face " + color(d, limits[0])} style={{
-      background: design.gradient ? `linear-gradient(120deg, ${background}, ${design.gradient})` : background,
-      borderRadius: outline ? 0 : unit(design.radius), clipPath: outline ? "polygon(" + outline + ")" : undefined,
+      visibility: design.mask && mask === undefined ? "hidden" : undefined,
+      background: asArt ? "transparent" : picture ? `url("${picture}") center / cover no-repeat, ${paint}` : paint,
+      maskImage: mask ? `url("${mask}")` : undefined,
+      maskSize: mask ? "100% 100%" : undefined,
+      maskRepeat: mask ? "no-repeat" : undefined,
+      maskMode: mask ? "alpha" : undefined,
+      borderRadius: outline || mask ? 0 : unit(design.radius), clipPath: outline ? "polygon(" + outline + ")" : undefined,
       color: design.ink || "var(--foreground)",
     }}>
       {popup && (
@@ -455,6 +469,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         )
       })}
     </span>
+    </>
   )
 }
 

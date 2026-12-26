@@ -19,9 +19,35 @@
   aspect-ratio: 5 / 3;
   background: currentColor;
 }
-.studio-outlines .button[data-contour=custom] .studio-outline-sample {
-  opacity: .2;
+.studio-image-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
-.studio-outlines .button svg {
-  position: absolute;
+.studio-image-tools p { margin: 0 }
+.studio-image-tools .studio-label span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.studio-image-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.studio-image-tools > .studio-image-action { width: 100% }
+.studio-image-action {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  padding: 6px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.studio-image-action img, .studio-outlines img {
+  width: 32px;
+  height: 20px;
+  object-fit: contain;
+  flex: none;
+}
+.studio-image-action img { border-radius: 3px; object-fit: cover }

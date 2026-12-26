@@ -7,7 +7,11 @@ use super::{
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::{borrow::Cow, collections::BTreeMap, path::Path};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use tauri::{Manager, WebviewWindow};
 
 const MAX_FILE: usize = 48 * 1024 * 1024;
@@ -83,12 +87,61 @@ fn references(media: Vec<Media>) -> Result<BTreeMap<String, String>, &'static st
     Ok(refs)
 }
 
-fn check(id: &str, mime: &str, bytes: &[u8]) -> Result<String, &'static str> {
+// Static backgrounds and masks can share an asset with a decoration.
+// Get its role from the card itself, not the received filename or picker.
+fn static_assets(
+    file: &Design<'_>,
+    refs: &BTreeMap<String, String>,
+) -> Result<BTreeSet<String>, &'static str> {
+    let mut ids = BTreeSet::new();
+    if !file.kind.starts_with("card-") {
+        return Ok(ids);
+    }
+    if file.data.get().len() > 2 * 1024 * 1024 {
+        return Err(SIZE);
+    }
+    #[derive(Deserialize)]
+    struct Mask {
+        media: Media,
+    }
+    #[derive(Deserialize)]
+    struct Rule {
+        design: Face,
+    }
+    #[derive(Deserialize)]
+    struct Face {
+        mask: Option<Mask>,
+        #[serde(rename = "backgroundImage")]
+        background: Option<Media>,
+        #[serde(default)]
+        rules: Vec<Rule>,
+    }
+    let card: Face = serde_json::from_str(file.data.get()).map_err(|_| INVALID)?;
+    let mut add = |mask: Option<Mask>, background: Option<Media>| {
+        for asset in [mask.map(|m| m.media), background].into_iter().flatten() {
+            if refs.get(&asset.id) != Some(&asset.mime) {
+                return Err(INVALID);
+            }
+            ids.insert(asset.id);
+        }
+        Ok(())
+    };
+    add(card.mask, card.background)?;
+    for rule in card.rules {
+        if !rule.design.rules.is_empty() {
+            return Err(INVALID);
+        }
+        add(rule.design.mask, rule.design.background)?;
+    }
+    Ok(ids)
+}
+
+fn check(id: &str, mime: &str, bytes: &[u8], static_only: bool) -> Result<String, &'static str> {
     let hash = card_media::digest(bytes);
     if id != hash {
         return Err(INVALID);
     }
-    card_media::validate_design(mime, bytes)?;
+    card_media::validate_design(mime, bytes, static_only)?;
     Ok(hash)
 }
 
@@ -102,11 +155,12 @@ fn package(
     if file.kind != kind || !file.assets.is_empty() {
         return Err(INVALID.into());
     }
+    let static_ids = static_assets(&file, &refs)?;
     let mut budget = MAX_FILE - json.len();
     for (id, mime) in refs {
         let data = store.load(&id)?;
         budget = budget.checked_sub(data.len().div_ceil(3) * 4).ok_or(SIZE)?;
-        let sha256 = check(&id, &mime, &data)?;
+        let sha256 = check(&id, &mime, &data, static_ids.contains(&id))?;
         file.assets.push(Embedded {
             id,
             mime,
@@ -128,6 +182,7 @@ fn restore(json: &str, mut refs: BTreeMap<String, String>, store: &Store) -> Res
     }
     // Validate the entire set before writing even the first file. Refuse
     // missing, duplicate, unreferenced or type-conflicting entries.
+    let static_ids = static_assets(&file, &refs)?;
     let mut images = Vec::new();
     for Embedded {
         id,
@@ -145,7 +200,7 @@ fn restore(json: &str, mut refs: BTreeMap<String, String>, store: &Store) -> Res
         let bytes = BASE64_STANDARD
             .decode(base64.as_bytes())
             .map_err(|_| INVALID)?;
-        if check(&id, &mime, &bytes)? != sha256 {
+        if check(&id, &mime, &bytes, static_ids.contains(&id))? != sha256 {
             return Err(INVALID.into());
         }
         images.push(bytes);
@@ -322,8 +377,58 @@ mod tests {
         assert!(dest.load(&card_media::digest(OTHER)).is_err());
         let unsafe_svg =
             br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
-        assert!(check(&card_media::digest(unsafe_svg), "image/svg+xml", unsafe_svg).is_err());
-        assert!(check(&card_media::digest(SVG), "image/png", SVG).is_err());
+        assert!(
+            check(
+                &card_media::digest(unsafe_svg),
+                "image/svg+xml",
+                unsafe_svg,
+                false
+            )
+            .is_err()
+        );
+        assert!(check(&card_media::digest(SVG), "image/png", SVG, false).is_err());
+    }
+
+    #[test]
+    fn masks_and_backgrounds_require_static_media_even_when_shared_with_a_decoration() {
+        use serde_json::json;
+        let animated = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x12\0\0\0\0\0\0\0\0\0";
+        for (bytes, mime, allowed) in [
+            (SVG, "image/svg+xml", true),
+            (animated.as_slice(), "image/webp", false),
+        ] {
+            let src = Store::new(true);
+            src.restore(bytes.to_vec()).unwrap();
+            let id = card_media::digest(bytes);
+            let asset = json!({"id":id,"mime":mime});
+            let refs = BTreeMap::from([(id.clone(), mime.to_owned())]);
+            let ordinary = package("card-overview", DESIGN, refs.clone(), &src).unwrap();
+            for field in [
+                json!({"mask":{"media":asset}}),
+                json!({"backgroundImage":asset}),
+            ] {
+                for mut data in [field.clone(), json!({"rules":[{"design":field}]})] {
+                    data["items"] = json!([{"media":asset}]);
+                    let mut base: serde_json::Value = serde_json::from_str(DESIGN).unwrap();
+                    base["data"] = data.clone();
+                    assert_eq!(
+                        package("card-overview", &base.to_string(), refs.clone(), &src).is_ok(),
+                        allowed
+                    );
+                    assert!(
+                        package("card-overview", &base.to_string(), BTreeMap::new(), &src).is_err()
+                    );
+                    let mut edited: serde_json::Value = serde_json::from_str(&ordinary).unwrap();
+                    edited["data"] = data;
+                    let dest = Store::new(true);
+                    assert_eq!(
+                        restore(&edited.to_string(), refs.clone(), &dest).is_ok(),
+                        allowed
+                    );
+                    assert_eq!(dest.load(&id).is_ok(), allowed);
+                }
+            }
+        }
     }
 
     #[test]

@@ -199,13 +199,16 @@ In **Device settings**, click **Configure device** and select **Tray only**, **T
 ### Customize one device card
 
 1. Right-click a Dashboard card and choose **Design this card**. You can also open **Settings → Card designer**, choose **Dashboard**, **Tray popup** or **Hover details**, then **Specific device**. In **All devices**, the selected device supplies sample readings for your shared design.
-2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag corners to resize a layer or use **Card → Custom outline** to reshape the card. On a **Cells** layer, choose **Split by component** to position each earbud, the case or each microphone independently.
-3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
-4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
+2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag a corner to resize a layer. On a **Cells** layer, choose **Split by component** to position each earbud, the case or each microphone independently.
+3. Click an empty area of the canvas and choose **Shape → Image outline**. Select a PNG, WebP, JPEG or SVG file to shape the card while keeping its colors. Choose **Use image as background** to show the original picture or **Upload background image** to fill the outline with a different picture.
+4. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
+5. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
 
 ### Reusing designs, alert sounds and game mode
 
 **Copy from…** can start from a built-in or shared design, another device or a single condition. New battery ranges and states start with the default design. Try adding a 0–15% range for the keyboard and changing the reading’s color. To reuse the whole set, choose **Include all conditions** on the destination’s default design. Cards can be copied between Dashboard, Tray popup and Hover details. Icons can be copied between the tray and taskbar. The destination keeps its readings, display and alert settings.
+
+Use **Export style** to share tray, taskbar and card designs. Card styles include the original images you selected, even a temporarily hidden background. Before sharing, check these images and any metadata they contain.
 
 **Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites. Use **Interface motion** to follow Windows, reduce motion or disable it. USB capture stays black and green.
 

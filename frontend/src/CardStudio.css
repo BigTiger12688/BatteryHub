@@ -190,7 +190,7 @@
   cursor: grab;
 }
 .studio-grip:active { cursor: grabbing }
-.studio-selection > span, .studio-node {
+.studio-selection > span {
   pointer-events: auto;
   position: absolute;
   touch-action: none;
@@ -202,14 +202,10 @@
   border-radius: 3px;
   cursor: nwse-resize;
 }
-.studio-selection > span::before, .studio-node::before {
+.studio-selection > span::before {
   content: "";
   position: absolute;
   inset: -5px;
-}
-.studio-node {
-  border-radius: 50%;
-  cursor: move;
 }
 .studio-selection [data-corner$="e"] { left: 100%; }
 .studio-selection [data-corner^="s"] { top: 100%; }

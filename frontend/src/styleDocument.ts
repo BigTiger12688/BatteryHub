@@ -69,6 +69,9 @@ export function cardFile(target:Target, data:unknown): Design {
   expect(text.length<=layoutByteLimit)
   const design=readLayouts(text)[target]
   expect(design)
+  // The local reader can skip broken rules. A shared document must never
+  // silently lose a whole alternate design or its artwork during export.
+  if(data.rules!==undefined) expect(Array.isArray(data.rules) && data.rules.length===(design.rules?.length ?? 0))
   for(const face of [design,...(design.rules??[]).map(r=>r.design)]) {
     for(const layer of face.items) if(isMedia(layer.kind)) expect(layer.media)
   }
@@ -83,8 +86,15 @@ export function references(kind:string,data:unknown) {
   const media=new Map<string,CardMedia>()
   if(kind.startsWith("card-")){
     const design=data as Design
+    const add=(asset:CardMedia) => {
+      const previous=media.get(asset.id)
+      expect(!previous || previous.mime===asset.mime)
+      media.set(asset.id,asset)
+    }
     for(const face of [design,...(design.rules??[]).map(r=>r.design)]) {
-      for(const item of face.items) if(item.media) media.set(item.media.id,item.media)
+      if(face.mask) add(face.mask.media)
+      if(face.backgroundImage) add(face.backgroundImage)
+      for(const item of face.items) if(item.media) add(item.media)
     }
   }
   return {media:[...media.values()]}

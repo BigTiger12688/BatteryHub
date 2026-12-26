@@ -13,8 +13,8 @@ import {
 } from "lucide-react"
 import { CardFace } from "./Devices"
 import { DividerTools } from "./StudioDecorations"
-import { StudioOutlines } from "./StudioOutlines"
-import { chooseMedia, mediaMessage, MediaTools } from "./StudioMedia"
+import { BackgroundImageTool, StudioOutlines, type SurfaceAction } from "./StudioOutlines"
+import { chooseMedia, chooseSurfaceImage, mediaMessage, MediaTools, validateSurfaceImages } from "./StudioMedia"
 import { CellTools } from "./StudioCellTools"
 import { cellName } from "./reading"
 import { PixelContext } from "./PixelMark"
@@ -154,7 +154,9 @@ function PopupDimensions({ design, scale, setScale, update }: {
   </div>
 }
 
-function Inspector({ design, separated, index, target, update, select, scale, setScale, source, replaceMedia }: {
+function Inspector({ design, separated, index, target, update, select, scale, setScale, source, replaceMedia, surfaceImage, surfaceError }: {
+  surfaceImage: (action: SurfaceAction) => void
+  surfaceError: string
   replaceMedia: () => void
   source: Source
   separated?: Design
@@ -208,8 +210,8 @@ function Inspector({ design, separated, index, target, update, select, scale, se
       </div>
       {!item ? <>
         {target === "hover" && <PopupDimensions design={design} update={update} scale={scale} setScale={setScale} />}
-        <StudioOutlines design={design} target={target} update={update} />
-        {outline ? <p>{t("拖动卡片边缘的圆点塑形。")}</p> :
+        <StudioOutlines design={design} target={target} update={update} pick={surfaceImage} />
+        {!outline && !design.mask &&
           <Range title={t("圆角")} min={0} max={140} value={design.radius}
             set={radius => update({ ...design, radius }, "radius")} />}
         {target !== "hover" && <Range title={t("高度")} min={heights[target][0]} max={heights[target][1]}
@@ -219,10 +221,14 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             resizing.current ??= items
             update({ ...design, height, items: resizing.current.map(l => fit(l, target, height)) }, "height")
           }} done={() => { resizing.current = null }} />}
-        <Paint title={t("背景")} value={design.background}
-          set={background => update({ ...design, background }, "background")} />
-        <Paint title={t("渐变终点")} value={design.gradient}
-          set={gradient => update({ ...design, gradient }, "gradient")} />
+        <BackgroundImageTool design={design} update={update} pick={surfaceImage} />
+        {surfaceError && <p role="alert" className="text-danger">{surfaceError}</p>}
+        {!design.mask?.background && <>
+          <Paint title={t("背景")} value={design.background}
+            set={background => update({ ...design, background }, "background")} />
+          <Paint title={t("渐变终点")} value={design.gradient}
+            set={gradient => update({ ...design, gradient }, "gradient")} />
+        </>}
         <Paint title={t("前景")} value={design.ink} set={ink => update({ ...design, ink }, "ink")} />
       </> : <>
         <div className="studio-line">
@@ -325,7 +331,7 @@ type Gesture = {
   origin: Point; base: Design
   left: number; top: number
   resize?: { zoom: number; minHeight: number; stageTop: number }
-  add?: Kind; shape?: Shape; at?: number; corner?: string; point?: number
+  add?: Kind; shape?: Shape; at?: number; corner?: string
 }
 
 export type CardEntry = { key: string; target: Target }
@@ -344,6 +350,7 @@ export function CardStudio({ snap, session, entry }: {
   const [tooLarge, setTooLarge] = useState(false)
   const [picking, setPicking] = useState(false)
   const [mediaError, setMediaError] = useState("")
+  const [surfaceError, setSurfaceError] = useState("")
   const pendingMedia = useRef(false)
   const [index, select] = useState(() => entry ? -1 : session.resume()?.index ?? -1)
   const [chosen, choose] = useState(() => entry ? -1 : session.resume()?.variant ?? -1)
@@ -384,6 +391,7 @@ export function CardStudio({ snap, session, entry }: {
   const source = useMemo(() => rule?.design ?? baseOnly(root), [rule, root])
   const sample = useMemo(() => rule ? example(d, rule.condition) : d, [rule, d])
   const design = preview ?? source
+  useLayoutEffect(() => setSurfaceError(""), [scope, target, variant, index, design.mask?.media.id, design.mask?.background, design.mask?.removeMatte, design.backgroundImage?.id, design.outline, design.radius])
   const selected = design.items[index]
   const overlapped = selected && design.items.some((layer, i) => i > index &&
     layer.x < selected.x + selected.w && layer.x + layer.w > selected.x &&
@@ -579,6 +587,27 @@ export function CardStudio({ snap, session, entry }: {
     }
     return { ...base, items: [...base.items, placed] }
   }
+  async function pickSurface(action: SurfaceAction) {
+    if (pendingMedia.current) return
+    pendingMedia.current=true
+    setPicking(true)
+    setSurfaceError("")
+    try {
+      const matte = action === "matte"
+      const media = await chooseSurfaceImage(action !== "background", matte ? design.mask?.media : undefined, matte)
+      if (!media) return
+      if (action === "background") {
+        const next = { ...design, backgroundImage: media }
+        if (next.mask) next.mask = { ...next.mask, background: false }
+        update(next)
+      } else {
+        const next = { ...design, radius: 0, mask: { media, background: design.mask?.background ?? false, removeMatte: matte } }
+        delete next.outline
+        update(next)
+      }
+    } catch (e) { setSurfaceError(mediaMessage(e)) }
+    finally { pendingMedia.current=false;setPicking(false) }
+  }
   async function pick(next:Design, at:number, adding:boolean, reveal=false) {
     const item=next.items[at]
     if (!item || !isMedia(item.kind) || pendingMedia.current) return
@@ -637,7 +666,7 @@ export function CardStudio({ snap, session, entry }: {
     if (!g || e.pointerId !== g.id) return
     const box = stage.current?.getBoundingClientRect()
     if (!box?.width || !box.height) return
-    const { base, origin, point, at } = g
+    const { base, origin, at } = g
     const dx = e.clientX - origin[0], dy = e.clientY - origin[1]
     if (!end) followScroll(() => move(e, false), Math.hypot(dx, dy) >= 4 ? () => scrollAtEdge(e) : undefined)
     const x = (e.clientX - box.left) * w / box.width
@@ -659,10 +688,6 @@ export function CardStudio({ snap, session, entry }: {
         next = add(base, g.add, x, y, g.shape)
       }
       setGhost(next ? undefined : { x: e.clientX, y: e.clientY, kind: g.add, shape: g.shape })
-    } else if (point != null && base.outline) {
-      const outline = base.outline.slice()
-      outline[point] = [clamp(x / w * 100, 0, 100), clamp(y / base.height * 100, 0, 100)]
-      next = { ...base, outline }
     } else if (at != null) {
       const items = base.items.slice()
       const item = { ...items[at] }
@@ -767,6 +792,7 @@ export function CardStudio({ snap, session, entry }: {
           <StyleFiles key={target+":"+scope} kind={"card-"+target} editor data={root}
             parse={value=>cardFile(target,value)}
             disabled={picking || session.saving || !!preview}
+            validate={validateSurfaceImages}
             apply={loaded=>{ changeRule(-1); updateRoot(loaded) }} />
           <Tool title={t("撤销")} icon={Undo2} run={() => undo()} disabled={!current.before.length} />
           <Tool title={t("重做")} icon={Redo2} run={() => undo(true)} disabled={!current.after.length} />
@@ -876,10 +902,6 @@ export function CardStudio({ snap, session, entry }: {
                 {["nw", "sw", "ne", "se"].map(corner => <span key={corner} data-corner={corner}
                   onPointerDown={e => start(e, { at: index, corner })} />)}
               </div>}
-              {!selected && design.outline?.map(([x, y], i) => (
-                <span className="studio-node" key={i} style={{ left: x + "%", top: y + "%" }}
-                  onPointerDown={e => start(e, { point: i })} />
-              ))}
               {!selected && target === "hover" && <span className="studio-resize"
                 title={t("拖动调整弹窗宽高")}
                 onPointerDown={e => {
@@ -935,6 +957,7 @@ export function CardStudio({ snap, session, entry }: {
           </p>
         </div>
         <Inspector key={JSON.stringify([scope, target])} design={design} index={index} target={target}
+          surfaceImage={action=>void pickSurface(action)} surfaceError={surfaceError}
           separated={separated} replaceMedia={()=>void pick(design,index,false)}
           source={{ d, record: snap.settings.record, updated: snap.updated }}
           update={update} select={i => {

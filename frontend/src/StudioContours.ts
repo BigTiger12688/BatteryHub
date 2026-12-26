@@ -8,8 +8,8 @@ type Contour = {
   radius?: number
 }
 
-// All vertices are whole percentages, matching the layout reader and drag
-// handles. The compact rows and full popup have much less padding to spare.
+// All vertices are whole percentages, matching the layout reader.
+// The compact rows and full popup have much less padding to spare.
 const margins = {
   overview: { cutX: 12, cutY: 21, notch: 5, tab: 10, tail: 10, tip: 7 },
   tray:     { cutX: 10, cutY: 19, notch: 3, tab: 5, tail: 7, tip: 5 },
@@ -20,7 +20,6 @@ const margins = {
 export function contours(target: Target, design: Design): Contour[] {
   const popup = target === "hover" && design.width != null
   const { cutX, cutY, notch, tab, tail, tip } = margins[popup ? "popup" : target]
-  const x = popup ? 4 : 6, y = popup ? 6 : 15
   return [
     { id: "rectangle", title: "矩形" },
     { id: "pill", title: "胶囊", radius: 140 },
@@ -40,17 +39,23 @@ export function contours(target: Target, design: Design): Contour[] {
     { id: "folder", title: "文件夹", outline: [
       [0, 0], [33, 0], [40, tab], [100, tab], [100, 100], [0, 100],
     ] },
-    { id: "custom", title: "自定义轮廓", outline: [
-      [x, 0], [100-x, 0], [100, y], [100, 100-y], [100-x, 100], [x, 100], [0, 100-y], [0, y],
-    ] },
+    { id: "image", title: "图片轮廓" },
   ]
 }
 
 export function selectedContour(design: Design, options: Contour[]) {
+  if (design.mask) return "image"
   if (!design.outline) return design.radius === 140 ? "pill" : "rectangle"
-  return options.find(c => sameDesignData(c.outline, design.outline))?.id ?? "custom"
+  // Older hand-edited polygons still render, but match no current preset.
+  return options.find(c => sameDesignData(c.outline, design.outline))?.id
 }
 
 export function applyContour(design: Design, option: Contour): Design {
-  return { ...design, radius: option.radius ?? 0, outline: option.outline?.map(([x, y]) => [x, y]) }
+  // Keep the old outline intact until an actual asset has been picked.
+  if (option.id === "image") return design
+  const next = { ...design, radius: option.radius ?? 0 }
+  delete next.mask
+  if (option.outline) next.outline = option.outline.map(([x, y]) => [x, y])
+  else delete next.outline
+  return next
 }

@@ -189,6 +189,24 @@ fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
 
 #[test]
 #[ignore = "requires a Windows session that can create an isolated desktop"]
+fn native_mask_picker_retains_original_transparency_and_handles_cancel() {
+    use crate::desktop::card_media::{Store, pick};
+    isolated(|owner, folder| {
+        let path = folder.join("轮廓 图形.SVG");
+        let bytes=br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 10"><circle cx="6" cy="5" r="4" fill-opacity=".5"/></svg>"#;
+        fs::write(&path, bytes).unwrap();
+        let store = Store::new(true);
+        let choose = |hwnd| pick(hwnd, "mask", &store).map_err(str::to_owned);
+        let asset = drive(owner, Some(&path), choose).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(asset.mime, "image/svg+xml");
+        assert_eq!(store.load(&asset.id).unwrap(), bytes);
+        assert!(drive(owner, None, choose).is_none());
+    })
+}
+
+#[test]
+#[ignore = "requires a Windows session that can create an isolated desktop"]
 fn native_design_picker_saves_and_opens_with_owner_and_cancels_both_dialogs() {
     use crate::desktop::design_files::{open_dialog, save_dialog};
     isolated(|owner, folder| {

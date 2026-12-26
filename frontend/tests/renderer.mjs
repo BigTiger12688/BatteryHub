@@ -92,10 +92,22 @@ function installMock() {
       }
       if (cmd==="pick_card_media") {
         if (window.cancelMedia) return null
+        if (args.kind==="mask") {
+          const n=window.maskPicks??0
+          window.maskPicks=n+1
+          return {id:(n%2 ? "e" : "d").repeat(64),mime:"image/svg+xml"}
+        }
         const id = {image:"a",gif:"b",svg:"c"}[args.kind].repeat(64)
         return {id,mime:{image:"image/png",gif:"image/gif",svg:"image/svg+xml"}[args.kind]}
       }
       if (cmd==="card_media_bytes") {
+        // Keep these static fixtures separate from the decoration cache test.
+        if (args.id==="d".repeat(64) || args.id==="e".repeat(64)) {
+          const shape=args.id[0]==="d"
+            ? '<path fill="#008577" fill-rule="evenodd" d="M8 8H192V92H8Z M82 35H118V65H82Z"/>'
+            : '<path fill="#ea7811" d="M0 0H200V100H0Z"/>'
+          return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">'+shape+'</svg>').buffer
+        }
         window.assetReads=(window.assetReads??0)+1
         if (args.id==="c".repeat(64)) return new TextEncoder().encode(
           '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#079"/></svg>'
@@ -2473,12 +2485,90 @@ async function personalization(page) {
   await add.dragTo(art, {targetPosition:{x:211,y:91}})
   await page.getByLabel("文字内容").fill("Layer QA")
   await button("托盘弹窗").click()
-  await button("自定义轮廓").click()
+  await page.evaluate(()=>{window.maskPicks=0})
+  await button("图片轮廓").click()
+  await page.locator('[data-contour="image"][aria-pressed="true"]').waitFor()
+  const useContour=page.getByRole("switch",{name:"将图片用作背景",exact:true})
+  // Inspect decoded pixels rather than comparing object URLs. The cache can
+  // legitimately assign a new URL on a tab switch or a fresh import.
+  const checkPaint=mode=>page.waitForFunction(async mode=>{
+    const face=document.querySelector(".studio-art .studio-face")
+    if (!face) return false
+    const css=getComputedStyle(face)
+    const fill=document.querySelector(".studio-art .studio-contour-fill")
+    const contour=fill ? getComputedStyle(fill).backgroundImage : "none"
+    const sample=async value=>{
+      const url=/url\("([^"]+)"\)/.exec(value)?.[1]
+      if (!url) return
+      const img=new Image()
+      img.src=url
+      await img.decode()
+      const canvas=document.createElement("canvas")
+      canvas.width=40
+      canvas.height=20
+      const ctx=canvas.getContext("2d")
+      ctx.drawImage(img,0,0,40,20)
+      return [ctx.getImageData(10,10,1,1).data,ctx.getImageData(20,10,1,1).data]
+    }
+    try {
+      const mask=await sample(css.maskImage)
+      if (!mask || mask[0][3]<240 || mask[1][3]>10) return false
+      if (mode==="empty") return css.backgroundImage==="none" && contour==="none"
+      if (mode==="independent") {
+        const bg=await sample(css.backgroundImage)
+        return contour==="none" && !!bg && bg[0][0]>200 && bg[0][2]<40 && bg[1][3]>240
+      }
+      const source=await sample(contour)
+      return css.backgroundImage==="none" && !!source && source[0][1]>100 &&
+        source[0][0]<30 && source[0][3]>240 && source[1][3]<10
+    } catch { return false } // A source may be replaced as it finishes decoding.
+  },mode)
+  if (await useContour.isChecked()) await useContour.press("Space")
+  await checkPaint("empty")
+  await button("上传背景图片").click()
+  await checkPaint("independent")
+  await useContour.press("Space")
+  await checkPaint("contour")
   await button("应用设计").click()
   await button("已应用").waitFor()
   const layout = await page.evaluate(()=>JSON.parse(window.preferences.card_layouts))
   assert.equal(layout.overview.items.at(-1).text,"Layer QA")
-  assert.equal(layout.tray.outline.length,8)
+  assert.equal(layout.tray.outline,undefined)
+  assert.deepEqual(layout.tray.mask.media,{id:"d".repeat(64),mime:"image/svg+xml"})
+  assert.equal(layout.tray.mask.background,true)
+  assert.deepEqual(layout.tray.backgroundImage,{id:"e".repeat(64),mime:"image/svg+xml"})
+  await page.locator(".studio-toolbar").getByRole("button",{name:"设备总览",exact:true}).click()
+  await button("托盘弹窗").click()
+  await checkPaint("contour")
+  assert(await useContour.isChecked())
+  await useContour.press("Space")
+  await checkPaint("independent")
+  await button("移除背景图片").click()
+  await checkPaint("empty")
+  await button("撤销").click()
+  await checkPaint("independent")
+  await button("应用设计").click()
+  await button("已应用").waitFor()
+  const restoredTray=await page.evaluate(()=>JSON.parse(window.preferences.card_layouts).tray)
+  assert.equal(restoredTray.mask.background,false)
+  assert.deepEqual(restoredTray.mask.media,layout.tray.mask.media)
+  assert.deepEqual(restoredTray.backgroundImage,layout.tray.backgroundImage)
+  assert.equal(await page.evaluate(()=>window.maskPicks),2)
+  // A document can contain valid bytes yet request an impossible cutout.
+  // The transparent corners of this SVG have no opaque matte to remove.
+  await button("导出样式").click()
+  await page.waitForFunction(()=>window.designFile?.kind==="card-tray")
+  await page.evaluate(()=>{
+    const file=JSON.parse(window.designFile.json)
+    file.data.mask.removeMatte=true
+    window.designFile.json=JSON.stringify(file)
+  })
+  await button("导入样式").click()
+  await page.getByText("无法识别纯色底，请使用透明背景图片。",{exact:true}).first().waitFor()
+  assert(!await page.getByRole("switch",{name:"移除纯色底",exact:true}).isChecked())
+  await checkPaint("independent")
+  await page.evaluate(()=>{delete window.designFile})
+
   await button("指定设备").click()
   await add.dragTo(art, {targetPosition:{x:122,y:45}})
   await page.getByLabel("文字内容").fill("Tray 0")

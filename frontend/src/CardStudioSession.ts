@@ -18,6 +18,7 @@ export function equal(a: Revision, b: Revision) {
   if (a === b) return true
   if (!a || !b || a.width !== b.width || a.height !== b.height || a.radius !== b.radius || a.background !== b.background ||
     a.gradient !== b.gradient || a.ink !== b.ink || a.items.length !== b.items.length ||
+    !sameDesignData(a.mask, b.mask) || !sameDesignData(a.backgroundImage, b.backgroundImage) ||
     !sameDesignData(a.outline, b.outline)) return false
   if (a.rules !== b.rules && (a.rules?.length !== b.rules?.length || a.rules?.some((r, i) => {
     const other = b.rules?.[i]

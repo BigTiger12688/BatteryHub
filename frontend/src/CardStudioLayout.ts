@@ -26,10 +26,23 @@ export type MediaKind = typeof mediaKinds[number]
 export const isMedia = (kind: Kind): kind is MediaKind => kind === "image" || kind === "gif" || kind === "svg"
 export const decorations: readonly Kind[] = [...mediaKinds, "divider", "statusLight", "scale", "tag", "corners"]
 export type CardMedia = { id:string; mime:string }
+export type ImageContour = { media: CardMedia; background: boolean; removeMatte: boolean }
 export function validMedia(kind:Kind, value:unknown): value is CardMedia {
   if (!object(value) || typeof value.id !== "string" || !/^[a-f0-9]{64}$/.test(value.id)) return false
   if (kind === "image") return ["image/png","image/jpeg","image/webp"].some(m=>value.mime===m)
   return kind === "svg" ? value.mime==="image/svg+xml" : kind === "gif" && value.mime==="image/gif"
+}
+// A contour is a static, content-addressed source. The extracted alpha and
+// any object URL are transient and must not become part of a saved design.
+export function validContourMedia(value: unknown): value is CardMedia {
+  return (validMedia("image", value) || validMedia("svg", value)) &&
+    Object.keys(value).every(key => key === "id" || key === "mime")
+}
+
+function validContour(value: unknown): value is ImageContour {
+  return object(value) && validContourMedia(value.media) &&
+    typeof value.background === "boolean" && typeof value.removeMatte === "boolean" &&
+    Object.keys(value).every(key => key === "media" || key === "background" || key === "removeMatte")
 }
 export type Layer = {
   kind: Kind
@@ -72,6 +85,9 @@ export type Design = {
   height: number
   radius: number
   outline?: Point[]
+  mask?: ImageContour
+  // Preserve this selection even while the mask supplies the visible artwork.
+  backgroundImage?: CardMedia
   background: string
   gradient: string
   ink: string
@@ -225,7 +241,7 @@ export function separateLayer(design: Design, target: Target, index: number, res
   let height = design.height
   let next = cardSpot(design, target, item, others)
   if (!next) {
-    if (design.outline) return
+    if (design.outline || design.mask) return
     const limit = target === "hover" && design.width != null ? popupBounds.height[1] : heights[target][1]
     const y = Math.max(...others.map(l => l.y + l.h)) + 8
     if (y + item.h > limit) return
@@ -427,6 +443,10 @@ function decoration(kind:Kind, value:Record<string,unknown>): Partial<Layer> {
 
 function parseDesign(input: unknown, target: Target, allowRules = true): Design | undefined {
   if (!object(input) || !Array.isArray(input.items)) return
+  const mask = input.mask
+  if (mask !== undefined && (input.outline !== undefined || !validContour(mask))) return
+  const backgroundImage = input.backgroundImage
+  if (backgroundImage !== undefined && !validContourMedia(backgroundImage)) return
   const popup = target === "hover" && typeof input.width === "number" && Number.isFinite(input.width)
   const canvasWidth = popup ? clamp(Number(input.width), ...popupBounds.width) : width[target]
   const [min, max] = popup ? popupBounds.height : heights[target]
@@ -469,6 +489,8 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
   if (input.items.length && !items.length) return
   const d: Design = {
     ...(popup && { width: canvasWidth }),
+    ...(mask && { mask }),
+    ...(backgroundImage && { backgroundImage }),
     background: color(input.background), gradient: color(input.gradient), ink: color(input.ink),
     height, radius: clamp(number(input.radius, 12), 0, 140), items,
   }

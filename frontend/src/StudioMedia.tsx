@@ -1,9 +1,10 @@
-import { useContext, useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState, type RefObject } from "react"
 import { Button, ListBox, Select } from "@heroui/react"
 import { ImageOff, ImagePlus } from "lucide-react"
 import { call } from "./model"
 import { MotionContext } from "./useMotion"
-import { isMedia, validMedia, type CardMedia, type Layer, type MediaKind } from "./CardStudioLayout"
+import { contourBounds } from "./ContourImage"
+import { isMedia, validMedia, validContourMedia, type Design, type CardMedia, type Layer, type MediaKind } from "./CardStudioLayout"
 import { t } from "./i18n"
 
 const errors: Record<string,string> = {
@@ -11,14 +12,17 @@ const errors: Record<string,string> = {
   media_size:"图片和动图最大 8 MB，SVG 最大 1 MB。",
   media_missing:"图片不可用，请重新选择。",
   media_write:"无法保存图片，请检查应用数据目录。",
+  mask_empty:"图片完全透明，请换一张图片。",
+  mask_matte:"无法识别纯色底，请使用透明背景图片。",
   media_picker:"无法打开文件选择窗口，请重试。",
 }
 export const mediaMessage = (reason:unknown) => t(errors[String(reason)] || errors.media_invalid)
 
 // Only use local, typed images. Never insert SVG markup into the app DOM.
-// One object URL per asset per window, including duplicated device cards.
+// Each rendering of an asset shares one object URL across cards in a window.
 type Resource = { url:string; width:number; height:number }
-async function load(media:CardMedia, freeze:boolean): Promise<Resource> {
+type RenderMode = boolean | "alpha" | "matte"
+async function load(media:CardMedia, freeze:RenderMode): Promise<Resource> {
   const bytes = await call<ArrayBuffer>("card_media_bytes",{id:media.id})
   const image = new Image()
   let url = URL.createObjectURL(new Blob([bytes],{type:media.mime}))
@@ -27,15 +31,25 @@ async function load(media:CardMedia, freeze:boolean): Promise<Resource> {
     await image.decode()
     const {naturalWidth:width,naturalHeight:height} = image
     if (!width || !height) throw "media_invalid"
-    if (freeze && media.mime!=="image/jpeg" && media.mime!=="image/svg+xml") {
+    const mask=typeof freeze==="string"
+    if (mask || (freeze && media.mime!=="image/jpeg" && media.mime!=="image/svg+xml")) {
       // Respect reduced motion for GIF, animated WebP and APNG.
       const canvas=document.createElement("canvas")
-      const ratio=Math.min(1,2048/Math.max(width,height))
+      // Rasterise small SVGs above their intrinsic size to keep the cutout crisp.
+      const edge=Math.max(width,height)
+      const ratio=mask && media.mime==="image/svg+xml" ? 1536/edge : Math.min(1,2048/edge)
       canvas.width=Math.max(1,Math.round(width*ratio))
       canvas.height=Math.max(1,Math.round(height*ratio))
       const ctx=canvas.getContext("2d")
       if(!ctx) throw "media_invalid"
       ctx.drawImage(image,0,0,canvas.width,canvas.height)
+      if (mask) {
+        const rgba=ctx.getImageData(0,0,canvas.width,canvas.height)
+        const bounds=contourBounds(rgba.data,canvas.width,canvas.height,freeze==="matte")
+        canvas.width=bounds.width
+        canvas.height=bounds.height
+        ctx.putImageData(rgba,-bounds.x,-bounds.y)
+      }
       const still=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject("media_invalid")))
       URL.revokeObjectURL(url)
       url=URL.createObjectURL(still)
@@ -52,7 +66,7 @@ type Entry = {
   listeners:Set<() => void>
 }
 const cache = new Map<string,Entry>()
-const cacheKey = (media:CardMedia, freeze:boolean) => media.id+"/"+media.mime+"/"+freeze
+const cacheKey = (media:CardMedia, freeze:RenderMode) => media.id+"/"+media.mime+"/"+freeze
 
 function retryFailed(key:string, entry:Entry) {
   if (cache.get(key)!==entry) return
@@ -66,7 +80,7 @@ function retryFailed(key:string, entry:Entry) {
 // Importing a missing image restores its bytes under the same ID, so even
 // a mounted layer whose props haven't changed must get another chance.
 export function refreshStudioMedia(media:CardMedia[]) {
-  for (const asset of media) for (const freeze of [false,true]) {
+  for (const asset of media) for (const freeze of [false,true,"alpha","matte"] as const) {
     const key=cacheKey(asset,freeze)
     const entry=cache.get(key)
     if (entry?.state==="failed") retryFailed(key,entry)
@@ -74,7 +88,7 @@ export function refreshStudioMedia(media:CardMedia[]) {
   }
 }
 
-function acquire(media:CardMedia, freeze:boolean, retry?:() => void) {
+function acquire(media:CardMedia, freeze:RenderMode, retry?:() => void) {
   const key=cacheKey(media,freeze)
   let entry=cache.get(key)
   if (!entry) {
@@ -118,46 +132,90 @@ export async function chooseMedia(kind:MediaKind) {
   } finally {lease.release()}
 }
 
-export function StudioMedia({item,editing}:{item:Layer;editing?:boolean}) {
-  const host=useRef<HTMLSpanElement>(null)
-  const [src,setSrc]=useState<string>()
-  const freeze=useContext(MotionContext)!=="full"
-  const id=item.media?.id, mime=item.media?.mime
+// Both images remain local. The cropped mask is shared between all cards
+// using it, including the editor. A background toggle never reruns extraction.
+export async function chooseSurfaceImage(outline:boolean, existing?:CardMedia, matte=false) {
+  const media=existing ?? await call<CardMedia|null>("pick_card_media",{kind:"mask"})
+  if (!media) return
+  if (!validContourMedia(media)) throw "media_invalid"
+  refreshStudioMedia([media])
+  const lease=acquire(media,outline ? (matte ? "matte" : "alpha") : false)
+  try { await lease.promise; return media }
+  finally { lease.release() }
+}
+
+// Check all variants before replacing the draft, even those that are not
+// visible at the current battery level. Decode sequentially to bound memory.
+export async function validateSurfaceImages(design:Design) {
+  const seen=new Set<string>()
+  for (const face of [design,...(design.rules??[]).map(rule=>rule.design)]) {
+    const {mask,backgroundImage}=face
+    const images:[CardMedia|undefined,RenderMode][]=[
+      [mask?.media,mask?.removeMatte ? "matte" : "alpha"],[backgroundImage,false],
+    ]
+    for (const [media,mode] of images) {
+      if (!media) continue
+      const key=cacheKey(media,mode)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const lease=acquire(media,mode)
+      try { await lease.promise }
+      finally { lease.release() }
+    }
+  }
+}
+
+// No URL while loading, empty string on error. Watch only the visible
+// part of long device lists and release images when the window is hidden.
+export function useSurfaceImage(media?:CardMedia, mode:RenderMode=false, host?:RefObject<HTMLElement|null>) {
+  const [src,setSrc]=useState<{key:string;url:string}>()
+  const id=media?.id, mime=media?.mime
+  const key=media && cacheKey(media,mode)
   useEffect(()=>{
-    const el=host.current!
-    const media={id,mime}
-    setSrc(undefined)
-    if (!validMedia(item.kind,media)) {setSrc("");return}
+    if (!id || !mime || !key) { setSrc(undefined); return }
+    const element=host?.current
+    let visible=!element
     let lease:ReturnType<typeof acquire>|undefined
-    let visible=false
     const retry=()=>{
       lease?.release()
       lease=undefined
-      refresh()
+      watch()
     }
-    const refresh=()=>{
-      if (visible && !document.hidden) {
-        if (lease) return
-        const pending=lease=acquire(media,freeze,retry)
-        void pending.promise.then(result=>{
-          if (lease===pending) setSrc(result.url)
-        },()=>{if(lease===pending) setSrc("")})
-      } else {
+    const watch=()=>{
+      if (!visible || document.hidden) {
         lease?.release()
         lease=undefined
         setSrc(undefined)
+      } else if (!lease) {
+        const pending=lease=acquire({id,mime},mode,retry)
+        void pending.promise.then(({url})=>{
+          if (lease===pending) setSrc({key,url})
+        },()=>{if (lease===pending) setSrc({key,url:""})})
       }
     }
-    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()})
-    observer.observe(el)
-    document.addEventListener("visibilitychange",refresh)
+    const observer=element ? new IntersectionObserver(([entry])=>{
+      visible=entry.isIntersecting
+      watch()
+    },{rootMargin:"96px"}) : undefined
+    if (element) observer?.observe(element)
+    else watch()
+    document.addEventListener("visibilitychange",watch)
     return ()=>{
-      observer.disconnect()
-      document.removeEventListener("visibilitychange",refresh)
+      observer?.disconnect()
+      document.removeEventListener("visibilitychange",watch)
       lease?.release()
       lease=undefined
     }
-  },[id,mime,item.kind,freeze])
+  },[key,id,mime,mode,host])
+  return src && src.key===key ? src.url : undefined
+}
+
+export function StudioMedia({item,editing}:{item:Layer;editing?:boolean}) {
+  const host=useRef<HTMLSpanElement>(null)
+  const freeze=useContext(MotionContext)!=="full"
+  const media=validMedia(item.kind,item.media) ? item.media : undefined
+  const url=useSurfaceImage(media,freeze,host)
+  const src=media ? url : ""
   return <span className="studio-media" ref={host} aria-hidden>
     {src ? <img src={src} alt="" draggable={false} style={{objectFit:item.mediaFit??"contain"}} /> :
       editing && src==="" && <ImageOff size={16} />}

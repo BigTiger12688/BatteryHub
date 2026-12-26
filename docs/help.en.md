@@ -49,7 +49,14 @@ Select a covered layer from the layer list. Choose **Move to free space** when a
 
 ### Change the card outline and add decorations
 
-Click an empty area of the canvas in **Card designer** to see the outlines. Choose **Rectangle** and adjust **Radius** to round the corners, or select **Pill**, **Cut corners**, **Ticket**, **Callout**, **Tag** or **Folder**. To draw your own shape, choose **Custom outline** and drag the points along the edge.
+Click an empty area of the canvas in **Card designer** and pick an outline under **Shape**. Choose **Rectangle** and adjust **Radius** to round the corners, or select **Pill**, **Cut corners**, **Ticket**, **Callout**, **Tag** or **Folder**.
+
+1. To shape the card from an image, click **Image outline** and choose a PNG, WebP, JPEG or SVG file in the dialog that opens. BatteryHub trims transparent margins and scales the rest to fill the card, preserving transparent areas and cutouts.
+2. If the background is a single color, click **Remove solid background**. This removes matching areas connected to the image edges. For a photo with a busy background, cut out the subject first, then click **Change image** and choose the file with a transparent background.
+3. By default, the card keeps its colors and uses only the outline. Turn on **Use image as background** to show the original image.
+4. To use a different picture for the background, click **Upload background image** under **Background image** and choose a still image in any of the formats above. Uploading it automatically turns off **Use image as background**. Turning it back on temporarily replaces the background with the outline image. Turn it off to restore your background. To clear the separate image, click **Remove background image**.
+
+Changing the card outline leaves icon designs and decorative shapes unchanged.
 
 Drag a layer from **Decorations** onto the card. Select the layer to move or resize it, then press Ctrl + S to apply the design.
 
@@ -80,7 +87,7 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 ### Share tray, taskbar and card styles
 
-1. Choose **Export style** for a tray icon, taskbar icon or card to save a JSON file. Files exported from a card or icon editor include the default design, all conditional designs and the images they use.
+1. Choose **Export style** for a tray icon, taskbar icon or card to save a JSON file. Files exported from a card or icon editor include the default design, all conditional designs and the images they use. Card styles also include the original images you selected, even a temporarily hidden background. Before sharing, check these images and any metadata they contain.
 2. On the other computer, open the matching page or editor, choose **Import style** and select the file. Dashboard cards, tray popups and hover details have separate canvases. For example, import a Dashboard card on the Dashboard canvas.
 3. Check the result and choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Styles imported directly on an appearance page take effect when you confirm.
 
