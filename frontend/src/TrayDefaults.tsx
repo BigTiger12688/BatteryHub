@@ -10,7 +10,7 @@ import { Meter } from "./Levels"
 import { sampleDevice } from "./StudioSample"
 import { localizeMessage, t } from "./i18n"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { call, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
+import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
 import { formatReading } from "./reading"
 import { useDarkMode } from "./useAppTheme"
 
@@ -117,9 +117,48 @@ function template(single: boolean, layout: IconLayout | null, image: string | nu
     : { device_tray_layout: layout, device_tray_image: image }
 }
 
+type Design = { layout: IconLayout | null; image: string | null }
+
+// Rust serializes layer fields in declaration order. JS insertion order can
+// be different, especially after a user changes fonts or adds a shape.
+function signature(layout?: IconLayout | null) {
+  return JSON.stringify(layout ?? null, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value)
+}
+
+// Save-and-switch can reopen the same device (or inherit a just-saved
+// template) before WebView2 receives the new snapshot. Keep only the
+// affected fields until their matching snapshot arrives.
+function useSavedDesigns(snap: Snapshot) {
+  const [pending, setPending] = useState(new Map<string, Design>())
+  const single = snap.settings.tray_mode !== "device"
+  useEffect(() => {
+    if (!pending.size) return
+    const next = new Map(pending)
+    for (const [id, design] of pending) {
+      const s = snap.settings
+      const pref = id === common ? null : snap.devices.find(d => deviceId(d) === id)?.pref
+      const layout = pref ? pref.tray_layout : single ? s.single_tray_layout : s.device_tray_layout
+      const image = pref ? pref.tray_image : single ? s.single_tray_image : s.device_tray_image
+      if (pref === undefined || (pref && !design.layout ? !hasTrayDesign(pref)
+        : (image ?? null) === design.image && signature(layout) === signature(design.layout))) next.delete(id)
+    }
+    if (next.size !== pending.size) setPending(current => current === pending ? next : current)
+  }, [snap, pending, single])
+  const draft = pending.get(common)
+  const settings = draft ? { ...snap.settings, ...template(single, draft.layout, draft.image) } : snap.settings
+  const devices = pending.size ? snap.devices.map(d => {
+    const design = pending.get(deviceId(d))
+    if (!design) return d
+    const patch = design.layout ? { tray_layout: design.layout, tray_image: design.image } : followSharedTray
+    return { ...d, pref: { ...d.pref, ...patch } }
+  }) : snap.devices
+  return { devices, settings, remember: (id: string, design: Design) => setPending(old => new Map(old).set(id, design)) }
+}
+
 function Profile({ snap, change, save }: Props) {
-  const { devices } = snap
-  const [s, stage] = usePendingAppearance(snap.settings)
+  const { devices, settings, remember } = useSavedDesigns(snap)
+  const [s, stage] = usePendingAppearance(settings)
   const [error, fail] = useState("")
   async function choose(patch: Partial<Settings>) {
     const rollback = stage(patch)
@@ -146,20 +185,29 @@ function Profile({ snap, change, save }: Props) {
   const pages = single ? 1 : Math.max(1, Math.ceil(tray.length / sampleCount))
   const page = Math.min(requested, pages - 1)
   const source = tray.find(d => d.key === preview?.source)
-  const inherited = tray.filter(d => !hasTrayDesign(d.pref))
+  const inherited = available.filter(d => !hasTrayDesign(d.pref))
   const example = (single ? source : inherited[0]) ?? tray[0] ?? sampleDevice()
-  const sample: Device = { ...example, pref: { ...example.pref, tray_style: style, tray_icon: null,
-    tray_color: color, tray_layout: layout, tray_image: image } }
+  const shared = (d: Device): Device => ({ ...d, pref: { ...d.pref, tray_style: style, tray_icon: null,
+    tray_color: color, tray_layout: layout, tray_image: image } })
+  const varies = layout?.items.some(l => l.kind === "name" || l.kind === "history" || (l.kind === "icon" && !l.icon))
+  const samples = !single && varies && inherited.length ? inherited.slice(0, 5).map(shared) : [shared(example)]
   // Hold the source steady when the lowest battery changes mid-edit.
   // The same device can still receive new history while the studio is open.
-  const live = editing && devices.find(d => d.key === editing.device.key)
+  const live = editing && (devices.find(d => d.key === editing.device.key) ?? editing.device)
   const individual = !!editing && editing.id !== common
+  const custom = individual && live && hasTrayDesign(live.pref)
   function open(id: string) {
-    const d = id === common ? sample : available.find(item => deviceId(item) === id)
-    if (!d) return
-    const pref = id !== common && !hasTrayDesign(d.pref)
-      ? { ...d.pref, tray_layout: s.device_tray_layout, tray_image: s.device_tray_image } : d.pref
-    edit({ id, device: { ...d, pref } })
+    const device = id === common ? example : available.find(item => deviceId(item) === id)
+    if (device) edit({ id, device })
+  }
+  async function write(id: string, design: Design) {
+    const { layout, image } = design
+    if (id === common) await save(template(single, layout, image))
+    else {
+      const patch = layout ? { tray_layout: layout, tray_image: image } : followSharedTray
+      await call("device", { key: id.slice("device:".length), patch })
+    }
+    remember(id, design)
   }
   const choices = [
     { id: common, label: t("通用样式（跟随默认的设备）") },
@@ -219,7 +267,7 @@ function Profile({ snap, change, save }: Props) {
         </div>
         {!single && <div className="tray-preview-meta">
           <span className="display-caption">
-            {t("使用默认设计")} {inherited.length} · {t("独立设计")} {tray.length - inherited.length}
+            {t("跟随通用")} {inherited.length} · {t("独立设计")} {available.length - inherited.length}
           </span>
           {pages > 1 && <div>
             <Button variant="ghost" size="sm" isIconOnly aria-label={t("上一组图标")}
@@ -233,7 +281,7 @@ function Profile({ snap, change, save }: Props) {
       <p className="display-caption">{single
         ? t(s.tray_focus ? "优先设备没有可用读数时，暂时显示最低电量。悬停查看托盘设备列表。"
           : "所有参与托盘的设备共用一个图标。悬停查看列表，单击打开总览。")
-        : t("点击上方图标，单独设计这台设备。通用样式只影响跟随默认的设备。")}</p>
+        : t("点图标单独设计。修改通用样式会保留独立设计。")}</p>
       <div className="tray-actions">
         {!single && <Dropdown>
           <Button className="tray-design" isDisabled={!available.length}>
@@ -262,7 +310,10 @@ function Profile({ snap, change, save }: Props) {
       <div className="display-field">
         <strong>{heading}</strong>
         {layout && <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复预设")} description={heading}
-          onConfirm={() => change(template(single, null, null))}>
+          onConfirm={() => {
+            fail("")
+            void write(common, { layout: null, image: null }).catch(e => fail(localizeMessage(e)))
+          }}>
           <Button variant="ghost" size="sm"><RotateCcw size={14} />{t("恢复预设")}</Button>
         </ConfirmAction>}
       </div>
@@ -271,27 +322,22 @@ function Profile({ snap, change, save }: Props) {
           <span className="flex items-center gap-1"><Layers size={14} />{t("图层")} · {layout.items.length}</span>
           <span>{t("示例电量")} · 76%</span>
         </div>
-        {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
-          <div style={{ width: 56, height: 56 }}>
+        {[true, false].map(onDark => <div className="channel-backdrop tray-template-samples" key={String(onDark)} data-dark={onDark}>
+          {samples.map(sample => <div key={sample.key} title={sample.title}>
             <IconPreview d={sample} dock={false} image={image} layout={layout} percent={76} light={!onDark} />
-          </div>
+          </div>)}
         </div>)}
       </div> : <Presets style={style} color={color} dark={dark}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
     </div>
-    {editing && <IconStudio key={editing.id} d={live ? { ...live, pref: editing.device.pref } : editing.device}
-      targets={single ? undefined : { value: editing.id, choices, select: open }}
+    {editing && live && <IconStudio key={editing.id} d={custom ? live : shared(live)}
+      targets={single ? undefined : { value: editing.id, choices, select: open,
+        follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}
       channelTitle={individual ? t("系统托盘图标") : heading} settings={s} dock={false} deferred={false}
       onClose={() => edit(undefined)}
-      onSave={async (next, artwork) => {
-        if (individual) {
-          await call("device", { key: editing.device.key, patch: { tray_layout: next, tray_image: artwork } })
-        } else {
-          await save(template(single, next, artwork))
-        }
-      }} />}
+      onSave={(layout, image) => write(editing.id, { layout, image })} />}
   </>
 }
 

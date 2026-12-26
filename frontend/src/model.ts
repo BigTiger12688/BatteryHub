@@ -253,6 +253,12 @@ export function iconsVisible(d: Device, settings: Settings): boolean {
   return true
 }
 
+// Only the tray appearance follows the shared style. A reset must keep
+// placement, card artwork, badge design and visibility overrides intact.
+export const followSharedTray = {
+  tray_layout: null, tray_image: null, tray_icon: null, tray_style: null, tray_color: null,
+} satisfies Partial<Preference>
+
 export function hasTrayDesign(p: Preference) {
   return !!(p.tray_style || p.tray_color || p.tray_icon || p.tray_image || p.tray_layout)
 }

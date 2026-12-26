@@ -12,7 +12,7 @@ import { meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
-import { call, hasTrayDesign, iconsVisible, type Device, type Preference, type Settings } from "./model"
+import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Preference, type Settings } from "./model"
 import { IconPicker } from "./ProfileEditor"
 import { deviceIcon } from "./Devices"
 import { useDarkMode } from "./useAppTheme"
@@ -168,13 +168,13 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const iconSize = dock ? { compact: 20, normal: 26, large: 31 }[size] : 32
   const reset = () => builtIn(dock ?
     { dock_layout: null, dock_icon: null, dock_style: null, dock_color: null, dock_size: null, dock_label: null } :
-    { tray_layout: null, tray_icon: null, tray_style: null, tray_color: null })
+    followSharedTray)
   const resetLabel = <><RotateCcw size={14} />{t("恢复默认外观")}</>
   const openLabel = t(dock ? "设计任务栏图标" : "设计托盘图标")
   return <section className="channel-design" data-icon-channel={dock ? "taskbar" : "tray"} aria-label={title}>
     <div className="display-field">
       <strong className="flex items-center gap-2"><SectionIcon size={16} />{title}</strong>
-      {inherited ? <span className="display-caption">{t("使用逐台默认设计")}</span>
+      {inherited ? <span className="display-caption">{t("跟随通用")}</span>
         : layout ? <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复默认外观")}
         description={d.title + " · " + title} onConfirm={reset} disabled={disabled}>
         <Button variant="ghost" size="sm" isDisabled={disabled}>{resetLabel}</Button>

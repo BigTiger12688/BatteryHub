@@ -8,6 +8,7 @@ import {
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { clamp, fit, fonts, fresh, maxItems, meterFaces, nextId, starter, symbolFaces, words, type Frame } from "./IconPresets"
 import { ImageImport } from "./IconImage"
+import { ConfirmAction } from "./Feedback"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
 import { shapeLabel } from "./StudioShape"
@@ -26,6 +27,7 @@ type Props = {
     value: string
     choices: { id: string; label: string }[]
     select: (id: string) => void
+    follow?: () => Promise<void>
   }
   dock: boolean
   deferred: boolean
@@ -295,18 +297,23 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
     return () => observer.disconnect()
   }, [zoom])
 
-  async function save(after = onClose) {
-    if (problem || saving) return
+  async function persist(write: () => void | Promise<void>, after = onClose) {
+    if (saving) return
     setSaving(true)
     fail("")
     try {
-      await onSave(layout, items.some(l => l.kind === "image") ? image : null)
+      await write()
       after()
     } catch (e) {
       fail(localizeMessage(e))
     } finally {
       setSaving(false)
     }
+  }
+
+  async function save(after = onClose) {
+    if (problem) return
+    await persist(() => onSave(layout, items.some(l => l.kind === "image") ? image : null), after)
   }
 
   function commit(next: IconLayout, merge = "", picture = image) {
@@ -526,6 +533,13 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
                       </ListBox.Item>)}
                   </ListBox></Select.Popover>
                 </Select>
+                {targets.follow && <ConfirmAction title={t("恢复跟随通用样式？")} accept={t("恢复跟随")}
+                    description={d.title + " · " + t("将清除此设备的独立托盘图标及未保存的修改。任务栏和卡片保持不变。")}
+                    disabled={saving} onConfirm={() => { if (targets.follow) void persist(targets.follow) }}>
+                  <Button size="sm" variant="ghost" className="icon-follow" isDisabled={saving}>
+                    <RotateCcw size={13} />{t("恢复跟随")}
+                  </Button>
+                </ConfirmAction>}
               </div> : <span><PanelBottom size={14} />{channel}{!channelTitle && " · " + d.title}</span>}
             </div>
             <div className="icon-tools" onKeyDown={shortcut}>

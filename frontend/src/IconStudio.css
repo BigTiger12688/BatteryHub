@@ -39,6 +39,7 @@
 .icon-design-target { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 0 }
 .icon-design-target > span { color: var(--muted); flex-shrink: 0 }
 .icon-design-target .select { min-width: 0; flex: 1; max-width: 320px }
+.icon-design-target .icon-follow { min-width: max-content; padding-inline: 6px; gap: 4px }
 .icon-design-target .select__trigger { min-width: 0; font-size: 12px; height: 30px; min-height: 30px; padding-block: 0 }
 .icon-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px }
 .icon-tools .button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft) }
@@ -320,6 +321,7 @@
   .icon-head > div:first-child { flex-basis: 100%; display: flex; gap: 8px; align-items: center }
   .icon-head .modal__heading { font-size: 15px; white-space: nowrap }
   .icon-design-target { flex: 1 }
+  .icon-design-target:has(.icon-follow) > span { display: none }
   .icon-head .icon-tools { width: 100% }
   .icon-head .icon-tools > button:nth-last-child(2) { margin-left: auto }
   .icon-space-tools .icon-tools { gap: 0 }
