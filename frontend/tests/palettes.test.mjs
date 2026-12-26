@@ -8,12 +8,12 @@ function luminance(hex) {
   return .2126 * r + .7152 * g + .0722 * b
 }
 
-test("40 distinct palettes have readable content and action labels", () => {
-  assert.equal(palettes.length, 40)
-  assert.equal(palettes.filter(p => p.dark).length, 20)
-  assert.equal(new Set(palettes.map(p => p.id)).size, 40)
-  assert.equal(new Set(palettes.map(p => p.zh)).size, 40)
-  assert.equal(new Set(palettes.map(p => p.accent)).size, 40)
+test("50 distinct palettes have readable content and action labels", () => {
+  assert.equal(palettes.length, 50)
+  assert.equal(palettes.filter(p => p.dark).length, 25)
+  assert.equal(new Set(palettes.map(p => p.id)).size, 50)
+  assert.equal(new Set(palettes.map(p => p.zh)).size, 50)
+  assert.equal(new Set(palettes.map(p => p.accent)).size, 50)
   for (const p of palettes) {
     const base = luminance(p.background) + .05
     for (const color of [p.foreground, p.accent]) {
@@ -21,6 +21,14 @@ test("40 distinct palettes have readable content and action labels", () => {
       assert.ok((p.dark ? ink / base : base / ink) >= 4.5, p.name)
     }
   }
+})
+
+test("pixel themes add five independent motifs to each mode", () => {
+  const pixels = palettes.filter(p => p.pixel)
+  assert.equal(pixels.length,10)
+  assert.equal(pixels.filter(p => p.dark).length,5)
+  assert.equal(new Set(pixels.map(p => p.pixel.sprite)).size,10)
+  assert.equal(palettes.filter(p => !p.pixel).length,40)
 })
 
 test("palette selections round-trip independently for the two modes", () => {

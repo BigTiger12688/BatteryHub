@@ -25,7 +25,7 @@ Closing the main window keeps BatteryHub running in the tray. To stop monitoring
 
 ### Change only your keyboard’s tray icon
 
-1. In **Settings → Tray → Tray icons**, select **One per device**. Click the keyboard icon in this panel, or open **Choose a device** and select it by name. You can prepare its design while it is asleep.
+1. In **Settings → Tray → Tray icons**, select **One per device**. Click the keyboard icon in this panel, or open **Choose a device** and search for keyboard or the model name. You can prepare its design while it is asleep.
 2. Check the name under **Editing**. Try **Load preset → Digits**, or drag in a device symbol, battery reading, bar or history chart. Drag a corner to resize a layer. Select text to choose a font. Check the icon at actual size, then click **Save design**.
 3. **Design shared style** applies only to devices using the shared style. To return to it, select the keyboard and choose **Use shared**. The combined icon has its own design. Switching modes preserves both.
 
@@ -49,7 +49,7 @@ Select a covered layer from the layer list. Choose **Move to free space** when a
 
 ### Themes and game mode
 
-**Settings → Themes** offers 40 palettes and remembers your light and dark choices separately. USB capture keeps its black and green colors.
+**Settings → Themes** offers 50 palettes and remembers your light and dark choices separately. The **Pixel art** group at the top includes five light and five dark themes. USB capture keeps its black and green colors.
 
 **Settings → Game mode** can activate on full screen, including full-screen video. Monitoring continues while regular alerts and automatic update checks pause. You can keep emergency alerts and hide the pinned panel and taskbar icons. They return to their previous positions on exit.
 

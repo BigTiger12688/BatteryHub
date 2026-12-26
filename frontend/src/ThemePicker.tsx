@@ -1,10 +1,11 @@
 import { Button, Card, Radio, RadioGroup } from "@heroui/react"
-import { Check, Monitor, Moon, Palette, Sun } from "lucide-react"
+import { Blocks, Check, Monitor, Moon, Palette, Sun } from "lucide-react"
 import type { CSSProperties } from "react"
 import { t } from "./i18n"
 import type { Settings, Snapshot } from "./model"
 import { palettePatch, palettes, selectedPalette } from "./palettes"
 import { useDarkMode } from "./useAppTheme"
+import { PixelMark } from "./PixelMark"
 import "./theme-picker.css"
 
 const modes = [
@@ -15,8 +16,9 @@ const modes = [
 
 const groups = [false, true].map(dark => ({
   dark,
-  choices: palettes.filter(item => item.dark === dark),
+  choices: palettes.filter(item => item.dark === dark && !item.pixel),
 }))
+const pixels = palettes.filter(item => item.pixel)
 
 type Props = {
   snap: Snapshot
@@ -38,10 +40,25 @@ export function AppearanceMode({ snap, change }: Props) {
 }
 
 export function ThemePicker({ snap, change }: Props) {
-  const { settings, locale } = snap
+  const { settings } = snap
   const dark = useDarkMode(settings.dark)
   const active = selectedPalette(settings, dark)
-  const name = (item: typeof active) => locale.startsWith("zh") ? item.zh : item.name
+  const name = (item: typeof active) => t(item.zh)
+  const swatch = (item: typeof active) => (
+    <Radio key={item.id} value={item.id} aria-label={name(item)}>
+      <Radio.Content style={{
+        "--sample-bg": item.background,
+        "--sample-fg": item.foreground,
+        "--sample-accent": item.accent,
+      } as CSSProperties}>
+        <PixelMark palette={item} />
+        <Radio.Control>
+          <Radio.Indicator>{item === active && <Check size={14} strokeWidth={3} />}</Radio.Indicator>
+        </Radio.Control>
+        <span title={item.name}>{name(item)}</span>
+      </Radio.Content>
+    </Radio>
+  )
   return (
     <Card className="theme-picker min-w-0 gap-5 p-5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -54,6 +71,13 @@ export function ThemePicker({ snap, change }: Props) {
       </div>
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"
         value={active.id} onChange={id => change(palettePatch(id, dark))}>
+        <div className="w-full min-w-0">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
+            <Blocks size={15} aria-hidden />{t("像素风")}
+            <span className="text-xs font-normal text-muted">{pixels.length}</span>
+          </h3>
+          <div className="theme-swatches pixel-swatches">{pixels.map(swatch)}</div>
+        </div>
         {groups.map(group => {
           const chosen = selectedPalette(settings, group.dark)
           const Icon = group.dark ? Moon : Sun
@@ -65,20 +89,7 @@ export function ThemePicker({ snap, change }: Props) {
                 <span className="text-xs font-normal text-muted">{name(chosen)}</span>
               </h3>
               <div className="theme-swatches">
-                {group.choices.map(item => (
-                  <Radio key={item.id} value={item.id}>
-                    <Radio.Content style={{
-                      "--sample-bg": item.background,
-                      "--sample-fg": item.foreground,
-                      "--sample-accent": item.accent,
-                    } as CSSProperties}>
-                      <Radio.Control>
-                        <Radio.Indicator>{item === active && <Check size={14} strokeWidth={3} />}</Radio.Indicator>
-                      </Radio.Control>
-                      <span title={item.name}>{name(item)}</span>
-                    </Radio.Content>
-                  </Radio>
-                ))}
+                {group.choices.map(swatch)}
               </div>
             </div>
           )

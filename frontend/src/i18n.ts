@@ -9,14 +9,17 @@ import { runtimeLabels, localizeRuntime } from "./runtimeLabels"
 import { updateLabels } from "./updateLabels"
 import { extra } from "./extra"
 import { call } from "./model"
+import { palettes } from "./palettes"
 
 const labels: Record<string, string> = {
+  ...Object.fromEntries(palettes.map(item => [item.zh, item.name])),
   ...helpLabels,
   ...cardStudioStrings,
   ...personalizationLabels,
   ...displayStrings,
   ...iconStudioStrings,
   "主题配色": "Colour themes",
+  "像素风": "Pixel art",
   "浅色和深色各记住一套配色。USB 抓包始终使用黑绿配色。": "Light and dark modes each remember a theme. USB capture stays black and green.",
   "完整枚举": "Full enumerations",
   "接口打开尝试": "Interface open attempts",

@@ -24,6 +24,13 @@ export function useAppTheme(settings?: PaletteSettings, capture = false) {
     html.classList.toggle("dark", mode === "dark")
     html.classList.toggle("light", mode === "light")
     html.dataset.theme = mode
+    if (palette?.pixel) {
+      html.dataset.pixel = palette.pixel.sprite
+      html.style.setProperty("--pixel-highlight", palette.pixel.highlight)
+    } else {
+      delete html.dataset.pixel
+      html.style.removeProperty("--pixel-highlight")
+    }
     if (palette) {
       html.dataset.palette = palette.id
       html.style.setProperty("--palette-canvas", palette.background)

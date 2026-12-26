@@ -51,7 +51,7 @@
 | 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
 | 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
 | 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
-| 🎨 **Card designer and 40 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
+| 🎨 **Card designer and 50 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
 | 🎮 **Game mode** | Turn it on manually or when an app goes full screen. Monitoring continues while ordinary alerts and automatic update checks are paused. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
 | 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
@@ -202,7 +202,7 @@ In **Device settings**, click **Configure device** and select **Tray only**, **T
 3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
 4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
 
-**Settings → Themes** remembers one light and one dark palette. The 40 choices include [28 Ferloom palettes](https://ferloom.lol/batteryhub/) and 12 additional designs.
+**Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites.
 
 **Settings → Game mode** is off by default. Automatic mode also detects full-screen video. You can allow emergency alerts and temporarily hide the pinned panel and taskbar devices. On exit, the panels return and only the most urgent pending alert that still applies is delivered.
 

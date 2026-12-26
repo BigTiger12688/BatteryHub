@@ -46,3 +46,37 @@
 .theme-swatches .radio__indicator:empty::before {
   content: none;
 }
+.pixel-swatches {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.pixel-swatches .radio__content {
+  min-height: 3.75rem;
+  gap: .5rem;
+  padding: .6rem;
+  border-radius: 2px;
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--sample-accent) 60%, var(--sample-bg)),
+    inset 0 0 0 1px color-mix(in srgb, var(--sample-fg) 20%, transparent);
+}
+.pixel-swatches .radio__content > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.pixel-swatches .pixel-mark { width: 32px; height: 32px; flex: none }
+.pixel-swatches .radio__control {
+  flex: none;
+  order: 1;
+  margin-inline-start: auto;
+  border-radius: 1px;
+  width: 16px;
+  height: 16px;
+}
+.pixel-swatches .radio__indicator { color: var(--sample-bg) }
+@container (max-width: 48rem) {
+  .pixel-swatches .radio__content { padding: .5rem; gap: .375rem; font-size: .75rem }
+  .pixel-swatches .pixel-mark { width: 24px; height: 24px }
+}
+@container (max-width: 40rem) {
+  .pixel-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .pixel-swatches .radio__content { min-height: 3rem }
+}

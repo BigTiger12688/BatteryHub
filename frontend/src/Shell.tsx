@@ -5,6 +5,9 @@ import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
+import { selectedPalette } from "./palettes"
+import { PixelScene } from "./PixelMark"
+import "./pixel-theme.css"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import {
   Database,
@@ -347,6 +350,7 @@ function App() {
             </button>
           ))}
         </nav>
+        {page !== "capture" && <PixelScene palette={selectedPalette(snap.settings, dark)} />}
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
           {page !== "capture" && <ThemeButton dark={dark} save={save} />}

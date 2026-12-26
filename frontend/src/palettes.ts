@@ -2,8 +2,10 @@ import type { Settings } from "./model"
 
 export type PaletteSettings = Pick<Settings, "dark" | "theme_dark" | "theme_light">
 
-function palette(dark: boolean, name: string, zh: string, background: string, foreground: string, accent: string) {
-  return { id: name.toLowerCase().replaceAll(" ", "-"), name, zh, dark, background, foreground, accent }
+type Pixel = { sprite: "sprout" | "berry" | "shell" | "bloom" | "quartz" | "cap" | "fire" | "ship" | "pad" | "moon"; highlight: string }
+
+function palette(dark: boolean, name: string, zh: string, background: string, foreground: string, accent: string, pixel?: Pixel) {
+  return { id: name.toLowerCase().replaceAll(" ", "-"), name, zh, dark, background, foreground, accent, pixel }
 }
 export type Palette = ReturnType<typeof palette>
 
@@ -55,6 +57,16 @@ export const palettes = [
   palette(false, "Rosewater", "玫瑰", "#ffecea", "#452327", "#a62a47"),
   palette(false, "Heather", "石楠", "#f7e7fb", "#391942", "#812395"),
   palette(false, "Dune", "沙丘", "#ecdfc9", "#302515", "#6d4425"),
+  palette(false, "Mint Sprout", "薄荷新芽", "#e1f5cd", "#13372b", "#106344", { sprite: "sprout", highlight: "#88c548" }),
+  palette(false, "Berry Soda", "草莓汽水", "#ffe4ee", "#4b1935", "#a31c4b", { sprite: "berry", highlight: "#66b557" }),
+  palette(false, "Tide Shell", "潮汐贝壳", "#dcf5ff", "#172c4d", "#115292", { sprite: "shell", highlight: "#ffa469" }),
+  palette(false, "Sun Meadow", "向阳花田", "#fff1bf", "#472a19", "#853f02", { sprite: "bloom", highlight: "#ffba23" }),
+  palette(false, "Quartz Bloom", "紫晶矿洞", "#f0e5ff", "#30224e", "#6337a4", { sprite: "quartz", highlight: "#47c6d1" }),
+  palette(true, "Glow Cap", "荧光蘑菇", "#0c1d21", "#e1fff7", "#6cf6ba", { sprite: "cap", highlight: "#fa83cc" }),
+  palette(true, "Campfire", "山间篝火", "#25141c", "#ffece0", "#ff9654", { sprite: "fire", highlight: "#ffdc5d" }),
+  palette(true, "Orbit", "深空飞船", "#091732", "#f5faff", "#64dcff", { sprite: "ship", highlight: "#ffac50" }),
+  palette(true, "Arcade Pulse", "霓虹街机", "#211134", "#fff2fa", "#ff85d6", { sprite: "pad", highlight: "#6dfbe2" }),
+  palette(true, "Moon Dune", "沙海弯月", "#1d1b34", "#fff9ef", "#ffe183", { sprite: "moon", highlight: "#b39aff" }),
 ]
 
 const byId = new Map(palettes.map(item => [item.id, item]))
