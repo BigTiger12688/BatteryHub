@@ -1134,6 +1134,12 @@ async function checkLayerCapture(page, studio, art) {
   const text = studio.locator("[data-add=text]")
   await text.click()
   await text.click()
+  const [a,b] = await art.locator("[data-layer-kind=text]").evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()))
+  assert(a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left,
+    "clicking twice should use empty space when available")
+  await press("撤销")
+  // An intentional drop at the same centre must still overlap the first layer.
+  await text.dragTo(art)
   await studio.locator(".studio-layers button").click()
   await page.getByRole("option").last().click()
   await art.scrollIntoViewIfNeeded()
@@ -1204,6 +1210,14 @@ async function checkDirectCards(page) {
   assert.equal(await art.locator("[data-kind=cells]").isVisible(),false)
   await art.locator("[data-layer-kind=cells]").click()
   await studio.getByText(/设备暂未提供分电池数据/).waitFor()
+  await studio.locator("[data-add=ring]").click()
+  const ring = await art.locator("[data-layer-kind=ring]").boundingBox()
+  for (const kind of ["status","reading","bar","connection","name"]) {
+    const el = await art.locator('[data-layer-kind="'+kind+'"]').boundingBox()
+    assert(ring.y>=el.y+el.height-0.1 || ring.y+ring.height<=el.y+0.1 ||
+      ring.x>=el.x+el.width-0.1 || ring.x+ring.width<=el.x+0.1,"ring should avoid "+kind)
+  }
+  await btn("撤销").click()
   await add.click()
   await content.fill("From 1")
   await overview()

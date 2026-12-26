@@ -1,5 +1,35 @@
 import shapes from "./StudioShapes.json" with { type: "json" }
 
+type Box = { x: number; y: number; w: number; h: number }
+
+// Click and keyboard insertion prefer the closest open space to the centre.
+// The nearest non-overlapping position on either axis is the centre or a
+// neighbour's edge. Checking those edges also works on very large canvases.
+export function openSpot<T extends Box>(item: T, width: number, height: number, items: Box[], gap: number) {
+  for (const pad of [gap, 0]) {
+    const xs = new Set([item.x]), ys = new Set([item.y])
+    for (const other of items) {
+      xs.add(other.x - item.w - pad).add(other.x + other.w + pad)
+      ys.add(other.y - item.h - pad).add(other.y + other.h + pad)
+    }
+    let best: T | undefined
+    let distance = Infinity
+    for (const y of ys) {
+      if (y < pad || y + item.h > height - pad) continue
+      const row = items.filter(b => y < b.y + b.h + pad && y + item.h + pad > b.y)
+      for (const x of xs) {
+        if (x < pad || x + item.w > width - pad) continue
+        const d = (x - item.x) ** 2 + (y - item.y) ** 2
+        if (d >= distance || row.some(b => x < b.x + b.w + pad && x + item.w + pad > b.x)) continue
+        if (d === 0) return item
+        best = { ...item, x, y }
+        distance = d
+      }
+    }
+    if (best) return best
+  }
+}
+
 // Design documents contain only JSON values. Property order is irrelevant
 // after parsing or a Rust round trip, but the order of layers is meaningful.
 // Unchanged subtrees are shared during a drag and compare immediately.

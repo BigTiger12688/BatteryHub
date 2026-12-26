@@ -17,7 +17,7 @@ import { GaugeTools } from "./GaugeTools"
 import { StudioFontPicker } from "./StudioFontPicker"
 import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
+import { changeShape, gaugeBounds, openSpot, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
@@ -445,10 +445,10 @@ export function CardStudio({ snap, session, entry }: {
     last.current.key = ""
     select(-1)
   }
-  function add(base: Design, kind: Kind, x = w / 2, y = base.height / 2, shape?: Shape) {
+  function add(base: Design, kind: Kind, x?: number, y?: number, shape?: Shape) {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
-      : layer(kind, x, y, { text: kind === "text" ? tr("自定义文字", "Your text") : "" })
+      : layer(kind, 0, 0, { text: kind === "text" ? tr("自定义文字", "Your text") : "" })
     if (shape) {
       item.geometry = changeShape(shape)
       item.opacity = 100
@@ -458,9 +458,20 @@ export function CardStudio({ snap, session, entry }: {
       }
       if (shape === "line") item.h = 12
     }
-    item.x = x - item.w / 2
-    item.y = y - item.h / 2
-    return { ...base, items: [...base.items, fit(item, target, base.height, base.width)] }
+    item.x = (x ?? w / 2) - item.w / 2
+    item.y = (y ?? base.height / 2) - item.h / 2
+    const fitted = fit(item, target, base.height, base.width)
+    let placed = fitted
+    if (x == null && y == null) {
+      const spot = openSpot(fitted, w, base.height, base.items, 4)
+      // Reserve the cells slot on shared layouts and for devices with
+      // multiple batteries, including when their readings are stale.
+      const skipCells = scope != null && d.key === scope && !d.batteries?.length
+      placed = spot ?? (skipCells
+        ? openSpot(fitted, w, base.height, base.items.filter(l => l.kind !== "cells"), 4)
+        : undefined) ?? fitted
+    }
+    return { ...base, items: [...base.items, placed] }
   }
   function insert(next: Design, reveal = true) {
     update(next)

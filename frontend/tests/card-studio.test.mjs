@@ -3,13 +3,29 @@ import assert from "node:assert/strict"
 import { cssFamily, fontChoices, fontName, fontStyle, needsFontInfo } from "../src/StudioFonts.ts"
 import {
   baseChart, changeShape, chartBounds, chartMetrics, chartModes, chartRuns,
-  chartWindows, parseChart, shapeNames, parseGeometry, turnPoint,
+  chartWindows, openSpot, parseChart, shapeNames, parseGeometry, turnPoint,
 } from "../src/StudioLayers.ts"
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
   cardOnly, editablePopup, hoverControls, resizePopup,
 } from "../src/CardStudioLayout.ts"
+
+test("click insertion avoids neighbours without moving or shrinking existing artwork", () => {
+  const text=layer("text",126,66,{text:"Label"})
+  assert.equal(openSpot(text,360,156,[],4),text)
+  const next=openSpot(text,360,156,[text],4)
+  assert.deepEqual(next,{...text,y:38})
+  assert.equal(text.y,66)
+  const card=template("overview")
+  const spot=openSpot(text,360,card.height,card.items,4)
+  assert(spot.x>=173 && spot.y>=66 && spot.y+spot.h<=90)
+  const bar={x:10,y:28,w:44,h:8}
+  const symbol={x:8,y:0,w:48,h:52}
+  assert.deepEqual(openSpot(bar,64,64,[symbol],2),{...bar,y:54})
+  assert.deepEqual(openSpot(bar,64,60,[symbol],2),{...bar,y:52},"edge-to-edge fit")
+  assert.equal(openSpot(bar,64,59,[symbol],2),undefined,"crowded canvas")
+})
 
 test("portable fonts survive reload even on another machine and never become a CSS expression", () => {
   const names=["霞鹜文楷","B612 Mono","Bodoni MT","A Font-I Don't Have","Fira Code 01","界".repeat(31)]

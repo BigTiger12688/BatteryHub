@@ -19,7 +19,7 @@ import { GaugeTools } from "./GaugeTools"
 import { StudioFontPicker } from "./StudioFontPicker"
 import { defaultIconFont } from "./StudioFonts"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, gaugeBounds, sameDesignData, type Shape } from "./StudioLayers"
+import { changeShape, gaugeBounds, openSpot, sameDesignData, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
@@ -386,7 +386,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     select(layer.id)
     stage.current?.focus({ preventScroll: true })
   }
-  function add(kind: IconKind, x = width / 2, y = height / 2, shape?: Shape) {
+  function add(kind: IconKind, x?: number, y?: number, shape?: Shape) {
     const layer = fresh(layout, kind, dock, color)
     if (shape) {
       layer.geometry = changeShape(shape)
@@ -396,7 +396,8 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
         layer.h = Math.round(layer.h * (shape === "line" ? .35 : .68))
       }
     }
-    const placed = fit(layout, { ...layer, x: x - layer.w / 2, y: y - layer.h / 2 })
+    const fitted = fit(layout, { ...layer, x: (x ?? width / 2) - layer.w / 2, y: (y ?? height / 2) - layer.h / 2 })
+    const placed = x == null && y == null ? openSpot(fitted, width, height, items, 2) ?? fitted : fitted
     return { ...layout, items: [...items, placed] }
   }
   function insert(next: IconLayout, reveal = true) {
