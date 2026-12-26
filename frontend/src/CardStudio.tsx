@@ -1,14 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { AlertDialog, Button, Card, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Card, Dropdown, Header, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BatteryCharging, BatteryMedium, Bluetooth,
-  Bold, CaseSensitive, Check, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
+  Bold, CaseSensitive, Check, ChevronDown, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
   BatteryFull, BellRing, Mouse, MousePointer2, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
   AppWindow, ChevronsDownUp, Heading, MoveDiagonal2, Pin, RefreshCw, Settings2, SquareMousePointer,
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
 } from "lucide-react"
-import { CardFace } from "./Devices"
+import { CardFace, hasCellReadings } from "./Devices"
 import { IconPicker } from "./ProfileEditor"
 import { designNames } from "./designNames"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
@@ -229,6 +229,10 @@ function Inspector({ design, index, target, update, select, scale, setScale, sou
         </div>
         {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
+        {item.kind === "cells" && !hasCellReadings(source.d) && <p className="text-xs text-muted leading-5">
+          {tr("设备暂未提供分电池数据。收到读数后会在这里显示。",
+            "No individual battery data yet. Readings will appear here when available.")}
+        </p>}
         {item.kind === "icon" && <>
           <IconPicker layer value={item.icon} kind={source.d.pref.display_icon ?? source.d.icon ?? source.d.kind}
             disabled={false} change={icon => edit({ icon })} />
@@ -301,21 +305,23 @@ type Gesture = {
   add?: Kind; shape?: Shape; at?: number; corner?: string; point?: number
 }
 
-export function CardStudio({ snap, session, hoverDevice }: {
+export type CardEntry = { key: string; target: Target }
+
+export function CardStudio({ snap, session, entry }: {
   snap: Snapshot
   session: CardSession
-  hoverDevice?: string
+  entry?: CardEntry
 }) {
   const saved = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
-  const [target, setTarget] = useState<Target>(() => hoverDevice ? "hover" : session.resume()?.target ?? "overview")
+  const [target, setTarget] = useState<Target>(() => entry?.target ?? session.resume()?.target ?? "overview")
   const [global, setGlobal] = useState(() => session.resume()?.global ?? histories(saved))
   const [drafts, setDrafts] = useState(() => session.resume()?.drafts ?? new Map<string, Draft>())
-  const [scope, setScope] = useState<string | null>(() => hoverDevice ?? session.resume()?.scope ?? null)
+  const [scope, setScope] = useState<string | null>(() => entry?.key ?? session.resume()?.scope ?? null)
   const [tooLarge, setTooLarge] = useState(false)
-  const [index, select] = useState(() => hoverDevice ? -1 : session.resume()?.index ?? -1)
+  const [index, select] = useState(() => entry ? -1 : session.resume()?.index ?? -1)
   const [preview, setPreview] = useState<Design>()
   const [scale, setScale] = useState(() => session.resume()?.scale ?? true)
-  const [device, setDevice] = useState(() => hoverDevice ?? session.resume()?.device ?? "")
+  const [device, setDevice] = useState(() => entry?.key ?? session.resume()?.device ?? "")
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind; shape?: Shape }>()
   const stage = useRef<HTMLDivElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
@@ -327,10 +333,13 @@ export function CardStudio({ snap, session, hoverDevice }: {
   const demo = useMemo(sampleDevice, [snap.locale])
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const labels = useMemo(() => designNames(snap.devices), [snap.devices])
-  const choices = new Map(labels)
-  for (const key of [...Object.keys(saved.byDevice || {}), ...drafts.keys(), ...(scope ? [scope] : [])]) {
-    if (!choices.has(key)) choices.set(key, key)
-  }
+  const choices = useMemo(() => {
+    const names = new Map(labels)
+    for (const key of [...Object.keys(saved.byDevice || {}), ...drafts.keys(), ...(scope ? [scope] : [])]) {
+      if (!names.has(key)) names.set(key, key)
+    }
+    return names
+  }, [labels, saved.byDevice, drafts, scope])
   const d = snap.devices.find(d => d.key === (scope ?? device)) || demo
   const edits = scope == null ? global : drafts.get(scope) ?? histories(devicePair(saved, scope))
   const current = edits[target]
@@ -354,6 +363,15 @@ export function CardStudio({ snap, session, hoverDevice }: {
     return changed
   }, [saved, drafts])
   const changed = modified.size > 0 || hasEdits(saved, global)
+  // Only independent designs on this surface are useful sources. A draft
+  // that was reset to shared must not resurrect its previous saved layout.
+  const copies = useMemo(() => scope == null ? [] : [...choices].flatMap(([key, title]) => {
+    if (key === scope) return []
+    const original = devicePair(saved, key)?.[target]
+    const draft = drafts.get(key)
+    const layout = draft ? draft[target].now : original
+    return layout ? [{ key, title, layout, dirty: !equal(layout, original) }] : []
+  }), [choices, scope, saved, drafts, target])
   const { retain } = session
   useLayoutEffect(() => {
     retain(changed ? { target, global, drafts, device, scope, index, scale } : null)
@@ -534,7 +552,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
   }
   function keys(e: KeyboardEvent) {
     if (saveShortcut(e, applyButton, !!drag.current || session.saving || !!(e.target as Element).closest("[role=alertdialog]"))) return
-    if ((e.target as Element).closest("input, textarea, [role=listbox]")) return
+    if ((e.target as Element).closest("input, textarea, [role=listbox], [role=menu]")) return
     const key = e.key.toLowerCase()
     if (e.key === "Escape") {
       cancel()
@@ -562,6 +580,12 @@ export function CardStudio({ snap, session, hoverDevice }: {
     }
   }
   const title = tr("卡片画布", "Card canvas")
+  const scopeNote = <span className="studio-scope-note">
+    <span>{scope == null ? tr("单独设计的设备保留原样。", "Individual overrides stay in place.") :
+      current.now ? tr("仅此设备", "Only this device") : tr("跟随通用，编辑后独立", "Shared until edited")}</span>
+    {scope != null && !d.key && <span>{tr("示例数据", "Sample data")}</span>}
+    {!!modified.size && <span>{tr(`待应用 ${modified.size} 台`, `${modified.size} device drafts`)}</span>}
+  </span>
   function material(kind: Kind) {
     const Icon = names[kind][0]
     return <button type="button" disabled={atLimit} key={kind} data-add={kind}
@@ -626,13 +650,36 @@ export function CardStudio({ snap, session, hoverDevice }: {
             ))}
           </ListBox></Select.Popover>
         </Select>}
-        <span className="studio-scope-note">
-          {scope == null ? tr("单独设计的设备保留原样。", "Individual overrides stay in place.") :
-            current.now ? tr("仅此设备", "Only this device") : tr("跟随所有设备，编辑后独立。", "Shared until edited.")}
-          {!!modified.size && " " + tr(`待应用 ${modified.size} 台设备`, `${modified.size} device drafts`)}
-        </span>
+        {!!copies.length && <Dropdown>
+          <Button variant="secondary" size="sm" isDisabled={session.saving}>
+            <Copy size={14} aria-hidden />{t("从设备复制")}<ChevronDown size={14} aria-hidden />
+          </Button>
+          <Dropdown.Popover className="tray-device-menu">
+            <Dropdown.Menu aria-label={t("从设备复制")} onAction={key => {
+              const item = copies.find(item => item.key === key)
+              if (!item) return
+              cancel()
+              update(structuredClone(item.layout))
+              select(-1)
+            }}>
+              <Dropdown.Section>
+                <Header>{tr("只复制布局，设备数据不变。", "Copy only the layout. Device data stays the same.")}</Header>
+                {copies.map(({ key, title, layout, dirty }) =>
+                  <Dropdown.Item key={key} id={key} textValue={title}>
+                    <Label className="min-w-0 truncate" title={title}>{title}</Label>
+                    <span className="ms-auto text-xs text-muted shrink-0">
+                      {dirty && tr("草稿 · ", "Draft · ")}
+                      {tr(`${layout.items.length} 个图层`, `${layout.items.length} layers`)}
+                    </span>
+                  </Dropdown.Item>
+                )}
+              </Dropdown.Section>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>}
+        {scope == null && scopeNote}
         {changed && <AlertDialog>
-          <Button variant="ghost" size="sm" isDisabled={session.saving}>{tr("放弃草稿", "Discard drafts")}</Button>
+          <Button className="ms-auto" variant="ghost" size="sm" isDisabled={session.saving}>{tr("放弃草稿", "Discard drafts")}</Button>
           <AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
             <AlertDialog.Container>
               <AlertDialog.Dialog className="max-w-md">
@@ -659,9 +706,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
       <div className="studio-workbench">
         <div className="studio-editor">
           <div className="studio-preview">
-            {scope != null ? <span className="studio-preview-owner">
-              {d.key ? tr("预览", "Preview") + " · " + (labels.get(d.key) ?? d.title) : tr("示例数据", "Sample data")}
-            </span> : <Select className="studio-example" aria-label={tr("预览设备", "Preview device")}
+            {scope != null ? scopeNote : <Select className="studio-example" aria-label={tr("预览设备", "Preview device")}
               value={d.key || "#sample"} onChange={k => setDevice(k === "#sample" ? "" : String(k))}>
               <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
               <Select.Popover><ListBox>

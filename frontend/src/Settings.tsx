@@ -2,7 +2,7 @@ import { microsoftStore } from "./distribution"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
-import { CardStudio } from "./CardStudio"
+import { CardStudio, type CardEntry } from "./CardStudio"
 import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { AppearanceMode, ThemePicker } from "./ThemePicker"
@@ -938,36 +938,41 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
   )
 }
 
+export type SettingsTarget = CardEntry | { key: string; target: "position" }
+
 export function SettingsPage({
   snap,
   save,
   cards,
   library,
   inspect,
-  taskbarTarget,
+  entry,
 }: {
   cards: CardSession
-  taskbarTarget?: { key: string }
+  entry?: SettingsTarget
   inspect: (key: string) => void
   library: () => void
   snap: Snapshot
   save: (patch: Partial<Settings>) => Promise<void>
 }) {
   const [pending, setPending] = useState("")
-  const [tab, setTab] = useState(taskbarTarget ? "tray" : "general")
-  const [trayView, setTrayView] = useState<TrayView>(() => taskbarTarget
-    ? { section: "devices", focus: { key: taskbarTarget.key, panel: "position" } }
+  const [tab, setTab] = useState(!entry ? "general" : entry.target === "position" ? "tray" : "cards")
+  const [trayView, setTrayView] = useState<TrayView>(() => entry?.target === "position"
+    ? { section: "devices", focus: { key: entry.key, panel: "position" } }
     : { section: "icons" })
-  const [hoverDevice, setHoverDevice] = useState<string>()
+  const [cardEntry, setCardEntry] = useState<CardEntry | undefined>(entry?.target === "position" ? undefined : entry)
   useEffect(() => {
-    if (taskbarTarget) {
-      setHoverDevice(undefined)
-      setTrayView({ section: "devices", focus: { key: taskbarTarget.key, panel: "position" } })
+    if (entry?.target === "position") {
+      setCardEntry(undefined)
+      setTrayView({ section: "devices", focus: { key: entry.key, panel: "position" } })
       setTab("tray")
+    } else if (entry) {
+      setCardEntry(entry)
+      setTab("cards")
     }
-  }, [taskbarTarget])
+  }, [entry])
   function designHover(key: string) {
-    setHoverDevice(key)
+    setCardEntry({ key, target: "hover" })
     setTab("cards")
     requestAnimationFrame(() => document.querySelector(".settings-tabs")?.closest(".workspace")?.scrollTo(0, 0))
   }
@@ -1001,7 +1006,8 @@ export function SettingsPage({
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} save={save} inspect={inspect}
       view={trayView} navigate={setTrayView} designHover={designHover}
       hoverRules={<HoverRules snap={snap} change={change} />} />],
-    ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} session={cards} hoverDevice={hoverDevice} />],
+    ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
+      snap={snap} session={cards} entry={cardEntry} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [
       "levels",
@@ -1045,7 +1051,7 @@ export function SettingsPage({
       )}
       <Tabs variant="secondary" className="settings-tabs w-full min-w-0"
         selectedKey={tab} onSelectionChange={key => {
-          setHoverDevice(undefined)
+          setCardEntry(undefined)
           setTab(String(key))
         }}>
         <Tabs.ListContainer className="max-w-full">

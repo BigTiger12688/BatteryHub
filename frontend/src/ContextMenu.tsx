@@ -3,7 +3,7 @@ import { createPortal } from "react-dom"
 import { AlertDialog, Button, Input, Modal } from "@heroui/react"
 import {
   Activity, Bell, BellOff, ChartNoAxesCombined, Clipboard, Copy, Download, Eye, EyeOff,
-  Info, PencilLine, Pin, PinOff, Plus, RefreshCw, Scissors, Settings, Share2,
+  Info, PencilLine, PencilRuler, Pin, PinOff, Plus, RefreshCw, Scissors, Settings, Share2,
   TextSelect, Trash2, Undo2, type LucideIcon,
 } from "lucide-react"
 import { t, localizeMessage } from "./i18n"
@@ -116,6 +116,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
         { label:t("电量分析"),icon:Activity,run:()=>analyze(d.key) },
         { label: t("电量历史"), icon: ChartNoAxesCombined, run: () => history(d.key) },
         null,
+        { label: t("设计这张卡片"), icon: PencilRuler, run: () => route("card:" + d.key) },
         { label: t("修改别名…"), icon: PencilLine, run: () => ask({ key: d.key, type: "rename" }) },
         { label: d.live ? t("复制电量") : t("复制上次电量"), icon: Copy,
           disabled: d.percent < 0 || d.percent > 100,
@@ -250,7 +251,7 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
   useLayoutEffect(() => {
     const box = ref.current!
     const owner = menu.owner
-    const anchor = owner.closest<HTMLElement>(".tile,[data-personal-rule]")
+    const anchor = owner.closest<HTMLElement>(".tile,.studio-tile,[data-personal-rule]")
     anchor?.classList.add("bh-context-target")
     // The top layer escapes clipping inside scrollable HeroUI dialogs.
     box.showPopover?.()

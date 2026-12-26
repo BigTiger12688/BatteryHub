@@ -291,9 +291,13 @@ function detailLabel(kind: Layer["kind"]) {
   }
 }
 
+export function hasCellReadings(d: Device) {
+  return d.connected && !d.asleep && !d.pendingReading && !!d.batteries?.length &&
+    (d.cachedAt == null || d.holding)
+}
+
 function cellSummary(d: Device, percent: boolean) {
-  if (!d.connected || d.asleep || d.pendingReading || !d.batteries?.length ||
-      (d.cachedAt != null && !d.holding)) return ""
+  if (!d.batteries || !hasCellReadings(d)) return ""
   const parts = d.batteries.map(cell => {
     const hasReading = cell.online && cell.percent >= 0 && cell.percent <= 100 && (percent || stateLabel(cell.level))
     const level = hasReading ? formatReading(cell) : formatCellStatus(cell)
@@ -395,16 +399,17 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
         if (control) return <PopupLayer key={i} item={item} control={control} deviceKey={d.key} popup={popup}
           style={{ ...style, color: item.color || design.ink || (item.kind === "inspect" || item.kind === "open"
             ? "var(--accent-ink)" : "var(--foreground)") }} />
-        const output = value(item) || "—"
-        // Keep an empty estimate selectable in the editor. On the actual
-        // popup it would just be a stray dash between status and level.
-        const emptyEstimate = target === "hover" && item.kind === "runtime" && output === "—"
+        const result = value(item)
+        const output = result || "—"
+        // Optional layers without content remain selectable in the editor.
+        // A user-written dash is real content and must stay visible.
+        const empty = !result && (item.kind === "cells" || item.kind === "runtime" || item.kind === "text")
         const label = target === "hover" && detailLabel(item.kind)
         const tone = item.kind === "status" || (item.kind === "reading" && (!recent || d.hardwareLow || lowReading(d, limits[0]))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
           label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
-          <span key={i} className="studio-content" data-kind={item.kind} data-empty-estimate={emptyEstimate || undefined} style={{
+          <span key={i} className="studio-content" data-kind={item.kind} data-empty-layer={empty || undefined} style={{
             ...style, color: item.color || design.ink || tone,
           }}>
             {label && item.showLabel !== false && typeof output === "string" ? (

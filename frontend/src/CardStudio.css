@@ -54,15 +54,15 @@
   min-width: 0;
 }
 .studio-scope-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   flex: 1 1 160px;
   font-size: 12px;
   color: var(--muted);
 }
-.studio-preview-owner {
-  min-width: 0;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
+.studio-scope-note > span {
+  text-wrap: pretty;
 }
 .studio-workbench {
   display: grid;

@@ -2,6 +2,7 @@ export const personalizationLabels = {
   "主题": "Themes",
   "托盘": "Tray",
   "卡片设计": "Card designer",
+  "设计这张卡片": "Design this card",
   "游戏模式": "Game mode",
   "开启游戏模式": "Enter game mode",
   "退出游戏模式": "Exit game mode",

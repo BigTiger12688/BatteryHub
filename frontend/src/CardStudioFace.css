@@ -22,7 +22,7 @@
 .studio-list .studio-tile {
   flex: none;
 }
-.studio-list [data-empty-estimate] {
+.studio-content[data-empty-layer] {
   visibility: hidden;
 }
 .studio-face, .studio-content {

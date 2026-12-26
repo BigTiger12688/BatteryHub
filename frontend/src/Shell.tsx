@@ -40,7 +40,7 @@ import { History as HistoryView } from "./History"
 import { DeviceRequest } from "./DeviceRequest"
 import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
-import { SettingsPage } from "./Settings"
+import { SettingsPage, type SettingsTarget } from "./Settings"
 import { useCardSession } from "./CardStudioSession"
 import { NativeNavigation, NavigationContext } from "./NativeNavigation"
 import { Analysis } from "./Analysis"
@@ -130,7 +130,7 @@ function App() {
   const [navigation] = useState(() => new NativeNavigation())
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
-  const [taskbarTarget, setTaskbarTarget] = useState<{ key: string }>()
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>()
   const [startupReady, setStartupReady] = useState(false)
   const [study, analyze] = useState("")
   const [inspect, setInspect] = useState("")
@@ -178,12 +178,13 @@ function App() {
     const key = to.startsWith("device:") ? to.slice(7) : ""
     analyze("")
     setInspect(key)
-    if (to.startsWith("taskbar:")) {
-      setTaskbarTarget({ key: to.slice(8) })
+    if (to.startsWith("taskbar:") || to.startsWith("card:")) {
+      setSettingsTarget(to.startsWith("taskbar:") ? { key: to.slice(8), target: "position" }
+        : { key: to.slice(5), target: "overview" })
       show("settings")
       return
     }
-    setTaskbarTarget(undefined)
+    setSettingsTarget(undefined)
     show(pages.find((p) => p[0] === to)?.[0] ?? "overview")
   }, [])
   const help = useCallback(() => route("help"), [route])
@@ -415,7 +416,7 @@ function App() {
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
             {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} cards={cards} library={library}
-              taskbarTarget={taskbarTarget} inspect={setInspect} />}
+              entry={settingsTarget} inspect={setInspect} />}
           </motion.div>
         </div>
       </main>
