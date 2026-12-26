@@ -1,0 +1,488 @@
+﻿范围,上游PR或提交,VID:PID,设备组,上游README行,型号线索,上游驱动,kKnown协议,申请表标注确认,精确规则,本地规则名,合成接口样例,离线分类,候选模板,复核备注
+两批申请,#5153,373B:10F0,ATK / VXE,318,1K dongle,known_receivers.cpp,Holtek,,有,ATK · 373B:10F0,FF10:0001 65/65/9 MI1,id-only,,查询与集合基本对应
+两批申请,#5153,373B:112D,ATK / VXE,318,A9 PRO,known_receivers.cpp,Holtek,,有,ATK · 373B:112D,FF10:0001 65/65/9 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:11DB,ATK / VXE,318,A9 PRO MAX 2.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:11DC,ATK / VXE,318,NK 8K NANO dongle,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,查询与集合基本对应
+两批申请,#5153,373B:1223,ATK / VXE,318,A9 2.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:1224,ATK / VXE,318,A9 PLUS 2.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:1263,ATK / VXE,318,A9 PLUS 2.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:1264,ATK / VXE,318,A9 PRO MAX 2.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:12CD,ATK / VXE,318,8K dongles,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,查询与集合基本对应
+两批申请,#5153,373B:12DC,ATK / VXE,318,VXE R1 SE+,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:12F5,ATK / VXE,318,8K dongles,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,查询与集合基本对应
+两批申请,#5153,373B:1305,ATK / VXE,318,A9 3.0 NK,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,373B:1312,ATK / VXE,318,PHANTOM ULTIMATE,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,协议相近，未标 USB 线缆
+两批申请,#5153,0C45:FEFD,AJAZZ / Inphic,319,AK820 MAX dongle,sonix.cpp,,,无,,FF60:0061 33/33/0 MI3 + Keyboard,pid-add,SONiX,
+两批申请,#5153,7768:6426,AJAZZ / Inphic,319,AJ159,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,7768:642C,AJAZZ / Inphic,319,Inphic IN9 SLE,known_receivers.cpp,Icarus,,无,,FFB2:0001 64/64/0 MI1,auto-detect,icarus,
+两批申请,#5153,7768:642D,AJAZZ / Inphic,319,AJ179 NL,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,7768:642E,AJAZZ / Inphic,319,AJ179 NL P,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,7768:6438,AJAZZ / Inphic,319,SLE,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,7768:6D25,AJAZZ / Inphic,319,AJ159 NL P,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,7768:6D26,AJAZZ / Inphic,319,AJ159 NL,pressplay_icarus.cpp,,,无,,,,,
+两批申请,#5153,3329:4BA8,Audeze,320,Maxwell 2 dongles,audeze.cpp,,,无,,,,,
+两批申请,#5153,3329:4BA9,Audeze,320,Maxwell 2 dongles,audeze.cpp,,,无,,,,,
+两批申请,#5153,0C45:FEF9,AULA,321,F87S dongle,sonix.cpp,,是,无,,FF60:0061 65/65/0 MI3 + Keyboard,needs-capture,,
+两批申请,#5153,248D:5B5E,AULA,321,SC580 SE USB,misc_mice.cpp,,,无,,,,,
+两批申请,#5153,248D:5B5F,AULA,321,SC580 SE receiver,misc_mice.cpp,,是,无,,,,,
+两批申请,#5153,046A:00E5,CHERRY,322,MX 8.2 TKL USB,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:00EC,CHERRY,322,MX 8.2 TKL,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01AC,CHERRY,322,MX 2.0S,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01C2,CHERRY,322,MX 8.2 Xaga USB,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01C3,CHERRY,322,MX 8.2 Xaga,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01CE,CHERRY,322,MX 3.0S Pokemon USB,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01CF,CHERRY,322,MX 3.0S Pokemon,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01DA,CHERRY,322,MX 8.3 USB,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01DB,CHERRY,322,MX 8.3,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01E0,CHERRY,322,MX 2.0S Pro,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01E4,CHERRY,322,PIXIU 75,cherry.cpp,,是,无,,,,,
+两批申请,#5153,046A:01E8,CHERRY,322,PIXIU 98,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01F1,CHERRY,322,MX 10.1,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:01F9,CHERRY,322,PIXIU 75 Pokemon,cherry.cpp,,,无,,,,,
+两批申请,#5153,046A:0305,CHERRY,322,MX 3.0S Pro RGB,cherry.cpp,,,无,,,,,
+两批申请,#5153,1B1C:2B28,Corsair,323,Sabre v2 Pro Ultralight,corsair.cpp,,,无,,,,,
+两批申请,#5153,1B1C:2B35,Corsair,323,Sabre v2 PRO WIRELESS CF,corsair.cpp,,,无,,,,,
+两批申请,#5153,260D:1108,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1112,DAREU,324,A950 Pro,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1115,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1118,DAREU,324,A950G,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1156,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1175,DAREU,324,A950 GM,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1219,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1227,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1257,DAREU,324,AE7,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1261,DAREU,324,AE6 V2,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1288,DAREU,324,receivers,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,260D:1334,DAREU,324,A950 WING,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,1915:0723,Darmoshark / WAIZOWL / Orbital and others,325,M3 Pro Max,darmoshark.cpp,,是,有,Nordic · 1915:0723,,,,仅接受 8C，缺 M3 Pro Max 的 8E 回复
+两批申请,#5153,1915:0724,Darmoshark / WAIZOWL / Orbital and others,325,LA-1,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0728,Darmoshark / WAIZOWL / Orbital and others,325,OGM 8K,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:073A,Darmoshark / WAIZOWL / Orbital and others,325,M3 Pro Max,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:073E,Darmoshark / WAIZOWL / Orbital and others,325,M3 Micro Pro,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0746,Darmoshark / WAIZOWL / Orbital and others,325,Pathfinder,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:074E,Darmoshark / WAIZOWL / Orbital and others,325,HM420,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:07A0,Darmoshark / WAIZOWL / Orbital and others,325,OGM V2,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:07A3,Darmoshark / WAIZOWL / Orbital and others,325,OGM Cloud XS,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0801,Darmoshark / WAIZOWL / Orbital and others,325,receiver,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0805,Darmoshark / WAIZOWL / Orbital and others,325,M3 ULTRA,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0809,Darmoshark / WAIZOWL / Orbital and others,325,M3 Micro V2,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:080C,Darmoshark / WAIZOWL / Orbital and others,325,Pathfinder,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:0810,Darmoshark / WAIZOWL / Orbital and others,325,Beast One Pro,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,1915:3301,Darmoshark / WAIZOWL / Orbital and others,325,TRIAINA 8K,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5153,2023:F006,Darmoshark / WAIZOWL / Orbital and others,325,4K dock,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,3233:0018,Ducky / Varmilo / Lofree,326,One X,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3233:001A,Ducky / Varmilo / Lofree,326,One X,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3233:001C,Ducky / Varmilo / Lofree,326,One X Mini,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3783:9001,Ducky / Varmilo / Lofree,326,Varmilo receiver,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,388D:0025,Ducky / Varmilo / Lofree,326,Hyzen 67,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3299:00A6,ENDORFY,327,LIV Plus,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,3738:00AE,ENDORFY,327,LIV Plus,known_receivers.cpp,Compx,是,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,3738:00B0,ENDORFY,327,LIV,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,3738:00B1,ENDORFY,327,LIV,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,3738:00B2,ENDORFY,327,LIV,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,3738:00BD,ENDORFY,327,Celeris 1800,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3738:00C1,ENDORFY,327,TKL,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3738:00C3,ENDORFY,327,Compact,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3738:00C5,ENDORFY,327,75%,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3738:00C7,ENDORFY,327,Thock V2,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,3738:00EE,ENDORFY,327,Viro,endorfy.cpp,,,无,,,,,
+两批申请,#5153,3738:00F0,ENDORFY,327,Viro,endorfy.cpp,,,无,,,,,
+两批申请,#5153,17EF:614B,EVision keyboards,328,Legion K7,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,17EF:61A2,EVision keyboards,328,XiaoXin K5 Pro,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,24AE:407B,EVision keyboards,328,Rapoo V500PRO,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,2717:50A9,EVision keyboards,328,Xiaomi MK71 Pro,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:22AA,EVision keyboards,328,K552 Wireless,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:5048,EVision keyboards,328,IQUNIX receiver,known_receivers.cpp,Iqunix,是,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,IQUNIX 不回显序号，不能沿用通用 EVision 充电位
+两批申请,#5153,320F:50A0,EVision keyboards,328,receivers,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:50BD,EVision keyboards,328,CMK NX108,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:50C1,EVision keyboards,328,receivers,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:50E5,EVision keyboards,328,receivers,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:511C,EVision keyboards,328,Redragon K719 PRO,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:5125,EVision keyboards,328,receivers,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,320F:5152,EVision keyboards,328,Akko,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,088D:052E,Fuhlen,329,D60s USB,misc_mice.cpp,,,无,,,,,
+两批申请,#5153,088D:052F,Fuhlen,329,D60s receiver,misc_mice.cpp,,,无,,,,,
+两批申请,#5153,258A:002E,HATOR / HELLYBERRY,330,Pulsar,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,258A 的 Core 分组可先拦截通用探测
+两批申请,#5153,379A:0903,HATOR / HELLYBERRY,330,Icefall Mecha TKL,known_receivers.cpp,Evision,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,
+两批申请,#5153,379A:0CEF,HATOR / HELLYBERRY,330,Quasar 3,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:0CF0,HATOR / HELLYBERRY,330,Quasar 3,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3308,HATOR / HELLYBERRY,330,Quasar 3 Ultra,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3331,HATOR / HELLYBERRY,330,Quasar 3S PRO,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3608,HATOR / HELLYBERRY,330,Stellar,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3901,HATOR / HELLYBERRY,330,Pulsar 3 Ultra,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3904,HATOR / HELLYBERRY,330,Pulsar 3 PRO,known_receivers.cpp,Compx,是,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,上游测试允许第六字节为零，本地通用 Compx 拒绝
+两批申请,#5153,379A:3906,HATOR / HELLYBERRY,330,Pulsar 3,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3907,HATOR / HELLYBERRY,330,Pulsar 3,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:3930,HATOR / HELLYBERRY,330,Pulsar 4,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,379A:A202,HATOR / HELLYBERRY,330,HM47,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,35BB:D011,HECATE,331,G2M PRO,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,35BB:D013,HECATE,331,G5M Pro,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,35BB:D017,HECATE,331,G5M Ultra,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,17EF:61AF,Lenovo Legion,332,M6X,misc_mice.cpp,,是,无,,,,,
+两批申请,#5153,17EF:61B7,Lenovo Legion,332,M6X Pro,misc_mice.cpp,,,无,,,,,
+两批申请,#5153,0BDA:4762,MCHOSE,333,G3 Mouse,mchose.cpp,,是,有,MCHOSE A5 Ultra,,,,G3 Mouse 未通过 A5 Ultra 的名称白名单
+两批申请,#5153,2023:F024,MCHOSE,333,AX5,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,258A:01BB,MCHOSE,333,Z75S,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,3837:201B,MCHOSE,333,G87 V2,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,3837:4031,MCHOSE,333,A7 V3 Pro cable,mchose_modern.cpp,,,无,,,,,
+两批申请,#5153,413D:2104,MOJHON,334,BLITZ 2,hecate_mojhon.cpp,,是,无,,,,,
+两批申请,#5153,1915:AE12,Ninjutso,335,Sora V2 8K,ninjutso.cpp,,,无,,,,,
+两批申请,#5153,1915:AE14,Ninjutso,335,Sora V2 8K,ninjutso.cpp,,,无,,,,,
+两批申请,#5153,1915:AE16,Ninjutso,335,Sora V2 8K,ninjutso.cpp,,,无,,,,,
+两批申请,#5153,1915:AE8A,Ninjutso,335,Sora V2 8K,ninjutso.cpp,,,无,,,,,
+两批申请,#5153,1915:AE8C,Ninjutso,335,Sora V2 8K,ninjutso.cpp,,,无,,,,,
+两批申请,#5153,2022:2865,Pwnage / ThundeRobot / Noir,336,ML903,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,2022:2867,Pwnage / ThundeRobot / Noir,336,ML903,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,2022:2869,Pwnage / ThundeRobot / Noir,336,ML903,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,2023:F038,Pwnage / ThundeRobot / Noir,336,M2 Pro,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,3662:2004,Pwnage / ThundeRobot / Noir,336,StormBreaker,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,3662:2006,Pwnage / ThundeRobot / Noir,336,Trinity CF,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,24AE:1205,Rapoo,337,VT9 PRO,rapoo.cpp,,是,无,,,,,
+两批申请,#5153,24AE:1211,Rapoo,337,VT9 PRO,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1214,Rapoo,337,gaming receivers,rapoo.cpp,,,有,Rapoo wireless mouse,,,,13/16/19 字节入口未放行 7 字节 BB B0
+两批申请,#5153,24AE:1227,Rapoo,337,gaming receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1230,Rapoo,337,gaming receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1231,Rapoo,337,gaming receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1235,Rapoo,337,gaming receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5153,1532:051A,Razer,338,Nari Ultimate,razer_headset.cpp,,,无,,,,,
+两批申请,#5153,258A:0148,Royal Kludge and others,339,RK-M75,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,258A:0150,Royal Kludge and others,339,RK-S98,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,258A:0233,Royal Kludge and others,339,X98,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,0C45:FEFA,SONiX 2.4 GHz keyboards,340,WEIKAV NUT21,sonix.cpp,,,无,,FF60:0061 65/65/0 MI3 + Keyboard,needs-capture,,
+两批申请,#5153,342D:E406,SONiX 2.4 GHz keyboards,340,receivers,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E421,SONiX 2.4 GHz keyboards,340,receivers,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E453,SONiX 2.4 GHz keyboards,340,RK dongle,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E494,SONiX 2.4 GHz keyboards,340,iLovbee B98,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E4D2,SONiX 2.4 GHz keyboards,340,MonsGeek M1 V5 VIA,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E4D3,SONiX 2.4 GHz keyboards,340,M2 V5 VIA,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E4E3,SONiX 2.4 GHz keyboards,340,Akko Gem 01,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E50A,SONiX 2.4 GHz keyboards,340,receivers,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E538,SONiX 2.4 GHz keyboards,340,Lucky65 V3,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E543,SONiX 2.4 GHz keyboards,340,receivers,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,342D:E554,SONiX 2.4 GHz keyboards,340,NUT108,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,10F5:2232,Turtle Beach,341,Stealth 600X Gen 3,turtlebeach.cpp,,是,无,,,,,
+两批申请,#5153,10F5:2235,Turtle Beach,341,Stealth 600X Gen 3,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:2238,Turtle Beach,341,600P,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:223C,Turtle Beach,341,Stealth 600X Gen 3,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:2242,Turtle Beach,341,600P,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:224C,Turtle Beach,341,600PC,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:224E,Turtle Beach,341,600PC,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:2267,Turtle Beach,341,700X,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:226B,Turtle Beach,341,700P,turtlebeach.cpp,,,无,,,,,
+两批申请,#5153,10F5:5017,Turtle Beach,341,Kone XP Air dongle,roccat.cpp,,是,无,,,,,
+两批申请,#5153,36A7:A859,WLMouse,342,HUAN M,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A863,WLMouse,342,HUAN,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A864,WLMouse,342,HUAN USB,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A872,WLMouse,342,STRIDER,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A873,WLMouse,342,STRIDER USB,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A875,WLMouse,342,YING cable,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,36A7:A881,WLMouse,342,Beast MAX cable,wlmouse.cpp,,,无,,,,,
+两批申请,#5153,17EF:6197,More EVision mice,343,Lenovo Legion M410,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,17EF:6198,More EVision mice,343,Lenovo Legion M410,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,17EF:627F,More EVision mice,343,Lenovo Legion M220,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:222F,More EVision mice,343,Wireless Gaming Mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:225B,More EVision mice,343,Delux wireless mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:225F,More EVision mice,343,L8 Max,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:2260,More EVision mice,343,Delux wireless mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:2261,More EVision mice,343,Wireless Gaming Mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:2275,More EVision mice,343,AJAZZ AJ199 PRO,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:227C,More EVision mice,343,Wireless Gaming Mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:2284,More EVision mice,343,L8 Max,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:228A,More EVision mice,343,Delux M700 PRO+,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:2298,More EVision mice,343,Kondor SG7,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:22AF,More EVision mice,343,F18 wireless mouse,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:22B5,More EVision mice,343,CB Umbra,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:7063,More EVision mice,343,HECATE G4M PRO,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:7065,More EVision mice,343,HECATE G3M PRO,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:7067,More EVision mice,343,HECATE G4K,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:706B,More EVision mice,343,HECATE G3M PRO,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:706E,More EVision mice,343,HECATE G3M PRO,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,35BB:D00B,More EVision mice,343,HECATE G5M Pro,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,35BB:D00F,More EVision mice,343,HECATE RX01,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,3879:1110,More EVision mice,343,WALLHACK M-001,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,03F0:0066,More FFB5 dongles,344,HP M290,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,03F0:6241,More FFB5 dongles,344,HP 150 Wireless Mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,03F0:6341,More FFB5 dongles,344,HP 330 combo,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,046A:C124,More FFB5 dongles,344,CHERRY MW 2300,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,056E:01C8,More FFB5 dongles,344,ELECOM Precisionist,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,056E:10AD,More FFB5 dongles,344,ELECOM Silent Keyboard,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,09DA:0025,More FFB5 dongles,344,A4Tech wireless device,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,145F:0326,More FFB5 dongles,344,Trust GXT 929 HELOX,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,145F:0343,More FFB5 dongles,344,Trust VAIYA Keyboard,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,17EF:6242,More FFB5 dongles,344,Lenovo KN210,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,1956:3005,More FFB5 dongles,344,Wireless Gaming Keyboard,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,2717:5023,More FFB5 dongles,344,Xiaomi wireless mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,276D:1101,More FFB5 dongles,344,HyeKu keyboard,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,276D:1902,More FFB5 dongles,344,Rexus QZ10,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,276D:2068,More FFB5 dongles,344,Vandrox Rush,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,276D:3501,More FFB5 dongles,344,2.4G Mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,276D:3507,More FFB5 dongles,344,HP Engineer 1,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,2B89:0043,More FFB5 dongles,344,UGREEN wireless mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,2B89:0912,More FFB5 dongles,344,UGREEN wireless mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,2B89:6206,More FFB5 dongles,344,UGREEN wireless mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,2B89:6209,More FFB5 dongles,344,UGREEN MU006,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,3044:EAC6,More FFB5 dongles,344,MIIIW wireless device,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,3285:0F04,More FFB5 dongles,344,Nacon GM-190,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,339B:4702,More FFB5 dongles,344,HONOR wireless mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,3938:1283,More FFB5 dongles,344,Multi-Device Keyboard and Mouse,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,19F5:3265,More SONiX / QMK dongles,345,NuPhy Air96 V2,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,1EA7:CED3,More SONiX / QMK dongles,345,Zoom75 Wireless,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,222C:111C,More SONiX / QMK dongles,345,Jiffy 75 LP,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,28E9:3199,More SONiX / QMK dongles,345,MMD KM40,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,28E9:CB0C,More SONiX / QMK dongles,345,Bread65V2,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,28E9:CB66,More SONiX / QMK dongles,345,HY64_V2_2.4G,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,342D:E40B,More SONiX / QMK dongles,345,Terra Nova 2.4G,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:1310,More SONiX / QMK dongles,345,QingNiao 75,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:1313,More SONiX / QMK dongles,345,QingLong 4.0,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:1316,More SONiX / QMK dongles,345,Qingniao 75 HE,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:1329,More SONiX / QMK dongles,345,QingLong JT Ultra 8K,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:132B,More SONiX / QMK dongles,345,QingLong 4.0 Ultra 8K,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,362D:150C,More SONiX / QMK dongles,345,JamesDonkey A3 HE,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,36B0:300E,More SONiX / QMK dongles,345,EVO80,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,36B0:30A9,More SONiX / QMK dongles,345,EVO75,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,36B0:30C3,More SONiX / QMK dongles,345,ESSENTIAL75W,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,36B0:30CC,More SONiX / QMK dongles,345,CIDOO QK75,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,36B0:30DB,More SONiX / QMK dongles,345,Impact 80 JIS,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,pid-add,SONiX,
+两批申请,#5153,379A:0303,More SONiX / QMK dongles,345,Rockfall 3 Wireless,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,3869:63E1,More SONiX / QMK dongles,345,IQUNIX EV63,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,3869:7C18,More SONiX / QMK dongles,345,IQUNIX EV63,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,514B:4D02,More SONiX / QMK dongles,345,QK80 MK2,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,A1C3:B0BB,More SONiX / QMK dongles,345,ONIONITE87_2.4G,sonix.cpp,,,无,,FF60:0061 33/33/0 MI2 + Keyboard,needs-capture,,
+两批申请,#5153,04E8:7021,"Philips, AJAZZ, EWEADN and others",346,Armaggeddon GMK-100,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,1209:3A88,"Philips, AJAZZ, EWEADN and others",346,EXX 8K mouse,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,1209:5A87,"Philips, AJAZZ, EWEADN and others",346,EWEADN 8K mouse,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,25AA:2010,"Philips, AJAZZ, EWEADN and others",346,Philips Evnia mouse,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,25AA:2012,"Philips, AJAZZ, EWEADN and others",346,Philips Evnia mouse,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,A8A4:2266,"Philips, AJAZZ, EWEADN and others",346,AJAZZ wireless mouse,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,A8A6:3353,"Philips, AJAZZ, EWEADN and others",346,Firewing K81,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,A8A8:3355,"Philips, AJAZZ, EWEADN and others",346,WirelessDevice,known_receivers.cpp,Yjx,,无,,FF01:0010 65/65/0 MI1,auto-detect,yjx,
+两批申请,#5153,12D1:10DB,HUAWEI,347,HUAWEI Mouse CD28S,known_receivers.cpp,Icarus,,无,,FFB2:0001 64/64/0 MI1,auto-detect,icarus,
+两批申请,#5153,12D1:10DD,HUAWEI,347,HUAWEI Mouse GT,known_receivers.cpp,Icarus,,无,,FFB2:0001 64/64/0 MI1,auto-detect,icarus,
+两批申请,#5153,12D1:10E3,HUAWEI,347,HUAWEI Mouse HH26K,known_receivers.cpp,Icarus,,无,,FFB2:0001 64/64/0 MI1,auto-detect,icarus,
+两批申请,#5153,12D1:10E5,HUAWEI,347,HUAWEI wireless mouse,known_receivers.cpp,Icarus,,无,,FFB2:0001 64/64/0 MI1,auto-detect,icarus,
+两批申请,#5153,24AE:1213,Rapoo,348,V30 PRO 4K,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1845,Rapoo,348,VT960PRO,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:184B,Rapoo,348,VT960PRO,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1861,Rapoo,348,VT9PRO Mini,rapoo.cpp,,,无,,,,,
+两批申请,#5153,1A2C:8FF0,Higround / EVGA / Legion M500 / Semico,349,2.4 Wireless Device,known_receivers.cpp,Semico,,无,,FF02:0002 65/65/0 MI0,auto-detect,semico,
+两批申请,#5153,1A2C:A047,Higround / EVGA / Legion M500 / Semico,349,USB Gaming Keyboard,known_receivers.cpp,Semico,,无,,FF02:0002 65/65/0 MI0,auto-detect,semico,
+两批申请,#5153,258A:009A,Higround / EVGA / Legion M500 / Semico,349,Lenovo Legion M500,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,258A 的 Core 分组可先拦截通用探测
+两批申请,#5153,35AB:0004,Higround / EVGA / Legion M500 / Semico,349,Higround wireless mouse,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,35AB:0005,Higround / EVGA / Legion M500 / Semico,349,Higround wireless mouse,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,3842:2402,Higround / EVGA / Legion M500 / Semico,349,EVGA X20,known_receivers.cpp,DriverCore,,无,,FFFF:0000 0/0/65 MI1,auto-detect,drivercore,
+两批申请,#5153,36A4:4080,GAMEBOOSTER-type mice,350,EGA M15,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,36A4:4081,GAMEBOOSTER-type mice,350,GPW-II,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B6A4:4091,GAMEBOOSTER-type mice,350,EWEADN G2 SE,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B6A4:40A1,GAMEBOOSTER-type mice,350,Fantech KANATA Wireless WG9RD,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B6A4:40C1,GAMEBOOSTER-type mice,350,AULA SC580 EVO,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B6A4:4100,GAMEBOOSTER-type mice,350,W908,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B6A4:4101,GAMEBOOSTER-type mice,350,SXS W909,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B832:0010,GAMEBOOSTER-type mice,350,FURYCUBE G11,gamebooster.cpp,,,无,,,,,
+两批申请,#5153,B832:0011,GAMEBOOSTER-type mice,350,FURYCUBE G11,gamebooster.cpp,,,无,,,,,机主提供帧，读数精度待核实
+两批申请,#5153,17EF:6166,More 2.4 GHz mice,363,M7,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,
+两批申请,#5153,17EF:617E,More 2.4 GHz mice,363,Legion M5,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,
+两批申请,#5153,17EF:618B,More 2.4 GHz mice,363,M5 Pro,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,
+两批申请,#5153,1956:3001,More 2.4 GHz mice,363,,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1856,More 2.4 GHz mice,363,Rapoo,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:1869,More 2.4 GHz mice,363,Rapoo,rapoo.cpp,,,无,,,,,
+两批申请,#5153,24AE:189E,More 2.4 GHz mice,363,Rapoo VT9SE PLUS,rapoo.cpp,,,无,,,,,
+两批申请,#5153,25A7:FA92,More 2.4 GHz mice,363,Xtrfy MZ1,dareu.cpp,,,无,,,,,
+两批申请,#5153,25A7:FA93,More 2.4 GHz mice,363,Xtrfy MZ1,dareu.cpp,,,无,,,,,
+两批申请,#5153,260D:1026,More 2.4 GHz mice,363,DAREU receiver,dareu.cpp,,,无,,,,,
+两批申请,#5153,260D:2013,More 2.4 GHz mice,363,EH755,dareu.cpp,,,无,,,,,
+两批申请,#5153,292B:F112,More 2.4 GHz mice,363,Studio Pro WHG03P,dareu.cpp,,,无,,,,,
+两批申请,#5153,320F:22B6,More 2.4 GHz mice,363,X9 Ultra,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,320F:22BA,More 2.4 GHz mice,363,AULA X9 Pro,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,AULA X9 另有按产品名分流，勿按 EVision 键盘发送
+两批申请,#5153,3299:0074,More 2.4 GHz mice,363,Endorfy receiver,dareu.cpp,,,无,,,,,
+两批申请,#5153,3299:5406,More 2.4 GHz mice,363,SPC Gear LIX Plus Wireless,dareu.cpp,,,无,,,,,
+两批申请,#5153,33E4:001A,More 2.4 GHz mice,363,HSK Plus ACE,dareu.cpp,,,无,,,,,
+两批申请,#5153,33E4:00AA,More 2.4 GHz mice,363,G-Wolves Hati S,dareu.cpp,,,无,,,,,
+两批申请,#5153,3554:FD01,More 2.4 GHz mice,363,Legion R360,dareu.cpp,,,无,,,,,
+两批申请,#5153,3554:FD13,More 2.4 GHz mice,363,Carbon Wireless,dareu.cpp,,,无,,,,,
+两批申请,#5153,3662:0002,More 2.4 GHz mice,363,,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,36A7:A887,More 2.4 GHz mice,363,,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,38EE:000D,More 2.4 GHz mice,363,Akko,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,needs-capture,,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,38EE:0024,More 2.4 GHz mice,363,Akko,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,needs-capture,,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5153,395A:0004,More 2.4 GHz mice,363,V12L,scyrox.cpp,,,无,,,,,
+两批申请,#5153,395A:0008,More 2.4 GHz mice,363,V12L Ultra,scyrox.cpp,,,无,,,,,
+两批申请,#5153,395A:000A,More 2.4 GHz mice,363,Scyrox V12M Ultra,scyrox.cpp,,,无,,,,,
+两批申请,#5153,484D:1002,More 2.4 GHz mice,363,Pulsar dongle,pulsar.cpp,,,无,,,,,
+两批申请,#5153,0D8C:0343,More MCHOSE,364,V9 PRO,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5153,0D8C:05C7,More MCHOSE,364,G9 PRO,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5153,3837:101D,More MCHOSE,364,V7 Pro,mchose_modern.cpp,,,无,,,,,
+两批申请,#5153,3837:4010,More MCHOSE,364,AX5 V2,mchose.cpp,,,无,,,,,
+两批申请,#5153,3837:4011,More MCHOSE,364,A7X Ultra,mchose.cpp,,,无,,,,,
+两批申请,#5153,3837:4021,More MCHOSE,364,A7 V2 Ultra+,mchose.cpp,,,无,,,,,
+两批申请,#5153,3837:6013,More MCHOSE,364,R9,mchose_headset.cpp,,,无,,,,,
+两批申请,#5153,41E4:1102,More MCHOSE,364,A5 V2 Ultra,mchose.cpp,,,无,,,,,
+两批申请,#5153,046D:C36D,More keyboards,365,Logitech Alto Keys K98M Plus on the cable,logitech.cpp,,,无,,,,,有 046D:*，但通配端点未列 FF43:0301/0302
+两批申请,#5153,258A:01E4,More keyboards,365,LORGAR KBP70TKLW,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,374A:A281,More keyboards,365,VALKYRIE VK 99 Max V2,rongyuan.cpp,,,无,,,,,
+两批申请,#5153,379A:A006,More keyboards,365,HK75WL,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,379A:A009,More keyboards,365,HELLYBERRY HK75PW,aula.cpp,,,无,,FF02:0002 20/20/0 MI1 + Keyboard,needs-capture,,
+两批申请,#5153,046D:C0A4,Logitech / SteelSeries / VALKYRIE mice and headsets,366,G305 X,logitech.cpp,,,无,,,,,有 046D:*，但通配端点未列 FF43:0301/0302
+两批申请,#5153,046D:C0A9,Logitech / SteelSeries / VALKYRIE mice and headsets,366,X3 SUPERSTRIKE,logitech.cpp,,,无,,,,,有 046D:*，但通配端点未列 FF43:0301/0302
+两批申请,#5153,1038:1874,Logitech / SteelSeries / VALKYRIE mice and headsets,366,Aerox 9 Wireless WOW Edition,steelseries.cpp,,,无,,,,,
+两批申请,#5153,1038:2264,Logitech / SteelSeries / VALKYRIE mice and headsets,366,Arctis Nova 5X,steelseries.cpp,,,无,,,,,
+两批申请,#5153,1038:22AB,Logitech / SteelSeries / VALKYRIE mice and headsets,366,Arctis Nova 7 WOW Edition,steelseries.cpp,,,无,,,,,
+两批申请,#5153,374A:A334,Logitech / SteelSeries / VALKYRIE mice and headsets,366,VK M5 EVO,rongyuan.cpp,,,无,,,,,
+两批申请,#5153,3537:1022,Gamepads,367,GameSir G7 Pro,gamesir.cpp,,,无,,,,,
+两批申请,#5153,3537:2106,Gamepads,367,MOJHON-type pads,hecate_mojhon.cpp,,,无,,,,,
+两批申请,#5153,3537:6700,Gamepads,367,GameSir G7 Pro,gamesir.cpp,,,无,,,,,
+两批申请,#5153,3537:6701,Gamepads,367,GameSir G7 Pro,gamesir.cpp,,,无,,,,,
+两批申请,#5153,413D:2106,Gamepads,367,MOJHON-type pads,hecate_mojhon.cpp,,,无,,,,,
+两批申请,#5153,413D:2204,Gamepads,367,MOJHON-type pads,hecate_mojhon.cpp,,,无,,,,,
+两批申请,#5153,054C:0E4C,Sony,368,INZONE H9 / H7,sony_pulse3d.cpp,,,无,,,,,
+两批申请,#5153,054C:0EC0,Sony,368,H5,sony_pulse3d.cpp,,,无,,,,,
+两批申请,#5153,1EA7:0002,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,1EA7:0067,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,1EA7:0169,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,248A:FF41,Other mice,369,Acer OMR404,known_receivers.cpp,Telink,,无,,008C:0001 33/33/1001 MI1,auto-detect,telink,
+两批申请,#5153,248A:FF43,Other mice,369,ARDOR GAMING Fury Plus,known_receivers.cpp,Telink,,无,,008C:0001 33/33/1001 MI1,auto-detect,telink,
+两批申请,#5153,248A:FF4B,Other mice,369,RAKK Kaptan,known_receivers.cpp,Telink,,无,,008C:0001 33/33/1001 MI1,auto-detect,telink,
+两批申请,#5153,258A:0138,Other mice,369,EWEADN A5 receiver,known_receivers.cpp,Feature09,,无,,FF02:0002 8/0/520 MI1,needs-capture,,d5787c3 改为 Feature 09，仅有 100% 样本
+两批申请,#5153,25AA:400F,Other mice,369,Philips Evnia 8K receiver,known_receivers.cpp,Compx,,无,,FF02:0002 17/17/0 MI1,auto-detect,compx,
+两批申请,#5153,32C2:0012,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,32C2:0018,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,32C2:0025,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5153,32C2:FF00,Other mice,369,2.4 GHz dongles,known_receivers.cpp,Raigor,,无,,FFB5:0001 8/8/0 MI1,auto-detect,raigor,
+两批申请,#5163,3654:5055,ZhuAudio / DaiLing,351,ZG4 / G3,zhuaudio.cpp,,,无,,,,,上游由抓包解出 20%，无充电位
+两批申请,#5163,36F9:C004,XIBERIA / crociris headsets,352,DM01 MAX,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:C006,XIBERIA / crociris headsets,352,WG600S,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:C007,XIBERIA / crociris headsets,352,WG800,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:C009,XIBERIA / crociris headsets,352,K03S,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:C010,XIBERIA / crociris headsets,352,K03S,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:D009,XIBERIA / crociris headsets,352,WG550,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F001,XIBERIA / crociris headsets,352,T10,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F002,XIBERIA / crociris headsets,352,K06S,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F008,XIBERIA / crociris headsets,352,T7,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F009,XIBERIA / crociris headsets,352,T7 GT,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F016,XIBERIA / crociris headsets,352,K03S,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,36F9:F027,XIBERIA / crociris headsets,352,K03S V2 PRO,known_receivers.cpp,Xiberia,,无,,FF90:0001 64/64/0 MI1,auto-detect,xiberia,通用模板缺少 BLK 回退
+两批申请,#5163,0D8C:0331,C-Media and other `55 65 01` headsets,353,XIBERIA S21GS PRO,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,0D8C:033B,C-Media and other `55 65 01` headsets,353,Lunacy Louder,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,0D8C:0347,C-Media and other `55 65 01` headsets,353,K03S Wireless 7.1,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,0D8C:0379,C-Media and other `55 65 01` headsets,353,Graphite 2 Pro,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,10D6:0019,C-Media and other `55 65 01` headsets,353,VXE V1,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,1B1C:2A13,C-Media and other `55 65 01` headsets,353,Corsair HS35 v3,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,2B0D:0168,C-Media and other `55 65 01` headsets,353,Lomz Clear W,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,3299:2725,C-Media and other `55 65 01` headsets,353,Crave Pro Wireless,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,38A6:0002,C-Media and other `55 65 01` headsets,353,AULA A7,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,38A6:0020,C-Media and other `55 65 01` headsets,353,AULA A8,known_receivers.cpp,Blk,,无,,FF90:0001 64/64/0 MI1,auto-detect,blk,
+两批申请,#5163,35BB:A008,HECATE headsets,354,G5 Wireless,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A213,HECATE headsets,354,AIR 3,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A217,HECATE headsets,354,GX03 Ultra,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A220,HECATE headsets,354,G3 Wireless,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A221,HECATE headsets,354,GX05 Master,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A226,HECATE headsets,354,G3 Max,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A228,HECATE headsets,354,G5 Max,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A22B,HECATE headsets,354,G3 Max,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A22D,HECATE headsets,354,G4 Max,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A239,HECATE headsets,354,G2 Max,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,35BB:A250,HECATE headsets,354,SX50,known_receivers.cpp,Hecate,,无,,FF02:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,3206:0861,Serial-port headsets,355,Fuxi-H6 / E-Dra EH496W,atk_serial.cpp,,,无,,,,,另需 COM 口，不按 HID 判断
+两批申请,#5163,3206:0871,Serial-port headsets,355,Edge Wireless,atk_serial.cpp,,,无,,,,,另需 COM 口，不按 HID 判断
+两批申请,#5163,3206:0881,Serial-port headsets,355,H898,atk_serial.cpp,,,无,,,,,另需 COM 口，不按 HID 判断
+两批申请,#5163,1532:0568,Razer,356,Kraken V4 Pro,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:056C,Razer,356,Kraken V4,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:056E,Razer,356,BlackShark V2 HyperSpeed on its cable,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:0588,Razer,356,Kraken Kitty V3 Pro,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:0A51,Razer,356,BlackShark V3 for Xbox USB,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:0A58,Razer,356,BlackShark V3 for Xbox,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:0A5B,Razer,356,V3 X for Xbox,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:101C,Razer,356,V3 Pro for PlayStation on its cable,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:101E,Razer,356,BlackShark V3 PS,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,1532:1021,Razer,356,BlackShark V3 X PS,razer_headset.cpp,,,无,,,,,
+两批申请,#5163,03F0:0AC1,HyperX,357,Cloud Flight 2,hyperx.cpp,,,无,,,,,
+两批申请,#5163,03F0:0CBD,HyperX,357,Pulsefire Haste 2 Pro,hyperx.cpp,,,无,,,,,
+两批申请,#5163,046A:01D3,NearLink mice,358,CHERRY M50,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,12D1:10D8,NearLink mice,358,HUAWEI CD26-R,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,24AE:186A,NearLink mice,358,Rapoo,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,363C:ED00,NearLink mice,358,AJAZZ,known_receivers.cpp,NearLink,,有,Receiver · 363C:ED00,FFA0:0002 64/64/0 MI1,layout-mismatch,,本地 AJ 128 字节，缺 NearLink 分支
+两批申请,#5163,363C:FF93,NearLink mice,358,G04 Air,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,363C:FF99,NearLink mice,358,G03 Pro 8K,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,363C:FF9B,NearLink mice,358,G04 Pro 8K,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,363C:FF9D,NearLink mice,358,G04 Ultra 8K,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,363C:FF9F,NearLink mice,358,G03 Ultra 8K,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0014,NearLink mice,358,L8 Max 8K,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0023,NearLink mice,358,ML903,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0044,NearLink mice,358,L8 Max,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:00B3,NearLink mice,358,Metapanda P1,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0144,NearLink mice,358,L8 Max,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0184,NearLink mice,358,IQUNIX Q101 MS,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,369B:0304,NearLink mice,358,BlackShark,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,3973:0213,NearLink mice,358,X7s Pro Max,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,A8A9:2222,NearLink mice,358,AJAZZ,known_receivers.cpp,NearLink,,无,,FFA0:0002 64/64/0 MI1,needs-capture,,
+两批申请,#5163,331A:503F,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,Zircon 880 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,372E:101C,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,ML9 MINI 8K,eweadn.cpp,,,无,,,,,
+两批申请,#5163,372E:103F,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,RK MG5,eweadn.cpp,,,无,,,,,
+两批申请,#5163,372E:106E,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,EWEADN S7 Ultra,eweadn.cpp,,,无,,,,,
+两批申请,#5163,372E:10C5,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,PIAO 88 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A302,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,Valkyrie M1 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A305,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M2,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A307,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M2 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A308,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M2 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A312,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M3,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A313,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M3,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A315,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M3 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,374A:A316,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,M3 Pro,eweadn.cpp,,,无,,,,,
+两批申请,#5163,41E4:1001,"Valkyrie, MCHOSE, RK and other BeiYing mice",359,MCHOSE G7 Max,eweadn.cpp,,,无,,,,,
+两批申请,#5163,24AE:1423,Rapoo,360,VT2 Max,rapoo.cpp,,,有,Rapoo VT2 Max,,,,16/19 字节入口未放行 13 字节
+两批申请,#5163,24AE:1601,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1844,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1846,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1847,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1849,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1851,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1870,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:1871,Rapoo,360,receivers,rapoo.cpp,,,无,,,,,
+两批申请,#5163,24AE:4616,Rapoo,360,VT7 Max cable,rapoo.cpp,,,有,Rapoo VT7 Max,,,,16/19 字节入口未放行 13 字节
+两批申请,#5163,258A:02D7,VGN / LB / MCHOSE keyboards,361,Hi87 Pro,vgn_table.inc,,,无,,,,,
+两批申请,#5163,3837:2015,VGN / LB / MCHOSE keyboards,361,G87 V2,mchose_keyboard.cpp,,,无,,,,,
+两批申请,#5163,3837:2020,VGN / LB / MCHOSE keyboards,361,K99 V3,mchose_keyboard.cpp,,,无,,,,,
+两批申请,#5163,3837:2021,VGN / LB / MCHOSE keyboards,361,G75 V2,mchose_keyboard.cpp,,,无,,,,,
+两批申请,#5163,391D:2A06,VGN / LB / MCHOSE keyboards,361,V87Pro V2,vgn_table.inc,,,无,,,,,
+两批申请,#5163,391D:2A0A,VGN / LB / MCHOSE keyboards,361,V98Pro V4,vgn_table.inc,,,无,,,,,
+两批申请,#5163,046A:0133,Other mice,362,CHERRY MW 5500,known_receivers.cpp,Holtek,,无,,FF10:0001 65/65/9 MI1,auto-detect,holtek,
+两批申请,#5163,0BDA:FFE6,Other mice,362,L7 Mix 8K,misc_mice.cpp,,,无,,,,,
+两批申请,#5163,0BDA:FFE7,Other mice,362,AGM535R,misc_mice.cpp,,,无,,,,,
+两批申请,#5163,0DB0:CBE2,Other mice,362,MSI VERSA 300,known_receivers.cpp,SemicoMouse,,无,,FF02:0002 65/65/0 MI0,auto-detect,semico,同一查询可能归为键盘
+两批申请,#5163,0DB0:E52E,Other mice,362,MSI VERSA MLG,known_receivers.cpp,Launcher,,无,,FF0A:0001 65/65/0 MI1,auto-detect,launcher,通用模板仅接收 8C，上游也接收 8E
+两批申请,#5163,12D1:10D1,Other mice,362,HUAWEI CD26 SE,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,auto-detect,evision,鼠标查询参数为 02，通用键盘参数为 00
+两批申请,#5163,145F:0320,Other mice,362,Trust REDEX V2,known_receivers.cpp,Sinowealth,,无,,FF00:0001 0/0/8 MI1,auto-detect,sinowealth,
+两批申请,#5163,17EF:61E7,Other mice,362,Lenovo MK9 Pro,known_receivers.cpp,SemicoMouse,,无,,FF02:0002 65/65/0 MI0,auto-detect,semico,同一查询可能归为键盘
+两批申请,#5163,3057:1007,Other mice,362,VAXEE XE-S,vaxee.cpp,,,无,,,,,
+两批申请,#5163,373B:129E,Other mice,362,ATK ZERO+,known_receivers.cpp,Bitmouse,,有,BitMouse,FF05:0001 64/64/0 MI1,id-only,,查询与集合基本对应
+两批申请,#5163,3770:0300,Other mice,362,Hitscan 8K,known_receivers.cpp,Compx,,有,Hitscan Hyperlight,FF02:0002 17/17/0 MI1,shared-id,,本地 DriverCore，缺 17 字节 Compx 分支
+两批申请,#5163,38EE:0028,Other mice,362,Akko 8K,known_receivers.cpp,EvisionMouse,,无,,FF1C:0092 64/64/0 MI1,needs-capture,,鼠标查询参数为 02，通用键盘参数为 00
+表内单独追加,#5162,1532:051E,Razer,338,Nari Essential,razer_headset.cpp,,,无,,,,,
+表外补充,#4689,36A4:4000,GAMEBOOSTER GB-WM18W,,,gamebooster.cpp,,,无,,,,,
+表外补充,#4689,36A4:4001,GAMEBOOSTER GB-WM18W,,,gamebooster.cpp,,,无,,,,,
+表外补充,#4689,B6A4:4000,GAMEBOOSTER GB-WM18W,,,gamebooster.cpp,,,无,,,,,
+表外补充,#4689,B6A4:4001,GAMEBOOSTER GB-WM18W,,,gamebooster.cpp,,,无,,,,,
+表外补充,#4697,20BC:5145,BEITONG KP40B,,,beitong.cpp,,,无,,,,,
+表外补充,#4697,20BC:5146,BEITONG KP40B,,,beitong.cpp,,,无,,,,,
+表外补充,#4697,20DD:5145,BEITONG KP40B,,,beitong.cpp,,,无,,,,,
+表外补充,#4697,20DD:5146,BEITONG KP40B,,,beitong.cpp,,,无,,,,,
+表外补充,#4721,2717:50FC,Xiaomi Mi Mouse 4 Pro,,,xiaomi.cpp,,,无,,,,,
+表外补充,#4724,35BB:D3F8,HECATE G5M Pro Dual 8K,,,hecate_g5m_pro.cpp,,,无,,,,,USB 充电状态可能没有百分比
+表外补充,#4724,35BB:D3F9,HECATE G5M Pro Dual 8K,,,hecate_g5m_pro.cpp,,,无,,,,,重连首帧 100% 需复查
+表外补充,#4726,1B1C:3A3F,SCUF Nemesis Pro,,,scuf.cpp,,,无,,,,,
+表外补充,#4726,1B1C:3A40,SCUF Nemesis Pro,,,scuf.cpp,,,无,,,,,
+表外补充,#4726,1B1C:3A41,SCUF Nemesis Pro,,,scuf.cpp,,,无,,,,,
+表外补充,#4726,1B1C:3A42,SCUF Nemesis Pro,,,scuf.cpp,,,无,,,,,仅识别未配对接收器，不读取电量
+表外补充,#4765,373B:133F,VXE R1 SE Plus 1K,,,atk_bitmouse.cpp,,,有,BitMouse,,,,同类 BitMouse 查询，本地限定 64/64 字节
+表外补充,#4823,1D57:212C,Attack Shark G3 Pro USB,,,misc_mice.cpp,,,无,,,,,
+表外补充,#4995,25A7:2420,Akko 2.4G,,,akko_keyboard.cpp,,,无,,,,,
+表外补充,#5003,19F5:8F01,NuPhy WH80,,,nuphy.cpp,,,无,,,,,
+表外补充,#5013,3662:2012,Pwnage Symm 3,,,pwnage.cpp,,,无,,,,,
+表外补充,#5030,41E4:1101,MCHOSE A5 V2 Ultra USB,,,mchose.cpp,,,无,,,,,
+表外补充,#5070,38B1:3411,iKF,,,ikf.cpp,,,无,,,,,
+表外补充,#5070,38B1:3412,iKF,,,ikf.cpp,,,无,,,,,
+表外补充,#5070,38B1:3418,iKF,,,ikf.cpp,,,无,,,,,
+表外补充,#5070,38B1:3419,iKF,,,ikf.cpp,,,无,,,,,
+表外补充,#5070,38B1:341A,iKF,,,ikf.cpp,,,无,,,,,
+表外补充,2ce9044,093A:E010,Ninjutso Sora V3,,,ninjutso.cpp,,,无,,,,,
+表外补充,2ce9044,093A:EB02,Ninjutso Sora V3,,,ninjutso.cpp,,,无,,,,,
+表外补充,2ce9044,413C:A529,Alienware Pro,,,alienware.cpp,,,无,,,,,
+表外补充,2f24c71,1038:2255,Arctis Nova 5X,,,steelseries.cpp,,,无,,,,,
