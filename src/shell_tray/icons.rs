@@ -250,18 +250,21 @@ impl Painted {
             }
             Face::Number(meter, ink) => {
                 let paper = contrast(ink);
-                let inset = (side + 8) / 16;
-                let width = side.saturating_sub(2 * inset);
+                // Round each edge of the editable preset's 56x54 reading
+                // independently, including half pixels at fractional DPI.
+                let edge = |unit: usize| (side * unit + 32) / 64;
+                let (left, top) = (edge(4), edge(5));
+                let (width, height) = (edge(60) - left, edge(59) - top);
                 let text = meter.pct.map(|n| n.to_string());
                 let digits = text.as_deref().and_then(|value| {
                     let style = super::lettering::Style {
                         family: "Segoe UI",
                         bold: true,
-                        size: (side * 62 + 32) / 64,
+                        size: edge(62),
                         align: "center",
                     };
-                    super::lettering::compact(value, width, side, &style)
-                        .or_else(|| super::lettering::fitted(value, width, side, style))
+                    super::lettering::compact(value, width, height, side, &style)
+                        .or_else(|| super::lettering::fitted(value, width, height, style))
                 });
                 let plate = rasterize(side, |x, y| {
                     rounded(x, y, 7.96, 7.48, 3.65).then_some(
@@ -278,7 +281,7 @@ impl Painted {
                     if alpha == 0 {
                         continue;
                     }
-                    let index = ((i / width) * side + inset + i % width) * 4;
+                    let index = ((top + i / width) * side + left + i % width) * 4;
                     let a = u32::from(alpha);
                     for c in 0..3 {
                         pixels[index + c] =
@@ -462,6 +465,8 @@ mod tests {
             return;
         };
         let mut rgba = Vec::new();
+        let ink = std::env::var("BATTERYHUB_TEST_ICON_COLOR")
+            .map_or([84, 59, 160], |color| accent(&color));
         for side in [16, 20, 24, 28, 32, 64] {
             for pct in (0..=100).map(Some).chain([None]) {
                 let face = Face::Number(
@@ -469,7 +474,7 @@ mod tests {
                         pct,
                         severity: Severity::Normal,
                     },
-                    [84, 59, 160],
+                    ink,
                 );
                 rgba.extend_from_slice(face.on_light(false).image(side).rgba());
             }

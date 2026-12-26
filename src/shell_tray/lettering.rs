@@ -85,20 +85,30 @@ impl Ink {
     }
 }
 
-// At notification size a seven-pixel em leaves only five pixels of ink.
-// Preserve open counters and a full pixel of space between digits. This
-// hinting is only for the default bold face on tiny numeric reading layers.
-// Names, custom fonts, estimates and literal text still use Windows shaping.
-pub(super) fn compact(text: &str, w: usize, h: usize, style: &Style<'_>) -> Option<Vec<u8>> {
+// Render the stock numeric face and fitted tray readings on the same physical
+// grid. Keep explicit fonts, custom text and non-numeric values on the normal
+// shaping path. A seven-pixel em there leaves only five pixels of ink.
+pub(super) fn compact(
+    text: &str,
+    w: usize,
+    h: usize,
+    side: usize,
+    style: &Style<'_>,
+) -> Option<Vec<u8>> {
     if !style.bold
         || style.family != "Segoe UI"
         || style.size < 5
-        || !(5..=21).contains(&w)
-        || !(6..=24).contains(&h)
+        || !(5..=128).contains(&w)
+        || !(6..=128).contains(&h)
+        || !(6..=128).contains(&side)
     {
         return None;
     }
     let mark = matches!(text, "×" | "—");
+    // Larger custom labels already have enough space for regular text.
+    if side > 24 && (mark || style.size < (side * 5).div_ceil(7)) {
+        return None;
+    }
     if !mark
         && (text.is_empty()
             || !(text.len() <= 2 || text == "100")
@@ -106,10 +116,10 @@ pub(super) fn compact(text: &str, w: usize, h: usize, style: &Style<'_>) -> Opti
     {
         return None;
     }
-    let mut height = style.size.clamp(7, 12).min(h);
-    if height % 2 != h % 2 {
-        height += 1;
-    }
+    let aligned_height = |requested: usize| {
+        let value = requested.max(7).min(h);
+        value + (h - value) % 2
+    };
     let mut mask = vec![0; w * h];
     let left = |length| match style.align {
         "left" => 0,
@@ -117,7 +127,7 @@ pub(super) fn compact(text: &str, w: usize, h: usize, style: &Style<'_>) -> Opti
         _ => (w - length) / 2,
     };
     if mark {
-        let diameter = height.min(w);
+        let diameter = aligned_height(style.size.min(12)).min(w);
         let start = left(diameter);
         let top = (h - diameter) / 2;
         for y in 0..diameter {
@@ -133,63 +143,45 @@ pub(super) fn compact(text: &str, w: usize, h: usize, style: &Style<'_>) -> Opti
         }
         return Some(mask);
     }
-    // Four columns, top to bottom. The three-digit reading uses two
-    // narrower, independent zeros with a clear centre column.
-    const DIGITS: [[u8; 7]; 10] = [
-        [6, 9, 9, 9, 9, 9, 6],
-        [2, 6, 2, 2, 2, 2, 7],
-        [14, 1, 1, 6, 8, 8, 15],
-        [14, 1, 1, 6, 1, 1, 14],
-        [1, 3, 5, 9, 15, 1, 1],
-        [15, 8, 8, 14, 1, 1, 14],
-        [6, 8, 8, 14, 9, 9, 6],
-        [15, 1, 1, 2, 4, 4, 4],
-        [6, 9, 9, 6, 9, 9, 6],
-        [6, 9, 9, 7, 1, 1, 6],
-    ];
-    let three = text == "100";
+    // Fit individual glyphs to whole pixels. Sampling each cell separately
+    // keeps the gap empty even when neighbouring glyphs have wide strokes.
+    // At least four columns per digit, or a narrow 1 and two open zeros.
+    // Only 100 can reach this branch with three digits.
     let n = text.len();
-    let stem = if three { (height / 3).clamp(2, 3) } else { 0 };
-    let gap = if n == 2 && w.is_multiple_of(2) && w >= 10 {
-        2
-    } else {
-        1
-    };
-    let room = w.checked_sub(stem + (n - 1) * gap)?;
-    let width = (room / n.min(2)).min(if three && w <= 12 {
-        3
-    } else {
-        height.div_ceil(2)
-    });
-    if width < if three { 3 } else { 4 } {
+    if (n == 2 && w < 9) || (n == 3 && w < 10) {
         return None;
     }
-    let mut start = left(stem + width * n.min(2) + (n - 1) * gap);
-    for (index, digit) in text.bytes().enumerate() {
-        let narrow = three && index == 0;
-        let columns = if narrow { stem } else { width };
+    // Reserve a quarter of the plate above and below the stock numerals.
+    // Even pairs use a symmetric gutter. Scale the gap along with the face.
+    let height = aligned_height(style.size.div_ceil(2));
+    let gap = if n == 2 {
+        (w / 14).max(2).min(w - 8)
+    } else {
+        (w / 16).max(1)
+    };
+    let stem = if n == 3 { (w + 2) / 5 } else { 0 };
+    let cells = n.min(2);
+    let width = ((w - stem - (n - 1) * gap) / cells).min((height * 2 + 1) / 3);
+    let height = height.min(if n == 3 { width * 2 } else { width * 2 - 1 });
+    let mut start = left(stem + width * cells + (n - 1) * gap);
+    for (i, digit) in text.bytes().enumerate() {
+        let slot = if n == 3 && i == 0 { stem } else { width };
+        let ink = NUMBERS[usize::from(digit - b'0')]
+            .get_or_init(|| Ink::measure(&text[i..=i], style, EM))
+            .as_ref()?;
+        let columns = slot.min((height * ink.width).div_ceil(ink.height));
+        let origin = start + (slot - columns) / 2;
         for y in 0..height {
-            let row = if y == 0 {
-                0
-            } else if y == height - 1 {
-                6
-            } else {
-                1 + (y - 1) * 5 / (height - 2)
-            };
-            let bits = DIGITS[usize::from(digit - b'0')][row];
+            let row = ((h - height) / 2 + y) * w + origin;
             for x in 0..columns {
-                let col = (x * 3 + (columns - 1) / 2) / (columns - 1);
-                let on = if narrow {
-                    x == columns - 1 || (y == 1 && x == columns - 2)
-                } else {
-                    bits & (8 >> col) != 0
-                };
-                if on {
-                    mask[(y + (h - height) / 2) * w + start + x] = 255;
-                }
+                // Reclaim solid strokes at small sizes, retaining fractional
+                // coverage on the curves rather than thresholding to a bitmap.
+                let alpha = ink.coverage(x, y, columns, height);
+                let coverage = u16::from(alpha.saturating_sub(30)).min(177);
+                mask[row + x] = ((coverage * 255 + 88) / 177) as u8;
             }
         }
-        start += columns + gap;
+        start += slot + gap;
     }
     Some(mask)
 }
@@ -203,14 +195,14 @@ fn compact_hinting_preserves_custom_text_and_typography() {
         align: "center",
     };
     for text in ["80%", "≈80", "Low", "", "101", "⚡", "左右"] {
-        assert!(compact(text, 12, 10, &style).is_none());
+        assert!(compact(text, 12, 10, 16, &style).is_none());
     }
-    assert!(compact("100", 9, 8, &style).is_none());
+    assert!(compact("100", 9, 8, 16, &style).is_none());
     style.bold = false;
-    assert!(compact("80", 12, 10, &style).is_none());
+    assert!(compact("80", 12, 10, 16, &style).is_none());
     style.bold = true;
     style.family = "Consolas";
-    assert!(compact("80", 12, 10, &style).is_none());
+    assert!(compact("80", 12, 10, 16, &style).is_none());
 }
 
 pub(super) fn fitted(text: &str, w: usize, h: usize, style: Style<'_>) -> Option<Vec<u8>> {

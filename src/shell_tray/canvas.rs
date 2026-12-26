@@ -271,8 +271,10 @@ impl Composition {
                     size: size.round() as usize,
                     align: &item.align,
                 };
-                let compact = if kind == "reading" && canvas.width <= 24 && canvas.height <= 24 {
-                    super::lettering::compact(value, area.w, area.h, &style)
+                let tiny = canvas.width <= 24 && canvas.height <= 24;
+                let fitted_tray = item.fit_text == Some(true) && canvas.width == canvas.height;
+                let compact = if kind == "reading" && (tiny || fitted_tray) {
+                    super::lettering::compact(value, area.w, area.h, canvas.width, &style)
                 } else {
                     None
                 };
@@ -384,6 +386,74 @@ mod tests {
         value.percent = false;
         layers.extend([ring, value]);
         c
+    }
+
+    #[test]
+    fn number_plate_and_fitted_reading_keep_matching_clear_digits_across_dpi() {
+        use crate::shell_tray::Meter;
+        // The stock editable number template is a 56x54 reading on a 64x64 plate.
+        let mut c = sample("reading");
+        let item = first(&mut c);
+        item.x = 4;
+        item.y = 5;
+        item.w = 56;
+        item.h = 54;
+        item.size = 62;
+        item.percent = false;
+        item.fit_text = Some(true);
+        let ink = [88, 166, 255];
+        let paper = icons::contrast(ink);
+        for side in [16, 20, 24, 28, 32, 40, 48, 64] {
+            let mut seen = std::collections::HashSet::new();
+            for pct in 0..=100 {
+                c.reading = format!("{pct}%");
+                c.pct = Some(pct);
+                let template = c.render(side as u32, side as u32);
+                let mask: Vec<_> = template.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+                assert!(
+                    seen.insert(mask.iter().map(|a| *a >= 128).collect::<Vec<_>>()),
+                    "ambiguous {pct} at {side}px"
+                );
+                let meter = Meter {
+                    pct: Some(pct),
+                    severity: Severity::Normal,
+                };
+                let tray = icons::Face::Number(meter, ink).on_light(true).image(side);
+                let mut used = vec![false; side];
+                for (i, &alpha) in mask.iter().enumerate() {
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let (x, y) = (i % side, i / side);
+                    used[x] = true;
+                    assert!(
+                        x > 0 && x + 1 < side && y >= side / 6 && y < side - side / 6,
+                        "clipped {pct} at {side}px ({x},{y})"
+                    );
+                    let a = u32::from(alpha);
+                    let expected =
+                        (a * u32::from(paper[0]) + (255 - a) * u32::from(ink[0]) + 127) / 255;
+                    assert_eq!(
+                        tray.rgba()[4 * i],
+                        expected as u8,
+                        "{pct} at {side}px ({x},{y})"
+                    );
+                }
+                let groups = used.chunk_by(|a, b| a == b).filter(|cols| cols[0]).count();
+                assert_eq!(
+                    groups,
+                    pct.to_string().len(),
+                    "touching digits at {pct} on {side}px"
+                );
+                if side == 16 && pct == 54 {
+                    assert!(!used[1] && !used[14]);
+                    assert!(
+                        mask.iter().any(|&a| (32..224).contains(&a)),
+                        "jagged corners"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
