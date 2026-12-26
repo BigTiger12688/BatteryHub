@@ -32,6 +32,12 @@
   background: var(--accent);
   border-radius: 50%;
 }
+.studio-dot[data-card-draft] {
+  position: static;
+  display: inline-block;
+  margin-inline-start: 4px;
+  vertical-align: middle;
+}
 .studio-scope {
   display: flex;
   flex-wrap: wrap;

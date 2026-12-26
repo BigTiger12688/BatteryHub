@@ -41,6 +41,7 @@ import { DeviceRequest } from "./DeviceRequest"
 import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
 import { SettingsPage } from "./Settings"
+import { useCardSession } from "./CardStudioSession"
 import { Analysis } from "./Analysis"
 
 // Keep the animated page mounted when opening editors and dialogs. Suspending
@@ -125,6 +126,7 @@ function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings
 }
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
+  const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
   const [taskbarTarget, setTaskbarTarget] = useState<{ key: string }>()
   const [startupReady, setStartupReady] = useState(false)
@@ -143,7 +145,7 @@ function App() {
   }, [page, lockedUsb, captureDraft])
   // Editors, open confirmations, filters and captures own transient state.
   // A click or completed refresh alone must not pin the renderer forever.
-  const canRelease = !!snap && !snap.updates?.busy && !busy && !notice && !usb &&
+  const canRelease = !!snap && !cards.dirty && !cards.saving && !snap.updates?.busy && !busy && !notice && !usb &&
     !inspect && !study && request === undefined && (page === "overview" || page === "history")
   useEffect(() => {
     if (!win || !canRelease) return
@@ -408,7 +410,7 @@ function App() {
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library}
+            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} cards={cards} library={library}
               taskbarTarget={taskbarTarget} inspect={setInspect} />}
           </motion.div>
         </div>

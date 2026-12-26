@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { Button, Card, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Card, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BatteryCharging, BatteryMedium, Bluetooth,
   Bold, CaseSensitive, Check, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
@@ -9,13 +9,17 @@ import {
   Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
-import { t, localeCode } from "./i18n"
-import type { Device, Settings, Snapshot } from "./model"
+import { t, localeCode, localizeMessage } from "./i18n"
+import type { Device, Snapshot } from "./model"
+import {
+  designs, equal, hasEdits, histories, targets,
+  type CardSession, type Draft, type History, type Revision,
+} from "./CardStudioSession"
 import {
   cardOnly, clamp, detailKinds, devicePair, editablePopup, fit, fonts, heights, hoverControls, hoverField,
   hoverTemplate, kinds, layer, layerLimit, layoutByteLimit, popupBounds, position, readLayouts, resizePopup,
   template, width, writeLayouts,
-  type Design, type Kind, type Layer, type Pair, type Point, type Target,
+  type Design, type Kind, type Layer, type Point, type Target,
 } from "./CardStudioLayout"
 import "./CardStudio.css"
 
@@ -32,7 +36,6 @@ const names: Record<Kind, [LucideIcon, string, string]> = {
   inspect: [SquareMousePointer, "设备详情", "Details"], open: [AppWindow, "主界面", "Open app"],
 }
 const tr = (cn: string, en: string) => localeCode().startsWith("zh") ? cn : en
-const targets = ["overview", "tray", "hover"] as const
 const titles: Record<Target, [LucideIcon, string, string]> = {
   overview: [LayoutGrid, "设备总览", "Overview"],
   tray: [PanelBottom, "托盘弹窗", "Tray popup"],
@@ -43,31 +46,6 @@ const name = (kind: Kind, target: Target) => target === "hover" && kind === "con
 const materials = kinds.filter(k => k !== "batteryInfo" && k !== "lowAlert" && !hoverControls.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
 const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
-
-type Revision = Design | undefined
-type History = { before: Revision[]; now: Revision; after: Revision[] }
-const history = (now?: Design): History => ({ before: [], now, after: [] })
-// Drafts may omit default fields or acquire properties in a different order
-// from the parser. Compare their values without serializing each drag frame.
-function equal(a: Revision, b: Revision) {
-  if (a === b) return true
-  if (!a || !b || a.width !== b.width || a.height !== b.height || a.radius !== b.radius || a.background !== b.background ||
-    a.gradient !== b.gradient || a.ink !== b.ink || a.items.length !== b.items.length ||
-    JSON.stringify(a.outline) !== JSON.stringify(b.outline)) return false
-  return a.items.every((l, i) => {
-    const r = b.items[i]
-    return l === r || l.kind === r.kind && l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h &&
-      l.size === r.size && l.align === r.align && l.color === r.color && l.bold === r.bold &&
-      l.opacity === r.opacity && l.text === r.text && (l.font || "") === (r.font || "") &&
-      (l.showLabel !== false) === (r.showLabel !== false) && (l.showIcon !== false) === (r.showIcon !== false)
-  })
-}
-const histories = (pair?: Pair) => ({
-  overview: history(pair?.overview), tray: history(pair?.tray), hover: history(pair?.hover),
-})
-type Draft = Record<Target, History>
-const designs = (draft: Draft): Pair => ({ overview: draft.overview.now, tray: draft.tray.now, hover: draft.hover.now })
-const hasEdits = (pair: Pair | undefined, draft: Draft) => targets.some(key => !equal(pair?.[key], draft[key].now))
 
 function sample(): Device {
   return {
@@ -316,21 +294,21 @@ type Gesture = {
   add?: Kind; at?: number; corner?: string; point?: number
 }
 
-export function CardStudio({ snap, change, hoverDevice }: {
+export function CardStudio({ snap, session, hoverDevice }: {
   snap: Snapshot
-  change: (patch: Partial<Settings>) => void
+  session: CardSession
   hoverDevice?: string
 }) {
   const saved = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
-  const [target, setTarget] = useState<Target>(hoverDevice ? "hover" : "overview")
-  const [global, setGlobal] = useState(() => histories(saved))
-  const [drafts, setDrafts] = useState(() => new Map<string, Draft>())
-  const [scope, setScope] = useState<string | null>(hoverDevice || null)
+  const [target, setTarget] = useState<Target>(() => hoverDevice ? "hover" : session.resume()?.target ?? "overview")
+  const [global, setGlobal] = useState(() => session.resume()?.global ?? histories(saved))
+  const [drafts, setDrafts] = useState(() => session.resume()?.drafts ?? new Map<string, Draft>())
+  const [scope, setScope] = useState<string | null>(() => hoverDevice ?? session.resume()?.scope ?? null)
   const [tooLarge, setTooLarge] = useState(false)
-  const [index, select] = useState(-1)
+  const [index, select] = useState(() => hoverDevice ? -1 : session.resume()?.index ?? -1)
   const [preview, setPreview] = useState<Design>()
-  const [scale, setScale] = useState(true)
-  const [device, setDevice] = useState(hoverDevice || "")
+  const [scale, setScale] = useState(() => session.resume()?.scale ?? true)
+  const [device, setDevice] = useState(() => hoverDevice ?? session.resume()?.device ?? "")
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind }>()
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<Gesture | null>(null)
@@ -365,6 +343,10 @@ export function CardStudio({ snap, change, hoverDevice }: {
     return changed
   }, [saved, drafts])
   const changed = modified.size > 0 || hasEdits(saved, global)
+  const { retain } = session
+  useLayoutEffect(() => {
+    retain(changed ? { target, global, drafts, device, scope, index, scale } : null)
+  }, [changed, target, global, drafts, device, scope, index, scale, retain])
   const starter = !changed && !base
   const limit = layerLimit(target)
   const atLimit = source.items.length >= limit
@@ -402,6 +384,7 @@ export function CardStudio({ snap, change, hoverDevice }: {
     select(-1)
   }
   function save() {
+    if (session.saving) return
     // Include drafts for every device and retain overrides for disconnected
     // devices. An omitted target inherits the latest shared design.
     const data = designs(global)
@@ -417,7 +400,15 @@ export function CardStudio({ snap, change, hoverDevice }: {
       setTooLarge(true)
       return
     }
-    change({ card_layouts })
+    void session.apply(card_layouts)
+  }
+  function discard() {
+    cancel()
+    setGlobal(histories(saved))
+    setDrafts(new Map())
+    setTooLarge(false)
+    last.current.key = ""
+    select(-1)
   }
   function add(base: Design, kind: Kind, x = w / 2, y = base.height / 2) {
     const item = target === "hover" && detailKinds.includes(kind)
@@ -597,7 +588,7 @@ export function CardStudio({ snap, change, hoverDevice }: {
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
             <RotateCcw size={14} />{scope == null ? tr("恢复内置", "Use default") : tr("恢复跟随", "Use shared design")}
           </Button>
-          <Button size="sm" isDisabled={!changed && !!base} onPress={save}>
+          <Button size="sm" isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
             <Check size={15} />{starter ? tr("使用模板", "Apply template") :
               changed ? tr("应用设计", "Apply designs") : tr("已应用", "Applied")}
           </Button>
@@ -630,7 +621,30 @@ export function CardStudio({ snap, change, hoverDevice }: {
             current.now ? tr("仅此设备", "Only this device") : tr("跟随所有设备，编辑后独立。", "Shared until edited.")}
           {!!modified.size && " " + tr(`待应用 ${modified.size} 台设备`, `${modified.size} device drafts`)}
         </span>
+        {changed && <AlertDialog>
+          <Button variant="ghost" size="sm" isDisabled={session.saving}>{tr("放弃草稿", "Discard drafts")}</Button>
+          <AlertDialog.Backdrop>
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-md">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>{tr("放弃所有未应用的卡片设计？", "Discard all unapplied card designs?")}</AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  <p className="text-sm leading-6 text-muted">
+                    {tr("将清除本窗口中所有设备的总览、托盘和悬停草稿。已应用的设计会保留。",
+                      "This clears overview, tray and hover drafts for every device in this window. Applied designs are kept.")}
+                  </p>
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button slot="close" variant="tertiary">{t("取消")}</Button>
+                  <Button slot="close" variant="danger" onPress={discard}>{tr("放弃草稿", "Discard drafts")}</Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>}
       </div>
+      {session.error && <p role="alert">{localizeMessage(session.error)}</p>}
       {tooLarge && <p role="alert">{tr("设计总大小超过 2 MiB，请减少图层或恢复部分设备跟随。", "Designs exceed 2 MiB. Remove layers or reset some overrides.")}</p>}
       <div className="studio-workbench">
         <div className="studio-editor">

@@ -3,6 +3,7 @@ import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
 import { CardStudio } from "./CardStudio"
+import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { AppearanceMode, ThemePicker } from "./ThemePicker"
 import { TraySettings, GameSettings } from "./Personalization"
@@ -921,10 +922,12 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
 export function SettingsPage({
   snap,
   save,
+  cards,
   library,
   inspect,
   taskbarTarget,
 }: {
+  cards: CardSession
   taskbarTarget?: { key: string }
   inspect: (key: string) => void
   library: () => void
@@ -973,7 +976,7 @@ export function SettingsPage({
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect}
       focusDevice={taskbarTarget} designHover={designHover} />],
-    ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} change={change} hoverDevice={hoverDevice} />],
+    ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} session={cards} hoverDevice={hoverDevice} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [
       "levels",
@@ -1025,6 +1028,7 @@ export function SettingsPage({
             {groups.map(([id, name]) => (
               <Tabs.Tab id={id} key={id}>
                 {name}
+                {id === "cards" && cards.dirty && <span className="studio-dot" data-card-draft="" aria-hidden />}
                 <Tabs.Indicator />
               </Tabs.Tab>
             ))}
