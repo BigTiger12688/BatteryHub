@@ -118,7 +118,7 @@ impl Frame {
             let border = i32::from(thickness >= 4);
             // At the shortest length a thick three-part strip still needs a visible centre.
             let gap = (thickness / 2).clamp(1, (length / (3 * segments)).clamp(1, 5));
-            for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+            for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let (x, y) = (i as i32 % w, i as i32 / w);
                 let (l, t) = if w >= h { (x, y) } else { (y, x) };
                 if (1..segments).any(|j| (l - j * length / segments).abs() < gap) {
@@ -133,7 +133,7 @@ impl Frame {
             return pixels;
         }
         if self.editing {
-            for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+            for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let (x, y) = (i as i32 % w, i as i32 / w);
                 if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
                     p.copy_from_slice(&[245, 213, 66, 255]);
@@ -276,7 +276,9 @@ mod tests {
         let samples: Vec<_> = std::iter::once(false)
             .chain(
                 pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .skip(6 * 24)
                     .take(24)
                     .map(|px| px[3] > 0),
@@ -300,8 +302,9 @@ mod tests {
                 assert!(
                     frame
                         .draw()
-                        .chunks_exact(4)
-                        .any(|p| p == [0xEF, 0xCD, 0xAB, 255])
+                        .as_chunks::<4>()
+                        .0
+                        .contains(&[0xEF, 0xCD, 0xAB, 255])
                 );
                 match side {
                     "top" | "bottom" => {
@@ -347,10 +350,12 @@ mod tests {
                 let pixels = frame.draw();
                 assert!(
                     pixels
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .all(|p| p[..3].iter().all(|v| *v <= p[3]))
                 );
-                assert!(pixels.chunks_exact(4).any(|p| p[3] > 180));
+                assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 180));
             }
         }
     }

@@ -372,7 +372,12 @@ mod tests {
                     .image(16);
                 let upper = &pixels.rgba()[..16 * 13 * 4];
                 assert!(marks.insert(upper.to_vec()), "indistinct device {kind}");
-                let coverage = upper.chunks_exact(4).filter(|px| px[3] > 128).count();
+                let coverage = upper
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|px| px[3] > 128)
+                    .count();
                 assert!((38..=115).contains(&coverage), "{kind}: {coverage} pixels");
                 let gap = pixels.rgba()[4 * (14 * 16 + 10) + 3];
                 assert_eq!(gap == 0, pct.is_none(), "dashed track for {kind}");
@@ -411,7 +416,7 @@ mod tests {
                     let rows: Vec<_> = image
                         .rgba()
                         .chunks_exact(side * 4)
-                        .map(|row| row.chunks_exact(4).any(|p| p[3] != 0))
+                        .map(|row| row.as_chunks::<4>().0.iter().any(|p| p[3] != 0))
                         .collect();
                     let gap = (side * 12 / 16)..(side * 14 / 16);
                     assert!(rows[..gap.start].iter().any(|&v| v));
@@ -440,7 +445,12 @@ mod tests {
             }
             assert_eq!(top, body);
             let ink = visible_ink([34, 197, 94], true);
-            let count = bottom.chunks_exact(4).filter(|px| px[..3] == ink).count();
+            let count = bottom
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[..3] == ink)
+                .count();
             assert!(count > last);
             last = count;
         }
@@ -505,7 +515,9 @@ mod tests {
             .image(16);
             let glyph: Vec<_> = image
                 .rgba()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|px| px[0] >= 124)
                 .collect();
             assert!(
@@ -531,7 +543,7 @@ mod tests {
                 } else {
                     visible_ink(rgb, true)
                 };
-                assert!(sample[0].chunks_exact(4).any(|p| p == [r, g, b, 255]));
+                assert!(sample[0].as_chunks::<4>().0.contains(&[r, g, b, 255]));
             }
             let thresholds = preview_meters(DEFAULT_LEVELS, style, "#12fe56", None, None);
             assert_eq!(thresholds.into_iter().collect::<HashSet<_>>().len(), 3);

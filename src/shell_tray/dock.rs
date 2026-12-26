@@ -271,7 +271,7 @@ impl Badge {
         let mut data = Vec::with_capacity(4 + pixels.len());
         data.extend_from_slice(&(width as u16).to_le_bytes());
         data.extend_from_slice(&(height as u16).to_le_bytes());
-        for pixel in pixels.chunks_exact(4) {
+        for pixel in pixels.as_chunks::<4>().0 {
             let a = u32::from(pixel[3]);
             let straight = |c: u8| ((u32::from(c) * 255 + a / 2) / a.max(1)).min(255) as u8;
             data.extend_from_slice(&[
@@ -298,7 +298,7 @@ impl Badge {
         // The canvas owns its background, even when floating. Preserve
         // clear pixels as near-transparent drag targets for Explorer.
         let tint = if light { [29, 42, 62] } else { [234, 241, 255] };
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             let a = u16::from(pixel[3]);
             pixel.swap(0, 2);
             for channel in &mut pixel[..3] {
@@ -375,7 +375,7 @@ impl Badge {
                 }
             })
             .unwrap_or_else(|| self.face.on_light(light).image(side as usize));
-        for (index, rgba) in icon.rgba().chunks_exact(4).enumerate() {
+        for (index, rgba) in icon.rgba().as_chunks::<4>().0.iter().enumerate() {
             let x = left + index as i32 % side;
             let y = top + index as i32 / side;
             let i = ((y * width + x) * 4) as usize;
@@ -516,7 +516,7 @@ fn plate(
     } else {
         ([24, 29, 37], [234, 241, 255])
     };
-    for (index, pixel) in image.chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in image.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         pixel[3] = 1;
         if !floating && !hover {
             continue;
@@ -792,7 +792,12 @@ mod tests {
                 assert_eq!(i32::from(u16::from_le_bytes([preview[2], preview[3]])), h);
                 assert_eq!(preview.len(), 4 + (w * h * 4) as usize);
                 let actual = badge.render(w, h, light, false, floating);
-                for (rgba, bgra) in preview[4..].chunks_exact(4).zip(actual.chunks_exact(4)) {
+                for (rgba, bgra) in preview[4..]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(actual.as_chunks::<4>().0.iter())
+                {
                     assert_eq!(rgba[3], bgra[3]);
                     for i in 0..3 {
                         let premul = (u32::from(rgba[i]) * u32::from(rgba[3]) + 127) / 255;
@@ -928,7 +933,9 @@ mod tests {
         assert_ne!(stock, normal);
         assert!(
             stock
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|p| p[3] >= 1 && p[..3].iter().all(|c| *c <= p[3]))
         );
         settings.edit(&d.key).dock_style = Some("number".into());
@@ -980,7 +987,9 @@ mod tests {
         assert_eq!(&pixels[at..at + 4], &[20, 60, 100, a]);
         assert!(
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|p| p[3] != 0 && p[..3].iter().all(|&c| c <= p[3]))
         );
     }
@@ -1074,17 +1083,21 @@ mod tests {
         assert_ne!(normal, panel);
         for data in [&normal, &hover, &panel] {
             assert!(
-                data.chunks_exact(4)
+                data.as_chunks::<4>()
+                    .0
+                    .iter()
                     .all(|p| p[3] != 0 && p[..3].iter().all(|&c| c <= p[3]))
             );
         }
         // BGRA conversion on an opaque part of the glyph.
-        assert!(normal.chunks_exact(4).any(|p| p == [42, 74, 241, 255]));
+        assert!(normal.as_chunks::<4>().0.contains(&[42, 74, 241, 255]));
         let text_start = badge.layout(h).text as usize;
-        assert!(
-            normal
-                .chunks_exact(w as usize * 4)
-                .any(|row| row[text_start * 4..].chunks_exact(4).any(|p| p[3] > 100))
-        );
+        assert!(normal.chunks_exact(w as usize * 4).any(|row| {
+            row[text_start * 4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 100)
+        }));
     }
 }

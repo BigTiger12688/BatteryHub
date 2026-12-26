@@ -22,7 +22,7 @@ fn decode(hex: &str) -> Option<Vec<Pixel>> {
     }
     let mut pixels = Vec::with_capacity(SOURCE * SOURCE);
     let mut visible = false;
-    for bytes in hex.as_bytes().chunks_exact(8) {
+    for bytes in hex.as_bytes().as_chunks::<8>().0 {
         let channel =
             |i: usize| -> Option<u8> { Some(nibble(bytes[i])? * 16 + nibble(bytes[i + 1])?) };
         let alpha = channel(6)?;
@@ -189,8 +189,10 @@ mod tests {
             assert!(
                 picture
                     .rgba()
-                    .chunks_exact(4)
-                    .all(|p| p == [171, 205, 239, 128])
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [171, 205, 239, 128])
             );
         }
         let offline = Meter {
@@ -208,7 +210,7 @@ mod tests {
             let picture = image(&source, side, normal(), true).unwrap();
             let middle = side / 2 * 4;
             assert_eq!(&picture.rgba()[middle..middle + 4], &[255, 0, 0, 128]);
-            assert!(picture.rgba().chunks_exact(4).all(|p| p[2] == 0));
+            assert!(picture.rgba().as_chunks::<4>().0.iter().all(|p| p[2] == 0));
         }
     }
 

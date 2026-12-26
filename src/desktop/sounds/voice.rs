@@ -64,7 +64,9 @@ pub(super) fn waveforms() -> &'static Waves {
                     let start = count * i / 24;
                     let end = count * (i + 1) / 24;
                     let energies: f32 = data[start * 2..end * 2]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|b| {
                             let v = f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.;
                             v * v
@@ -126,12 +128,14 @@ pub(super) fn wave(samples: &[u8], volume: u8) -> Vec<u16> {
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&n.to_le_bytes());
     let mut out: Vec<_> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u16::from_le_bytes([p[0], p[1]]))
         .collect();
     out.reserve(samples.len() / 2);
     let gain = i32::from(volume.min(100));
-    for p in samples.chunks_exact(2) {
+    for p in samples.as_chunks::<2>().0 {
         let v = i16::from_le_bytes([p[0], p[1]]);
         out.push((i32::from(v) * gain / 100) as i16 as u16);
     }

@@ -201,185 +201,6 @@ fn foreground() -> Option<Bounds> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn game_filter_ignores_hidden_stale_and_charging_but_accepts_hardware_and_named_low() {
-        let mut m = Monitor::open(true);
-        let mut sample = batteryhub::demo().remove(0);
-        sample.batteries.clear();
-        sample.level.clear();
-        sample.charging = false;
-        sample.full = false;
-        sample.low_signal = false;
-        sample.percent = 85;
-        m.devices = (0..8)
-            .map(|i| {
-                let mut d = sample.clone();
-                d.key = i.to_string();
-                d
-            })
-            .collect();
-        m.devices[0].percent = 2;
-        m.devices[1].level = "Low".into();
-        m.devices[2].low_signal = true;
-        m.devices[3].percent = 1;
-        m.devices[3].charging = true;
-        m.devices[4].percent = 1;
-        m.devices[4].asleep = true;
-        m.devices[5].percent = 1;
-        m.devices[5].cached_at = Some(100);
-        m.devices[6].percent = 1;
-        m.settings.edit("6").hidden = true;
-        assert_eq!(badges(&m).len(), 5);
-        assert_eq!(warnings(&m).count(), 3);
-        m.settings.game_overlay.devices = Some(vec!["1".into(), "7".into()]);
-        assert_eq!(badges(&m).len(), 2);
-        assert_eq!(warnings(&m).count(), 3);
-        m.settings.game_overlay.edge_devices = Some(vec!["0".into()]);
-        assert_eq!(warnings(&m).max(), Some(Severity::Emergency));
-        m.settings.game_overlay.edge_devices = Some(vec![]);
-        assert_eq!(warnings(&m).count(), 0);
-        assert_eq!(badges(&m).len(), 2);
-        m.settings.game_overlay.edge_devices = Some(vec!["1".into()]);
-        assert_eq!(warnings(&m).count(), 1);
-        m.settings.edit("1").levels = Some([0; 3]);
-        assert_eq!(warnings(&m).count(), 0);
-        m.settings.edit("1").levels = None;
-        m.settings.low_alerts = false;
-        assert_eq!(warnings(&m).count(), 0);
-        m.settings.game_overlay.devices = Some(vec![]);
-        assert!(badges(&m).is_empty());
-    }
-
-    #[test]
-    fn signal_does_not_count_charging_part_as_low_aggregate() {
-        let mut m = Monitor::open(true);
-        let mut d = batteryhub::demo().remove(0);
-        d.percent = 2;
-        d.charging = false;
-        d.batteries = vec![
-            batteryhub::Component {
-                online: true,
-                percent: 2,
-                charging: true,
-                ..Default::default()
-            },
-            batteryhub::Component {
-                online: true,
-                percent: 72,
-                ..Default::default()
-            },
-        ];
-        m.devices = vec![d];
-        assert_eq!(warnings(&m).count(), 0);
-        m.devices[0].batteries[1].low_signal = true;
-        assert_eq!(warnings(&m).max(), Some(Severity::Low));
-        m.devices[0].batteries[1].online = false;
-        assert_eq!(warnings(&m).count(), 0);
-    }
-
-    #[test]
-    fn previews_match_native_frames_for_game_palettes_and_signal_levels() {
-        let mut m = Monitor::open(true);
-        m.devices = vec![batteryhub::demo().remove(0)];
-        m.settings.dark = Some(false);
-        m.settings.theme_light = "lagoon".into();
-        let area = Bounds {
-            w: 700,
-            h: 4096,
-            ..Default::default()
-        };
-        for dpi in [96, 144, 192] {
-            for style in ["compact", "name", "dock"] {
-                let mut images = Vec::new();
-                for appearance in ["theme", "light", "dark", "custom"] {
-                    let c = GameOverlay {
-                        style: style.into(),
-                        appearance: appearance.into(),
-                        background: "#173331".into(),
-                        foreground: "#FFFCEC".into(),
-                        ..Default::default()
-                    };
-                    m.settings.game_overlay = c.clone();
-                    let tiles = badges(&m);
-                    let f = Frame::build(&c, &tiles, dpi, area, false).unwrap();
-                    let image = preview_on(&c, &tiles, dpi, area, None);
-                    assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
-                    assert!(!image.is_empty());
-                    if style != "dock" {
-                        assert!(!images.contains(&image));
-                    }
-                    images.push(image);
-                }
-            }
-            for level in [Severity::Low, Severity::Critical, Severity::Emergency] {
-                let c = GameOverlay {
-                    edge_side: "left".into(),
-                    ..Default::default()
-                };
-                let f = Frame::signal(&c, dpi, area, level).unwrap();
-                let image = preview_on(&c, &[], dpi, area, Some(level));
-                assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
-            }
-        }
-    }
-
-    #[test]
-    fn detached_output_falls_back_without_changing_the_saved_monitor() {
-        let left = Screen {
-            id: "id-left".into(),
-            name: r"\\.\DISPLAY3".into(),
-            primary: false,
-            area: Bounds {
-                x: -1536,
-                y: -400,
-                w: 1536,
-                h: 864,
-            },
-            work: Bounds::default(),
-            dpi: 144,
-            host: None,
-        };
-        let primary = Screen {
-            id: "id-main".into(),
-            name: r"\\.\DISPLAY1".into(),
-            primary: true,
-            area: Bounds {
-                x: 0,
-                y: 0,
-                w: 1920,
-                h: 1080,
-            },
-            work: Bounds::default(),
-            dpi: 96,
-            host: None,
-        };
-        let screens = [left.clone(), primary.clone()];
-        assert_eq!(
-            preview_target(&screens, "", Some(left.area)),
-            Some((144, left.area))
-        );
-        assert_eq!(preview_target(&screens, "", None), Some((96, primary.area)));
-        assert_eq!(
-            preview_target(&screens, &primary.id, Some(left.area)),
-            Some((96, primary.area))
-        );
-        assert_eq!(preview_target(&[], "", None), None);
-        assert_eq!(target(&screens, "", Some(left.area)), (0, false));
-        assert_eq!(target(&screens, "", None), (1, false));
-        assert_eq!(target(&screens, &left.id, Some(primary.area)), (0, false));
-        assert_eq!(target(&screens, &left.name, Some(primary.area)), (0, false));
-        assert_eq!(
-            target(&screens[1..], &left.id, Some(primary.area)),
-            (0, true)
-        );
-        assert_eq!(target(&screens, &left.id, None), (0, false));
-    }
-}
-
 fn target(screens: &[Screen], monitor: &str, front: Option<Bounds>) -> (usize, bool) {
     let found = screens.iter().position(|s| {
         if monitor.is_empty() {
@@ -739,5 +560,184 @@ impl Overlay {
         } else {
             delay
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_filter_ignores_hidden_stale_and_charging_but_accepts_hardware_and_named_low() {
+        let mut m = Monitor::open(true);
+        let mut sample = batteryhub::demo().remove(0);
+        sample.batteries.clear();
+        sample.level.clear();
+        sample.charging = false;
+        sample.full = false;
+        sample.low_signal = false;
+        sample.percent = 85;
+        m.devices = (0..8)
+            .map(|i| {
+                let mut d = sample.clone();
+                d.key = i.to_string();
+                d
+            })
+            .collect();
+        m.devices[0].percent = 2;
+        m.devices[1].level = "Low".into();
+        m.devices[2].low_signal = true;
+        m.devices[3].percent = 1;
+        m.devices[3].charging = true;
+        m.devices[4].percent = 1;
+        m.devices[4].asleep = true;
+        m.devices[5].percent = 1;
+        m.devices[5].cached_at = Some(100);
+        m.devices[6].percent = 1;
+        m.settings.edit("6").hidden = true;
+        assert_eq!(badges(&m).len(), 5);
+        assert_eq!(warnings(&m).count(), 3);
+        m.settings.game_overlay.devices = Some(vec!["1".into(), "7".into()]);
+        assert_eq!(badges(&m).len(), 2);
+        assert_eq!(warnings(&m).count(), 3);
+        m.settings.game_overlay.edge_devices = Some(vec!["0".into()]);
+        assert_eq!(warnings(&m).max(), Some(Severity::Emergency));
+        m.settings.game_overlay.edge_devices = Some(vec![]);
+        assert_eq!(warnings(&m).count(), 0);
+        assert_eq!(badges(&m).len(), 2);
+        m.settings.game_overlay.edge_devices = Some(vec!["1".into()]);
+        assert_eq!(warnings(&m).count(), 1);
+        m.settings.edit("1").levels = Some([0; 3]);
+        assert_eq!(warnings(&m).count(), 0);
+        m.settings.edit("1").levels = None;
+        m.settings.low_alerts = false;
+        assert_eq!(warnings(&m).count(), 0);
+        m.settings.game_overlay.devices = Some(vec![]);
+        assert!(badges(&m).is_empty());
+    }
+
+    #[test]
+    fn signal_does_not_count_charging_part_as_low_aggregate() {
+        let mut m = Monitor::open(true);
+        let mut d = batteryhub::demo().remove(0);
+        d.percent = 2;
+        d.charging = false;
+        d.batteries = vec![
+            batteryhub::Component {
+                online: true,
+                percent: 2,
+                charging: true,
+                ..Default::default()
+            },
+            batteryhub::Component {
+                online: true,
+                percent: 72,
+                ..Default::default()
+            },
+        ];
+        m.devices = vec![d];
+        assert_eq!(warnings(&m).count(), 0);
+        m.devices[0].batteries[1].low_signal = true;
+        assert_eq!(warnings(&m).max(), Some(Severity::Low));
+        m.devices[0].batteries[1].online = false;
+        assert_eq!(warnings(&m).count(), 0);
+    }
+
+    #[test]
+    fn previews_match_native_frames_for_game_palettes_and_signal_levels() {
+        let mut m = Monitor::open(true);
+        m.devices = vec![batteryhub::demo().remove(0)];
+        m.settings.dark = Some(false);
+        m.settings.theme_light = "lagoon".into();
+        let area = Bounds {
+            w: 700,
+            h: 4096,
+            ..Default::default()
+        };
+        for dpi in [96, 144, 192] {
+            for style in ["compact", "name", "dock"] {
+                let mut images = Vec::new();
+                for appearance in ["theme", "light", "dark", "custom"] {
+                    let c = GameOverlay {
+                        style: style.into(),
+                        appearance: appearance.into(),
+                        background: "#173331".into(),
+                        foreground: "#FFFCEC".into(),
+                        ..Default::default()
+                    };
+                    m.settings.game_overlay = c.clone();
+                    let tiles = badges(&m);
+                    let f = Frame::build(&c, &tiles, dpi, area, false).unwrap();
+                    let image = preview_on(&c, &tiles, dpi, area, None);
+                    assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
+                    assert!(!image.is_empty());
+                    if style != "dock" {
+                        assert!(!images.contains(&image));
+                    }
+                    images.push(image);
+                }
+            }
+            for level in [Severity::Low, Severity::Critical, Severity::Emergency] {
+                let c = GameOverlay {
+                    edge_side: "left".into(),
+                    ..Default::default()
+                };
+                let f = Frame::signal(&c, dpi, area, level).unwrap();
+                let image = preview_on(&c, &[], dpi, area, Some(level));
+                assert!(image == Badge::preview_pixels(f.size.0, f.size.1, &f.draw()));
+            }
+        }
+    }
+
+    #[test]
+    fn detached_output_falls_back_without_changing_the_saved_monitor() {
+        let left = Screen {
+            id: "id-left".into(),
+            name: r"\\.\DISPLAY3".into(),
+            primary: false,
+            area: Bounds {
+                x: -1536,
+                y: -400,
+                w: 1536,
+                h: 864,
+            },
+            work: Bounds::default(),
+            dpi: 144,
+            host: None,
+        };
+        let primary = Screen {
+            id: "id-main".into(),
+            name: r"\\.\DISPLAY1".into(),
+            primary: true,
+            area: Bounds {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            work: Bounds::default(),
+            dpi: 96,
+            host: None,
+        };
+        let screens = [left.clone(), primary.clone()];
+        assert_eq!(
+            preview_target(&screens, "", Some(left.area)),
+            Some((144, left.area))
+        );
+        assert_eq!(preview_target(&screens, "", None), Some((96, primary.area)));
+        assert_eq!(
+            preview_target(&screens, &primary.id, Some(left.area)),
+            Some((96, primary.area))
+        );
+        assert_eq!(preview_target(&[], "", None), None);
+        assert_eq!(target(&screens, "", Some(left.area)), (0, false));
+        assert_eq!(target(&screens, "", None), (1, false));
+        assert_eq!(target(&screens, &left.id, Some(primary.area)), (0, false));
+        assert_eq!(target(&screens, &left.name, Some(primary.area)), (0, false));
+        assert_eq!(
+            target(&screens[1..], &left.id, Some(primary.area)),
+            (0, true)
+        );
+        assert_eq!(target(&screens, &left.id, None), (0, false));
     }
 }

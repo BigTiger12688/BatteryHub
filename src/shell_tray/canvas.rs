@@ -113,7 +113,7 @@ impl Canvas {
         for y in 0..area.h {
             let start = 4 * ((area.y + y) * self.width + area.x);
             let row = &mut self.pixels[start..start + 4 * area.w];
-            for (x, dest) in row.chunks_exact_mut(4).enumerate() {
+            for (x, dest) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let src = sample(x, y);
                 let alpha = (u32::from(src[3]) * opacity + 50) / 100;
                 if alpha == 0 {
@@ -401,7 +401,9 @@ mod tests {
                 };
                 let image = c.render(side, side);
                 let white = image
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| p[0] >= 220)
                     .collect::<Vec<_>>();
                 let strokes = white.iter().filter(|&&ink| ink).count();
@@ -457,8 +459,8 @@ mod tests {
             first(&mut c).chart.as_mut().unwrap().mode = mode.to_owned();
             assert!(c.layout.valid(false));
             let pixels = c.render(64, 64);
-            assert!(pixels.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
-            assert!(pixels.chunks_exact(4).any(|p| p == [0, 255, 0, 255]));
+            assert!(pixels.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
+            assert!(pixels.as_chunks::<4>().0.contains(&[0, 255, 0, 255]));
             for x in 24..40 {
                 assert!(
                     (0..64).all(|y| at(&pixels, x, y) == [0; 4]),
@@ -467,7 +469,13 @@ mod tests {
             }
             assert!(results.insert(pixels));
             for side in [16, 20, 24, 28, 32, 96, 128] {
-                assert!(c.render(side, side).chunks_exact(4).any(|p| p[3] > 80));
+                assert!(
+                    c.render(side, side)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] > 80)
+                );
             }
         }
         first(&mut c).chart.as_mut().unwrap().hours = 6;
@@ -494,7 +502,7 @@ mod tests {
             for side in [16, 20, 24, 32, 64, 80, 96] {
                 let pixels = c.render(side, side);
                 assert!(
-                    pixels.chunks_exact(4).any(|p| p[3] > 64),
+                    pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 64),
                     "{kind} at {side}px"
                 );
                 assert_eq!(&pixels[pixels.len() - 4..], &[0; 4]);
@@ -555,7 +563,13 @@ mod tests {
         assert_eq!(at(&rgba, 27, 32), [85, 0, 170, 192]);
         first(&mut c).w = 27;
         for side in [16, 20, 24, 32, 64, 80, 96, 112, 128] {
-            assert!(c.render(side, side).chunks_exact(4).all(|p| p[3] == 128));
+            assert!(
+                c.render(side, side)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[3] == 128)
+            );
         }
     }
 
@@ -680,7 +694,13 @@ mod tests {
                         pixels[top..gap].iter().all(|b| *b == 0),
                         "{kind} gap at {side}"
                     );
-                    assert!(pixels[gap..].chunks_exact(4).any(|px| px[3] > 127));
+                    assert!(
+                        pixels[gap..]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|px| px[3] > 127)
+                    );
                 }
             }
         }
@@ -719,7 +739,12 @@ mod tests {
                 .chunks_exact(4 * side as usize)
                 .nth(side as usize / 2)
                 .unwrap();
-            let row: Vec<bool> = middle.chunks_exact(4).map(|p| p[3] >= 128).collect();
+            let row: Vec<bool> = middle
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3] >= 128)
+                .collect();
             assert!(row[0] && row.last() == Some(&true));
             assert_eq!(
                 row.windows(2).filter(|p| p[0] != p[1]).count(),
@@ -784,7 +809,7 @@ mod tests {
                     c.pct = pct;
                     c.available = pct.is_some();
                     let px = c.render(side, side);
-                    assert!(px.chunks_exact(4).any(|p| p[3] > 0));
+                    assert!(px.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
                     assert!(results.insert(px), "{kind} {height} {side} {pct:?}");
                 }
             }
@@ -823,7 +848,7 @@ mod tests {
         first(&mut c).color = "#58ccee".into();
         assert!(c.layout.valid(false));
         let reference = c.render(64, 64);
-        assert!(reference.chunks_exact(4).any(|p| p == [88, 204, 238, 255]));
+        assert!(reference.as_chunks::<4>().0.contains(&[88, 204, 238, 255]));
         for (w, h, fit) in [
             (16, 16, None),
             (20, 20, None),
@@ -833,8 +858,14 @@ mod tests {
             first(&mut c).icon_fit = fit.map(str::to_owned);
             let image = c.render(w, h);
             assert_eq!(image.len(), (4 * w * h) as usize);
-            assert!(image.chunks_exact(4).all(|p| matches!(p[3], 0 | 255)));
-            assert!(image.chunks_exact(4).any(|p| p[3] == 255));
+            assert!(
+                image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| matches!(p[3], 0 | 255))
+            );
+            assert!(image.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
         }
         first(&mut c).icon = Some(DeviceIcon::Gamepad);
         assert_ne!(reference, c.render(64, 64));
@@ -849,20 +880,27 @@ mod tests {
         c.severity = Severity::Critical;
         first(&mut c).color = "#ffffff".into();
         let mouse = c.render(64, 64);
-        assert!(mouse.chunks_exact(4).any(|p| p == [255; 4]));
+        assert!(mouse.as_chunks::<4>().0.contains(&[255; 4]));
         let zoom = c.render(192, 192);
-        assert!(zoom.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
-        assert!(zoom.chunks_exact(4).any(|p| p == [255; 4]));
+        assert!(
+            zoom.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| (1..255).contains(&p[3]))
+        );
+        assert!(zoom.as_chunks::<4>().0.contains(&[255; 4]));
         first(&mut c).icon = Some(DeviceIcon::Keyboard);
         let keyboard = c.render(64, 64);
         assert_ne!(keyboard, mouse);
         first(&mut c).warning = true;
         let warning = c.render(64, 64);
-        assert!(warning.chunks_exact(4).any(|p| p == [255, 126, 44, 255]));
+        assert!(warning.as_chunks::<4>().0.contains(&[255, 126, 44, 255]));
         assert!(
             warning
-                .chunks_exact(4)
-                .zip(keyboard.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(keyboard.as_chunks::<4>().0.iter())
                 .all(|(a, b)| a[3] == b[3])
         );
     }
@@ -883,7 +921,9 @@ mod tests {
         let aligned = c.render(64, 64);
         let first_x = |pixels: &[u8]| {
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
                 .filter_map(|(i, p)| (p[3] > 0).then_some(i % 64))
                 .min()

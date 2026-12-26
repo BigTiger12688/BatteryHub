@@ -168,7 +168,9 @@ pub fn valid_icon_image(s: &str) -> bool {
     s.len() == 64 * 64 * 8
         && s.bytes().all(|b| b.is_ascii_hexdigit())
         && s.as_bytes()
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .any(|pixel| &pixel[6..] != b"00")
 }
 

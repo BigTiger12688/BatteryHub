@@ -103,7 +103,7 @@ impl Skin {
             self.paper
         };
         let shadow = mix(body, self.accent, if hover { 60 } else { 32 });
-        for (i, pixel) in image.chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in image.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = i as i32 % w;
             let y = i as i32 / w;
             let dx = x.min(w - 1 - x);
@@ -235,7 +235,13 @@ mod tests {
             for &icon in pixel::atlas().keys() {
                 let skin = Skin::selected(&s, icon).unwrap();
                 let image = skin.image(side, true, Severity::Normal);
-                let count = image.rgba().chunks_exact(4).filter(|p| p[3] == 255).count();
+                let count = image
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[3] == 255)
+                    .count();
                 assert!(count > side * side / 4);
                 assert!(samples.insert(image.rgba().to_vec()));
             }

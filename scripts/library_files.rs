@@ -76,11 +76,21 @@ pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
     let remaining = AtomicUsize::new(MAX_DOCUMENT);
     let read = |name: &String| -> io::Result<String> {
         let doc = read_part(&root.join(name))?;
-        remaining
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                n.checked_sub(doc.len())
-            })
-            .map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut available = remaining.load(Ordering::Relaxed);
+        loop {
+            let next = available
+                .checked_sub(doc.len())
+                .ok_or(io::ErrorKind::InvalidData)?;
+            match remaining.compare_exchange_weak(
+                available,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(current) => available = current,
+            }
+        }
         Ok(doc)
     };
     let chunk = paths.len().div_ceil(6).max(1);

@@ -48,7 +48,7 @@ pub(in crate::shell_tray) fn render(
     let mut pixels = vec![0; w * h * 4];
     let [line, accent, highlight, body, light] = inks;
     let rows = &atlas()[&kind];
-    for (i, dst) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, dst) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = texel(i % w, w);
         let y = texel(i / w, h);
         let [r, g, b] = match rows[y].as_bytes()[x] {
