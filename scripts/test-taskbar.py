@@ -213,7 +213,38 @@ def check_popup(pid, expected, other):
     print("Single device", expected, gui.GetWindowRect(popup))
 
 
-def check(pid, move, layout, tray=False, verify_visibility=False):
+def check_game(pid, invoke):
+    """Verify both per-device placements and the pinned panel across quiet mode."""
+    def positions():
+        panels = []
+
+        def inspect(hwnd, _):
+            if (owner(hwnd) == pid and gui.IsWindowVisible(hwnd)
+                    and gui.GetWindowText(hwnd) in ("BatteryHub · 电量", "BatteryHub · Battery")):
+                panels.append(gui.GetWindowRect(hwnd))
+
+        gui.EnumWindows(inspect, 0)
+        return {key: value[:2] for key, value in badges(pid).items()}, panels
+
+    invoke("^(显示规则|Visibility)$", tab=True)
+    invoke("^(固定电量列表|Pin device list)$")
+    wait(lambda: len(positions()[1]) == 1, "pinned list")
+    before = positions()
+    assert set(before[0]) == {keyboard, pointer}, before
+    invoke("^(游戏模式|Game mode)$", tab=True)
+    invoke("^(始终开启|Always on)$")
+    wait(lambda: positions() == ({}, []), "suspend pinned list and taskbar badges")
+    toggle = "^(隐藏浮窗和任务栏图标|Hide popup and taskbar icons)$"
+    invoke(toggle)
+    wait(lambda: positions() == before, "show overlays in game mode")
+    invoke(toggle)
+    wait(lambda: positions() == ({}, []), "hide overlays in game mode")
+    invoke("^(不开启|Off)$")
+    wait(lambda: positions() == before, "restore original positions on exit")
+    print("Restored after game mode", before)
+
+
+def check(pid, move, layout, tray=False, verify_visibility=False, game=False):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
 
@@ -374,6 +405,8 @@ def check(pid, move, layout, tray=False, verify_visibility=False):
     invoke(taskbar)
     wait(lambda: badges(pid).get(keyboard, (None,))[0] == other,
          "restored saved taskbar")
+    if game:
+        check_game(pid, invoke)
     print("PASS")
 
 
@@ -385,6 +418,8 @@ def run():
     mode.add_argument("--map", action="store_true")
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--visible-tray", action="store_true")
+    parser.add_argument("--game", action="store_true",
+                        help="Check game mode hiding and restoring all overlays at the same positions")
     args = parser.parse_args()
     if controller():
         raise RuntimeError("An isolated test demo is already running")
@@ -400,7 +435,7 @@ def run():
                                             WEBVIEW2_USER_DATA_FOLDER=profile))
         try:
             wait(lambda: owner(controller()) == process.pid, "test controller")
-            check(process.pid, args.drag, args.map, tray, args.visible_tray)
+            check(process.pid, args.drag, args.map, tray, args.visible_tray, args.game)
         finally:
             if process.poll() is None and owner(controller()) == process.pid:
                 window["user"].PostMessageW(controller(), 0x8003, 0, 0)
