@@ -1,8 +1,8 @@
-import { localeCode } from "./i18n"
+import { t } from "./i18n"
 import { baseShape, catalog, turnPoint, type Geometry, type Shape } from "./StudioLayers"
 
 export function shapeLabel(type: Shape = "rect") {
-  return localeCode().startsWith("zh") ? catalog[type].zh : catalog[type].en
+  return t(catalog[type].zh)
 }
 
 type Props = { geometry?: Geometry; w: number; h: number; radius: number }

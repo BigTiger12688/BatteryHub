@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react"
-import { localeCode } from "./i18n"
+import { t } from "./i18n"
 import { call, type Device } from "./model"
 import {
   chartBounds, chartRuns, type ChartMetric, type ChartPoint, type ChartStyle,
 } from "./StudioLayers"
 
-const tr = (zh: string, en: string) => localeCode().startsWith("zh") ? zh : en
 const pending = new Map<string, Promise<ChartPoint[]>>()
 
 // The explicit "Example data" entry is the only place a synthetic plot is
@@ -14,7 +13,8 @@ const example = [79,76,72,68,63,61,52,47,44,42,40,35,31,28,26,30,46,61,76,92,91,
   .map((percent, i, all) => ({ at: i * 10000 / (all.length - 1), percent,
     gap: i === 6, charging: i >= 14 && i < 20 }))
 
-export const period = (hours: number) => hours <= 24 ? hours + tr(" 小时", "h") : hours / 24 + tr(" 天", "d")
+export const period = (hours: number) => hours <= 24 ?
+  t("{n} 小时").replace("{n}", String(hours)) : t("{n} 天").replace("{n}", String(hours / 24))
 
 type Sample = { key: string; at: number; points?: ChartPoint[]; failed?: boolean }
 export type Source = { d: Device; updated?: number; record: boolean }
@@ -51,12 +51,12 @@ export function useSeries({ d, record, updated }: Source, hours: number, allowEx
   const same = ready?.key === identity && ready.at === historyAt
   const points = sample ? example : enabled && same ? ready?.points : undefined
   const hint = sample ? "" :
-    !record ? tr("未开启电量记录", "Recording is off") :
-    !key || !historyAt ? tr("暂无电量记录", "No readings") :
-    same && ready?.failed ? tr("历史读取失败", "History unavailable") :
-    !points ? tr("读取中…", "Loading…") :
-    !points.length ? tr("该时段暂无记录", "No readings in range") :
-    points.length === 1 ? tr("仅有 1 次记录", "Only one reading") : ""
+    !record ? t("未开启电量记录") :
+    !key || !historyAt ? t("暂无电量记录") :
+    same && ready?.failed ? t("历史读取失败") :
+    !points ? t("读取中…") :
+    !points.length ? t("该时段暂无记录") :
+    points.length === 1 ? t("仅有 1 次记录") : ""
   return { points, hint, sample }
 }
 
@@ -66,9 +66,9 @@ function summary(points: ChartPoint[], hours: number, metric?: ChartMetric) {
   const delta = values[values.length - 1] - values[0]
   switch (metric) {
     case "period": return period(hours)
-    case "high": return tr("最高 ", "High ") + high + "%"
-    case "low": return tr("最低 ", "Low ") + low + "%"
-    case "change": return tr("净变化 ", "Change ") + (delta > 0 ? "+" : "") + delta + tr(" 个百分点", " pp")
+    case "high": return t("最高 {n}%").replace("{n}", String(high))
+    case "low": return t("最低 {n}%").replace("{n}", String(low))
+    case "change": return t("净变化 {n} 个百分点").replace("{n}", (delta > 0 ? "+" : "") + delta)
     default: return period(hours) + " · " + (low === high ? low + "%" : low + "% – " + high + "%")
   }
 }
@@ -92,7 +92,7 @@ export function StudioHistory({ chart, w, h, metric, ...source }: Props) {
   const pad = dots ? radius : line / 2
   const bottom = h - pad
   const ink = "currentColor"
-  const periodLabel = (sample ? tr("示例数据", "Sample data") : source.d.title) + " · " + caption
+  const periodLabel = (sample ? t("示例数据") : source.d.title) + " · " + caption
   const runs = chartRuns(points)
   const path = ["", ""]
   const marks = ["", ""]

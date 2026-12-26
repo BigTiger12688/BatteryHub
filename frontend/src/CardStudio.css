@@ -67,7 +67,7 @@
 .studio-workbench {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) clamp(206px, 28%, 272px);
+  grid-template-columns: minmax(0, 1fr) clamp(216px, 28%, 272px);
   gap: 18px;
 }
 .studio-editor {
@@ -84,6 +84,7 @@
 }
 .studio-example {
   width: min(100%, 184px);
+  min-width: 0;
 }
 .studio-example .select__trigger {
   width: 100%;
@@ -264,13 +265,32 @@
 }
 .studio-inspector .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px }
 .studio-inspector .rule-icons .button { height: 32px; padding: 0 }
+.studio-layer-choice > .button { padding-inline: 6px }
+.studio-separate {
+  padding-inline: 6px;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  text-align: center;
+}
 .studio-layers {
   flex: 1 0 108px;
   min-width: 0;
 }
 .studio-layers .select__trigger {
-  padding-inline: 8px;
+  padding-inline-start: 6px;
   gap: 4px;
+}
+.studio-layers .select__value { font-size: 13px }
+.card-studio :is(.studio-layers, .studio-owner, .studio-example) .select__value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studio-layer-options {
+  min-width: min(240px, 80vw);
+  max-width: min(400px, 90vw);
 }
 .studio-label { min-width: 0; width: 100% }
 .studio-label span { font-size: 13px }

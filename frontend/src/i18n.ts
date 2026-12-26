@@ -1,6 +1,7 @@
 import { profileLabels } from "./profileLabels"
 import { personalizationLabels } from "./personalizationLabels"
 import { displayStrings } from "./displayStrings"
+import { cardStudioStrings } from "./cardStudioStrings"
 import { iconStudioStrings } from "./iconStudioStrings"
 import { assistLabels } from "./assistLabels"
 import { helpLabels } from "./helpLabels"
@@ -11,6 +12,7 @@ import { call } from "./model"
 
 const labels: Record<string, string> = {
   ...helpLabels,
+  ...cardStudioStrings,
   ...personalizationLabels,
   ...displayStrings,
   ...iconStudioStrings,

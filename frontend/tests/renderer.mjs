@@ -122,6 +122,7 @@ function installMock() {
           .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===7}))
       }
       if (cmd==="history") throw new Error("Mock history unavailable")
+      if (cmd==="phrases") return args.labels.map(([,en])=>en)
       if (cmd==="action") {
         window.actions.push(args)
         if (args.name==="analysis") {
@@ -154,7 +155,7 @@ function installMock() {
             device_tray_style:"device", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
           gameActive:window.preferences.game_mode==="on",
-          demo:!window.fakeCapture, version:"test", locale:"zh-CN", languages:[], startupStatus:"off",
+          demo:!window.fakeCapture, version:"test", locale:window.testLocale||"zh-CN", languages:[], startupStatus:"off",
         }
         if (args.detailKey==="k1") value.devices[1].name="Loaded detail"
         return value
@@ -169,6 +170,28 @@ function installMock() {
 const browser = await chromium.launch()
 // Use a fresh document for each entry. Once Profiles had loaded, reopening
 // either editor used to hide the first-open regression.
+async function checkStudioHelp(page) {
+  await page.evaluate(()=>window.fire("route","help"))
+  const input=page.locator(".bh-help .bh-search input")
+  const article=page.locator(".bh-help .bh-article")
+  await input.waitFor()
+  for(const [locale,query,heading] of [
+    ["zh-CN","选择设备设计","托盘、任务栏与卡片设计"],
+    ["zh-TW","選擇裝置設計","系統匣、工作列與卡片設計"],
+    ["en","Choose a device","Tray, taskbar and card design"],
+  ]) {
+    await page.evaluate(locale=>{window.testLocale=locale;window.fire("changed")},locale)
+    await page.waitForFunction(locale=>document.documentElement.lang===locale,locale)
+    await input.fill(query.replaceAll(" ","  "))
+    await article.getByRole("heading",{name:heading,exact:true}).waitFor()
+    assert((await article.innerText()).includes(query))
+  }
+  await page.locator(".help-tree button").filter({hasText:"Frequently asked questions"}).click()
+  await article.getByRole("heading",{name:"Frequently asked questions",exact:true}).waitFor()
+  await input.fill("why does one device appear twice")
+  await article.getByRole("button",{name:"Why does one device appear twice?"}).waitFor()
+}
+
 async function checkEditorEntry(page, target) {
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await page.goto("http://127.0.0.1/index.html")
@@ -1137,6 +1160,20 @@ async function checkLayerCapture(page, studio, art) {
   await press("清空画布")
   const text = studio.locator("[data-add=text]")
   await text.click()
+  const original = page.viewportSize()
+  const longLabel = "Test".repeat(24)
+  await studio.getByLabel("文字内容",{exact:true}).fill(longLabel)
+  for (const width of [875,480]) {
+    await page.setViewportSize({width,height:600})
+    assert(await studio.locator(".studio-layers button").evaluate(button=>{
+      const text=button.querySelector(".select__value").getBoundingClientRect()
+      const arrow=button.querySelector(".select__indicator").getBoundingClientRect()
+      return text.right <= arrow.left && button.scrollWidth <= button.clientWidth+1
+    }), "long layer titles must stop before the arrow at "+width)
+  }
+  await studio.locator(".studio-layers button").click()
+  await page.getByRole("option",{name:"1 · "+longLabel, exact:true}).click()
+  await page.setViewportSize(original)
   await text.click()
   const [a,b] = await art.locator("[data-layer-kind=text]").evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()))
   assert(a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left,
@@ -2191,6 +2228,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkDirectCards(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
+      await checkStudioHelp(page)
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
     }
   }

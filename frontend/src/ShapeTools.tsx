@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent } from "react"
 import { Button, Label, Slider } from "@heroui/react"
 import { ChevronDown, Minus, Plus, RotateCcw, RotateCw, Shapes } from "lucide-react"
-import { localeCode } from "./i18n"
+import { t } from "./i18n"
 import { useDesignDrag } from "./useDesignDrag"
 import {
   baseShape, catalog, changeShape, customVertices, shapeNames, turnPoint,
@@ -9,8 +9,6 @@ import {
 } from "./StudioLayers"
 import { shapeLabel, StudioShape } from "./StudioShape"
 import "./ShapeTools.css"
-
-const tr = (zh: string, en: string) => localeCode().startsWith("zh") ? zh : en
 
 function Swatch({ type }: { type: Shape }) {
   const w = type === "ellipse" ? 32 : 24
@@ -26,10 +24,10 @@ export function ShapeShelf({ disabled, start, insert }: {
   insert: (type: Shape) => void
 }) {
   return <details className="shape-shelf">
-    <summary><Shapes size={15} />{tr("图形库", "Shapes")} · {shapeNames.length}<ChevronDown size={14} /></summary>
+    <summary><Shapes size={15} />{t("图形库")} · {shapeNames.length}<ChevronDown size={14} /></summary>
     <div className="shape-swatches">
       {shapeNames.map(type => <button type="button" key={type} disabled={disabled} data-add-shape={type}
-        title={shapeLabel(type)} aria-label={tr("添加", "Add ") + shapeLabel(type)}
+        title={shapeLabel(type)} aria-label={t("添加{item}").replace("{item}", shapeLabel(type))}
         onPointerDown={e => start(e, type)} onClick={e => { if (!e.detail) insert(type) }}>
         <Swatch type={type} />
       </button>)}
@@ -90,7 +88,7 @@ function VertexEditor({ value, change }: { value: Geometry; change: SetGeometry 
       <StudioShape geometry={{ ...value, vertices: preview ?? points, width: 0, hollow: false }} w={100} h={100} radius={0} />
       {(preview ?? points).map(([px, py], i) => {
         const [x, y] = turnPoint(px, py, value.turn)
-        return <button key={i} type="button" aria-label={tr("顶点 ", "Vertex ") + (i + 1)}
+        return <button key={i} type="button" aria-label={t("顶点") + " " + (i + 1)}
           aria-pressed={index === i} style={{ left: x + "%", top: y + "%" }}
           onFocus={() => select(i)}
           onPointerDown={e => {
@@ -117,12 +115,12 @@ function VertexEditor({ value, change }: { value: Geometry; change: SetGeometry 
       })}
     </div>
     <div className="shape-command">
-      <span>{tr("顶点", "Vertex")} {index + 1}/{points.length}</span>
-      <Button size="sm" variant="ghost" isIconOnly aria-label={tr("增加顶点", "Add vertex")}
+      <span>{t("顶点")} {index + 1}/{points.length}</span>
+      <Button size="sm" variant="ghost" isIconOnly aria-label={t("增加顶点")}
         isDisabled={points.length >= 16} onPress={add}><Plus size={15} /></Button>
-      <Button size="sm" variant="ghost" isIconOnly aria-label={tr("删除顶点", "Remove vertex")}
+      <Button size="sm" variant="ghost" isIconOnly aria-label={t("删除顶点")}
         isDisabled={points.length <= 3} onPress={() => remove(index)}><Minus size={15} /></Button>
-      <Button size="sm" variant="ghost" isIconOnly aria-label={tr("重置顶点", "Reset vertices")}
+      <Button size="sm" variant="ghost" isIconOnly aria-label={t("重置顶点")}
         onPress={() => { change({ ...value, vertices: undefined }); select(0) }}><RotateCcw size={15} /></Button>
     </div>
   </div>
@@ -136,13 +134,13 @@ export function ShapeInspector({ value: g = baseShape, change }: { value?: Geome
     <div className="shape-command">
       <span>{shapeLabel(g.type)}</span>
       {catalog[g.type].path && <>
-        <Button size="sm" variant="ghost" isIconOnly aria-label={tr("向左旋转 90°", "Rotate left 90°")}
+        <Button size="sm" variant="ghost" isIconOnly aria-label={t("向左旋转 90°")}
           onPress={() => rotate(-1)}><RotateCcw size={15} /></Button>
-        <Button size="sm" variant="ghost" isIconOnly aria-label={tr("向右旋转 90°", "Rotate right 90°")}
+        <Button size="sm" variant="ghost" isIconOnly aria-label={t("向右旋转 90°")}
           onPress={() => rotate(1)}><RotateCw size={15} /></Button>
       </>}
     </div>
-    <div className="shape-swatches" role="group" aria-label={tr("形状", "Shape")}>
+    <div className="shape-swatches" role="group" aria-label={t("形状")}>
       {shapeNames.map(type => <button key={type} type="button" aria-pressed={type === g.type} data-shape-choice={type}
         title={shapeLabel(type)} aria-label={shapeLabel(type)} onClick={() => {
           if (type !== g.type) change(changeShape(type, g))
@@ -150,7 +148,7 @@ export function ShapeInspector({ value: g = baseShape, change }: { value?: Geome
     </div>
     {g.type === "custom" && <VertexEditor value={g} change={change} />}
     {!line && <div className="shape-mode">
-      {([["fill", tr("填充", "Fill")], ["hollow", tr("描边", "Stroke")], ["both", tr("填充和描边", "Both")]] as const)
+      {([["fill", t("填充")], ["hollow", t("描边")], ["both", t("填充和描边")]] as const)
         .map(([key, label]) => <Button key={key} size="sm" variant={key === mode ? "secondary" : "ghost"}
           aria-pressed={key === mode} onPress={() => {
             if (key === mode) return
@@ -160,13 +158,13 @@ export function ShapeInspector({ value: g = baseShape, change }: { value?: Geome
     </div>}
     {g.width > 0 && <Slider className="shape-width" value={g.width} minValue={1} maxValue={32}
       onChange={width => typeof width === "number" && change({ ...g, width }, "stroke-width")}>
-      <Label>{tr("线宽", "Stroke width")}</Label><Slider.Output />
+      <Label>{t("线宽")}</Label><Slider.Output />
       <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
     </Slider>}
     {!line && mode === "both" && <label className="shape-command">
-      <span>{tr("描边颜色", "Stroke color")}</span>
+      <span>{t("描边颜色")}</span>
       <code>{(g.stroke || "#8b9bb6").toUpperCase()}</code>
-      <input type="color" value={g.stroke || "#8b9bb6"} aria-label={tr("描边颜色", "Stroke color")}
+      <input type="color" value={g.stroke || "#8b9bb6"} aria-label={t("描边颜色")}
         onChange={e => change({ ...g, stroke: e.target.value }, "stroke-color")} />
     </label>}
   </div>

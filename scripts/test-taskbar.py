@@ -425,7 +425,7 @@ def check(pid, move, layout, tray=False, verify_visibility=False, game=False, fu
         for other in secondary:
             output = win32api.GetMonitorInfo(win32api.MonitorFromWindow(other, 2))["Device"]
             number = re.search(r"(\d+)$", output).group(1)
-            display = rf"^(显示器|Display) {number} · .*%$"
+            display = rf"^(显示器|Monitor) {number} · .*%$"
             invoke(display)
             wait(lambda: badges(pid).get(keyboard, (None,))[0] == other, "map to taskbar " + number)
             assert badges(pid)[pointer] == original[pointer]

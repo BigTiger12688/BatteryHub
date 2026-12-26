@@ -20,7 +20,7 @@ import { shapeLabel } from "./StudioShape"
 import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
-import { t, localeCode, localizeMessage } from "./i18n"
+import { t, localizeMessage } from "./i18n"
 import type { Snapshot } from "./model"
 import {
   designs, equal, hasEdits, histories, targets,
@@ -34,27 +34,26 @@ import {
 } from "./CardStudioLayout"
 import "./CardStudio.css"
 
-const names: Record<Kind, [LucideIcon, string, string]> = {
-  icon: [Mouse, "图标", "Icon"], name: [CaseSensitive, "名称", "Name"], status: [Wifi, "状态", "Status"],
-  connection: [Bluetooth, "连接", "Link"], reading: [Percent, "电量", "Level"],
-  bar: [BatteryMedium, "电量条", "Bar"], ring: [CircleGauge, "电量环", "Ring"],
-  cells: [BatteryCharging, "分电池", "Cells"], runtime: [Gauge, "续航", "Runtime"],
-  health: [HeartPulse, "健康度", "Health"], voltage: [Zap, "电压", "Voltage"],
-  history: [ChartArea, "历史电量图", "History chart"], historyStats: [ArrowLeftRight, "历史统计", "History stats"],
-  batteryInfo: [BatteryFull, "电池信息", "Battery info"], lowAlert: [BellRing, "低电提醒", "Low alert"],
-  updated: [Clock, "更新时间", "Updated"], text: [Type, "文字", "Text"], shape: [Square, "图形", "Shape"],
-  hoverTitle: [Heading, "弹窗标题", "Title"], refresh: [RefreshCw, "刷新", "Refresh"],
-  pin: [Pin, "固定浮窗", "Pin"], settings: [Settings2, "设置", "Settings"],
-  inspect: [SquareMousePointer, "设备详情", "Details"], open: [AppWindow, "主界面", "Open app"],
+const names: Record<Kind, [LucideIcon, string]> = {
+  icon: [Mouse, "图标"], name: [CaseSensitive, "名称"], status: [Wifi, "状态"],
+  connection: [Bluetooth, "连接"], reading: [Percent, "电量"],
+  bar: [BatteryMedium, "电量条"], ring: [CircleGauge, "电量环"],
+  cells: [BatteryCharging, "分电池"], runtime: [Gauge, "续航"],
+  health: [HeartPulse, "健康度"], voltage: [Zap, "电压"],
+  history: [ChartArea, "历史电量图"], historyStats: [ArrowLeftRight, "历史统计"],
+  batteryInfo: [BatteryFull, "电池信息"], lowAlert: [BellRing, "低电提醒"],
+  updated: [Clock, "更新时间"], text: [Type, "文字"], shape: [Square, "图形"],
+  hoverTitle: [Heading, "弹窗标题"], refresh: [RefreshCw, "刷新"],
+  pin: [Pin, "固定浮窗"], settings: [Settings2, "设置"],
+  inspect: [SquareMousePointer, "设备详情"], open: [AppWindow, "主界面"],
 }
-const tr = (cn: string, en: string) => localeCode().startsWith("zh") ? cn : en
-const titles: Record<Target, [LucideIcon, string, string]> = {
-  overview: [LayoutGrid, "设备总览", "Overview"],
-  tray: [PanelBottom, "托盘弹窗", "Tray popup"],
-  hover: [MousePointer2, "悬停详情", "Hover details"],
+const titles: Record<Target, [LucideIcon, string]> = {
+  overview: [LayoutGrid, "设备总览"],
+  tray: [PanelBottom, "托盘弹窗"],
+  hover: [MousePointer2, "悬停详情"],
 }
 const name = (kind: Kind, target: Target) => target === "hover" && kind === "connection"
-  ? tr("连接方式", "Connection") : tr(names[kind][1], names[kind][2])
+  ? t("连接方式") : t(names[kind][1])
 const materials = kinds.filter(k => k !== "batteryInfo" && k !== "lowAlert" && !hoverControls.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
 const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
@@ -86,7 +85,7 @@ function Paint({ title, value, set }: { title: string; value: string; set: (s: s
       <span style={{ background: value || undefined }} aria-hidden>{!value && <Plus size={14} />}</span>
       {title}
     </label>
-    {value && <Tool title={tr("恢复自动配色", "Reset color")} icon={RotateCcw} run={() => set("")} />}
+    {value && <Tool title={t("恢复自动配色")} icon={RotateCcw} run={() => set("")} />}
   </div>
 }
 
@@ -110,7 +109,7 @@ function PopupDimensions({ design, scale, setScale, update }: {
   }
   return <div className="studio-dimensions">
     {(["width", "height"] as const).map(axis => {
-      const label = axis === "width" ? tr("弹窗宽度", "Popup width") : tr("弹窗高度", "Popup height")
+      const label = axis === "width" ? t("弹窗宽度") : t("弹窗高度")
       const [min, max] = popupBounds[axis]
       const value = design[axis]!
       return <div className="studio-axis" key={axis}>
@@ -134,7 +133,7 @@ function PopupDimensions({ design, scale, setScale, update }: {
     })}
     <Switch className="studio-label" isSelected={scale} onChange={setScale}>
       <Switch.Content className="w-full justify-between">
-        <span>{tr("同步缩放图层", "Scale layers")}</span>
+        <span>{t("同步缩放图层")}</span>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Content>
     </Switch>
@@ -165,22 +164,26 @@ function Inspector({ design, separated, index, target, update, select, scale, se
     select(to)
   }
   const typography = item && !["icon", "bar", "ring", "shape", "history"].includes(item.kind)
+  const layerTitle = (layer: Layer, i: number) => (i + 1) + " · " +
+    (layer.kind === "shape" ? shapeLabel(layer.geometry?.type) : layer.text || name(layer.kind, target))
   return (
     <aside className="studio-inspector">
-      <div className="studio-line">
+      <div className="studio-line studio-layer-choice">
         <Button size="sm" variant={item ? "ghost" : "secondary"} onPress={() => select(-1)}>
-          <PencilRuler size={15} />{tr("卡片", "Card")}
+          <PencilRuler size={15} />{t("卡片")}
         </Button>
-        <Select className="studio-layers" aria-label={tr("图层", "Layers")}
-          placeholder={tr("图层", "Layers") + " · " + items.length} isDisabled={!items.length}
+        <Select className="studio-layers" aria-label={t("图层")}
+          placeholder={t("图层") + " · " + items.length} isDisabled={!items.length}
           value={item ? String(index) : null} onChange={key => key != null && select(Number(key))}>
-          <Select.Trigger className="w-full"><Layers size={14} /><Select.Value /><Select.Indicator /></Select.Trigger>
-          <Select.Popover>
+          <Select.Trigger className="w-full">
+            {!item && <Layers size={14} aria-hidden />}<Select.Value /><Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover className="studio-layer-options">
             <ListBox>
               {items.map((l, i) => {
-                const label = (i + 1) + " · " + (l.kind === "shape" ? shapeLabel(l.geometry?.type) : l.text || name(l.kind, target))
+                const label = layerTitle(l, i)
                 return <ListBox.Item key={i} id={String(i)} textValue={label}>
-                  <span className="truncate">{label}</span><ListBox.ItemIndicator />
+                  <span className="min-w-0 wrap-anywhere" title={label}>{label}</span><ListBox.ItemIndicator />
                 </ListBox.Item>
               }).reverse()}
             </ListBox>
@@ -191,8 +194,8 @@ function Inspector({ design, separated, index, target, update, select, scale, se
         {target === "hover" && <PopupDimensions design={design} update={update} scale={scale} setScale={setScale} />}
         <div className="studio-line studio-shapes">
           {[
-            [tr("矩形", "Rectangle"), 0], [tr("圆角", "Rounded"), 16],
-            [tr("胶囊", "Pill"), 140], [tr("自定义轮廓", "Custom outline"), -1],
+            [t("矩形"), 0], [t("圆角矩形"), 16],
+            [t("胶囊"), 140], [t("自定义轮廓"), -1],
           ].map(([title, radius]) => (
             <Button key={title} size="sm" aria-label={String(title)}
               variant={outline ? radius === -1 ? "secondary" : "ghost" : radius === design.radius ? "secondary" : "ghost"}
@@ -202,45 +205,44 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             </Button>
           ))}
         </div>
-        {outline ? <p>{tr("拖动卡片边缘的圆点塑形。", "Drag the edge points to reshape the card.")}</p> :
-          <Range title={tr("圆角", "Radius")} min={0} max={140} value={design.radius}
+        {outline ? <p>{t("拖动卡片边缘的圆点塑形。")}</p> :
+          <Range title={t("圆角")} min={0} max={140} value={design.radius}
             set={radius => update({ ...design, radius }, "radius")} />}
-        {target !== "hover" && <Range title={tr("高度", "Height")} min={heights[target][0]} max={heights[target][1]}
+        {target !== "hover" && <Range title={t("高度")} min={heights[target][0]} max={heights[target][1]}
           value={design.height} set={height => {
             // Dragging the track back and forth must not permanently pile
             // layers against the bottom edge at the smallest height visited.
             resizing.current ??= items
             update({ ...design, height, items: resizing.current.map(l => fit(l, target, height)) }, "height")
           }} done={() => { resizing.current = null }} />}
-        <Paint title={tr("背景", "Background")} value={design.background}
+        <Paint title={t("背景")} value={design.background}
           set={background => update({ ...design, background }, "background")} />
-        <Paint title={tr("渐变终点", "Gradient end")} value={design.gradient}
+        <Paint title={t("渐变终点")} value={design.gradient}
           set={gradient => update({ ...design, gradient }, "gradient")} />
-        <Paint title={tr("前景", "Foreground")} value={design.ink} set={ink => update({ ...design, ink }, "ink")} />
+        <Paint title={t("前景")} value={design.ink} set={ink => update({ ...design, ink }, "ink")} />
       </> : <>
         <div className="studio-line">
-          <Tool title={tr("下移一层", "Send backward")} icon={ArrowDown} disabled={index === 0} run={() => reorder(index - 1)} />
-          <Tool title={tr("上移一层", "Bring forward")} icon={ArrowUp} disabled={index === items.length - 1} run={() => reorder(index + 1)} />
-          <Tool title={tr("复制图层", "Duplicate layer")} icon={Copy} disabled={items.length >= layerLimit(target)} run={() => reorder(index + 1, true)} />
-          <Tool title={tr("删除图层", "Delete layer")} icon={Trash2} danger run={() => {
+          <Tool title={t("下移一层")} icon={ArrowDown} disabled={index === 0} run={() => reorder(index - 1)} />
+          <Tool title={t("上移一层")} icon={ArrowUp} disabled={index === items.length - 1} run={() => reorder(index + 1)} />
+          <Tool title={t("复制图层")} icon={Copy} disabled={items.length >= layerLimit(target)} run={() => reorder(index + 1, true)} />
+          <Tool title={t("删除图层")} icon={Trash2} danger run={() => {
             items.splice(index, 1)
             update({ ...design, items })
             select(-1)
           }} />
         </div>
-        {separated && <Button size="sm" variant="secondary" onPress={() => {
+        {separated && <Button className="studio-separate" size="sm" variant="secondary" onPress={() => {
           update(separated)
           select(index)
         }}>
           {separated.height > design.height
-            ? tr("移至底部并增高", "Move below and grow") + " +" + (separated.height - design.height)
-            : tr("移至空位", "Move to free space")}
+            ? t("移至底部并增高") + " +" + (separated.height - design.height)
+            : t("移至空位")}
         </Button>}
-        {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
+        {item.kind === "text" && <Input aria-label={t("文字内容")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
         {item.kind === "cells" && !hasCellReadings(source.d) && <p className="text-xs text-muted leading-5">
-          {tr("设备暂未提供分电池数据。收到读数后会在这里显示。",
-            "No individual battery data yet. Readings will appear here when available.")}
+          {t("设备暂未提供分电池数据。收到读数后会在这里显示。")}
         </p>}
         {item.kind === "icon" && <>
           <IconPicker layer value={item.icon} kind={source.d.pref.display_icon ?? source.d.icon ?? source.d.kind}
@@ -254,7 +256,7 @@ function Inspector({ design, separated, index, target, update, select, scale, se
         {hoverControls.includes(item.kind) && <>
           <div className="studio-line studio-control-mode">
             {([
-              [tr("图标", "Icon"), true, false], [tr("图文", "Both"), true, true], [tr("文字", "Text"), false, true],
+              [t("图标"), true, false], [t("图文"), true, true], [t("文字"), false, true],
             ] as const).map(([label, showIcon, showLabel]) => {
               const active = showIcon === (item.showIcon !== false) && showLabel === (item.showLabel !== false)
               return <Button key={label} size="sm" variant={active ? "secondary" : "ghost"} aria-pressed={active}
@@ -263,16 +265,16 @@ function Inspector({ design, separated, index, target, update, select, scale, se
               </Button>
             })}
           </div>
-          {item.showLabel !== false && <Input aria-label={tr("自定义标题", "Custom caption")}
-            placeholder={tr("使用默认文字", "Use default text")} maxLength={96} value={item.text}
+          {item.showLabel !== false && <Input aria-label={t("自定义标题")}
+            placeholder={t("使用默认文字")} maxLength={96} value={item.text}
             onChange={e => edit({ text: e.target.value })} />}
-          {item.kind === "hoverTitle" && <p>{tr("在弹窗上拖动此标题可移动窗口。", "Drag this title to move the popup.")}</p>}
+          {item.kind === "hoverTitle" && <p>{t("在弹窗上拖动此标题可移动窗口。")}</p>}
         </>}
         {target === "hover" && detailKinds.includes(item.kind) && (
-          <Switch className="studio-label" aria-label={tr("显示标签", "Show label")} isSelected={item.showLabel !== false}
+          <Switch className="studio-label" aria-label={t("显示标签")} isSelected={item.showLabel !== false}
             onChange={showLabel => edit({ showLabel })}>
             <Switch.Content className="w-full justify-between">
-              <span>{tr("显示标签", "Show label")}</span>
+              <span>{t("显示标签")}</span>
               <Switch.Control><Switch.Thumb /></Switch.Control>
             </Switch.Content>
           </Switch>
@@ -280,10 +282,10 @@ function Inspector({ design, separated, index, target, update, select, scale, se
         {typography && <StudioFontPicker key={index} value={item.font}
           change={font => edit({ font: font || undefined })} />}
         {typography && <div className="studio-line">
-          <Tool title={tr("加粗", "Bold")} icon={Bold} active={item.bold} run={() => edit({ bold: !item.bold })} />
-          <Tool title={tr("左对齐", "Align left")} icon={AlignLeft} active={item.align === "left"} run={() => edit({ align: "left" })} />
-          <Tool title={tr("居中", "Center")} icon={AlignCenter} active={item.align === "center"} run={() => edit({ align: "center" })} />
-          <Tool title={tr("右对齐", "Align right")} icon={AlignRight} active={item.align === "right"} run={() => edit({ align: "right" })} />
+          <Tool title={t("加粗")} icon={Bold} active={item.bold} run={() => edit({ bold: !item.bold })} />
+          <Tool title={t("左对齐")} icon={AlignLeft} active={item.align === "left"} run={() => edit({ align: "left" })} />
+          <Tool title={t("居中")} icon={AlignCenter} active={item.align === "center"} run={() => edit({ align: "center" })} />
+          <Tool title={t("右对齐")} icon={AlignRight} active={item.align === "right"} run={() => edit({ align: "right" })} />
         </div>}
         {item.kind === "shape" && <ShapeInspector key={index} value={item.geometry}
           change={(geometry, merge) => edit({ geometry }, merge)} />}
@@ -295,13 +297,13 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             set={trackOpacity => edit({ trackOpacity }, "trackOpacity")} />
         </>}
         {item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
-          <Range title={hoverControls.includes(item.kind) ? tr("图标与字号", "Icon and text size") : typography ? tr("字号", "Text size") :
-          item.kind === "ring" ? tr("环宽", "Thickness") : tr("圆角", "Radius")}
+          <Range title={hoverControls.includes(item.kind) ? t("图标与字号") : typography ? t("字号") :
+          item.kind === "ring" ? t("环宽") : t("圆角")}
           min={typography ? 8 : item.kind === "ring" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
           value={item.size} set={size => edit(typography ? { size, h: Math.max(item.h, size * 1.2) } : { size })} />}
-        <Range title={tr("不透明度", "Opacity")} min={5} max={100} value={item.opacity}
+        <Range title={t("不透明度")} min={5} max={100} value={item.opacity}
           set={opacity => edit({ opacity })} />
-        <Paint title={tr("颜色", "Color")} value={item.color} set={color => edit({ color })} />
+        <Paint title={t("颜色")} value={item.color} set={color => edit({ color })} />
       </>}
     </aside>
   )
@@ -459,7 +461,7 @@ export function CardStudio({ snap, session, entry }: {
   function add(base: Design, kind: Kind, x?: number, y?: number, shape?: Shape) {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
-      : layer(kind, 0, 0, { text: kind === "text" ? tr("自定义文字", "Your text") : "" })
+      : layer(kind, 0, 0, { text: kind === "text" ? t("自定义文字") : "" })
     if (shape) {
       item.geometry = changeShape(shape)
       item.opacity = 100
@@ -600,17 +602,17 @@ export function CardStudio({ snap, session, entry }: {
       if (key.startsWith("arrow")) revealLayer(stage)
     }
   }
-  const title = tr("卡片画布", "Card canvas")
+  const title = t("卡片画布")
   const scopeNote = <span className="studio-scope-note">
-    <span>{scope == null ? tr("单独设计的设备保留原样。", "Individual overrides stay in place.") :
-      current.now ? tr("仅此设备", "Only this device") : tr("跟随通用，编辑后独立", "Shared until edited")}</span>
-    {scope != null && !d.key && <span>{tr("示例数据", "Sample data")}</span>}
-    {!!modified.size && <span>{tr(`待应用 ${modified.size} 台`, `${modified.size} device drafts`)}</span>}
+    <span>{scope == null ? t("单独设计的设备保留原样。") :
+      current.now ? t("仅此设备") : t("跟随通用，编辑后独立")}</span>
+    {scope != null && !d.key && <span>{t("示例数据")}</span>}
+    {!!modified.size && <span>{t("待应用 {n} 台").replace("{n}", String(modified.size))}</span>}
   </span>
   function material(kind: Kind) {
     const Icon = names[kind][0]
     return <button type="button" disabled={atLimit} key={kind} data-add={kind}
-      aria-label={hoverControls.includes(kind) ? tr("添加", "Add ") + name(kind, target) : undefined}
+      aria-label={hoverControls.includes(kind) ? t("添加{item}").replace("{item}", name(kind, target)) : undefined}
       onPointerDown={e => start(e, { add: kind })}
       onClick={e => { if (e.detail === 0) insert(add(design, kind)) }}>
       <Icon size={16} aria-hidden />{name(kind, target)}
@@ -620,10 +622,10 @@ export function CardStudio({ snap, session, entry }: {
     <Card className="card-studio" data-retain={changed ? "" : undefined} onKeyDown={keys} onPointerMove={e => move(e, false)}
       onPointerUp={e => move(e, true)} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div className="studio-toolbar">
-        <div className="studio-line studio-targets" role="group" aria-label={tr("设计位置", "Card location")}>
+        <div className="studio-line studio-targets" role="group" aria-label={t("设计位置")}>
           {targets.map(key => {
-            const [Icon, cn, en] = titles[key]
-            const title = tr(cn, en)
+            const [Icon, label] = titles[key]
+            const title = t(label)
             return <Button key={key} size="sm" variant={target === key ? "secondary" : "ghost"}
               data-target={key} aria-label={title}
               aria-pressed={target === key} onPress={() => {
@@ -638,34 +640,34 @@ export function CardStudio({ snap, session, entry }: {
           })}
         </div>
         <div className="studio-line">
-          <Tool title={tr("撤销", "Undo")} icon={Undo2} run={() => undo()} disabled={!current.before.length} />
-          <Tool title={tr("重做", "Redo")} icon={Redo2} run={() => undo(true)} disabled={!current.after.length} />
+          <Tool title={t("撤销")} icon={Undo2} run={() => undo()} disabled={!current.before.length} />
+          <Tool title={t("重做")} icon={Redo2} run={() => undo(true)} disabled={!current.after.length} />
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
-            <RotateCcw size={14} />{scope == null ? tr("恢复内置", "Use default") : tr("恢复跟随", "Use shared design")}
+            <RotateCcw size={14} />{scope == null ? t("恢复内置") : t("恢复跟随")}
           </Button>
           <Button ref={applyButton} size="sm" isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
-            <Check size={15} />{starter ? tr("使用模板", "Apply template") :
-              changed ? tr("应用设计", "Apply designs") : tr("已应用", "Applied")}
+            <Check size={15} />{starter ? t("使用模板") :
+              changed ? t("应用设计") : t("已应用")}
           </Button>
         </div>
       </div>
       <div className="studio-scope">
-        <div className="studio-line" role="group" aria-label={tr("应用范围", "Scope")}>
+        <div className="studio-line" role="group" aria-label={t("应用范围")}>
           <Button size="sm" variant={scope == null ? "secondary" : "ghost"} aria-pressed={scope == null}
-            onPress={() => switchScope(null)}>{tr("所有设备", "All devices")}</Button>
+            onPress={() => switchScope(null)}>{t("所有设备")}</Button>
           <Button size="sm" variant={scope != null ? "secondary" : "ghost"} aria-pressed={scope != null}
             isDisabled={!choices.size}
             onPress={() => switchScope(scope ?? (choices.has(device) ? device : devices[0]?.key ?? [...choices.keys()][0]))}>
-            {tr("指定设备", "Specific device")}
+            {t("指定设备")}
           </Button>
         </div>
-        {scope != null && <Select className="studio-owner" aria-label={tr("编辑设备", "Device to edit")}
+        {scope != null && <Select className="studio-owner" aria-label={t("编辑设备")}
           value={scope} onChange={key => key != null && switchScope(String(key))}>
           <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
           <Select.Popover><ListBox>
             {[...choices].map(([key, title]) => (
               <ListBox.Item key={key} id={key} textValue={title}>
-                <span className="truncate" title={key}>{title}</span>
+                <span className="truncate" title={title + "\n" + key}>{title}</span>
                 {modified.has(key) && " •"}<ListBox.ItemIndicator />
               </ListBox.Item>
             ))}
@@ -684,13 +686,13 @@ export function CardStudio({ snap, session, entry }: {
               select(-1)
             }}>
               <Dropdown.Section>
-                <Header>{tr("只复制布局，设备数据不变。", "Copy only the layout. Device data stays the same.")}</Header>
+                <Header>{t("只复制布局，设备数据不变。")}</Header>
                 {copies.map(({ key, title, layout, dirty }) =>
                   <Dropdown.Item key={key} id={key} textValue={title}>
                     <Label className="min-w-0 truncate" title={title}>{title}</Label>
                     <span className="ms-auto text-xs text-muted shrink-0">
-                      {dirty && tr("草稿 · ", "Draft · ")}
-                      {tr(`${layout.items.length} 个图层`, `${layout.items.length} layers`)}
+                      {dirty && t("草稿") + " · "}
+                      {t("{n} 个图层").replace("{n}", String(layout.items.length))}
                     </span>
                   </Dropdown.Item>
                 )}
@@ -700,22 +702,21 @@ export function CardStudio({ snap, session, entry }: {
         </Dropdown>}
         {scope == null && scopeNote}
         {changed && <AlertDialog>
-          <Button className="ms-auto" variant="ghost" size="sm" isDisabled={session.saving}>{tr("放弃草稿", "Discard drafts")}</Button>
+          <Button className="ms-auto" variant="ghost" size="sm" isDisabled={session.saving}>{t("放弃草稿")}</Button>
           <AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
             <AlertDialog.Container>
               <AlertDialog.Dialog className="max-w-md">
                 <AlertDialog.Header>
-                  <AlertDialog.Heading>{tr("放弃所有未应用的卡片设计？", "Discard all unapplied card designs?")}</AlertDialog.Heading>
+                  <AlertDialog.Heading>{t("放弃所有未应用的卡片设计？")}</AlertDialog.Heading>
                 </AlertDialog.Header>
                 <AlertDialog.Body>
                   <p className="text-sm leading-6 text-muted">
-                    {tr("将清除本窗口中所有设备的总览、托盘和悬停草稿。已应用的设计会保留。",
-                      "This clears overview, tray and hover drafts for every device in this window. Applied designs are kept.")}
+                    {t("将清除本窗口中所有设备的总览、托盘和悬停草稿。已应用的设计会保留。")}
                   </p>
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button slot="close" variant="tertiary">{t("取消")}</Button>
-                  <Button slot="close" variant="danger" onPress={discard}>{tr("放弃草稿", "Discard drafts")}</Button>
+                  <Button slot="close" variant="danger" onPress={discard}>{t("放弃草稿")}</Button>
                 </AlertDialog.Footer>
               </AlertDialog.Dialog>
             </AlertDialog.Container>
@@ -723,16 +724,18 @@ export function CardStudio({ snap, session, entry }: {
         </AlertDialog>}
       </div>
       {session.error && <p role="alert">{localizeMessage(session.error)}</p>}
-      {tooLarge && <p role="alert">{tr("设计总大小超过 2 MiB，请减少图层或恢复部分设备跟随。", "Designs exceed 2 MiB. Remove layers or reset some overrides.")}</p>}
+      {tooLarge && <p role="alert">{t("设计总大小超过 2 MiB，请减少图层或恢复部分设备跟随。")}</p>}
       <div className="studio-workbench">
         <div className="studio-editor">
           <div className="studio-preview">
-            {scope != null ? scopeNote : <Select className="studio-example" aria-label={tr("预览设备", "Preview device")}
+            {scope != null ? scopeNote : <Select className="studio-example" aria-label={t("预览设备")}
               value={d.key || "#sample"} onChange={k => setDevice(k === "#sample" ? "" : String(k))}>
               <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
               <Select.Popover><ListBox>
-                <ListBox.Item id="#sample" textValue={tr("示例数据", "Sample data")}>{tr("示例数据", "Sample data")}</ListBox.Item>
-                {devices.map(v => <ListBox.Item key={v.key} id={v.key} textValue={labels.get(v.key)}>{labels.get(v.key)}</ListBox.Item>)}
+                <ListBox.Item id="#sample" textValue={t("示例数据")}>{t("示例数据")}</ListBox.Item>
+                {devices.map(v => <ListBox.Item key={v.key} id={v.key} textValue={labels.get(v.key)}>
+                  <span className="min-w-0 wrap-anywhere" title={labels.get(v.key)}>{labels.get(v.key)}</span>
+                </ListBox.Item>)}
               </ListBox></Select.Popover>
             </Select>}
             <div className="studio-size">
@@ -761,7 +764,7 @@ export function CardStudio({ snap, session, entry }: {
                   onPointerDown={e => start(e, { point: i })} />
               ))}
               {!selected && target === "hover" && <span className="studio-resize"
-                title={tr("拖动调整弹窗宽高", "Drag to resize popup")}
+                title={t("拖动调整弹窗宽高")}
                 onPointerDown={e => {
                   const art = stage.current!
                   const parent = art.parentElement!
@@ -773,21 +776,21 @@ export function CardStudio({ snap, session, entry }: {
             </div>
           </div>
           <div className="studio-help">
-            <span>{atLimit ? tr(`已达 ${limit} 个图层上限`, `${limit}-layer limit reached`) :
-              tr("拖入或点击添加，拖动角点缩放。", "Drag or click to add. Drag corners to resize.")}</span>
+            <span>{atLimit ? t("已达 {n} 个图层上限").replace("{n}", String(limit)) :
+              t("拖入或点击添加，拖动角点缩放。")}</span>
             {target === "hover" && <Button variant="secondary" size="sm"
               isDisabled={!design.items.some(l => hoverControls.includes(l.kind))} onPress={() => {
                 update(cardOnly(design))
                 select(-1)
                 stage.current?.focus({ preventScroll: true })
               }}>
-              <ChevronsDownUp size={15} />{tr("只保留卡片", "Card only")}
+              <ChevronsDownUp size={15} />{t("只保留卡片")}
             </Button>}
             <Button variant="ghost" size="sm" isDisabled={!design.items.length} onPress={() => {
               update({ ...design, items: [] })
               select(-1)
               stage.current?.focus({ preventScroll: true })
-            }}>{tr("清空画布", "Clear canvas")}</Button>
+            }}>{t("清空画布")}</Button>
           </div>
           <div className="studio-tools" data-hover-fields={target === "hover"}>
             {(target === "hover" ? hoverMaterials : materials).map(material)}
@@ -798,13 +801,13 @@ export function CardStudio({ snap, session, entry }: {
           <ShapeShelf disabled={atLimit} start={(e, shape) => start(e, { add: "shape", shape })}
             insert={shape => insert(add(design, "shape", undefined, undefined, shape))} />
           <p className="studio-hint">
-            {target === "hover" && (snap.settings.pinned ? tr("取消固定浮窗后可查看单设备悬停详情。", "Unpin the panel to view a device on hover.") :
-              snap.settings.hover === false ? tr("请在“托盘 → 显示规则”中打开“悬停显示电量”。", "Enable hover previews in Tray → Visibility.") :
-              tr("单设备图标使用此画布，合并图标和固定浮窗使用托盘弹窗。", "Individual icons use this canvas. Shared icons and pinned panels use the tray list."))}{" "}
+            {target === "hover" && (snap.settings.pinned ? t("取消固定浮窗后可查看单设备悬停详情。") :
+              snap.settings.hover === false ? t("请在“托盘 → 显示规则”中打开“悬停显示电量”。") :
+              t("单设备图标使用此画布，合并图标和固定浮窗使用托盘弹窗。"))}{" "}
             {!base && target !== "hover" && (
-              dirty(target) ? tr("应用后恢复内置卡片。", "Apply to restore built-in cards.") :
-              tr("正在预览可编辑模板。", "Previewing the starter template."))}{" "}
-            {tr("方向键微调，Alt + 方向键缩放，Delete 删除，Ctrl + S 应用设计。", "Arrows move, Alt + arrows resize, Delete removes, Ctrl + S applies edits.")}
+              dirty(target) ? t("应用后恢复内置卡片。") :
+              t("正在预览可编辑模板。"))}{" "}
+            {t("方向键微调，Alt + 方向键缩放，Delete 删除，Ctrl + S 应用设计。")}
             {design.items.some(l => l.kind === "runtime") && !snap.settings.record && " " + t("需先开启电量记录。")}
           </p>
         </div>
