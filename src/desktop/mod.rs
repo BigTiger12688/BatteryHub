@@ -22,7 +22,7 @@ mod usb_installer;
 mod window_lifecycle;
 use batteryhub::{
     Device,
-    monitor::{Feed, Monitor, Settings, data_dir},
+    monitor::{Feed, Monitor, Preference, Settings, data_dir},
 };
 use chrono::Utc;
 pub use platform::{quit, repair_library, request_support};
@@ -1161,6 +1161,45 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
     present(&app);
     error.map_or(Ok(()), Err)
 }
+// Replace only the maps actually supplied. An empty map clears that
+// mode's overrides. A device-details or artwork edit keeps both maps.
+fn patch_preference(before: &Preference, patch: &Value) -> Result<Preference, String> {
+    let mut obj = json!(before);
+    for (k, v) in patch.as_object().ok_or("无效的设备设置")? {
+        if k == "query_routes" {
+            continue;
+        }
+        if obj.get(k).is_none() {
+            return Err(format!("无效的设备配置项 {k}"));
+        }
+        obj[k] = v.clone();
+    }
+    let mut p: Preference = serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    if !p.valid_appearance()
+        || (!patch["tray_layout"].is_null() && p.tray_layout.is_none())
+        || (!patch["dock_layout"].is_null() && p.dock_layout.is_none())
+    {
+        return Err("无效的设备设置".into());
+    }
+    p.remember_levels(before);
+    p.alias = p.alias.trim().chars().take(64).collect();
+    p.charge_limit = p.charge_limit.clamp(0, 100);
+    Ok(p)
+}
+
+fn device_sound_changed(before: &Preference, after: &Preference, game: bool) -> bool {
+    before.hidden != after.hidden
+        || before.levels != after.levels
+        || if game {
+            before.game_sound != after.game_sound
+                || before.game_event_tones != after.game_event_tones
+        } else {
+            before.normal_sound != after.normal_sound
+                || before.normal_event_tones != after.normal_event_tones
+                || before.charge_limit != after.charge_limit
+        }
+}
+
 #[tauri::command]
 fn device(
     app: AppHandle,
@@ -1172,28 +1211,12 @@ fn device(
     if !m.devices.iter().any(|d| d.key == key) {
         return Err("设备已移除".into());
     }
-    let mut obj = json!(m.settings.pref(&key));
-    for (k, v) in patch.as_object().ok_or("无效的设备设置")? {
-        if k == "query_routes" {
-            continue;
-        }
-        if obj.get(k).is_none() {
-            return Err(format!("无效的设备配置项 {k}"));
-        }
-        obj[k] = v.clone();
+    let before = m.settings.pref(&key);
+    let mut p = patch_preference(&before, &patch)?;
+    let changed = p.query_mode != before.query_mode;
+    if device_sound_changed(&before, &p, state.game_active.load(Ordering::Acquire)) {
+        app.state::<sounds::Sounds>().alert_changed(Some(&key));
     }
-    let mut p: batteryhub::monitor::Preference =
-        serde_json::from_value(obj).map_err(|e| e.to_string())?;
-    if !p.valid_appearance()
-        || (!patch["tray_layout"].is_null() && p.tray_layout.is_none())
-        || (!patch["dock_layout"].is_null() && p.dock_layout.is_none())
-    {
-        return Err("无效的设备设置".into());
-    }
-    p.remember_levels(&m.settings.pref(&key));
-    p.alias = p.alias.trim().chars().take(64).collect();
-    p.charge_limit = p.charge_limit.clamp(0, 100);
-    let changed = p.query_mode != m.settings.pref(&key).query_mode;
     if changed {
         p.query_routes = if p.query_mode == batteryhub::energy::Interaction::Normal {
             Vec::new()
@@ -1211,17 +1234,6 @@ fn device(
     drop(m);
     if changed || patch.get("keep_connected").is_some() {
         state.request()
-    }
-    let active_sound = if state.game_active.load(Ordering::Acquire) {
-        "game_sound"
-    } else {
-        "normal_sound"
-    };
-    if [active_sound, "hidden", "levels", "charge_limit"]
-        .iter()
-        .any(|k| patch.get(k).is_some())
-    {
-        app.state::<sounds::Sounds>().alert_changed(Some(&key));
     }
     present(&app);
     error.map_or(Ok(()), Err)
@@ -1988,6 +2000,53 @@ mod personalization_tests {
         assert!(!saved.game_overlay.enabled && !saved.game_overlay.includes("b"));
         assert_eq!(saved.game_overlay.edge_devices.unwrap(), ["b"]);
         assert_eq!((saved.game_overlay.opacity, saved.game_overlay.x), (83, 47));
+    }
+
+    #[test]
+    fn device_sound_patches_and_webview_preferences_keep_devices_and_modes_separate() {
+        let mut s = Settings::default();
+        let base = s.pref("a");
+        let normal = json!({"low":"click","critical":"glass","emergency":"pulse","today":"mute","full":"air","likely_full":"wood","charge_limit":"drop"});
+        let game = json!({"low":"glass","critical":"pulse","emergency":"mute"});
+        let p = patch_preference(&base, &json!({"normal_event_tones":normal})).unwrap();
+        assert!(device_sound_changed(&base, &p, false));
+        assert!(!device_sound_changed(&base, &p, true));
+        let both = patch_preference(&p, &json!({"game_event_tones":game})).unwrap();
+        assert!(!device_sound_changed(&p, &both, false));
+        assert!(device_sound_changed(&p, &both, true));
+        let edited =
+            patch_preference(&both, &json!({"alias":"A","order":3,"tray_style":"ring"})).unwrap();
+        assert!(!device_sound_changed(&both, &edited, false));
+        assert!(!device_sound_changed(&both, &edited, true));
+        *s.edit("a") = edited;
+        for hover in [true, false] {
+            let view = view_preference(&s, "a", hover);
+            assert_eq!(view["normal_event_tones"], normal);
+            assert_eq!(view["game_event_tones"], game);
+            assert_eq!(
+                view_preference(&s, "b", hover)["normal_event_tones"],
+                json!({})
+            );
+            assert_eq!(
+                view_preference(&s, "b", hover)["game_event_tones"],
+                json!({})
+            );
+        }
+        for bad in [
+            json!({"normal_event_tones":{"unknown":"glass"}}),
+            json!({"normal_event_tones":{"low":""}}),
+            json!({"game_event_tones":{"critical":"../bad"}}),
+            json!({"game_event_tones":{"full":"click"}}),
+            json!({"game_event_tones":{"low":null}}),
+            json!({"normal_event_tones":42}),
+        ] {
+            assert!(patch_preference(&both, &bad).is_err());
+        }
+        let cleared = patch_preference(&s.pref("a"), &json!({"normal_event_tones":{}})).unwrap();
+        assert!(cleared.normal_event_tones.is_empty());
+        assert_eq!(json!(cleared.game_event_tones), game);
+        assert_eq!(cleared.alias, "A");
+        assert_eq!(cleared.tray_style.as_deref(), Some("ring"));
     }
 
     #[test]

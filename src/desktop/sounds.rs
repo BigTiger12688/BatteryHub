@@ -6,7 +6,6 @@ mod picker_test;
 mod voice;
 use super::Runtime;
 use bank::{Item, Library, RATE};
-pub(super) use bank::{MAX_PCM, valid_pcm};
 use batteryhub::{
     alerts::Alert,
     monitor::{
@@ -15,6 +14,7 @@ use batteryhub::{
     },
 };
 use std::{
+    collections::BTreeMap,
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -30,8 +30,28 @@ use tauri::{
 struct Output {
     player: voice::Player,
     recent: Option<(Instant, u8, String)>,
+    // Building an imported clip can overlap a device edit. Track the last
+    // invalidation per edited device so other queued alerts still play.
+    global_change: u64,
+    device_changes: BTreeMap<String, u64>,
 }
 impl Output {
+    fn invalidate(&mut self, key: Option<&str>, epoch: u64) {
+        if let Some(key) = key {
+            self.device_changes.insert(key.to_owned(), epoch);
+        } else {
+            self.global_change = epoch;
+            self.device_changes.clear();
+        }
+    }
+    fn current(&self, key: &str, token: u64) -> bool {
+        token
+            >= self
+                .device_changes
+                .get(key)
+                .copied()
+                .unwrap_or(self.global_change)
+    }
     fn accept(&self, priority: u8, now: Instant) -> bool {
         self.recent
             .as_ref()
@@ -54,14 +74,7 @@ impl Sounds {
         }
     }
 
-    pub(super) fn restore(&self, id: &str, pcm: &[u8]) -> Result<String, String> {
-        self.library
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .restore(id, pcm)
-    }
-
-    pub(super) fn samples(&self, id: &str) -> Result<Vec<u8>, String> {
+    fn samples(&self, id: &str) -> Result<Vec<u8>, String> {
         if let Some(data) = voice::builtin(id) {
             return Ok(data);
         }
@@ -73,8 +86,8 @@ impl Sounds {
 
     pub fn stop(&self) {
         let mut output = self.output.lock().unwrap_or_else(|e| e.into_inner());
-        self.epoch.fetch_add(1, Ordering::AcqRel);
         self.audition.fetch_add(1, Ordering::AcqRel);
+        output.invalidate(None, self.epoch.fetch_add(1, Ordering::AcqRel) + 1);
         output.recent = None;
         output.player.stop();
     }
@@ -88,11 +101,11 @@ impl Sounds {
     }
     pub fn alert_changed(&self, key: Option<&str>) {
         let mut output = self.output.lock().unwrap_or_else(|e| e.into_inner());
-        self.epoch.fetch_add(1, Ordering::AcqRel);
+        output.invalidate(key, self.epoch.fetch_add(1, Ordering::AcqRel) + 1);
         if output
             .recent
             .as_ref()
-            .is_some_and(|(_, _, playing)| key.is_none_or(|k| playing == k))
+            .is_some_and(|(_, _, playing)| key.is_none_or(|k| k == playing))
         {
             output.recent = None;
             output.player.stop();
@@ -114,14 +127,11 @@ impl Sounds {
         let clip = voice::wave(&data, volume);
         let mut out = self.output.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        let counter = if alert.is_some() {
-            &self.epoch
-        } else {
-            &self.audition
+        let accepted = match alert {
+            Some((priority, key)) => out.current(key, token) && out.accept(priority, now),
+            None => self.audition.load(Ordering::Acquire) == token,
         };
-        if counter.load(Ordering::Acquire) != token
-            || alert.is_some_and(|(p, _)| !out.accept(p, now))
-        {
+        if !accepted {
             return Ok(0);
         }
         if !out.player.play(clip) {
@@ -141,9 +151,7 @@ impl Sounds {
 fn referenced(s: &Settings, id: &str) -> bool {
     s.normal_sound.references(id)
         || s.game_sound.references(id)
-        || s.devices
-            .values()
-            .any(|d| d.normal_sound.as_deref() == Some(id) || d.game_sound.as_deref() == Some(id))
+        || s.devices.values().any(|d| d.references_sound(id))
 }
 
 pub(super) fn on_alerts<'a>(
@@ -153,9 +161,9 @@ pub(super) fn on_alerts<'a>(
 ) {
     let rt = app.state::<Runtime>();
     let sounds = app.state::<Sounds>();
-    let epoch = sounds.epoch.load(Ordering::Acquire);
     let choice = {
         let m = rt.guard();
+        let epoch = sounds.epoch.load(Ordering::Acquire);
         let playback = if game {
             m.settings.game_sound.playback
         } else {
@@ -172,12 +180,13 @@ pub(super) fn on_alerts<'a>(
                             volume,
                             key.to_owned(),
                             playback,
+                            epoch,
                         )
                     })
             })
             .min_by_key(|c| c.0)
     };
-    if let Some((priority, id, volume, key, playback)) = choice {
+    if let Some((priority, id, volume, key, playback, epoch)) = choice {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let rt = handle.state::<Runtime>();
@@ -380,6 +389,26 @@ mod tests {
         );
     }
     #[test]
+    fn changing_one_device_invalidates_only_its_queued_alerts() {
+        let sounds = Sounds::new(true);
+        sounds.alert_changed(Some("a"));
+        {
+            let out = sounds.output.lock().unwrap();
+            assert!(!out.current("a", 0));
+            assert!(out.current("a", 1));
+            assert!(out.current("b", 0));
+        }
+        sounds.alert_changed(Some("b"));
+        assert!(sounds.output.lock().unwrap().current("a", 1));
+        sounds.alert_changed(None);
+        let out = sounds.output.lock().unwrap();
+        assert!(!out.current("a", 1));
+        assert!(!out.current("b", 2));
+        assert!(out.current("a", 3));
+        assert!(out.device_changes.is_empty());
+    }
+
+    #[test]
     fn library_protects_references_even_on_an_offline_device() {
         let mut s = Settings::default();
         let id = format!("local-{}", "a".repeat(64));
@@ -401,6 +430,19 @@ mod tests {
             .insert("critical".into(), id.clone());
         assert!(referenced(&s, &id));
         s.game_sound.event_tones.clear();
+        assert!(!referenced(&s, &id));
+        s.edit("wireless").hidden = true;
+        s.edit("wireless").normal_sound = Some("mute".into());
+        s.edit("wireless")
+            .normal_event_tones
+            .insert("charge_limit".into(), id.clone());
+        assert!(referenced(&s, &id));
+        s.edit("other")
+            .game_event_tones
+            .insert("emergency".into(), id.clone());
+        s.edit("wireless").normal_event_tones.clear();
+        assert!(referenced(&s, &id));
+        s.edit("other").game_event_tones.clear();
         assert!(!referenced(&s, &id));
     }
 }

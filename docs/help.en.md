@@ -78,19 +78,14 @@ Use **Copy from…** to reuse a layout and its artwork for another device on thi
 
 Choose **Add a device state** for charging, full, asleep or disconnected designs. A matching state takes priority over percentage ranges. Unmatched readings use the default design. Devices reporting low, medium or high levels can use those states. Select an icon layer to switch between **Outline** and **Pixel**.
 
-### Export a style to another computer
+### Share tray, taskbar and card styles
 
-1. Open the settings you want to copy and choose **Export style** to save a JSON file. To export a single card or icon, use its editor. The file includes the default design, all conditional designs and their media.
-2. Copy the file to the other computer, open the matching page, tab or editor and choose **Import style**. For example, import a Dashboard card on the Dashboard canvas. If the file is incompatible, check both the page and the canvas.
-3. Check the design, then choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Other settings take effect when you confirm.
+1. Choose **Export style** for a tray icon, taskbar icon or card to save a JSON file. Files exported from a card or icon editor include the default design, all conditional designs and the images they use.
+2. On the other computer, open the matching page or editor, choose **Import style** and select the file. Dashboard cards, tray popups and hover details have separate canvases. For example, import a Dashboard card on the Dashboard canvas.
+3. Check the result and choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Styles imported directly on an appearance page take effect when you confirm.
 
-Each file covers a specific set of settings.
-
-- **Tray icons** exports the combined icon in **Single icon** mode and the shared style in **One per device** mode. Import in the same mode to keep the other mode and individual device designs intact. Export the default switch and size in **Taskbar and displays** separately from the defaults in **Visibility**.
-- **Device settings** has separate files for **Tray appearance**, **Taskbar appearance**, **Position and size** and **Sleep and offline**. To copy the mouse’s taskbar style to the keyboard, export from the mouse’s **Taskbar appearance** tab and import on the same tab for the keyboard. The keyboard keeps its tray style. **Position and size** saves relative coordinates and omits the source display ID. The position applies to the destination device’s display, or the primary display if none is set.
-- **Themes** includes both color palettes, the light or dark mode preference and motion settings. **Low battery alert** saves the three global thresholds in a separate file.
-- **Game mode** saves the appearance of the in-game overlay and low-battery strip. The destination computer keeps its display, device and shortcut settings.
-- **Alert sounds** saves the default sound, sounds by alert type, switches, volume and playback settings for normal and game modes. The file includes any local audio clips used by those settings. The destination computer keeps its device-specific sound and mute settings.
+- **Tray defaults** exports the combined icon in **Single icon** mode and the shared style in **One per device** mode. Import in the same mode to keep the other mode and individual device designs intact.
+- **Individual device styles** are available under **Settings → Tray → Device settings**. Select a device and export **Tray appearance** or **Taskbar appearance** separately. To copy the mouse’s taskbar style to the keyboard, export from the mouse’s **Taskbar appearance** tab and import on the same tab for the keyboard. The keyboard keeps its tray icon.
 
 ### Themes and motion
 
@@ -101,11 +96,14 @@ Each file covers a specific set of settings.
 ### Choose sounds by alert type and device
 
 1. Open **Settings → Alert sounds**. Normal mode and game mode have separate switches, default sounds and volume controls. In normal mode you can also play a sound at full charge or when you reach a charge target. Game sounds are off by default.
-2. Under **Sounds by alert type**, choose **Droplet** for **Low battery**, **Glass tap** for **Battery critical** and a more distinctive sound for **Almost empty**. For each alert type, you can choose **Import and use** to assign a local file, press play to listen, or select **Mute** or **Use default**.
+2. Under **Global sounds by alert type**, choose **Droplet** for **Low battery**, **Glass tap** for **Battery critical** and **Woodblock** for **Almost empty**. For each alert type, you can choose **Import and use** to assign a local file, press play to listen, or select **Mute** or **Use default**.
 3. Normal mode also supports **Less than 8 hours of battery life remaining**, **Fully charged**, **Likely fully charged** and **Charge target reached**. Game mode plays sounds only for new alerts at the three low-battery levels.
-4. Under **Device sounds**, open the keyboard’s **Normal mode** menu and select **Mute**. For the mouse, select **Use alert type settings**. When the battery runs low, the keyboard stays silent and the mouse plays the sound for the current alert type.
+4. Under **Device sounds**, click **Device sounds by alert type** on the right of the keyboard row. Choose **Normal mode** or **Game mode**. For example, in normal mode, mute only **Low battery** on the keyboard and choose **Glass tap** for **Almost empty**. Use the play button on each row to listen. The mouse keeps its own settings.
+5. Choose **Inherit sound** on any row to clear that alert’s override. For example, if the keyboard’s **Device default sound** is **Breeze**, choosing **Inherit sound** for **Almost empty** plays **Breeze**. If the keyboard has no default sound of its own, it uses the global **Almost empty** sound.
 
-Notification settings, the mode switch and volume still control whether you hear an alert. BatteryHub checks the device’s sound or mute setting first, then the alert type, then the mode’s default sound. If you haven’t customized any alert types for that mode, the device menu shows **Use default** in place of **Use alert type settings**.
+Alerts stay silent when the mode or notification is off, or when volume is zero. Setting **Device default sound** to **Mute** silences all alerts for that device in that mode. To mute just one alert, unmute the device first, then choose **Mute** on that alert’s row.
+
+**Sound priority** starts with the device’s sound for this alert type, followed by the device default, the global sound for this alert type and finally the mode default. **Inherit sound** uses the next applicable setting. **Mute** keeps the alert silent even when a lower-priority setting has a sound.
 
 If a sound plays in Settings but you don’t hear it during an alert, check that the corresponding notification is on. The eight-hour warning also requires battery history and low-battery notifications. For charging alerts, enable **Also play when full or at the charge target**. If a sound in the library is marked **In use**, change it in the relevant mode, alert type or device settings before deleting the copy.
 

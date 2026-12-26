@@ -6,6 +6,8 @@ export type Levels = [number, number, number]
 export type Preference = {
   normal_sound?: string | null
   game_sound?: string | null
+  normal_event_tones?: SoundTones
+  game_event_tones?: SoundTones
   display_icon?: string | null
   display_location?: "default" | "tray" | "taskbar" | "both"
   show_offline_icons?: boolean | null

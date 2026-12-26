@@ -11,7 +11,7 @@ use std::{
 };
 
 pub(super) const RATE: usize = 24_000;
-pub(in crate::desktop) const MAX_PCM: usize = RATE * 2 * 8;
+pub(super) const MAX_PCM: usize = RATE * 2 * 8;
 const MAX_ORIGINAL: usize = 12 * 1024 * 1024;
 const NO_SOUND: &str = "sound_missing";
 const BAD: &str = "sound_invalid";
@@ -100,10 +100,6 @@ fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     f.sync_all()
 }
 
-pub(in crate::desktop) fn valid_pcm(pcm: &[u8]) -> bool {
-    pcm.len() <= MAX_PCM && pcm.len().is_multiple_of(2) && pcm.iter().any(|&b| b != 0)
-}
-
 impl Library {
     pub fn new(root: Option<PathBuf>) -> Self {
         Self {
@@ -136,38 +132,6 @@ impl Library {
     /// Little-endian name length (u16), original length (u32), UTF-8
     /// basename, byte-for-byte source, then 24 kHz mono 16-bit PCM.
     pub fn import(&mut self, data: &[u8]) -> Result<Item, String> {
-        self.import_bytes(data, true)
-    }
-
-    // A design carries only the playable clip. Rebuild the WAV locally so
-    // the catalogue ID never depends on a path, a supplied name or a codec.
-    pub fn restore(&mut self, old_id: &str, pcm: &[u8]) -> Result<String, String> {
-        if !imported(old_id) || !valid_pcm(pcm) {
-            return Err(BAD.into());
-        }
-        if self.samples(old_id).as_deref() == Ok(pcm) {
-            return Ok(old_id.to_owned());
-        }
-        let wav: Vec<u8> = super::voice::wave(pcm, 100)
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        let hash = format!("{:x}", Sha256::digest(&wav));
-        let id = format!("local-{hash}");
-        if self.samples(&id).as_deref() == Ok(pcm) {
-            return Ok(id);
-        }
-        let name = format!("BatteryHub-{}.wav", &hash[..12]);
-        let mut data = Vec::with_capacity(6 + name.len() + wav.len() + pcm.len());
-        data.extend((name.len() as u16).to_le_bytes());
-        data.extend((wav.len() as u32).to_le_bytes());
-        data.extend(name.as_bytes());
-        data.extend(wav);
-        data.extend(pcm);
-        self.import_bytes(&data, false).map(|item| item.id)
-    }
-
-    fn import_bytes(&mut self, data: &[u8], repair: bool) -> Result<Item, String> {
         if data.len() < 7 || data.len() > MAX_ORIGINAL + MAX_PCM + 774 {
             return Err(BAD.into());
         }
@@ -179,7 +143,7 @@ impl Library {
         let name = std::str::from_utf8(&data[6..6 + n]).map_err(|_| BAD)?;
         extension(name).ok_or(BAD)?;
         let (source, pcm) = data[6 + n..].split_at(original);
-        if !valid_pcm(pcm) {
+        if pcm.len() > MAX_PCM || !pcm.len().is_multiple_of(2) || !pcm.iter().any(|&b| b != 0) {
             return Err(BAD.into());
         }
         let id = format!("local-{:x}", Sha256::digest(source));
@@ -192,9 +156,6 @@ impl Library {
             repaired: false,
         };
         let Some(root) = self.root.as_ref() else {
-            if !repair && self.temporary.contains_key(&id) {
-                return Err(BAD.into());
-            }
             return Ok(self
                 .temporary
                 .entry(id)
@@ -204,9 +165,6 @@ impl Library {
         };
         let dir = root.join(&id);
         let repairing = directory(&dir);
-        if !repair && repairing {
-            return Err(BAD.into());
-        }
         if let Some(existing) = info(&dir, &id) {
             let ext = extension(&existing.name).ok_or(BAD)?;
             if self.samples(&id).is_ok()
@@ -406,35 +364,6 @@ mod tests {
         fs::remove_dir(path).unwrap();
         fs::remove_dir(root).unwrap();
     }
-    #[test]
-    fn portable_clips_reuse_local_originals_or_generate_stable_wav_ids_without_overwrites() {
-        let pcm = &[0, 0, 1, 0, 2, 0, 3, 0];
-        let mut first = Library::default();
-        let id = first
-            .import(&request("private.mp3", b"original", pcm))
-            .unwrap()
-            .id;
-        assert_eq!(first.restore(&id, pcm).unwrap(), id);
-        let root = std::env::temp_dir().join(format!("bh-clip-{:x}", getrandom::u64().unwrap()));
-        let mut second = Library::new(Some(root.clone()));
-        let next = second.restore(&id, pcm).unwrap();
-        assert_ne!(next, id);
-        assert_eq!(second.restore(&id, pcm).unwrap(), next);
-        assert_eq!(second.samples(&next).unwrap(), pcm);
-        let dir = root.join(&next);
-        assert_eq!(&fs::read(dir.join("original.wav")).unwrap()[44..], pcm);
-        assert!(
-            !fs::read_to_string(dir.join("sound.json"))
-                .unwrap()
-                .contains("private")
-        );
-        fs::write(dir.join("audio.pcm"), b"other").unwrap();
-        assert!(second.restore(&id, pcm).is_err());
-        assert_eq!(fs::read(dir.join("audio.pcm")).unwrap(), b"other");
-        second.remove(&next).unwrap();
-        fs::remove_dir(root).unwrap();
-    }
-
     #[test]
     fn malformed_imports_do_not_create_a_sound() {
         let mut b = Library::new(None);

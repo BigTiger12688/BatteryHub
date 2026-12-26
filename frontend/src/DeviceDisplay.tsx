@@ -329,17 +329,10 @@ export function DeviceAppearance({ focused, ...props }: PanelProps & { focused?:
   return <div className="device-appearance" data-device-panel={panel}>
     <div className="device-section-bar">
       <strong title={label} className="truncate">{label}</strong>
-      <StyleFiles kind={"device-"+panel} key={d.key+":"+panel} data={d.pref} parse={v=>deviceFile(v,panel)}
-        compact disabled={disabled} editor={!props.applyDesign}
-        apply={async patch=>{
-          if (patch.dock_position) {
-            const monitor = d.pref.dock_position?.monitor || d.taskbar?.position?.monitor ||
-              (await call<{monitor:string;primary:boolean}[]>("taskbars")).find(x=>x.primary)?.monitor
-            if (!monitor) throw new Error("display")
-            patch.dock_position.monitor=monitor
-          }
-          await (props.applyDesign ?? props.patch)(patch)
-        }} />
+      {(panel==="tray" || panel==="taskbar") &&
+        <StyleFiles kind={"device-"+panel} key={d.key+":"+panel} data={d.pref} parse={v=>deviceFile(v,panel)}
+          compact disabled={disabled} editor={!props.applyDesign}
+          apply={async patch=>{ await (props.applyDesign ?? props.patch)(patch) }} />}
       <Options label={label + " · " + t("独立图标设计")} value={panel} disabled={disabled}
         choices={[["tray","托盘外观"],["taskbar","任务栏外观"],["position","位置与大小"],["visibility","休眠与离线"]]}
         select={setPanel} />

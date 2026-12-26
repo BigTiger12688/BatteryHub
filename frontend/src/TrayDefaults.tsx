@@ -329,7 +329,7 @@ export function TrayDefaults(props: Props) {
         <Battery size={17} aria-hidden />{t("托盘默认样式")}
       </Card.Title>
       <StyleFiles key={mode} kind={"tray-"+mode}
-        data={{...props.snap.settings,tray_auto_show:props.snap.settings.tray_auto_show ?? true}}
+        data={props.snap.settings}
         parse={value=>trayFile(value,mode==="single")} apply={props.save} />
     </div>
     <div className="tray-profiles"><Profile key={mode} {...props} /></div>

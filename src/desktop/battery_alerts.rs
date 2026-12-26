@@ -954,6 +954,14 @@ mod tests {
             ..Default::default()
         };
         settings.edit(&d.key).charge_limit = 80;
+        settings
+            .edit(&d.key)
+            .normal_event_tones
+            .insert("charge_limit".into(), "pulse".into());
+        settings
+            .edit(&d.key)
+            .normal_event_tones
+            .insert("low".into(), "glass".into());
         let mut alerts = batteryhub::alerts::Alerts::default();
         let mut poll =
             |device: &Device| alerts.evaluate_notice(device, [20, 10, 5], true, true, 80, false);
@@ -964,6 +972,21 @@ mod tests {
         let notice = Notice::new("en", &settings, &part, event);
         let refreshed = notice.refreshed(&settings, &d).unwrap();
         assert_eq!(refreshed.card["stage"], "target");
+        assert_eq!(notice.key, d.key);
+        assert_eq!(
+            settings.alert_sound(&notice.key, notice.event, false),
+            Some(("pulse", 35))
+        );
+        d.batteries[0].percent = 19;
+        let (left, event) = poll(&d).unwrap();
+        let low = Notice::new("en", &settings, &left, event);
+        assert_eq!(low.key, d.key);
+        assert_eq!(low.part.as_deref(), Some("Left"));
+        assert_eq!(low.event, Alert::Low);
+        assert_eq!(
+            settings.alert_sound(&low.key, low.event, false),
+            Some(("glass", 35))
+        );
         assert_eq!(refreshed.card["percent"], 100);
         assert_eq!(refreshed.card["name"], "Earbuds · Right");
 

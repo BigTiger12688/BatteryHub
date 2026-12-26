@@ -1,11 +1,9 @@
-import { StyleFiles } from "./StyleFiles"
-import { lowSoundEvents, soundEvents, soundFile } from "./styleDocument"
 import { Options } from "./DeviceDisplay"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Button, Card, Label, ListBox, NumberField, Select, Slider, Switch } from "@heroui/react"
 import { AudioLines, BellRing, ChevronRight, Gamepad2, Headphones, Play, Square, Trash2, Upload, Volume2, VolumeX } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
-import { call, type Device, type Settings, type Snapshot, type SoundEvent, type SoundTones, type SoundProfile } from "./model"
+import { call, type Device, type Preference, type Settings, type Snapshot, type SoundEvent, type SoundTones, type SoundProfile } from "./model"
 import { deviceIcon } from "./Devices"
 import { DeviceSearch } from "./DeviceSearch"
 import { deviceMatcher } from "./deviceMatcher"
@@ -18,6 +16,8 @@ import "./sounds.css"
 const tones = [
   ["drop","水滴"], ["glass","玻璃轻响"], ["wood","木鱼"], ["pulse","柔和脉冲"], ["air","微风"], ["click","轻扣"],
 ] as const
+const lowSoundEvents = ["low","critical","emergency"] as const
+const soundEvents = [...lowSoundEvents,"today","full","likely_full","charge_limit"] as const satisfies readonly SoundEvent[]
 const fields = ["normal_sound","game_sound"] as const
 type Field = typeof fields[number]
 const timing = { loop_enabled:false, play_count:3, interval_ms:500 }
@@ -87,15 +87,15 @@ function Listen({ uid, name, tone, volume, player }: {
   </Button>
 }
 
-function ToneSelect({ uid, name, value, fallback, followsEvents, volume, entries, set, player }: {
-  uid:string; name:string; value:string; fallback?:string; followsEvents?:boolean; volume:number
+function ToneSelect({ uid, name, value, fallback, inheritedLabel, followsEvents, volume, entries, set, player }: {
+  uid:string; name:string; value:string; fallback?:string; inheritedLabel?:string; followsEvents?:boolean; volume:number
   entries:Entry[]; set:(id:string)=>void; player:Player
 }) {
   const inherited = fallback && value === "inherit"
   const current = inherited ? fallback : value
   const label = entries.find(([id]) => id === current)?.[1]
-  const choices: Entry[] = fallback ? [["inherit", followsEvents ? t("跟随状态设置") : t("跟随默认") + " · " +
-    (entries.find(([id]) => id === fallback)?.[1] ?? t("声音缺失"))], ["mute", t("静音")], ...entries] : [...entries]
+  const choices: Entry[] = fallback ? [["inherit", followsEvents ? t("跟随状态设置") : (inheritedLabel ?? t("跟随默认")) + " · " +
+    (fallback==="mute" ? t("静音") : entries.find(([id]) => id === fallback)?.[1] ?? t("声音缺失"))], ["mute", t("静音")], ...entries] : [...entries]
   if (!choices.some(([id]) => id === value)) choices.push([value,t("声音缺失")])
   const feedback = player.notice?.uid === uid ? player.notice : null
   return <div className="tone-choice">
@@ -180,27 +180,53 @@ function Profile({ field, config, patch, entries, player }: {
   </Card>
 }
 
-function DeviceSound({ d, name, profiles, entries, player, report }: {
-  d: Device; name:string; profiles:Record<Field,SoundProfile>; entries:Entry[]; player:Player; report:(e:unknown,uid?:string)=>void
+const eventField = { normal_sound:"normal_event_tones", game_sound:"game_event_tones" } as const
+
+function DeviceSound({ d, name, profiles, settings, entries, player, report }: {
+  d:Device; name:string; profiles:Record<Field,SoundProfile>; settings:Settings
+  entries:Entry[]; player:Player; report:(e:unknown,uid?:string)=>void
 }) {
-  const [pref, stage] = usePendingAppearance(d.pref)
+  const [expanded, expand] = useState(false)
+  const panel = useId()
+  const [base, stage] = usePendingAppearance(d.pref)
+  const [normal,stageNormal] = useEventTones(d.pref.normal_event_tones)
+  const [game,stageGame] = useEventTones(d.pref.game_event_tones)
+  const pref = {...base, normal_event_tones:normal, game_event_tones:game}
+  const count = Object.keys(normal).length + Object.keys(game).length
   const Icon = deviceIcon(d)
-  function assign(k:Field,v:string) {
-    if (player.playing === k + ":" + d.key) player.stop()
-    const patch = { [k]: v === "inherit" ? null : v }
-    const rollback = stage(patch)
+  async function save(patch:Partial<Preference>) {
+    player.stop()
     report("")
-    void call("device",{key:d.key,patch}).catch(e=>{rollback(); report(e,k + ":" + d.key)})
+    const undo = stage(patch)
+    const undoNormal = patch.normal_event_tones && stageNormal(patch.normal_event_tones)
+    const undoGame = patch.game_event_tones && stageGame(patch.game_event_tones)
+    try { await call("device",{key:d.key,patch}) }
+    catch (e) { undo(); undoNormal?.(); undoGame?.(); throw e }
   }
+  function assign(k:Field,v:string) {
+    void save({[k]:v==="inherit"?null:v}).catch(e=>report(e,k+":"+d.key))
+  }
+  const title = t("设备状态声音")+" · "+name
   return <div className="sound-row" data-sound-device={d.key}>
     <div className="sound-name"><Icon size={18} aria-hidden /><span>{name}</span></div>
     {fields.map(k => <div key={k} className="sound-cell">
       <span>{modeStatus(k,profiles[k])}</span>
-      <ToneSelect name={name + " · " + modeName(k)} uid={k + ":" + d.key} value={pref[k] ?? "inherit"}
+      <ToneSelect name={name + " · " + modeName(k) + " · " + t("设备默认声音")}
+        uid={k + ":" + d.key} value={pref[k] ?? "inherit"}
         fallback={profiles[k].tone} followsEvents={!!Object.keys(profiles[k].event_tones ?? {}).length}
-        volume={profiles[k].volume} entries={entries} player={player}
-        set={v => assign(k,v)} />
+        volume={profiles[k].volume} entries={entries} player={player} set={v=>assign(k,v)} />
     </div>)}
+    <Button className="sound-expand" size="sm" variant={expanded?"secondary":"ghost"}
+      aria-label={title} aria-expanded={expanded} aria-controls={expanded?panel:undefined}
+      isDisabled={player.busy} onPress={()=>{ player.stop(); expand(!expanded) }}>
+      <span>{t("设备状态声音")}</span>{count>0 && <b>{count}</b>}<ChevronRight size={15} aria-hidden />
+    </Button>
+    {expanded && <section className="sound-device-events" id={panel} aria-label={title}>
+      <EventSounds profiles={profiles} settings={settings} entries={entries} player={player}
+        device={{key:d.key,name,pref}}
+        assign={(field,tones,uid)=>void save({[eventField[field]]:tones}).catch(e=>report(e,uid))}
+        />
+    </section>}
   </div>
 }
 
@@ -213,66 +239,83 @@ const eventNames: Record<SoundEvent,string> = {
   full:"已充满", likely_full:"可能已充满", charge_limit:"已达到充电目标",
 }
 
-function EventSounds({ profiles, settings, entries, player, patch }: {
+type EventDevice = {key:string; name:string; pref:Preference}
+
+function EventSounds({ profiles, settings, entries, player, assign, device }: {
   profiles:Record<Field,SoundProfile>; settings:Settings; entries:Entry[]; player:Player
-  patch:(field:Field, change:Partial<SoundProfile>)=>void
+  device?:EventDevice
+  assign:(field:Field, choices:SoundTones, uid:string)=>void
 }) {
   const [field, select] = useState<Field>("normal_sound")
   const profile = profiles[field]
   const events = field === "game_sound" ? lowSoundEvents : soundEvents
+  const specific = device?.pref[field]
+  const choices = device ? device.pref[eventField[field]] : profile.event_tones
+  const latest = useRef(choices)
+  latest.current = choices
+  const low = settings.low_alerts && !device?.pref.levels?.every(n=>n===0)
   function available(event:SoundEvent) {
-    if (!profile.enabled || !profile.volume) return false
+    if (!profile.enabled || !profile.volume || specific==="mute") return false
     switch (event) {
-      case "today": return settings.low_alerts && settings.warn_today && settings.record
+      case "today": return low && settings.warn_today && settings.record
       case "full": case "likely_full": return profile.charge && settings.full
-      case "charge_limit": return profile.charge
-      default: return settings.low_alerts
+      case "charge_limit": return profile.charge && (!device || (device.pref.charge_limit>0 && device.pref.charge_limit<100))
+      default: return low
     }
   }
-  const title = t("按状态设置声音")
-  const latest = useRef(profiles)
-  latest.current = profiles
-  function assign(event:SoundEvent, tone:string) {
-    const next = {...latest.current[field].event_tones}
+  function edit(event:SoundEvent, tone:string, uid:string) {
+    const next = {...latest.current}
     if (tone === "inherit") delete next[event]
     else next[event] = tone
-    patch(field, { event_tones:next })
+    assign(field,next,uid)
   }
-  return <Card className="personal-panel sound-events">
+  const title = device ? device.name : t("全局状态声音")
+  return <>
     <div className="sound-heading">
-      <Card.Title className="settings-title"><BellRing size={17} />{title}</Card.Title>
+      {device ? <strong>{title}</strong> : <Card.Title className="settings-title"><BellRing size={17} />{title}</Card.Title>}
       <Options label={title} value={field} disabled={player.busy}
         choices={[["normal_sound","普通模式"],["game_sound","游戏模式"]]}
         select={next=>{ if (next!==field) { player.stop(); select(next) } }} />
     </div>
-    <p className="sound-note">{t("按提醒类型播放不同的声音。单独设置的设备声音优先。")}</p>
+    <p className="sound-note">{device ? specific==="mute"
+      ? t("该设备已静音。更改设备默认声音后，状态声音才会生效。") : t("为这台设备单独设置各类提醒的声音。")
+      : t("按提醒类型播放不同的声音。单独设置的设备声音优先。")}</p>
     <div className="sound-events-list" data-mode={field}>
       {events.map(event=>{
         const label = t(eventNames[event])
+        const uid=field+":event:"+event+(device?":"+device.key:"")
+        const fallback=device ? specific ?? profile.event_tones?.[event] ?? profile.tone : profile.tone
         return <div key={event} className="sound-event" data-event={event}>
-          <span>{label}{!available(event) && <small> · {t("已关闭")}</small>}</span>
-          <ToneSelect uid={field+":event:"+event} name={modeName(field)+" · "+label}
-            value={profile.event_tones?.[event] ?? "inherit"} fallback={profile.tone}
-            volume={profile.volume} entries={entries} player={player} set={tone=>assign(event,tone)} />
+          <span>{label}{!available(event) && <small>{t("已关闭")}</small>}</span>
+          <ToneSelect uid={uid} name={(device ? device.name+" · " : "")+modeName(field)+" · "+label}
+            value={choices?.[event] ?? "inherit"} fallback={fallback} inheritedLabel={device?t("跟随上级"):undefined}
+            volume={profile.volume} entries={entries} player={player} set={tone=>edit(event,tone,uid)} />
         </div>
       })}
     </div>
-  </Card>
+  </>
 }
 
 const noTones:SoundTones={}
-function useSoundProfile(current:SoundProfile) {
-  const [profile, stage] = usePendingAppearance(current)
+function useEventTones(current:SoundTones=noTones) {
   // Reconcile each status separately, even when snapshots coalesce quick edits.
-  const [choices, stageChoices] = usePendingAppearance(current.event_tones ?? noTones)
-  const event_tones:SoundTones = {}
-  for(const event of soundEvents) if(choices[event]) event_tones[event]=choices[event]
-  function update(next:Partial<SoundProfile>) {
-    if (!next.event_tones) return stage(next)
+  const [choices, stage] = usePendingAppearance(current)
+  const tones:SoundTones = {}
+  for(const event of soundEvents) if(choices[event]) tones[event]=choices[event]
+  function update(next:SoundTones) {
     const changes:SoundTones={}
     for(const event of soundEvents)
-      if (event_tones[event] !== next.event_tones[event]) changes[event]=next.event_tones[event]
-    return stageChoices(changes)
+      if (tones[event] !== next[event]) changes[event]=next[event]
+    return stage(changes)
+  }
+  return [tones,update] as const
+}
+
+function useSoundProfile(current:SoundProfile) {
+  const [profile, stage] = usePendingAppearance(current)
+  const [event_tones, stageChoices] = useEventTones(current.event_tones)
+  function update(next:Partial<SoundProfile>) {
+    return next.event_tones ? stageChoices(next.event_tones) : stage(next)
   }
   return [{...profile,event_tones},update] as const
 }
@@ -353,7 +396,9 @@ export function SoundSettings({ snap, save }: Props) {
     ? f.name + " · " + f.id.slice(6,12) : f.name]))
   for (const f of files) entries.push([f.id,labels.get(f.id)!])
   const used = new Set([normal.tone,game.tone,...Object.values(normal.event_tones),
-    ...Object.values(game.event_tones),...snap.devices.flatMap(d=>[d.pref.normal_sound,d.pref.game_sound])])
+    ...Object.values(game.event_tones),...snap.devices.flatMap(({pref})=>[
+      pref.normal_sound,pref.game_sound,...Object.values(pref.normal_event_tones ?? {}),
+      ...Object.values(pref.game_event_tones ?? {})])])
   async function upload(target?:Destination) {
     if (importing.current) return
     importing.current = true
@@ -388,25 +433,29 @@ export function SoundSettings({ snap, save }: Props) {
   const visible = snap.devices.filter(d => !d.pref.hidden)
   const rows = visible.filter(d => test(d,names.get(d.key)))
   return <>
-    <div className="col-span-full">
-      <StyleFiles kind="sounds" data={profiles} parse={soundFile} disabled={busy}
-        apply={async (loaded, ids)=>{
-          stop()
-          for(const profile of Object.values(loaded)) {
-            profile.tone=ids[profile.tone] ?? profile.tone
-            profile.event_tones ??= {}
-            for(const event of soundEvents) {
-              const id=profile.event_tones[event]
-              if (id && ids[id]) profile.event_tones[event]=ids[id]
-            }
-          }
-          show(await call<Library>("sound_library"))
-          await save(loaded)
-        }} />
-    </div>
     {fields.map(k => <Profile key={k} field={k} config={profiles[k]} entries={entries}
       patch={next=>patch(k,next)} player={player} />)}
-    <EventSounds profiles={profiles} settings={snap.settings} entries={entries} player={player} patch={patch} />
+    <Card className="personal-panel sound-devices">
+      <div className="sound-heading">
+        <Card.Title className="settings-title"><Headphones size={17} />{t("设备提示音")}</Card.Title>
+        {visible.length > 4 && <DeviceSearch value={query} onChange={search} />}
+      </div>
+      <p className="sound-note">{t("展开设备后，可为每种提醒单独选音或静音。")}</p>
+      {snap.settings.low_alerts === false && <p className="sound-note">{t("低电量通知已关闭。若要播放低电提示音，请先在「低电提醒」中开启通知。")}</p>}
+      {rows.length ? <div className="sound-table">
+        <div className="sound-row sound-head"><span>{t("设备")}</span>
+          {fields.map(k=><span key={k}>{modeStatus(k,profiles[k])}</span>)}
+          <span aria-hidden />
+        </div>
+        {rows.map(d=><DeviceSound key={d.key} d={d} name={names.get(d.key) ?? d.title} profiles={profiles}
+          player={player} entries={entries} settings={snap.settings} report={report}
+          />)}
+      </div> : <p className="sound-note">{t(query?"没有匹配的设备":"暂无设备")}</p>}
+    </Card>
+    <Card className="personal-panel sound-events">
+      <EventSounds profiles={profiles} settings={snap.settings} entries={entries} player={player}
+        assign={(k,event_tones)=>patch(k,{event_tones})} />
+    </Card>
     <Card className="personal-panel sound-library">
       <div className="sound-heading">
         <Card.Title className="settings-title"><AudioLines size={17} />{t("声音库")}</Card.Title>
@@ -443,21 +492,6 @@ export function SoundSettings({ snap, save }: Props) {
       <p className="sound-note">{t("支持 WAV、MP3、FLAC、OGG 等音频，最大 12 MB。保留原文件副本，提示时最多播放前 8 秒。")}</p>
       {snap.demo ? <p className="sound-note">{t("演示模式仅在本次运行中保留声音。")}</p>
         : library.folder && <p className="sound-folder">{t("副本位置")} · <span>{library.folder}</span></p>}
-    </Card>
-    <Card className="personal-panel sound-devices">
-      <div className="sound-heading">
-        <Card.Title className="settings-title"><Headphones size={17} />{t("设备提示音")}</Card.Title>
-        {visible.length > 4 && <DeviceSearch value={query} onChange={search} />}
-      </div>
-      <p className="sound-note">{t("每台设备可单独选声音。模式开关和设备静音仍然优先，试听不会更改设置。")}</p>
-      {snap.settings.low_alerts === false && <p className="sound-note">{t("低电量通知已关闭。若要播放低电提示音，请先在「低电提醒」中开启通知。")}</p>}
-      {rows.length ? <div className="sound-table">
-        <div className="sound-row sound-head"><span>{t("设备")}</span>
-          {fields.map(k=><span key={k}>{modeStatus(k,profiles[k])}</span>)}
-        </div>
-        {rows.map(d=><DeviceSound key={d.key} d={d} name={names.get(d.key) ?? d.title} profiles={profiles}
-          player={player} entries={entries} report={report} />)}
-      </div> : <p className="sound-note">{t(query?"没有匹配的设备":"暂无设备")}</p>}
     </Card>
   </>
 }

@@ -17,8 +17,6 @@ import { matches } from "./displayLayout"
 import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
 import { cellName, iconReading } from "./reading"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { StyleFiles } from "./StyleFiles"
-import { gameFile } from "./styleDocument"
 import "./game-overlay.css"
 
 const defaults: GameOverlay = {
@@ -322,13 +320,10 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
       <Card.Title className="settings-title flex items-center gap-2">
         <Scan size={17} aria-hidden />{t("游戏电量浮窗")}
       </Card.Title>
-      <div className="flex flex-wrap gap-3 items-center">
-      <StyleFiles kind="game" parse={gameFile} data={c} disabled={status?.editing}
-        apply={game_overlay => save({game_overlay})} />
       <Switch aria-label={t("游戏电量浮窗")} isSelected={c.enabled} onChange={enabled => patch({enabled})}>
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
-    </div></div>
+    </div>
     <div className="game-stage">
       {selected.length > 0 ? <div className="game-demo" style={{ opacity:c.opacity/100 }} aria-hidden>
         <NativeBadgePreview command="preview_game_overlay"

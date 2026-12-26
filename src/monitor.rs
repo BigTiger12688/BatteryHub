@@ -74,6 +74,10 @@ pub struct Preference {
     pub alias: String,
     pub normal_sound: Option<String>,
     pub game_sound: Option<String>,
+    // Missing event entries inherit the device's mode default, then the
+    // global profile. Keep empty maps visible for partial desktop updates.
+    pub normal_event_tones: BTreeMap<String, String>,
+    pub game_event_tones: BTreeMap<String, String>,
     /// Presentation only. Leave the hardware classification and driver intact.
     pub display_icon: Option<crate::DeviceIcon>,
     pub display_location: DisplayLocation,
@@ -129,8 +133,7 @@ impl Preference {
 
     pub fn valid_appearance(&self) -> bool {
         use icon_layout::color;
-        self.normal_sound.as_deref().is_none_or(sounds::override_ok)
-            && self.game_sound.as_deref().is_none_or(sounds::override_ok)
+        self.valid_sounds()
             && self.tray_image.as_deref().is_none_or(valid_icon_image)
             && self.dock_image.as_deref().is_none_or(valid_icon_image)
             && self.tray_layout.as_ref().is_none_or(|layout| {
@@ -398,12 +401,7 @@ impl Settings {
         for pref in s.devices.values_mut() {
             icon_layout::restore_artwork(&mut pref.tray_layout, &mut pref.tray_image, true);
             icon_layout::restore_artwork(&mut pref.dock_layout, &mut pref.dock_image, true);
-            if !pref.normal_sound.as_deref().is_none_or(sounds::override_ok) {
-                pref.normal_sound = None;
-            }
-            if !pref.game_sound.as_deref().is_none_or(sounds::override_ok) {
-                pref.game_sound = None;
-            }
+            pref.restore_sounds();
         }
         if !s.game_overlay.valid() {
             s.game_overlay = GameOverlay::default();

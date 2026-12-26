@@ -10,7 +10,7 @@ type Props<T> = {
   kind: string
   data: unknown
   parse: (input: unknown) => T
-  apply: (value: T, sounds: Record<string,string>) => Promise<void> | void
+  apply: (value: T) => Promise<void> | void
   disabled?: boolean
   editor?: boolean
   compact?: boolean
@@ -31,10 +31,10 @@ export function StyleFiles<T>({ kind, data, parse, apply, editor, compact = edit
   async function restore(input: ReturnType<typeof decodeStyle<T>>) {
     setBusy("import")
     try {
-      const ids = await call<Record<string,string>>("import_design_assets", input.assets)
+      await call<void>("import_design_assets", input.assets)
       if (!active.current) return
       if (input.assets.media.length) refreshStudioMedia(input.assets.media)
-      await apply(input.data, ids)
+      await apply(input.data)
       toast.success(t(editor ? "已载入编辑器，保存后生效。" : "样式已导入"))
     } catch(e) { failed(e) }
     finally { setBusy(undefined) }

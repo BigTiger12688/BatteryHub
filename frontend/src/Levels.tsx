@@ -1,5 +1,3 @@
-import { StyleFiles } from "./StyleFiles"
-import { levelFile } from "./styleDocument"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, Monitor, RotateCcw } from "lucide-react"
@@ -81,7 +79,6 @@ export function Meter({ pixels, size, scale = 1 }: { pixels?: MeterImage | numbe
 }
 
 type EditorProps = {
-  files?: ReactNode
   levels: Levels
   onChange: (next: Levels) => void
   deviceName: string
@@ -92,7 +89,7 @@ type EditorProps = {
   quiet?: boolean
 }
 
-export function LevelEditor({ files, levels, onChange, deviceName, settings, deviceKey, draft, compact = false, quiet = false }: EditorProps) {
+export function LevelEditor({ levels, onChange, deviceName, settings, deviceKey, draft, compact = false, quiet = false }: EditorProps) {
   const dark = useDarkMode(settings.dark)
   const size = compact ? 28 : 44
   const side = useMeterSide(size)
@@ -251,8 +248,7 @@ export function LevelEditor({ files, levels, onChange, deviceName, settings, dev
     <>
       <Card className="level-card">
         <div className="flex items-center justify-between gap-2">
-          <Card.Title className="flex-1">{t("低电量阈值")}</Card.Title>
-          {files}
+          <Card.Title>{t("低电量阈值")}</Card.Title>
           <Button
             size="sm"
             variant="ghost"
@@ -279,7 +275,6 @@ export function LevelEditor({ files, levels, onChange, deviceName, settings, dev
 }
 
 export function LevelSettings({
-  save,
   settings,
   device,
   change,
@@ -287,7 +282,6 @@ export function LevelSettings({
   soundLink,
 }: {
   quiet?: boolean
-  save: (p:Partial<Settings>)=>Promise<void>
   soundLink: ReactNode
   settings: Settings
   device?: Device
@@ -295,7 +289,7 @@ export function LevelSettings({
 }) {
   return (
     <>
-      <LevelEditor files={<StyleFiles compact kind="levels" data={settings} parse={levelFile} apply={save} />}
+      <LevelEditor
         quiet={quiet} settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })}
         deviceName={device?.title ?? t("无线键盘")} deviceKey={device?.key} />
       <Card className="alert-toggle">

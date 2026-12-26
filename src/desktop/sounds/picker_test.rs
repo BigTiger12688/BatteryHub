@@ -193,9 +193,8 @@ fn native_design_picker_saves_and_opens_with_owner_and_cancels_both_dialogs() {
     use crate::desktop::design_files::{open_dialog, save_dialog};
     isolated(|owner, folder| {
         let path = folder.join("主题 设计.json");
-        let text =
-            r#"{"format":"BatteryHub.Design","version":1,"kind":"theme","data":{},"assets":[]}"#;
-        let save = |hwnd| save_dialog(hwnd, "theme", text);
+        let text = r#"{"format":"BatteryHub.Design","version":1,"kind":"card-overview","data":{},"assets":[]}"#;
+        let save = |hwnd| save_dialog(hwnd, "card-overview", text);
         assert!(drive(owner, Some(&path), save));
         assert_eq!(
             drive(owner, Some(&path), open_dialog).as_deref(),
