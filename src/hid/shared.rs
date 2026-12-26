@@ -368,23 +368,13 @@ mod tests {
         let w = engine::report((0x3151, 0x5007), "Slots");
         [0, 1].map(|i| w.frames[i].decode(r))
     }
-    fn extended_battery(r: &[u8]) -> Option<Reading> {
-        let route = engine::config("A8A5:2255")
-            .wireless
-            .unwrap()
-            .routes
-            .remove(0);
-        let d = route.decode(&engine::report_by_id("A8A5:2255", &route.report)?, r, false)?;
-        Reading::new(d.percent.try_into().ok()?, d.charging)
-    }
-    fn mouse_protocol(name: &str) -> Option<String> {
+    fn mouse_route(name: &str) -> Option<mice::Route> {
         engine::config("A8A5:2255")
             .wireless
             .unwrap()
             .routes
             .into_iter()
             .find(|r| r.kind == "mouse" && r.names.as_ref().is_some_and(|n| n.accepts(name)))
-            .map(|r| r.report)
     }
     #[test]
     fn probe_replays_model_offsets_and_guard() {
@@ -405,24 +395,44 @@ mod tests {
     }
     #[test]
     fn shared_id_routes_known_products_and_replays_extended_reports() {
-        assert_eq!(mouse_protocol("  MCHOSE G7 "), Some("Extended".into()));
-        assert_eq!(mouse_protocol("AJ139"), Some("Standard".into()));
+        let route = mouse_route("  MCHOSE G7 ").unwrap();
+        assert_eq!(route.report, "Extended");
+        assert_eq!(mouse_route("AJ139").unwrap().report, "Standard");
         for name in ["VGN N87", "MCHOSE G75", "USB Receiver", ""] {
-            assert_eq!(mouse_protocol(name), None);
+            assert!(mouse_route(name).is_none());
         }
-        for (seq, pct) in [(0x60, 83), (0x61, 84)] {
-            let mut r = [0, 0xAA, 0x30, 0xA5, seq, 10, 1, 1, 1, pct, 0];
+        let wire = engine::report_by_id("A8A5:2255", &route.report).unwrap();
+        assert_eq!(wire.collection, (0xff01, 0x0010));
+        assert!(route.accepts(2, wire.collection, (65, 65, 0)));
+        assert!(!route.accepts(1, wire.collection, (65, 65, 0)));
+
+        // wadezyj, issue #4. Only the request has a known zero-padded tail.
+        // The two replies are the captured prefixes, with no invented bytes.
+        let mut frames = include_str!("../../tests/fixtures/mchose-g7.hex")
+            .lines()
+            .map(|line| {
+                line.split_ascii_whitespace()
+                    .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+                    .collect::<Vec<_>>()
+            });
+        let mut request = frames.next().unwrap();
+        request.resize(65, 0);
+        assert_eq!(wire.request, request);
+        let decode = |frame: &[u8]| route.decode(&wire, frame, false);
+        for pct in [83, 84] {
+            let mut r = frames.next().unwrap();
             for frame in [&r[..], &r[1..]] {
-                let level = extended_battery(frame).unwrap();
-                assert_eq!((level.percent, level.charging), (pct, false));
+                let level = decode(frame).unwrap();
+                assert_eq!((level.percent, level.charging), (i32::from(pct), false));
             }
-            assert!(extended_battery(&r[..10]).is_none());
+            assert!(decode(&r[..10]).is_none());
             r[9] = 101;
-            assert!(extended_battery(&r).is_none());
+            assert!(decode(&r).is_none());
             r[9] = pct;
             r[5] = 11;
-            assert!(extended_battery(&r).is_none());
+            assert!(decode(&r).is_none());
         }
+        assert!(frames.next().is_none());
     }
     #[test]
     fn rongyuan_dual_slot_without_ghosts() {
