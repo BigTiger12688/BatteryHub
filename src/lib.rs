@@ -26,7 +26,8 @@ pub struct Component {
 }
 
 impl Component {
-    pub(crate) fn reporting(&self) -> bool {
+    /// A live cell reading, safe for both alert and display decisions.
+    pub fn reporting(&self) -> bool {
         self.online
             && (0..=100).contains(&self.percent)
             && !matches!(
@@ -61,7 +62,7 @@ fn zero(n: &u32) -> bool {
     *n == 0
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceIcon {
     Mouse,
@@ -343,7 +344,17 @@ impl Device {
             .filter(|t| *t <= now)
             .map(|t| now.saturating_sub(t))
             .into();
-        row["asleep"] = (reason == "sleeping" && !d.holding()).into();
+        row["asleep"] = d.sleeping_for_display().into();
+    }
+
+    /// Share the snapshot's sleep classification with native tray and taskbar filters.
+    pub fn sleeping_for_display(&self) -> bool {
+        self.connected
+            && self.asleep
+            && !self.poll_deferred
+            && !self.no_response
+            && !self.radio_silent
+            && !self.holding()
     }
 
     pub(crate) fn awaiting_level(&self) -> bool {

@@ -1,14 +1,16 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AlertDialog, Button, Input, Modal } from "@heroui/react"
 import {
   Activity, Bell, BellOff, ChartNoAxesCombined, Clipboard, Copy, Download, Eye, EyeOff,
-  Info, PencilLine, Pin, PinOff, Plus, RefreshCw, Scissors, Settings, Share2,
+  Info, PencilLine, PencilRuler, Pin, PinOff, Plus, RefreshCw, Scissors, Settings, Share2,
   TextSelect, Trash2, Undo2, type LucideIcon,
 } from "lucide-react"
 import { t, localizeMessage } from "./i18n"
 import { action, call, type Device, type Snapshot, type Preference } from "./model"
 import { deviceIcon } from "./Devices"
+import { PixelContext, PixelDevice } from "./PixelMark"
+import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
 import { formatReading } from "./reading"
 import { copy } from "./clipboard"
 import "./context-menu.css"
@@ -39,6 +41,7 @@ type Target = {
   host: HTMLElement
   title?: string
   symbol?: LucideIcon
+  pixelSymbol?: DeviceSymbol
   items: Items
 }
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -116,6 +119,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
         { label:t("电量分析"),icon:Activity,run:()=>analyze(d.key) },
         { label: t("电量历史"), icon: ChartNoAxesCombined, run: () => history(d.key) },
         null,
+        { label: t("设计这张卡片"), icon: PencilRuler, run: () => route("card:" + d.key) },
         { label: t("修改别名…"), icon: PencilLine, run: () => ask({ key: d.key, type: "rename" }) },
         { label: d.live ? t("复制电量") : t("复制上次电量"), icon: Copy,
           disabled: d.percent < 0 || d.percent > 100,
@@ -139,6 +143,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
     const card = el.closest<HTMLElement>("[data-device-key]")
     const selected = document.getSelection()
     let owner = el, title: string | undefined, symbol: LucideIcon | undefined, items: Items
+    let pixelSymbol: DeviceSymbol | undefined
     if (field && !field.disabled && !/^(checkbox|radio|range|file|button|submit|color|hidden)$/.test(field.type)) {
       owner = field
       items = textItems(field)
@@ -154,6 +159,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
       owner = card
       title = d.title
       symbol = deviceIcon(d)
+      pixelSymbol = deviceSymbol(d.pref.display_icon ?? d.icon ?? d.kind) ?? "battery"
       items = deviceItems(d)
     } else if (rule) {
       owner = rule
@@ -169,7 +175,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
         { label: t("设置"), icon: Settings, run: () => route("settings") },
       ]
     }
-    show({ owner, x, y, keyboard, items, title, symbol, host: modal ?? document.body })
+    show({ owner, x, y, keyboard, items, title, symbol, pixelSymbol, host: modal ?? document.body })
   })
   useEffect(() => {
     function mouse(e: MouseEvent) {
@@ -242,6 +248,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
 }
 
 function Popup({ menu, close, error }: { menu: Target; close: () => void; error: (e: unknown) => void }) {
+  const pixel = useContext(PixelContext)
   const ref = useRef<HTMLDivElement>(null)
   const invoke = (item: Item) => {
     close()
@@ -250,7 +257,7 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
   useLayoutEffect(() => {
     const box = ref.current!
     const owner = menu.owner
-    const anchor = owner.closest<HTMLElement>(".tile,[data-personal-rule]")
+    const anchor = owner.closest<HTMLElement>(".tile,.studio-tile,[data-personal-rule]")
     anchor?.classList.add("bh-context-target")
     // The top layer escapes clipping inside scrollable HeroUI dialogs.
     box.showPopover?.()
@@ -261,6 +268,42 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     if (menu.keyboard) buttons[0]?.focus({ preventScroll: true })
     const outside = (e: Event) => {
       if (!box.contains(e.target as Node)) close()
+    }
+    // WebView2 can deliver a scroll queued by focus/scrollIntoView *after*
+    // the menu is open. Dismiss only if the owner has actually scrolled
+    // since opening, not when receiving a delayed notification or scrolling
+    // another panel (including the menu itself).
+    const offsets = new Map<Element, [number,number]>()
+    for (let el: Element | null = owner; el; el = el.parentElement) {
+      offsets.set(el,[el.scrollLeft,el.scrollTop])
+    }
+    const scroll = (e:Event) => {
+      const scroller = e.target === document ? document.scrollingElement : e.target
+      if (!(scroller instanceof Element)) return
+      const start = offsets.get(scroller)
+      if (start && (start[0] !== scroller.scrollLeft || start[1] !== scroller.scrollTop)) close()
+    }
+    // WebView2 can stay blurred after an accessibility focus handoff.
+    // Only check native activation while this menu is open and blurred.
+    let blurTimer: number | undefined
+    let focusChange = 0
+    function refocus() {
+      focusChange++
+      window.clearTimeout(blurTimer)
+    }
+    function blur() {
+      refocus()
+      const change = focusChange
+      const verify = async () => {
+        const foreground = await call<boolean>("window_in_foreground").catch(() => false)
+        if (change !== focusChange) return
+        if (!foreground) close()
+        else blurTimer = window.setTimeout(verify, 250)
+      }
+      blurTimer = window.setTimeout(verify, 40)
+    }
+    function visibility() {
+      if (document.hidden) close()
     }
     const key = (e: KeyboardEvent) => {
       if (["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
@@ -282,17 +325,22 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
       } else if (!box.contains(document.activeElement) && !["Shift", "Control", "Alt"].includes(e.key)) close()
     }
     document.addEventListener("pointerdown", outside, true)
-    document.addEventListener("scroll", outside, true)
+    document.addEventListener("scroll", scroll, true)
     document.addEventListener("keydown", key, true)
-    window.addEventListener("blur", close)
+    document.addEventListener("visibilitychange", visibility)
+    window.addEventListener("blur", blur)
+    window.addEventListener("focus", refocus)
     window.addEventListener("resize", close)
     return () => {
       anchor?.classList.remove("bh-context-target")
       box.hidePopover?.()
       document.removeEventListener("pointerdown", outside, true)
-      document.removeEventListener("scroll", outside, true)
+      document.removeEventListener("scroll", scroll, true)
       document.removeEventListener("keydown", key, true)
-      window.removeEventListener("blur", close)
+      refocus()
+      document.removeEventListener("visibilitychange", visibility)
+      window.removeEventListener("blur", blur)
+      window.removeEventListener("focus", refocus)
       window.removeEventListener("resize", close)
     }
   }, [menu])
@@ -300,7 +348,8 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     dir={/^(ar|fa|he)\b/.test(document.documentElement.lang) ? "rtl" : "ltr"}
     className="bh-context" onMouseDown={e => e.preventDefault()}>
     {menu.title && <header>
-      {menu.symbol && <menu.symbol size={15} aria-hidden />}
+      {pixel && menu.pixelSymbol ? <PixelDevice kind={menu.pixelSymbol} size={16} /> :
+        menu.symbol && <menu.symbol size={15} aria-hidden />}
       <strong title={menu.title} dir="auto">{menu.title}</strong>
     </header>}
     {menu.items.map((item, i) => item ? (

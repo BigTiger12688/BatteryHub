@@ -1,0 +1,83 @@
+import { useState } from "react"
+import { Button, Card } from "@heroui/react"
+import { deviceMatcher } from "./deviceMatcher"
+import { DeviceSearch } from "./DeviceSearch"
+import { ChevronRight, Monitor, PencilRuler } from "lucide-react"
+import { t } from "./i18n"
+import { hasDockDesign, type Device, type Settings, type Snapshot } from "./model"
+import { deviceIcon } from "./Devices"
+import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
+import { useDarkMode } from "./useAppTheme"
+import { IconStudio } from "./IconStudio"
+import { deviceId, useSavedDesigns } from "./useIconDesigns"
+import type { DeviceFocus } from "./DeviceDisplay"
+
+function BadgePreview({ d, settings, light }: { d: Device; settings: Settings; light: boolean }) {
+  const floating = d.taskbar?.floating ?? !!d.pref.dock_floating
+  return <span className="taskbar-preview" data-light={light} aria-hidden>
+    <NativeBadgePreview command="preview_taskbar_icon" data={badgeData(d, settings)}
+      args={{ key: d.key, light, floating }} />
+  </span>
+}
+
+export function TaskbarDevices({ snap, names, open }: {
+  snap: Snapshot; names: Map<string,string>; open: (target: DeviceFocus) => void
+}) {
+  const { devices, settings, saveDevice } = useSavedDesigns(snap, true)
+  const dark = useDarkMode(settings.dark)
+  const available = devices.filter(d => !d.pref.hidden)
+  const [query, search] = useState("")
+  const matches = deviceMatcher(query, t)
+  const shown = available.filter(d => matches(d, names.get(d.key)))
+  const [editing, edit] = useState<Device>()
+  const live = editing && (available.find(d => d.key === editing.key) ?? editing)
+  const choices = available.map(d => ({ id: deviceId(d), label: t("任务栏图标") + " · " + names.get(d.key) }))
+  if (live && !choices.some(c => c.id === deviceId(live))) {
+    choices.push({ id: deviceId(live), label: t("任务栏图标") + " · " + live.title })
+  }
+  return <Card className="personal-panel tray-device-links taskbar-devices">
+    <div className="taskbar-device-tools">
+      <Card.Title className="settings-title flex items-center gap-2">
+        <Monitor size={17} aria-hidden />{t("设备外观与位置")}
+      </Card.Title>
+      {(available.length > 4 || query) && <DeviceSearch value={query} onChange={search} />}
+    </div>
+    <p className="display-caption">{shown.length
+      ? t("点击预览设计任务栏图标。保存只修改这台设备的外观，显示位置保持不变。") : t("未找到设备")}</p>
+    <div>
+      {shown.map(d => {
+        const Icon = deviceIcon(d)
+        const label = names.get(d.key) ?? d.title
+        const location = d.taskbar
+          ? t(d.taskbar.floating ? "桌面悬浮" : "任务栏") + " · " + t("显示器") + " " + d.taskbar.display
+          : t("当前未显示在任务栏。")
+        return <div className="tray-device-link taskbar-device" key={d.key}>
+          <Icon size={18} aria-hidden />
+          <div className="min-w-0">
+            <strong className="block truncate" title={label}>{label}</strong>
+            <p className="display-caption">{location}</p>
+          </div>
+          <Button variant="ghost" className="taskbar-design" data-taskbar-design={d.key}
+            aria-label={t("设计任务栏图标") + " · " + label} onPress={() => edit(d)}>
+            <BadgePreview d={d} settings={settings} light={!dark} />
+            <span><PencilRuler size={14} aria-hidden />{t("设计图标")}</span>
+          </Button>
+          <Button variant="secondary" size="sm" aria-label={label + " · " + t("位置与大小")}
+            onPress={() => open({ key: d.key, panel: "position" })}>
+            {t("调整位置")}<ChevronRight size={14} />
+          </Button>
+        </div>
+      })}
+    </div>
+    {!!shown.length && <p className="display-caption">{t("拖动单个图标可跨屏移动。松开在任务栏上可嵌入，松开在桌面上可悬浮。")}</p>}
+    {live && <IconStudio key={live.key} d={live} dock settings={settings} deferred={false}
+      targets={{ value: deviceId(live), choices, select: id => {
+        const d = available.find(d => deviceId(d) === id)
+        if (d) edit(d)
+      }, follow: hasDockDesign(live.pref) ? () => saveDevice(deviceId(live), { layout:null, image:null }) : undefined }}
+      sources={available}
+      names={names}
+      onClose={() => edit(undefined)}
+      onSave={(layout,image) => saveDevice(deviceId(live), { layout, image })} />}
+  </Card>
+}

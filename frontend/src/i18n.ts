@@ -1,29 +1,43 @@
+import { gameStrings } from "./gameStrings"
+import { batteryRuleStrings } from "./batteryRuleStrings"
+import { motionStrings } from "./motionStrings"
 import { profileLabels } from "./profileLabels"
+import { personalizationLabels } from "./personalizationLabels"
+import { displayStrings } from "./displayStrings"
+import { cardStudioStrings } from "./cardStudioStrings"
+import { iconStudioStrings } from "./iconStudioStrings"
 import { assistLabels } from "./assistLabels"
 import { helpLabels } from "./helpLabels"
 import { runtimeLabels, localizeRuntime } from "./runtimeLabels"
 import { updateLabels } from "./updateLabels"
 import { extra } from "./extra"
 import { call } from "./model"
+import { palettes } from "./palettes"
 
 const labels: Record<string, string> = {
+  ...motionStrings,
+  ...batteryRuleStrings,
+  ...gameStrings,
+  ...Object.fromEntries(palettes.map(item => [item.zh, item.name])),
   ...helpLabels,
   "PlayStation 蓝牙完整报告": "Full PlayStation Bluetooth reports",
   "仅在手柄发送精简报告时尝试切换，可能影响游戏兼容性。重新连接手柄可恢复。": "Only request full reports after a reduced packet. This may affect game compatibility. Reconnect the controller to reset it.",
   "设备未响应": "No response",
-  "游戏电量浮层": "Game battery overlay",
+  "全屏电量浮层": "Full-screen battery overlay",
   "全屏时显示电量": "Show battery levels in full screen",
-  "在全屏应用上方显示实时读数，鼠标可穿透。独占全屏可能不显示。": "Show live readings over full-screen apps. Clicks pass through. Exclusive full screen may hide the overlay.",
+  "在全屏应用上方显示实时读数，鼠标可穿透。游戏模式生效时，已开启的游戏电量浮窗优先。独占全屏可能不显示。": "Show live readings over full-screen apps. Clicks pass through. The in-game overlay takes priority when enabled in game mode. Exclusive full screen may hide the overlay.",
   "预览浮层": "Preview overlay",
   "用示例电量显示 6 秒。": "Show a sample reading for 6 seconds.",
   "浮层位置": "Overlay position",
-  "左上角": "Top left",
-  "右上角": "Top right",
-  "左下角": "Bottom left",
-  "右下角": "Bottom right",
-  "不透明度": "Opacity",
   "仅显示低电量设备": "Only show low batteries",
   "选择浮层设备": "Choose devices for the overlay",
+  ...cardStudioStrings,
+  ...personalizationLabels,
+  ...displayStrings,
+  ...iconStudioStrings,
+  "主题配色": "Colour themes",
+  "像素风": "Pixel art",
+  "浅色和深色各记住一套配色。USB 抓包始终使用黑绿配色。": "Light and dark modes each remember a theme. USB capture stays black and green.",
   "完整枚举": "Full enumerations",
   "接口打开尝试": "Interface open attempts",
   "打开失败": "Open failures",

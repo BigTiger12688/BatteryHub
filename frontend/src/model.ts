@@ -1,8 +1,29 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Interaction } from "./multiProfile"
+import type { IconLayout } from "./IconLayout"
 
 export type Levels = [number, number, number]
 export type Preference = {
+  normal_sound?: string | null
+  game_sound?: string | null
+  display_icon?: string | null
+  display_location?: "default" | "tray" | "taskbar" | "both"
+  show_offline_icons?: boolean | null
+  show_sleeping_icons?: boolean | null
+  tray_style?: Settings["tray_style"] | null
+  tray_color?: string | null
+  tray_icon?: string | null
+  tray_image?: string | null
+  tray_layout?: IconLayout | null
+  dock_style?: Settings["tray_style"] | null
+  dock_color?: string | null
+  dock_icon?: string | null
+  dock_image?: string | null
+  dock_layout?: IconLayout | null
+  dock_size?: Settings["dock_size"] | null
+  dock_position?: Settings["dock_position"]
+  dock_floating?: boolean
+  dock_label?: "value" | "icon" | "name" | null
   query_mode?: Interaction
   alias: string
   hidden: boolean
@@ -19,8 +40,27 @@ export type Overlay = {
   corner: string
   excluded: string[]
 }
+export type SoundProfile = { enabled: boolean; volume: number; tone: string; charge: boolean }
+export type GameOverlay = {
+  enabled: boolean
+  edge: boolean
+  edge_length: number
+  edge_thickness: number
+  mode: "always" | "shortcut"
+  style: "compact" | "name" | "dock"
+  vertical: boolean
+  light: boolean
+  opacity: number
+  scale: number
+  monitor: string
+  x: number
+  y: number
+  devices: string[] | null
+  shortcut: string | null
+  seconds: number
+}
 export type Settings = {
-  overlay?: Overlay
+  overlay?: Partial<Overlay>
   playstation_full_reports?: boolean
   interval: number
   adaptive_poll: boolean
@@ -32,6 +72,32 @@ export type Settings = {
   card_runtime: boolean
   hover_runtime: boolean
   dark: boolean | null
+  theme_dark: string
+  theme_light: string
+  motion?: import("./motionPolicy").MotionPreference
+  card_layouts?: string
+  tray_mode: "single" | "device"
+  show_offline_icons: boolean
+  show_sleeping_icons: boolean
+  tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+  tray_auto_show: boolean
+  tray_color: string
+  tray_focus?: string | null
+  single_tray_layout?: IconLayout | null
+  single_tray_image?: string | null
+  device_tray_style: Settings["tray_style"]
+  device_tray_color: string
+  device_tray_layout?: IconLayout | null
+  device_tray_image?: string | null
+  dock_enabled: boolean
+  dock_size: "compact" | "normal" | "large"
+  dock_position: { monitor: string; x: number; y: number } | null
+  game_mode: "off" | "auto" | "on"
+  game_performance?: "normal" | "balanced" | "quiet"
+  game_hide: boolean
+  game_overlay?: Partial<GameOverlay>
+  normal_sound?: Partial<SoundProfile>
+  game_sound?: Partial<SoundProfile>
   hover: boolean
   pinned: boolean
   hover_percent: boolean
@@ -47,7 +113,6 @@ export type Settings = {
   check_hours: number
   idle_minutes: number
   language: string | null
-  devices: Record<string, Preference>
 }
 export type Cell = {
   status?: string
@@ -176,6 +241,8 @@ export type Energy = {
   }
 }
 export type Device = {
+  historyAt?: number
+  taskbar?: { display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]> }
   hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
   reception?: Reception
@@ -184,6 +251,7 @@ export type Device = {
   name: string
   title: string
   inferredFull?: boolean
+  reportedFull?: boolean
   full?: boolean
   via: string
   kind: string
@@ -215,6 +283,35 @@ export type Device = {
   holding?: boolean
   pref: Preference
 }
+// Match the shell's display filter. Held readings are still in the grace
+// period and should not make an icon blink off while a device is queried.
+export function iconsVisible(d: Device, settings: Settings): boolean {
+  if (d.pref.hidden) return false
+  if (!d.connected) return d.pref.show_offline_icons ?? settings.show_offline_icons ?? true
+  if (d.asleep && !d.holding) return d.pref.show_sleeping_icons ?? settings.show_sleeping_icons ?? true
+  return true
+}
+
+// Only the tray appearance follows the shared style. A reset must keep
+// placement, card artwork, badge design and visibility overrides intact.
+export const followSharedTray = {
+  tray_layout: null, tray_image: null, tray_icon: null, tray_style: null, tray_color: null,
+} satisfies Partial<Preference>
+
+export function hasTrayDesign(p: Preference) {
+  return !!(p.tray_style || p.tray_color || p.tray_icon || p.tray_image || p.tray_layout)
+}
+
+// Restoring the appearance must not move the device to a different screen,
+// change how it is attached, or touch its tray and hover designs.
+export const defaultDockAppearance = {
+  dock_layout: null, dock_image: null, dock_icon: null, dock_style: null,
+  dock_color: null, dock_size: null, dock_label: null,
+} satisfies Partial<Preference>
+
+export function hasDockDesign(p: Preference) {
+  return !!(p.dock_layout || p.dock_image || p.dock_icon || p.dock_style || p.dock_color || p.dock_size || p.dock_label)
+}
 export type UpdateResult = {
   state?: "unpublished" | "current" | "available" | "installed" | "error"
   checked?: number
@@ -226,6 +323,17 @@ export type UpdateResult = {
   downloadError?: string
 }
 export type Snapshot = {
+  hoverKey?: string | null
+  gameActive?: boolean
+  gameOverlay?: {
+    visible: boolean; preview: boolean; editing: boolean; suppressed: boolean; edge: boolean
+    hotkey: boolean; conflict: boolean; display: number | null; fallback: boolean
+    shown: number; total: number; failed: boolean
+  }
+  gameSession?: {
+    seconds: number; active: boolean
+    readings: Record<string, { start: number; last: number; charged: boolean }>
+  } | null
   updates?: {
     software: UpdateResult | null
     library: UpdateResult | null

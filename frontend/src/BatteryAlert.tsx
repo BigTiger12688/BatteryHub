@@ -2,6 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X } from "lucide-react"
 import { call } from "./model"
+import type { PaletteSettings } from "./palettes"
+import { useAppTheme } from "./useAppTheme"
+import { useAppMotion } from "./useMotion"
+import type { MotionPreference } from "./motionPolicy"
 import "./styles.css"
 import "./battery-alert.css"
 
@@ -22,11 +26,11 @@ type CardData = {
   reading?: string
   preview?: string
 }
-type AlertData = CardData & {
+type AlertData = CardData & PaletteSettings & {
+  motion?: MotionPreference
   id: number
   dismiss: string
   locale: string
-  dark: boolean | null
 }
 
 function Gauge({ value }: { value: number }) {
@@ -86,6 +90,8 @@ function signal(name: string, id = 0, height = 0) {
 }
 
 function DesktopCard({ data }: { data: AlertData }) {
+  useAppTheme(data)
+  const mode = useAppMotion(data.motion)
   const container = useRef<HTMLDivElement>(null)
   const [visible, show] = useState(false)
   const [paused, pause] = useState(false)
@@ -94,14 +100,11 @@ function DesktopCard({ data }: { data: AlertData }) {
     if (finished.current) return
     finished.current = true
     show(false)
-    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 135
+    const duration = mode === "full" ? 135 : 0
     setTimeout(() => void signal(open ? "open" : "close", data.id), duration)
   }
   useLayoutEffect(() => {
-    const html = document.documentElement
-    const dark = data.dark ?? matchMedia("(prefers-color-scheme: dark)").matches
-    html.className = html.dataset.theme = html.style.colorScheme = dark ? "dark" : "light"
-    html.lang = data.locale
+    document.documentElement.lang = data.locale
     const height = Math.ceil(container.current!.getBoundingClientRect().height)
     void signal("show", data.id, height).then(() => show(true))
   }, [data])

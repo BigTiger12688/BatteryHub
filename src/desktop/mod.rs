@@ -1,7 +1,11 @@
-//! BatteryHub Windows shell. The monitor owns the state. The main and hover windows
-//! consume the same snapshot and the tray only receives its aggregate.
+//! BatteryHub Windows shell. Main window, tray, and optional desk bar share
+//! cached monitor readings. Opening a display never triggers a hardware query.
 mod alert_placement;
 mod battery_alerts;
+mod desk_bar;
+mod display;
+mod fonts;
+mod game;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
 mod overlay;
@@ -9,6 +13,7 @@ mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod setup;
+mod sounds;
 mod sponsor;
 mod updates;
 #[cfg(not(feature = "ms-store"))]
@@ -40,6 +45,11 @@ struct Runtime {
     manual: AtomicU64,
     polling: AtomicBool,
     stopped: AtomicBool,
+    game_active: AtomicBool,
+    game_session: Mutex<game::Session>,
+    game_epoch: AtomicU64,
+    budget_revision: AtomicU64,
+    pollers: Mutex<Vec<thread::Thread>>,
     idle: Mutex<batteryhub::idle::Watcher>,
     launch_history: bool,
 }
@@ -52,6 +62,21 @@ impl Runtime {
     }
     fn request(&self) {
         self.refresh.fetch_add(1, Ordering::Relaxed);
+        self.wake_pollers();
+    }
+    fn wake_pollers(&self) {
+        for worker in self
+            .pollers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            worker.unpark();
+        }
+    }
+    fn reschedule(&self) {
+        self.budget_revision.fetch_add(1, Ordering::Release);
+        self.wake_pollers();
     }
 }
 fn language(settings: &Settings) -> String {
@@ -62,20 +87,28 @@ fn language(settings: &Settings) -> String {
         .map(str::to_owned)
         .unwrap_or_else(batteryhub::localize::system)
 }
+pub(crate) fn game_quiet(app: &AppHandle) -> bool {
+    app.try_state::<Runtime>()
+        .is_some_and(|rt| rt.game_active.load(Ordering::Acquire))
+}
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let ((min, severity), count, pinned, hover, locale) = {
+    let (tray, pinned, hover, locale) = {
         let m = rt.guard();
+        let hidden = game::hide_overlays(&rt, &m.settings);
+        if rt.game_active.load(Ordering::Acquire) {
+            game::record(&rt, &m, true);
+        }
         (
-            m.tray_meter(),
-            m.visible().count(),
-            m.settings.pinned,
-            m.settings.hover,
+            crate::shell_tray::TrayState::from_monitor(&m),
+            m.settings.pinned && !hidden,
+            m.settings.hover && !rt.game_active.load(Ordering::Acquire),
             language(&m.settings),
         )
     };
     overlay::refresh(app, false);
-    crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
+    crate::shell_tray::update(app, tray, pinned, hover, locale);
+    desk_bar::sync(app);
     let _ = app.emit("changed", ());
 }
 pub(crate) fn tray_action(app: &AppHandle, action: &str) {
@@ -90,6 +123,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             batteryhub::hid::invalidate_inventory();
             batteryhub::hid::traffic::manual_refresh();
             state.manual.fetch_add(1, Ordering::Relaxed);
+            state.wake_pollers();
             let _ = app.emit("changed", ());
         }
         "pin" => {
@@ -147,6 +181,7 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
     if (feed == Feed::Standard && !partial) || changed {
         present(app)
     }
+    battery_alerts::play_new(app, &alerts);
     for notice in alerts {
         battery_alerts::submit(app, notice);
     }
@@ -194,6 +229,11 @@ fn idle_inventory_never_delays_or_restarts_targeted_link_checks() {
 fn poller(app: AppHandle, feed: Feed) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
+        rt.pollers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(thread::current());
+        let mut budget_revision = 0;
         let mut next = Instant::now();
         let mut normal_deadline = next;
         let mut standard_anchor = None;
@@ -213,17 +253,27 @@ fn poller(app: AppHandle, feed: Feed) {
         });
         while !rt.stopped.load(Ordering::Acquire) {
             let now = Instant::now();
-            if now >= check_budget {
+            let current_revision = rt.budget_revision.load(Ordering::Acquire);
+            let reschedule = budget_revision != current_revision;
+            if reschedule || now >= check_budget {
+                budget_revision = current_revision;
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
-                budget.update(now, &rt.guard(), feed);
+                let active = rt.game_active.load(Ordering::Acquire);
+                budget.update_game(now, &rt.guard(), feed, active);
                 if let Some((last, base)) = standard_anchor {
-                    // A stream can go silent while Windows remains idle.
-                    // Shorten the existing deadline, never push it forward.
-                    inventory_due = inventory_due.min(last + budget.delay(feed, base));
-                    next = next.min(inventory_due);
+                    // Only a game-policy change may lengthen a regular scan.
+                    // Keep earlier connection checks, hotplug and manual requests.
+                    let due = last + budget.delay(feed, base);
+                    if reschedule && next == inventory_due && active {
+                        inventory_due = due;
+                        next = due;
+                    } else {
+                        inventory_due = inventory_due.min(due);
+                        next = next.min(inventory_due);
+                    }
                 }
-                if was && !budget.conserving {
+                if (was && !budget.conserving) || (reschedule && !active) {
                     // A passive charging notification restores normal cadence,
                     // but is not itself a reason to wake other peripherals.
                     next = next.min(normal_deadline)
@@ -281,8 +331,20 @@ fn poller(app: AppHandle, feed: Feed) {
                         handle_readings(&app, feed, rows, true);
                     }
                 }
-                let remaining = next.saturating_duration_since(Instant::now());
-                thread::sleep(remaining.min(Duration::from_millis(200)));
+                // Keep passive input, wake and link notifications responsive.
+                // Less frequent scheduled checks can be interrupted immediately
+                // when the user refreshes or the game policy changes.
+                let wait = if feed != Feed::Standard
+                    && budget.conserving
+                    && rt.game_active.load(Ordering::Acquire)
+                {
+                    600
+                } else {
+                    200
+                };
+                thread::park_timeout(
+                    Duration::from_millis(wait).min(next.saturating_duration_since(Instant::now())),
+                );
                 continue;
             }
             let triggers = batteryhub::hid::Refresh::since(
@@ -349,7 +411,12 @@ fn poller(app: AppHandle, feed: Feed) {
             // which device is next. A newly charging device must not wait
             // for a previously scheduled long idle deadline.
             let m = rt.guard();
-            budget.update(Instant::now(), &m, feed);
+            budget.update_game(
+                Instant::now(),
+                &m,
+                feed,
+                rt.game_active.load(Ordering::Acquire),
+            );
             let plan = if feed == Feed::Standard {
                 Default::default()
             } else {
@@ -408,8 +475,48 @@ fn poller(app: AppHandle, feed: Feed) {
         }
     });
 }
+// Settings on disk contain every device's original artwork. The main
+// renderer already receives a preference per visible row, and a hover
+// preview only needs its card layers. Never change the stored settings.
+fn view_settings<'a>(
+    settings: &Settings,
+    hover: bool,
+    focused: bool,
+    keys: impl Iterator<Item = &'a str>,
+) -> Settings {
+    let mut view = Settings {
+        devices: Default::default(),
+        ..settings.clone()
+    };
+    if hover {
+        view.card_layouts = crate::shell_tray::popup_layouts(&settings.card_layouts, focused, keys);
+        view.single_tray_layout = None;
+        view.single_tray_image = None;
+        view.device_tray_layout = None;
+        view.device_tray_image = None;
+    }
+    view
+}
+
+fn view_preference(settings: &Settings, key: &str, hover: bool) -> Value {
+    if !hover && let Some(pref) = settings.devices.get(key) {
+        return json!(pref);
+    }
+    let mut pref = settings.pref(key);
+    pref.tray_image = None;
+    pref.tray_layout = None;
+    pref.dock_image = None;
+    pref.dock_layout = None;
+    json!(pref)
+}
+
 #[tauri::command]
-fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<String>) -> Value {
+fn snapshot(
+    state: State<'_, Runtime>,
+    bar: State<'_, desk_bar::Bar>,
+    detail_key: Option<String>,
+    page: Option<String>,
+) -> Value {
     let need_startup = page.as_deref().is_none_or(|p| p == "settings");
     let startup = if !need_startup || state.guard().demo {
         "off"
@@ -429,10 +536,44 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
     } else {
         chrono::Utc::now().timestamp()
     };
-    let devices: Vec<_> = m
-        .devices
-        .iter()
-        .filter(|d| batteryhub::hid::custom::native::visible(d))
+    // Resolve the target once. A taskbar-only device has no tray slot and
+    // must be matched by identity before the aggregate tray filter is used.
+    let hover = page.as_deref() == Some("hover");
+    let hover_key = if hover && !m.settings.pinned {
+        crate::shell_tray::hover_target()
+    } else {
+        None
+    };
+    let visible = m.devices.iter().filter(|d| {
+        batteryhub::hid::custom::native::visible(d)
+            && (!hover
+                || hover_key.as_ref().map_or_else(
+                    || m.settings.in_tray(d),
+                    |key| key == &d.key && m.settings.icons_visible(d),
+                ))
+    });
+    let view = view_settings(
+        &m.settings,
+        hover,
+        hover_key.is_some(),
+        visible.clone().map(|d| d.key.as_str()),
+    );
+    let need_forecasts = m.settings.record
+        // The editor can preview a runtime layer before a design is saved.
+        && (page.as_deref() == Some("settings")
+            || (!hover && m.settings.card_runtime)
+            || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
+            || layout_runtime(
+                &view.card_layouts,
+                page.as_deref(),
+                hover_key.as_deref(),
+            ));
+    let locations = if hover {
+        Default::default()
+    } else {
+        bar.status()
+    };
+    let devices: Vec<_> = visible
         .map(|d| {
             let mut row = json!(d);
             row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
@@ -461,14 +602,17 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             }
             row["health"] = d.health().into();
             if m.settings.record
-                && (m.settings.card_runtime
-                    || (matches!(page.as_deref(), None | Some("hover"))
-                        && m.settings.hover_runtime))
-                && d.live()
+                && let Some(at) = m.history.latest_sample_at(&d.key)
             {
+                row["historyAt"] = at.into();
+            }
+            if need_forecasts && d.live() {
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
+            if !d.batteries.is_empty() {
+                row["reportedFull"] = (d.reported_full() == Some(true)).into();
+            }
             row["hardwareLow"] = batteryhub::monitor::hardware_warning(d).into();
             row["holding"] = d.holding().into();
             m.describe_reading(d, now, &mut row);
@@ -478,18 +622,24 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             row["canCapture"] =
                 (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
-            row["pref"] = json!(m.settings.pref(&d.key));
+            row["pref"] = view_preference(&m.settings, &d.key, hover);
+            if let Some(status) = locations.get(&d.key) {
+                row["taskbar"] = json!(status);
+            }
             row
         })
         .collect();
-    json!({
-        "devices": devices,
-        "minimum": m.minimum(),
-        "updates": state.checks.lock().unwrap_or_else(|e|e.into_inner()).view(),
-        "settings": m.settings,
-        "updated": m.updated,
-        "demo": m.demo,
-        "error": m.error,
+    let (minimum, updated, demo, error) = (m.minimum(), m.updated, m.demo, m.error.clone());
+    drop(m);
+    let mut result = json!({
+        "hoverKey": hover_key,
+        "minimum": minimum,
+        "updates": (!hover).then(|| state.checks.lock().unwrap_or_else(|e|e.into_inner()).view()),
+        "settings": view,
+        "gameActive": state.game_active.load(Ordering::Acquire),
+        "updated": updated,
+        "demo": demo,
+        "error": error,
         "polling": state.polling.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "startup": matches!(startup,"on"|"external"|"other"|"duplicate"),
@@ -498,7 +648,15 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
         "locale": locale,
         "languages": batteryhub::localize::languages(),
         "history": state.launch_history,
-    })
+    });
+    // These rows are already JSON values. Move them instead of serializing
+    // the full tree (including every imported image) a second time.
+    result["devices"] = Value::Array(devices);
+    if !hover && need_startup {
+        result["gameSession"] = game::session(&state);
+        result["gameOverlay"] = bar.game_status();
+    }
+    result
 }
 #[tauri::command]
 fn history(
@@ -528,6 +686,22 @@ fn history(
     Ok(stats)
 }
 #[tauri::command]
+fn history_series(
+    state: State<'_, Runtime>,
+    key: String,
+    hours: u16,
+) -> Result<Vec<batteryhub::history::ChartPoint>, String> {
+    let m = state.guard();
+    if !m.devices.iter().any(|d| d.key == key) {
+        return Err("设备已移除".into());
+    }
+    if !batteryhub::history::CHART_WINDOWS.contains(&hours) {
+        return Err("无效的时间范围".into());
+    }
+    Ok(m.chart(&key, hours))
+}
+
+#[tauri::command]
 fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
     labels
         .into_iter()
@@ -535,9 +709,253 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
         .collect()
 }
 #[tauri::command]
-fn preview_meters(levels: [i32; 3]) -> Result<Vec<Vec<u8>>, String> {
+async fn preview_meters(
+    state: State<'_, Runtime>,
+    levels: [i32; 3],
+    style: Option<String>,
+    color: Option<String>,
+    percent: Option<i32>,
+    kind: Option<String>,
+    light: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
     batteryhub::alerts::validate_levels(levels)?;
-    Ok(crate::shell_tray::preview_meters(levels))
+    let (style, color) = {
+        let m = state.guard();
+        let s = &m.settings;
+        let defaults = if s.tray_mode == "device" {
+            (&s.device_tray_style, &s.device_tray_color)
+        } else {
+            (&s.tray_style, &s.tray_color)
+        };
+        (
+            style.unwrap_or_else(|| defaults.0.clone()),
+            color.unwrap_or_else(|| defaults.1.clone()),
+        )
+    };
+    // Several palettes are visible at once. Pass contiguous RGBA bytes
+    // directly to WebView2 rather than serializing every pixel to JSON.
+    let pixels = tauri::async_runtime::spawn_blocking(move || {
+        crate::shell_tray::preview_meters_on(
+            levels,
+            &style,
+            &color,
+            percent,
+            kind.as_deref(),
+            light.unwrap_or(true),
+        )
+        .concat()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
+}
+
+#[derive(serde::Serialize)]
+struct TraySamples {
+    source: Option<String>,
+    visibility: &'static str,
+    icons: Vec<(Option<String>, Vec<u8>)>,
+}
+
+#[tauri::command]
+async fn preview_tray_slots(
+    state: State<'_, Runtime>,
+    light: bool,
+    offset: Option<usize>,
+) -> Result<TraySamples, String> {
+    let (source, tray) = {
+        let monitor = state.guard();
+        let source = monitor.tray_source().map(|(d, _)| d.key.clone());
+        (source, crate::shell_tray::TrayState::from_monitor(&monitor))
+    };
+    let icons = tauri::async_runtime::spawn_blocking(move || {
+        tray.samples(light, offset.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(TraySamples {
+        source,
+        icons,
+        visibility: crate::shell_tray::visibility::status(),
+    })
+}
+
+// Show every device's actual taskbar appearance, even when it currently
+// lives only in the notification area. Rendering never changes placement.
+#[tauri::command]
+async fn preview_taskbar_icon(
+    state: State<'_, Runtime>,
+    key: String,
+    light: bool,
+    dpi: u32,
+    floating: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let badge = {
+        let monitor = state.guard();
+        let device = monitor
+            .devices
+            .iter()
+            .find(|d| d.key == key)
+            .ok_or_else(|| "未找到设备".to_string())?;
+        crate::shell_tray::dock::Badge::from_monitor(device, &monitor)
+    };
+    let pixels = tauri::async_runtime::spawn_blocking(move || badge.preview(dpi, light, floating))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum IconReading {
+    #[default]
+    Sample,
+    Device,
+    Offline,
+    Unknown,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(serde::Deserialize)]
+struct IconSample {
+    key: String,
+    kind: String,
+    name: String,
+    dock: bool,
+    #[serde(default)]
+    light: bool,
+    #[serde(default)]
+    reading: IconReading,
+    percent: u8,
+    layout: std::sync::Arc<batteryhub::monitor::IconLayout>,
+    image: Option<std::sync::Arc<str>>,
+    width: u32,
+    height: u32,
+}
+
+// Return raw bytes to WebView2. Never write a draft to the monitor, read the
+// hardware, or hold the monitor lock while rasterizing the editing surface.
+#[tauri::command]
+async fn preview_icon_layout(
+    state: State<'_, Runtime>,
+    sample: IconSample,
+) -> Result<tauri::ipc::Response, String> {
+    if sample.percent > 100
+        || !(1..=1024).contains(&sample.width)
+        || !(1..=512).contains(&sample.height)
+        || !sample.layout.valid_draft(sample.dock)
+        || sample
+            .image
+            .as_deref()
+            .is_some_and(|s| !batteryhub::monitor::valid_icon_image(s))
+    {
+        return Err("无效的设备设置".into());
+    }
+    let mut composition = crate::shell_tray::canvas::Composition::draft(
+        sample.layout,
+        sample.image,
+        crate::shell_tray::device_symbol(&sample.kind),
+        &sample.name,
+    );
+    {
+        let m = state.guard();
+        let device = m.devices.iter().find(|d| d.key == sample.key);
+        match sample.reading {
+            IconReading::Sample => {
+                let levels = m.settings.display_levels(&sample.key);
+                composition.available = true;
+                composition.pct = Some(sample.percent);
+                composition.reading = format!("{}%", sample.percent);
+                composition.severity =
+                    batteryhub::alerts::Severity::at(i32::from(sample.percent), levels);
+            }
+            IconReading::Device => {
+                if let Some(d) = device {
+                    composition.use_device(d, &m.settings);
+                }
+            }
+            IconReading::Offline => composition.reading = "×".into(),
+            IconReading::Unknown => {}
+            state @ (IconReading::Low | IconReading::Medium | IconReading::High) => {
+                let level = match state {
+                    IconReading::Low => "Low",
+                    IconReading::Medium => "Medium",
+                    _ => "High",
+                };
+                composition.use_device(
+                    &batteryhub::Device {
+                        connected: true,
+                        key: sample.key.clone(),
+                        level: level.into(),
+                        percent: 0,
+                        ..Default::default()
+                    },
+                    &m.settings,
+                );
+            }
+        }
+        if device.is_some() {
+            composition.load_charts(&m, &sample.key);
+        }
+    }
+    let pixels = tauri::async_runtime::spawn_blocking(move || {
+        composition.render_on(sample.width, sample.height, sample.light)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
+}
+
+fn layout_runtime(layouts: &str, page: Option<&str>, hover_key: Option<&str>) -> bool {
+    if !layouts.contains("\"runtime\"") {
+        return false;
+    }
+    let Ok(root) = serde_json::from_str::<Value>(layouts) else {
+        return false;
+    };
+    if root["version"] != 1 {
+        return false;
+    }
+    let has_layer = |design: &Value| {
+        design["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["kind"] == "runtime"))
+    };
+    let has_runtime = |design: &Value| {
+        has_layer(design)
+            || design["rules"]
+                .as_array()
+                .is_some_and(|rules| rules.iter().any(|rule| has_layer(&rule["design"])))
+    };
+    if let (Some("hover"), Some(key)) = (page, hover_key) {
+        // A blank, explicitly saved hover canvas also overrides the legacy
+        // tray layout. Only the resolved canvas can request an estimate.
+        let local = &root["byDevice"][key];
+        return [
+            &local["hover"],
+            &root["hover"],
+            &local["tray"],
+            &root["tray"],
+        ]
+        .into_iter()
+        .find(|design| design["items"].is_array())
+        .is_some_and(has_runtime);
+    }
+    let contains = |scope: &Value| match page {
+        Some("hover") => has_runtime(&scope["tray"]),
+        Some("settings") | None => {
+            has_runtime(&scope["overview"])
+                || has_runtime(&scope["tray"])
+                || has_runtime(&scope["hover"])
+        }
+        _ => has_runtime(&scope["overview"]),
+    };
+    contains(&root)
+        || root["byDevice"]
+            .as_object()
+            .is_some_and(|devices| devices.values().any(contains))
 }
 
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
@@ -546,9 +964,44 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
-        obj[k] = v.clone();
+        if matches!(
+            k.as_str(),
+            "overlay" | "game_overlay" | "game_sound" | "normal_sound"
+        ) {
+            // Merge individual controls so a delayed slider update cannot
+            // reset another choice or a position just saved by native drag.
+            for (field, value) in v.as_object().ok_or("无效的设置")? {
+                if obj[k].get(field).is_none() {
+                    return Err("无效的设置".into());
+                }
+                obj[k][field] = value.clone();
+            }
+        } else {
+            obj[k] = v.clone();
+        }
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    if !s.valid_tray_defaults()
+        || (!patch["single_tray_layout"].is_null() && s.single_tray_layout.is_none())
+        || (!patch["device_tray_layout"].is_null() && s.device_tray_layout.is_none())
+        || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
+        || !s.game_overlay.valid()
+        || !s.normal_sound.valid()
+        || !s.game_sound.valid()
+        || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
+        || s.theme_dark.len() > 64
+        || s.theme_light.len() > 64
+        || !matches!(s.motion.as_str(), "auto" | "full" | "reduced" | "off")
+        || s.card_layouts.len() > 2 * 1024 * 1024
+        || (patch.get("card_layouts").is_some()
+            && !s.card_layouts.is_empty()
+            && !serde_json::from_str::<Value>(&s.card_layouts).is_ok_and(|v| v["version"] == 1))
+        || s.dock_position
+            .as_ref()
+            .is_some_and(|p| p.x > 10000 || p.y > 10000 || p.monitor.len() > 256)
+    {
+        return Err("无效的设置".into());
+    }
     s.interval = s.interval.clamp(5, 3600);
     s.check_hours = s.check_hours.clamp(1, 168);
     if !m.demo {
@@ -557,8 +1010,10 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     m.settings = s;
     Ok(())
 }
+// A preference can open a pinned WebView2 window. Dispatch outside the IPC
+// handler so WebView2 never has to initialize inside another webview callback.
 #[tauri::command]
-fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
+async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
     let error = {
         let mut m = state.guard();
         patch_settings(&mut m, &patch)?;
@@ -583,6 +1038,21 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
     .any(|k| patch.get(k).is_some())
     {
         state.request()
+    }
+    if patch.get("game_mode").is_some() {
+        game::refresh(&app);
+        game::watch(app.clone());
+    }
+    if patch.get("game_performance").is_some() {
+        state.reschedule();
+    }
+    let active_sound = if state.game_active.load(Ordering::Acquire) {
+        "game_sound"
+    } else {
+        "normal_sound"
+    };
+    if patch.get(active_sound).is_some() || patch.get("low_alerts").is_some() {
+        app.state::<sounds::Sounds>().alert_changed(None);
     }
     present(&app);
     error.map_or(Ok(()), Err)
@@ -610,6 +1080,12 @@ fn device(
     }
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    if !p.valid_appearance()
+        || (!patch["tray_layout"].is_null() && p.tray_layout.is_none())
+        || (!patch["dock_layout"].is_null() && p.dock_layout.is_none())
+    {
+        return Err("无效的设备设置".into());
+    }
     p.remember_levels(&m.settings.pref(&key));
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
@@ -631,6 +1107,17 @@ fn device(
     drop(m);
     if changed || patch.get("keep_connected").is_some() {
         state.request()
+    }
+    let active_sound = if state.game_active.load(Ordering::Acquire) {
+        "game_sound"
+    } else {
+        "normal_sound"
+    };
+    if [active_sound, "hidden", "levels"]
+        .iter()
+        .any(|k| patch.get(k).is_some())
+    {
+        app.state::<sounds::Sounds>().alert_changed(Some(&key));
     }
     present(&app);
     error.map_or(Ok(()), Err)
@@ -1078,12 +1565,18 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         manual: AtomicU64::new(0),
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
+        game_active: AtomicBool::new(false),
+        game_session: Mutex::default(),
+        game_epoch: AtomicU64::new(0),
+        budget_revision: AtomicU64::new(0),
+        pollers: Mutex::default(),
         idle: Mutex::default(),
         launch_history,
     };
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         snapshot,
         history,
+        history_series,
         phrases,
         settings,
         device,
@@ -1091,7 +1584,19 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
+        preview_tray_slots,
+        preview_taskbar_icon,
+        preview_icon_layout,
+        fonts::installed_fonts,
+        desk_bar::taskbars,
+        desk_bar::game_overlay_action,
+        desk_bar::preview_game_overlay,
+        sounds::sound_library,
+        sounds::import_sound,
+        sounds::remove_sound,
+        sounds::audition_sound,
         window_lifecycle::window_ready,
+        window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
         overlay::overlay_data,
         battery_alerts::alert_event
@@ -1099,6 +1604,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     desktop_builder()
         .manage(rt)
         .manage(overlay::Controller::default())
+        .manage(sounds::Sounds::new(demo))
+        .manage(desk_bar::Bar::default())
         .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {
             // The standalone sponsor page has no access to BatteryHub commands.
@@ -1111,6 +1618,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             let handle = app.handle();
             crate::shell_tray::setup(handle, &locale, demo)?;
             battery_alerts::start(handle);
+            game::refresh(handle);
+            game::watch(handle.clone());
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
@@ -1170,11 +1679,321 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 window_lifecycle::destroyed(app);
             }
             if let tauri::RunEvent::Exit = event {
+                crate::shell_tray::visibility::shutdown();
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
+                desk_bar::sync(app);
                 batteryhub::windows_devices::shutdown();
                 rt.guard().close();
             }
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod personalization_tests {
+    use super::*;
+
+    #[test]
+    fn popup_projection_preserves_card_inheritance_and_omits_unrelated_layouts() {
+        let raw = json!({
+            "version":1,
+            "overview":{"items":[{"kind":"name"}]},
+            "hover":{"height":120,"items":[{"kind":"runtime"}]},
+            "tray":{"height":64,"items":[{"kind":"name"}]},
+            "byDevice":{
+                "mouse":{"overview":{"items":[]}, "tray":{"height":96,"items":[]}},
+                "__proto__":{"hover":{"width":256,"height":48,"items":[]}},
+                "keyboard":{"tray":{"height":80,"items":[]}, "hover":{"items":[]}},
+                "broken":"malformed",
+                "other":{"tray":{"height":92,"items":[{"kind":"runtime"}]}}
+            }
+        });
+        let serialized = raw.to_string();
+        let project = |focused, keys: &[&str]| {
+            let text = crate::shell_tray::popup_layouts(&serialized, focused, keys.iter().copied());
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let list = project(false, &["mouse", "keyboard", "broken", "__proto__"]);
+        assert_eq!(
+            list,
+            json!({
+                "version":1, "tray":raw["tray"],
+                "byDevice":{
+                    "mouse":{"tray":raw["byDevice"]["mouse"]["tray"]},
+                    "keyboard":{"tray":raw["byDevice"]["keyboard"]["tray"]}
+                }
+            })
+        );
+        assert!(!layout_runtime(&list.to_string(), Some("hover"), None));
+        let mouse = project(true, &["mouse"]);
+        assert_eq!(mouse["hover"], raw["hover"]);
+        assert_eq!(
+            mouse["byDevice"],
+            json!({"mouse":{"tray":raw["byDevice"]["mouse"]["tray"]}})
+        );
+        assert!(layout_runtime(
+            &mouse.to_string(),
+            Some("hover"),
+            Some("mouse")
+        ));
+        let custom = project(true, &["__proto__"]);
+        assert_eq!(
+            custom["byDevice"]["__proto__"],
+            raw["byDevice"]["__proto__"]
+        );
+        assert!(!layout_runtime(
+            &custom.to_string(),
+            Some("hover"),
+            Some("__proto__")
+        ));
+        assert_eq!(project(true, &["broken"])["tray"], raw["tray"]);
+        assert!(
+            crate::shell_tray::popup_layouts("bad json", true, ["mouse"].into_iter()).is_empty()
+        );
+        assert!(
+            crate::shell_tray::popup_layouts(
+                r#"{"version":1,"overview":{"items":[]}}"#,
+                false,
+                [].into_iter()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn preview_payload_excludes_icon_pixels_without_changing_saved_settings() {
+        let mut settings = Settings::default();
+        let pixels = std::sync::Arc::<str>::from("10a0b4ff".repeat(64 * 64));
+        for index in 0..32 {
+            let pref = settings.edit(&format!("mouse:{index}"));
+            pref.tray_image = Some(pixels.clone());
+            pref.dock_image = Some(pixels.clone());
+            pref.levels = Some([25, 10, 5]);
+            pref.show_offline_icons = Some(false);
+        }
+        let key = "mouse:7";
+        let before = json!([settings, settings.pref(key)]);
+        let preview = view_settings(&settings, true, true, [key].into_iter());
+        let pref = view_preference(&settings, key, true);
+        assert!(pref["tray_image"].is_null() && pref["dock_image"].is_null());
+        assert_eq!(pref["levels"], json!([25, 10, 5]));
+        assert_eq!(pref["show_offline_icons"], false);
+        let old_size = before.to_string().len();
+        let new_size = json!([preview, pref]).to_string().len();
+        eprintln!("Hover settings and one row's preferences: {old_size} -> {new_size} bytes");
+        assert!(new_size < 4_096 && old_size > 2 * 1024 * 1024);
+        let main = view_settings(&settings, false, false, [].into_iter());
+        assert!(main.devices.is_empty());
+        assert_eq!(view_preference(&settings, key, false), before[1]);
+        assert_eq!(before, json!([settings, settings.pref(key)]));
+    }
+
+    #[test]
+    fn existing_installations_keep_builtin_cards_and_one_icon() {
+        let old: Settings = serde_json::from_value(json!({"interval": 42, "dark": true})).unwrap();
+        assert_eq!(old.interval, 42);
+        assert_eq!(old.dark, Some(true));
+        assert_eq!(old.tray_mode, "single");
+        assert!(old.tray_auto_show);
+        assert_eq!(old.tray_style, "classic");
+        assert_eq!(old.game_mode, "off");
+        assert_eq!(old.game_overlay, Default::default());
+        assert!(!old.dock_enabled);
+        assert!(old.show_offline_icons && old.show_sleeping_icons);
+        assert!(old.card_layouts.is_empty());
+    }
+
+    #[test]
+    fn independent_overlay_settings_survive_partial_patches_and_reload() {
+        let mut m = Monitor::open(true);
+        patch_settings(
+            &mut m,
+            &json!({
+                "overlay": {"enabled":true, "corner":"bottomLeft", "excluded":["a"]},
+                "game_overlay":{"enabled":true, "x":47, "devices":["a"]},
+                "playstation_full_reports":true
+            }),
+        )
+        .unwrap();
+        patch_settings(&mut m, &json!({"overlay":{"opacity":67}})).unwrap();
+        patch_settings(&mut m, &json!({"game_overlay":{"opacity":83}})).unwrap();
+        assert!(patch_settings(&mut m, &json!({"overlay":{"x":99}})).is_err());
+        let saved: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert!(saved.overlay.enabled && saved.overlay.low_only && saved.playstation_full_reports);
+        assert_eq!(saved.overlay.opacity, 67);
+        assert_eq!(saved.overlay.corner, "bottomLeft");
+        assert_eq!(saved.overlay.excluded, ["a"]);
+        assert!(saved.game_overlay.enabled && !saved.game_overlay.includes("b"));
+        assert_eq!((saved.game_overlay.opacity, saved.game_overlay.x), (83, 47));
+    }
+
+    #[test]
+    fn game_overlay_patches_keep_positions_and_reject_invalid_combinations() {
+        let mut m = Monitor::open(true);
+        patch_settings(
+            &mut m,
+            &json!({ "game_overlay": {"enabled":true, "x":47, "devices":["a"]}}),
+        )
+        .unwrap();
+        patch_settings(&mut m, &json!({ "game_overlay": {"opacity":80}})).unwrap();
+        let overlay = m.settings.game_overlay.clone();
+        assert!(overlay.enabled && overlay.includes("a") && !overlay.includes("b"));
+        assert_eq!((overlay.x, overlay.opacity), (47, 80));
+        for patch in [
+            json!({"scale":0}),
+            json!({"mode":"shortcut"}),
+            json!({"monitor":3}),
+            json!({"y":10001}),
+            json!({"shortcut":"F5"}),
+            json!({"extra":1}),
+            json!(null),
+        ] {
+            assert!(patch_settings(&mut m, &json!({"game_overlay":patch})).is_err());
+            assert_eq!(m.settings.game_overlay, overlay);
+        }
+        patch_settings(&mut m, &json!({"game_overlay":{"devices":null}})).unwrap();
+        assert!(m.settings.game_overlay.includes("b"));
+    }
+
+    #[test]
+    fn device_location_is_independent_of_monitoring_and_global_default() {
+        use batteryhub::monitor::DisplayLocation::*;
+        let mut m = Monitor::open(true);
+        m.devices = batteryhub::demo();
+        let d = &m.devices[0];
+        let key = &d.key;
+        for global in [false, true] {
+            m.settings.dock_enabled = global;
+            for (location, tray, bar) in [
+                (Default, true, global),
+                (Tray, true, false),
+                (Taskbar, false, true),
+                (Both, true, true),
+            ] {
+                m.settings.edit(key).display_location = location;
+                let s: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+                assert!(s.visible(d));
+                assert_eq!(s.in_tray(d), tray);
+                assert_eq!(s.on_taskbar(d), bar);
+            }
+        }
+        let min = m.minimum();
+        assert!(min.is_some());
+        for d in &m.devices {
+            m.settings.edit(&d.key).display_location = Taskbar;
+        }
+        assert_eq!(m.minimum(), min);
+        assert_eq!(m.tray_meter().0, None);
+        assert_eq!(m.tray_reading().0, None);
+    }
+
+    #[test]
+    fn device_card_layouts_can_request_estimates_independently() {
+        let mut m = Monitor::open(true);
+        let layouts = json!({
+            "version":1,
+            "byDevice": {
+                "keyboard:1":{"overview":{"items":[{"kind":"runtime"}]}},
+                "mouse:2":{"tray":{"items":[{"kind":"bar"}]}}
+            }
+        })
+        .to_string();
+        patch_settings(&mut m, &json!({"card_layouts":layouts})).unwrap();
+        let restored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert_eq!(restored.card_layouts, layouts);
+        assert!(layout_runtime(&layouts, Some("overview"), None));
+        assert!(layout_runtime(&layouts, Some("settings"), None));
+        assert!(!layout_runtime(&layouts, Some("hover"), None));
+    }
+
+    #[test]
+    fn hover_runtime_follows_the_saved_canvas_and_preserves_other_designs() {
+        let mut m = Monitor::open(true);
+        let mut layouts = json!({
+            "version":1,
+            "overview":{"height":160, "items":[]},
+            "tray":{"height":88, "items":[{"kind":"name"}]},
+            "hover":{"height":270, "items":[{"kind":"runtime","font":"Segoe UI"}]},
+            "byDevice": {
+                "keyboard":{"hover":{"height":103, "items":[]}},
+                "mouse":{"hover":{"height":199,"items":[{"kind":"runtime"}]}},
+                "mic":{"tray":{"height":80, "items":[{"kind":"name"}]}}
+            }
+        });
+        let saved = layouts.to_string();
+        patch_settings(&mut m, &json!({"card_layouts":saved})).unwrap();
+        patch_settings(
+            &mut m,
+            &json!({"hover_runtime":false, "card_runtime":false}),
+        )
+        .unwrap();
+        let restored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert_eq!(restored.card_layouts, saved);
+        let requests = |s: &str, key| layout_runtime(s, Some("hover"), Some(key));
+        assert!(requests(&saved, "mouse"));
+        assert!(requests(&saved, "mic"));
+        assert!(requests(&saved, "other"));
+        assert!(!requests(&saved, "keyboard"));
+        // Group and pinned windows render tray rows only.
+        assert!(!layout_runtime(&saved, Some("hover"), None));
+        assert!(!layout_runtime(&saved, Some("overview"), None));
+        assert!(layout_runtime(&saved, Some("settings"), None));
+        assert!(layout_runtime(&saved, None, None));
+
+        layouts["hover"] = json!(null);
+        let device_only = layouts.to_string();
+        assert!(requests(&device_only, "mouse"));
+        assert!(!requests(&device_only, "mic"));
+        assert!(layout_runtime(&device_only, Some("settings"), None));
+        layouts["tray"]["items"] = json!([{"kind":"runtime"}]);
+        let legacy = layouts.to_string();
+        assert!(requests(&legacy, "other"));
+        assert!(!requests(&legacy, "keyboard"));
+        assert!(!requests(&legacy, "mic"));
+        assert!(layout_runtime(&legacy, Some("hover"), None));
+        patch_settings(&mut m, &json!({"card_layouts":""})).unwrap();
+        assert!(m.settings.card_layouts.is_empty());
+    }
+
+    #[test]
+    fn layout_and_position_roundtrip_and_invalid_patches_are_atomic() {
+        let mut m = Monitor::open(true);
+        let layouts =
+            json!({"version":1, "tray":{"height":80,"items":[{"kind":"runtime"}]}}).to_string();
+        let patch = json!({
+            "card_layouts": layouts, "game_mode":"auto", "theme_light":"lagoon",
+            "dock_position":{"monitor":"Display 2","x":7500,"y":10000},
+            "tray_mode":"device", "tray_auto_show":false, "tray_style":"ring", "tray_color":"#ff8cb1",
+            "device_tray_style":"device", "device_tray_color":"#22acc8", "tray_focus":"demo:mouse"
+        });
+        patch_settings(&mut m, &patch).unwrap();
+        let stored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert!(layout_runtime(&stored.card_layouts, Some("hover"), None));
+        assert!(!layout_runtime(
+            &stored.card_layouts,
+            Some("overview"),
+            None
+        ));
+        for (key, value) in patch.as_object().unwrap() {
+            assert_eq!(json!(stored)[key], *value);
+        }
+        for invalid in [
+            json!({"tray_mode":"device2"}),
+            json!({"tray_auto_show":"yes"}),
+            json!({"device_tray_style":"invalid"}),
+            json!({"device_tray_color":"#123"}),
+            json!({"tray_focus":""}),
+            json!({"single_tray_layout":{"items":[]}}),
+            json!({"device_tray_layout":{"items":[]}}),
+            json!({"single_tray_image":"ff"}),
+            json!({"device_tray_image":"ff"}),
+            json!({"card_layouts":"{}"}),
+            json!({"game_mode":"on","tray_color":"yellow"}),
+            json!({"dock_size":"tiny"}),
+        ] {
+            assert!(patch_settings(&mut m, &invalid).is_err());
+            assert_eq!(json!(m.settings), json!(stored));
+        }
+    }
 }

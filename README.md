@@ -50,7 +50,10 @@
 | 🗂️ **Editable device library** | Search 1,500+ rules by name or VID:PID. Adjust how a device is recognized and how its battery is read. Export one profile or restore the original. |
 | 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
 | 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
-| 🔋 **One tray icon** | See the lowest live battery level across visible devices. Hover for the full list. Connected devices come first, with last known readings for sleeping and offline devices. |
+| 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
+| 🎨 **Card designer and 50 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
+| 🎮 **Game mode** | Keep monitoring with pop-ups paused. See a low-battery strip, check levels on demand or opt into a quiet sound. |
+| 🔊 **Alert sounds** | Choose built-in or imported sounds for each device and mode, or mute individual devices. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
 | 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
 | 📈 **[History and runtime](#-alerts-and-battery-life)** | Compare discharge curves over up to 30 days. Once the estimate has enough evidence, check time remaining on the Dashboard and in the tray panel. |
@@ -177,9 +180,38 @@ In the tray example below, both microphones are online. TX1 has **18%** left and
 
 ### Reading the tray icon
 
-One icon changes with the battery level. The five states below are normal, low, critical, almost empty and no reading. Each group pairs an enlarged view with a 16-pixel icon. The numbers are captions and never appear on the taskbar.
+The default classic icon changes with the battery level. The five states below are normal, low, critical, almost empty and no reading. Each group pairs an enlarged view with a 16-pixel icon.
 
 ![Five battery icon states on light and dark taskbars](docs/screenshots-en/tray.png)
+
+In **Settings → Tray**, choose **Tray icons** for icon count and style, **Taskbar and displays** to design and position taskbar icons, or **Visibility** to manage hover, pinning and icon visibility.
+
+In **Device settings**, click **Configure device** and select **Tray only**, **Taskbar only**, **Both** or **Use defaults** beside each device. Changes apply immediately. For example, set your mouse and keyboard to Taskbar only, drag the keyboard to your second display's taskbar and choose Tray only for your microphone.
+
+- Open **Tray appearance** or **Taskbar appearance**, then choose **Design tray icon** or **Design taskbar icon**. Drag in a device symbol, reading, progress bar, text or picture. Resize layers with their corner handles and edit colors and fonts independently. PNG, JPEG and WebP imports store only resized pixels. Resetting one design preserves the other design and the position. If you started from device details, choose **Apply to details**, then save the device.
+- In **Position and size**, the map under **Taskbar position** follows your display layout. Click a screen to use its taskbar. Drag onto the strip to dock or into the screen to float. Nudge with the arrow keys, hold Shift for larger steps or press Esc to cancel a drag. You can set a position while a device is asleep.
+- **Taskbar** icons move independently. Drop an icon in a free taskbar area to dock it or on the desktop to float it. Click for device details, or right-click for its icon settings and display selector. BatteryHub avoids detected controls without moving shell buttons. When a taskbar is unavailable, full or refuses embedding, the icon floats temporarily. Disconnecting a display temporarily moves its devices to the primary display.
+- **Single icon** combines all tray devices and shows the lowest available charge. Pick a preferred **Battery source** to display it whenever its reading is available. Hover to see the list or click for the overview. Use **Design combined icon** to edit its canvas.
+- **One per device** gives each tray device its own reading and hover details. To change just the keyboard, click its icon in the settings panel or select it by name under **Choose a device**. Switch devices under **Editing**. **Design shared style** applies only to devices using that style. Switching to a single icon preserves these designs.
+- **Show device icons outside overflow** is on by default. If Windows keeps any BatteryHub icons in the overflow menu, drag them into the notification area. If all devices leave the tray, one entry remains for the application menu.
+- **Disconnected and sleeping devices** keep their icons by default. Set each state in **Visibility** or override either setting under **Sleep and offline** for an individual device. The original placement returns when it reconnects or wakes.
+
+### Customize one device card
+
+1. Right-click a Dashboard card and choose **Design this card**. You can also open **Settings → Card designer**, choose **Dashboard**, **Tray popup** or **Hover details**, then **Specific device**. In **All devices**, the selected device supplies sample readings for your shared design.
+2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag corners to resize a layer or use **Card → Custom outline** to reshape the card. On a **Cells** layer, choose **Split by component** to position each earbud, the case or each microphone independently.
+3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
+4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
+
+### Reusing designs, alert sounds and game mode
+
+**Copy from…** can start from a built-in or shared design, another device or a single condition. New battery ranges and states start with the default design. Try adding a 0–15% range for the keyboard and changing the reading’s color. To reuse the whole set, choose **Include all conditions** on the destination’s default design. Cards can be copied between Dashboard, Tray popup and Hover details. Icons can be copied between the tray and taskbar. The destination keeps its readings, display and alert settings.
+
+**Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites. Use **Interface motion** to follow Windows, reduce motion or disable it. USB capture stays black and green.
+
+**Settings → Alert sounds** provides separate default sounds and volume controls for normal and game modes. Each device can be muted, use one of six built-in sounds or use **Import and use** to assign a file. BatteryHub keeps a complete copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds` so you can move the original file.
+
+**Settings → Game mode** is off by default. Automatic mode also detects full-screen videos. BatteryHub stops all pop-ups, hover details and automatic update checks during a game. A small strip at the screen edge signals low batteries. You can enable in-game sounds or a click-through overlay, choose a shortcut and monitor, reduce polling and check battery changes for the session. The desktop layout returns afterwards and at most one pending alert is shown, the most urgent one that still applies.
 
 ## 🚀 Getting started
 

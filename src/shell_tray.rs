@@ -1,8 +1,19 @@
-//! One Windows notification-area icon, shared by the meter, popup menu and
-//! battery notifications. The hover WebView exists only for recent previews
-//! or while pinned. The Windows tray still works with no WebViews.
+//! Windows notification icons share one menu and one on-demand preview.
+//! The first icon remains registered for the lifetime of the process so
+//! system notifications work even while the device list is empty.
+mod artwork;
+pub(crate) mod canvas;
+mod composition;
+pub(crate) mod dock;
+mod icons;
+mod lettering;
+mod overflow;
+mod slots;
+pub(crate) mod visibility;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
+pub(crate) use icons::symbol as device_symbol;
+pub(super) use slots::{TrayState, hover_target, popup_layouts};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
@@ -18,14 +29,15 @@ use windows_sys::Win32::{
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
         Shell::{
-            NIF_INFO, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY, NOTIFYICONDATAW,
-            NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+            NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY,
+            NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
             GetCursorPos, GetWindowRect, HWND_TOPMOST, IsWindowVisible, KillTimer, SW_HIDE,
-            SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
-            ShowWindow,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
+            SetWindowPos, ShowWindow,
         },
     },
 };
@@ -35,6 +47,7 @@ const TIMER: usize = 0x42485452;
 const SHOW_DELAY: Duration = Duration::from_millis(250);
 const HIDE_DELAY: Duration = Duration::from_millis(450);
 const PREVIEW_CACHE: Duration = Duration::from_secs(30);
+#[cfg(test)]
 const SIDE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,32 +67,33 @@ impl Meter {
 
     // A 16-unit grid keeps the edges crisp on 100% scale. Four samples per
     // axis anti-alias both the outline and the continuously varying fill.
-    fn image(self) -> Image<'static> {
+    fn image(self, side: usize) -> Image<'static> {
         fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, r: f32) -> bool {
             let dx = (x.abs() - half_w + r).max(0.);
             let dy = (y.abs() - half_h + r).max(0.);
             dx * dx + dy * dy <= r * r
         }
-        let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
+        let mut pixels = Vec::with_capacity(side * side * 4);
+        let samples_per_unit = side as f32 / 4.;
         // A dark outside edge and a white well keep the battery legible on
         // both light and dark taskbars, independent of the app theme.
         let end = 2. + 10.5 * f32::from(self.pct.unwrap_or_default()) / 100.;
-        for row in 0..SIDE {
-            for col in 0..SIDE {
+        for row in 0..side {
+            for col in 0..side {
                 let mut hits = 0u16;
                 let mut gray = 0u16;
                 for j in 0..4 {
                     for i in 0..4 {
-                        let x = ((col * 4 + i) as f32 + 0.5) / 8.;
-                        let y = ((row * 4 + j) as f32 + 0.5) / 8. - 8.;
+                        let x = ((col * 4 + i) as f32 + 0.5) / samples_per_unit;
+                        let y = ((row * 4 + j) as f32 + 0.5) / samples_per_unit - 8.;
                         // Use the entire 16 px slot but keep a landscape
                         // silhouette. Reusing a square outline squeezes the fill.
-                        let shell = rounded(x - 7.25, y, 7.25, 5., 2.);
-                        let tip = rounded(x - 15.25, y, 0.75, 2., 0.6);
+                        let shell = rounded(x - 7.25, y, 7.25, 6., 2.);
+                        let tip = rounded(x - 15.25, y, 0.75, 2.5, 0.6);
                         if !shell && !tip {
                             continue;
                         }
-                        let well = rounded(x - 7.25, y, 6.25, 4., 1.1);
+                        let well = rounded(x - 7.25, y, 6.25, 5., 1.1);
                         // Only the ordinary battery uses the entire width for
                         // fill. Low keeps a left-hand gauge and a small mark.
                         // Critical uses a centered, bold mark. Emergency flips
@@ -91,7 +105,7 @@ impl Meter {
                         } else if !well {
                             dark
                         } else {
-                            let fill = rounded(x - 7.25, y, 5.25, 3., 0.7);
+                            let fill = rounded(x - 7.25, y, 5.25, 4., 0.7);
                             let large = rounded(x - 7., y + 1.4, 1.55, 2.1, 0.5)
                                 || rounded(x - 7., y - 2.65, 1.3, 1., 0.85);
                             let small = rounded(x - 10., y + 1.25, 1., 1.8, 0.4)
@@ -144,17 +158,43 @@ impl Meter {
                 pixels.extend_from_slice(&[value, value, value, ((hits * 255 + 8) / 16) as u8]);
             }
         }
-        Image::new_owned(pixels, SIDE as u32, SIDE as u32)
+        Image::new_owned(pixels, side as u32, side as u32)
     }
 }
 
-/// Use exactly the bytes that would be submitted to the system tray at
-/// each boundary. These previews do not modify the tray or the monitor.
-pub(super) fn preview_meters(levels: [i32; 3]) -> Vec<Vec<u8>> {
-    levels
-        .into_iter()
-        .map(|pct| Meter::from_level(Some(pct), levels).image().rgba().to_vec())
-        .collect()
+#[cfg(test)]
+pub(super) fn preview_meters(
+    levels: [i32; 3],
+    style: &str,
+    color: &str,
+    percent: Option<i32>,
+    kind: Option<&str>,
+) -> Vec<Vec<u8>> {
+    preview_meters_on(levels, style, color, percent, kind, true)
+}
+
+/// Give Windows and the settings canvases the same high-DPI source.
+pub(super) fn preview_meters_on(
+    levels: [i32; 3],
+    style: &str,
+    color: &str,
+    percent: Option<i32>,
+    kind: Option<&str>,
+    light: bool,
+) -> Vec<Vec<u8>> {
+    let symbol = icons::symbol(kind.unwrap_or("mouse"));
+    let sample = |pct| {
+        let meter = Meter::from_level(Some(pct), levels);
+        icons::Face::new(meter, style, color, false, Some(symbol))
+            .on_light(light)
+            .image(icons::NATIVE_SIDE)
+            .rgba()
+            .to_vec()
+    };
+    match percent {
+        Some(pct) => vec![sample(pct)],
+        None => levels.map(sample).into(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,12 +270,56 @@ fn display(point: POINT) -> Option<(Bounds, u32)> {
     Some((monitor.rcWork.into(), x.clamp(48, 768)))
 }
 
-fn placement(anchor: Bounds, work: Bounds, dpi: u32, count: usize, keep: Option<Bounds>) -> Bounds {
-    let px = |n: i32| (n * dpi as i32 + 48) / 96;
-    let gap = px(8);
-    let width = px(344).min((work.right - work.left - 2 * gap).max(1));
-    let height =
-        px(104 + 62 * count.clamp(1, 7) as i32).min((work.bottom - work.top - 2 * gap).max(1));
+// All sizes are logical pixels. Lists and old detail cards keep their
+// header, footer and borders. A custom canvas owns the entire window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupSize {
+    Framed(i32),
+    Canvas { width: i32, height: i32 },
+}
+
+impl PopupSize {
+    fn logical(self) -> (i32, i32) {
+        match self {
+            Self::Framed(content) => (344, 104 + content),
+            Self::Canvas { width, height } => (width, height),
+        }
+    }
+
+    fn fit(self, dpi: u32, max_width: i32, max_height: i32) -> (i32, i32) {
+        let (w, h) = self.logical();
+        match self {
+            Self::Framed(_) => {
+                // Round up the total only once so fractional DPI never clips
+                // the last row. Long lists scroll inside the available space.
+                let width = (w * dpi as i32 + 48) / 96;
+                let height = (h * dpi as i32 + 95) / 96;
+                (width.min(max_width), height.min(max_height))
+            }
+            Self::Canvas { .. } => {
+                // Keep the design proportions when the work area is smaller.
+                let scale = (f64::from(dpi) / 96.)
+                    .min(f64::from(max_width) / f64::from(w))
+                    .min(f64::from(max_height) / f64::from(h));
+                let px = |n| (f64::from(n) * scale).round().max(1.) as i32;
+                (px(w), px(h))
+            }
+        }
+    }
+}
+
+fn placement(
+    anchor: Bounds,
+    work: Bounds,
+    dpi: u32,
+    size: PopupSize,
+    keep: Option<Bounds>,
+) -> Bounds {
+    let available_w = (work.right - work.left).max(1);
+    let available_h = (work.bottom - work.top).max(1);
+    // The gap separates the window from its anchor and monitor edges.
+    let gap = ((8 * dpi as i32 + 48) / 96).min((available_w.min(available_h) - 1) / 2);
+    let (width, height) = size.fit(dpi, available_w - 2 * gap, available_h - 2 * gap);
     let c = anchor.center();
     let (x, y) = if let Some(old) = keep {
         (old.left, old.top)
@@ -319,10 +403,11 @@ impl Popup {
 #[derive(Clone, Copy)]
 struct Panel {
     popup: Popup,
-    meter: Option<Meter>,
-    rows: usize,
+    pin_preference: bool,
+    size: PopupSize,
     enabled: bool,
     pinned: bool,
+    suspended_pin: Option<Bounds>,
     anchor: Option<Bounds>,
     left: Option<Instant>,
 }
@@ -374,10 +459,11 @@ thread_local! {
     static TRAY_LANGUAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
         popup: Popup::Ready,
-        meter: None,
-        rows: 1,
+        pin_preference: false,
+        size: PopupSize::Framed(slots::DEFAULT_ROW),
         enabled: true,
         pinned: false,
+        suspended_pin: None,
         anchor: None,
         left: None,
     }) };
@@ -420,6 +506,7 @@ fn start_timer(hwnd: HWND) -> bool {
 }
 
 fn hide(hwnd: HWND) {
+    slots::clear_focus();
     stop_timer(hwnd);
     // SAFETY: only the hover window is hidden.
     unsafe {
@@ -482,6 +569,8 @@ unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _ti
             stop_timer(hwnd);
             if show {
                 present(hwnd, panel, false);
+            } else {
+                slots::clear_focus();
             }
         }
         return;
@@ -519,7 +608,10 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     if panel.popup.blocks(panel.pinned) {
         return;
     }
-    let old = preserve.then(|| window_bounds(hwnd)).flatten();
+    let old = preserve
+        .then(|| window_bounds(hwnd))
+        .flatten()
+        .or(panel.suspended_pin.filter(|_| panel.pinned));
     // At sign-in Explorer can hide the icon in a closed overflow panel.
     // A pinned list then belongs at the corner of the primary work area.
     let Some(anchor) = panel
@@ -540,13 +632,20 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     let Some((work, dpi)) = display(old.unwrap_or(anchor).center()) else {
         return;
     };
-    let r = placement(anchor, work, dpi, panel.rows, old);
+    let anchor = overflow::placement_anchor(anchor);
+    let r = placement(anchor, work, dpi, panel.size, old);
     // SWP_NOACTIVATE is important for a preview: focus stays with the user's
     // current application, but the preview remains scrollable and clickable.
     unsafe {
-        // Move the hidden window first so WM_DPICHANGED is processed before
-        // applying the target monitor's already-scaled dimensions.
-        if IsWindowVisible(hwnd) == 0 {
+        // A preview can jump directly between icons on different monitors
+        // while visible. Move first, letting WM_DPICHANGED settle before
+        // applying the target monitor's physical dimensions.
+        if IsWindowVisible(hwnd) == 0
+            || window_bounds(hwnd).is_some_and(|old| {
+                MonitorFromPoint(old.center(), MONITOR_DEFAULTTONEAREST)
+                    != MonitorFromPoint(r.center(), MONITOR_DEFAULTTONEAREST)
+            })
+        {
             SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
@@ -571,7 +670,11 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         }
         HIDDEN_AT.set(None);
         if let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) {
-            let _ = window.emit_to("hover", "changed", ());
+            let _ = window.emit_to(
+                "hover",
+                "hover-target",
+                if panel.pinned { None } else { hover_target() },
+            );
         }
         if panel.pinned {
             stop_timer(hwnd);
@@ -586,15 +689,81 @@ fn hover(app: &AppHandle) -> Option<HWND> {
     Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
 }
 
+// Let WM_DPICHANGED settle before rechecking the current target. A pinned
+// panel follows the user's drag, so only its size can be corrected here.
+fn watch_scale(window: &tauri::WebviewWindow) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let panel = PANEL.get();
+                let Some(hwnd) = hover(&handle) else { return };
+                if panel.popup.blocks(panel.pinned) || unsafe { IsWindowVisible(hwnd) } == 0 {
+                    return;
+                }
+                let Some(old) = window_bounds(hwnd) else {
+                    return;
+                };
+                let anchor = if panel.pinned {
+                    old
+                } else {
+                    panel.anchor.unwrap_or(old)
+                };
+                let Some((work, dpi)) = display(anchor.center()) else {
+                    return;
+                };
+                let r = placement(
+                    overflow::placement_anchor(anchor),
+                    work,
+                    dpi,
+                    panel.size,
+                    panel.pinned.then_some(old),
+                );
+                let width = r.right - r.left;
+                let height = r.bottom - r.top;
+                if r == old
+                    || (panel.pinned
+                        && (width, height) == (old.right - old.left, old.bottom - old.top))
+                {
+                    return;
+                }
+                let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                if panel.pinned {
+                    flags |= SWP_NOMOVE;
+                }
+                // SAFETY: the visible preview HWND belongs to this UI thread.
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        r.left,
+                        r.top,
+                        width,
+                        height,
+                        flags,
+                    );
+                }
+            });
+        });
+    });
+}
+
 fn create_hover(app: &AppHandle) {
     if CREATING.replace(true) {
         return;
     }
     let title = TRAY_LANGUAGE.with_borrow(|locale| hover_title(locale));
+    let (width, height) = PANEL.get().size.logical();
     let result =
         WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
             .title(title)
-            .inner_size(344., 166.)
+            .inner_size(f64::from(width), f64::from(height))
             .resizable(false)
             .decorations(false)
             .transparent(true)
@@ -610,15 +779,24 @@ fn create_hover(app: &AppHandle) {
     let mut panel = PANEL.get();
     let show = panel.preview_due(cursor(), Instant::now()) || panel.pinned;
     PANEL.set(panel);
+    if !show && panel.popup == Popup::Ready {
+        slots::clear_focus();
+    }
     match result {
         Ok(window) => {
+            watch_scale(&window);
             PREVIEW_WINDOW.set(Some(window));
             cache_hidden();
             if show && let Some(hwnd) = hover(app) {
                 present(hwnd, panel, false);
             }
         }
-        Err(e) => batteryhub::trace(&format!("window hover creation failed: {e}")),
+        Err(e) => {
+            if panel.popup == Popup::Ready {
+                slots::clear_focus();
+            }
+            batteryhub::trace(&format!("window hover creation failed: {e}"))
+        }
     }
 }
 
@@ -635,10 +813,12 @@ fn cold_preview(app: AppHandle, pending: Popup) {
             }
             if !panel.anchor.is_some_and(|r| panel.may_preview(r, cursor())) {
                 panel.cancel_preview();
+                slots::clear_focus();
                 PANEL.set(panel);
             } else if let Some(hwnd) = hover(&handle) {
                 if !start_timer(hwnd) {
                     panel.cancel_preview();
+                    slots::clear_focus();
                     PANEL.set(panel);
                 }
             } else {
@@ -670,6 +850,7 @@ fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOn
         && (matches!(panel.popup, Popup::Closing { preserve_pin: true })
             || window.is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) } != 0));
     panel.popup = Popup::Menu;
+    slots::clear_focus();
     panel.anchor = Some(anchor);
     panel.left = None;
     PANEL.set(panel);
@@ -704,6 +885,127 @@ fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOn
     }
 }
 
+// Both native sources use the same dwell, monitor choice and leave timer.
+// Only the UI thread may touch PANEL or create a preview window.
+fn preview_at(app: &AppHandle, rect: Bounds, source: slots::Source<'_>) {
+    let mut panel = PANEL.get();
+    let point = cursor();
+    // A badge can be dragged across another monitor's notification area.
+    // Never start a second preview while either mouse button is down.
+    // SAFETY: these calls read the current button states only.
+    if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0 }
+    {
+        return;
+    }
+    if panel.popup == Popup::UntilLeave
+        && point.is_some_and(|p| panel.anchor.is_none_or(|old| !old.contains(p)))
+    {
+        panel.popup = Popup::Ready;
+    }
+    if !panel.may_preview(rect, point) {
+        return;
+    }
+    let Some((size, switched)) = slots::focus(source) else {
+        return;
+    };
+    let changed = switched || panel.anchor != Some(rect) || panel.size != size;
+    panel.size = size;
+    if switched {
+        panel.cancel_preview();
+    }
+    let window = hover(app);
+    if let Some(hwnd) = window
+        && unsafe { IsWindowVisible(hwnd) } != 0
+    {
+        panel.anchor = Some(rect);
+        panel.left = None;
+        PANEL.set(panel);
+        if changed {
+            present(hwnd, panel, false);
+        }
+    } else if panel.begin_preview(rect, Instant::now()) {
+        PANEL.set(panel);
+        if let Some(hwnd) = window {
+            if !start_timer(hwnd) {
+                panel.cancel_preview();
+                slots::clear_focus();
+                PANEL.set(panel);
+            }
+        } else {
+            cold_preview(app.clone(), panel.popup);
+        }
+    }
+}
+
+fn leave_preview(app: &AppHandle) {
+    let mut panel = PANEL.get();
+    let left_after_menu = panel.popup == Popup::UntilLeave
+        && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
+    if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
+        // A visible preview has its own leave timer, allowing the pointer
+        // to cross the gap between the badge and its contents.
+        return;
+    }
+    slots::clear_focus();
+    panel.popup = Popup::Ready;
+    PANEL.set(panel);
+    if let Some(hwnd) = hover(app) {
+        stop_timer(hwnd)
+    }
+}
+
+pub(super) enum BadgeHover {
+    Enter {
+        key: String,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    },
+    Leave(String),
+    Press,
+}
+
+pub(super) fn on_badge(app: &AppHandle, event: BadgeHover) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || match event {
+        BadgeHover::Enter {
+            key,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let rect = Bounds {
+                left: x,
+                top: y,
+                right: x + width,
+                bottom: y + height,
+            };
+            preview_at(&handle, rect, slots::Source::Taskbar(&key));
+        }
+        BadgeHover::Leave(key) => {
+            if slots::over_badge(Some(&key)) {
+                leave_preview(&handle);
+            }
+        }
+        BadgeHover::Press => {
+            let mut panel = PANEL.get();
+            if panel.pinned || !matches!(panel.popup, Popup::Ready | Popup::Pending { .. }) {
+                return;
+            }
+            panel.cancel_preview();
+            panel.left = None;
+            panel.anchor = None;
+            PANEL.set(panel);
+            slots::clear_focus();
+            if let Some(hwnd) = hover(&handle) {
+                hide(hwnd);
+            }
+        }
+    });
+}
+
 fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
     let app = tray.app_handle();
     let mut panel = PANEL.get();
@@ -712,45 +1014,17 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
     }
     match event {
         TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. } => {
-            let rect = Bounds::tray(rect);
-            if !panel.may_preview(rect, cursor()) {
-                return;
-            }
-            let Some(hwnd) = hover(app) else {
-                if panel.begin_preview(rect, Instant::now()) {
-                    PANEL.set(panel);
-                    cold_preview(app.clone(), panel.popup);
-                }
-                return;
-            };
-            if unsafe { IsWindowVisible(hwnd) } == 0 {
-                if panel.begin_preview(rect, Instant::now()) {
-                    PANEL.set(panel);
-                    if !start_timer(hwnd) {
-                        panel.cancel_preview();
-                        PANEL.set(panel);
-                    }
-                }
-                return;
-            }
-            let changed = Some(rect) != panel.anchor;
-            panel.anchor = Some(rect);
-            panel.left = None;
-            PANEL.set(panel);
-            if changed {
-                present(hwnd, panel, false);
-            }
+            preview_at(
+                app,
+                Bounds::tray(rect),
+                slots::Source::Tray(tray.id().as_ref()),
+            );
         }
-        TrayIconEvent::Leave { .. } => {
-            let left_after_menu = panel.popup == Popup::UntilLeave
-                && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
-            if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
-                return;
-            }
-            panel.popup = Popup::Ready;
-            PANEL.set(panel);
-            if let Some(hwnd) = hover(app) {
-                stop_timer(hwnd)
+        TrayIconEvent::Leave { rect, .. } => {
+            // Windows detects Leave using a separate timer on each icon.
+            // A late Leave from A must not cancel B's pending preview.
+            if panel.anchor == Some(Bounds::tray(rect)) && !slots::over_badge(None) {
+                leave_preview(app);
             }
         }
         TrayIconEvent::Click {
@@ -768,6 +1042,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             ..
         } => {
             if !panel.pinned && !matches!(panel.popup, Popup::Closing { .. }) {
+                slots::clear_focus();
                 panel.anchor = Some(Bounds::tray(rect));
                 panel.popup = Popup::UntilLeave;
                 panel.left = None;
@@ -778,7 +1053,11 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
                 }
             }
             if button == MouseButton::Left && button_state == MouseButtonState::Up {
-                crate::desktop::tray_action(app, "open");
+                if let Some(key) = slots::device_key(tray.id().as_ref()) {
+                    crate::desktop::tray_action(app, &format!("device:{key}"));
+                } else {
+                    crate::desktop::tray_action(app, "open");
+                }
             }
         }
         _ => (),
@@ -787,6 +1066,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
 
 struct TrayItems {
     handles: [MenuItem<tauri::Wry>; 6],
+    menu: Menu<tauri::Wry>,
     demo: bool,
 }
 
@@ -869,7 +1149,7 @@ fn visibility(old: Panel, next: Panel, visible: bool) -> Visibility {
     // pointer over the tray will open a fresh preview at the tray position.
     if visible && !next.pinned && (old.pinned || !next.enabled) {
         Visibility::Hide
-    } else if next.pinned && (!visible || !old.pinned) || visible && next.rows != old.rows {
+    } else if next.pinned && (!visible || !old.pinned) || visible && next.size != old.size {
         Visibility::Show
     } else {
         Visibility::Keep
@@ -894,7 +1174,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         &[&open, &refresh, &settings, &pin, &support, &sep, &exit],
     )?;
     TrayIconBuilder::with_id(ID)
-        .icon(Meter::from_level(None, DEFAULT_LEVELS).image())
+        .icon(Meter::from_level(None, DEFAULT_LEVELS).image(icons::NATIVE_SIDE))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .show_menu_on_right_click(false)
@@ -920,21 +1200,14 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         .build(app)?;
     app.manage(TrayItems {
         handles: [open, refresh, settings, pin, support, exit],
+        menu,
         demo,
     });
     TRAY_LANGUAGE.set(locale.to_owned());
     Ok(())
 }
 
-pub fn update(
-    app: &AppHandle,
-    min: Option<i32>,
-    count: usize,
-    pinned: bool,
-    show_hover: bool,
-    severity: Severity,
-    locale: String,
-) {
+pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool, locale: String) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let app = &app_handle;
@@ -943,23 +1216,28 @@ pub fn update(
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        let meter = Meter {
-            pct: min.map(|n| n as u8),
-            severity,
-        };
-        if panel.meter != Some(meter) && tray.set_icon(Some(meter.image())).is_ok() {
-            panel.meter = Some(meter);
+        let (size, lost_target) = state.preview_size(show_hover && !pinned);
+        overflow::sync(app, show_hover && !pinned);
+        panel.size = size;
+        panel.pin_preference = state.pin_preference;
+        if !panel.pin_preference {
+            panel.suspended_pin = None;
         }
-        panel.rows = count.clamp(1, 7);
+        state.sync(app);
         panel.enabled = show_hover;
         panel.pinned = pinned;
-        let cancelled = (!show_hover || pinned) && panel.cancel_preview();
+        let cancelled = (!show_hover || pinned || lost_target) && panel.cancel_preview();
         if previous.pinned != pinned {
             panel.left = None;
         }
-        relabel(app, &locale, pinned, previous.pinned != pinned);
+        relabel(
+            app,
+            &locale,
+            panel.pin_preference,
+            previous.pin_preference != panel.pin_preference,
+        );
         let Some(hwnd) = hover(app) else {
-            if pinned {
+            if pinned && panel.anchor.is_none() {
                 panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
             }
             PANEL.set(panel);
@@ -969,13 +1247,22 @@ pub fn update(
             return;
         };
         let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        // Game mode may hide the panel long enough for the WebView to be
+        // retired. Remember the dragged position without changing settings.
+        if previous.pinned && !pinned && panel.pin_preference {
+            panel.suspended_pin = window_bounds(hwnd);
+        }
         if cancelled {
             stop_timer(hwnd);
         }
-        if pinned && !visible {
+        if pinned && !visible && panel.anchor.is_none() {
             panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
         }
         PANEL.set(panel);
+        if lost_target && visible {
+            hide(hwnd);
+            return;
+        }
         match visibility(previous, panel, visible) {
             Visibility::Hide => hide(hwnd),
             Visibility::Show => present(hwnd, panel, visible && pinned),
@@ -1000,15 +1287,36 @@ fn wide<const N: usize>(text: &str) -> [u16; N] {
 /// NIM_MODIFY never registers a second icon. The Tauri tray handle is public,
 /// while the numeric shell ID isn't. Verify each candidate against that HWND.
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
+    if !crate::desktop::game_quiet(app) {
+        balloon(app, title, body, false);
+    }
+}
+
+pub(crate) fn battery_notification(app: &AppHandle, title: &str, body: &str) {
+    if !crate::desktop::game_quiet(app) {
+        balloon(app, title, body, true);
+    }
+}
+
+pub(crate) fn dismiss_notification(app: &AppHandle) {
+    balloon(app, "", "", true);
+}
+
+fn balloon(app: &AppHandle, title: &str, body: &str, silent: bool) {
     let Some(tray) = app.tray_by_id(ID) else {
         return;
     };
     let title = wide(title);
     let body = wide(body);
+    let handle = app.clone();
     let _ = tray.with_inner_tray_icon(move |icon| {
+        // The main-thread callback may run after switching to a game.
+        if body[0] != 0 && crate::desktop::game_quiet(&handle) {
+            return;
+        }
         let hwnd = icon.window_handle();
         // A closed overflow area may not provide any rectangle. In that case
-        // tray-icon 0.27 assigns the first (and only) Windows icon ID 1.
+        // tray-icon 0.27 assigns the permanent first Windows icon ID 1.
         let uid = (1..=8)
             .find(|&uid| {
                 let id = NOTIFYICONIDENTIFIER {
@@ -1029,7 +1337,9 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
             uFlags: NIF_INFO,
             szInfoTitle: title,
             szInfo: body,
-            dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+            dwInfoFlags: NIIF_INFO
+                | NIIF_RESPECT_QUIET_TIME
+                | if silent { NIIF_NOSOUND } else { 0 },
             ..Default::default()
         };
         unsafe {
@@ -1043,6 +1353,7 @@ mod native_test;
 
 #[cfg(test)]
 mod tests {
+    use super::PopupSize::{Canvas, Framed};
     use super::*;
 
     fn bounds(left: i32, top: i32, right: i32, bottom: i32) -> Bounds {
@@ -1062,13 +1373,13 @@ mod tests {
         let zero = Meter::from_level(Some(0), DEFAULT_LEVELS);
         assert_eq!(zero.severity, Severity::Emergency);
         assert_eq!(unknown.severity, Severity::Normal);
-        let img = unknown.image();
+        let img = unknown.image(SIDE);
         let pixel = |x: usize, y: usize| &img.rgba()[4 * (y * SIDE + x)..][..4];
         assert_eq!(pixel(14, 16)[0], 24);
         assert_eq!(pixel(7, 16)[0], 255);
         assert_eq!(pixel(30, 16)[3], 255);
         assert_eq!(pixel(0, 0)[3], 0);
-        assert_ne!(zero.image().rgba(), img.rgba());
+        assert_ne!(zero.image(SIDE).rgba(), img.rgba());
     }
 
     #[test]
@@ -1109,7 +1420,7 @@ mod tests {
     fn the_monochrome_meter_fills_as_the_battery_charges() {
         let mut last = 0;
         for pct in [21, 25, 50, 75, 100] {
-            let image = Meter::from_level(Some(pct), DEFAULT_LEVELS).image();
+            let image = Meter::from_level(Some(pct), DEFAULT_LEVELS).image(SIDE);
             let pixels = image.rgba().as_chunks::<4>().0;
             assert!(pixels.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
             let ink = pixels[18 * SIDE..19 * SIDE]
@@ -1124,14 +1435,16 @@ mod tests {
     #[test]
     fn previews_use_the_actual_distinct_grayscale_icons() {
         let levels = [35, 16, 7];
-        let previews = preview_meters(levels);
+        let previews = preview_meters(levels, "classic", "", None, None);
         assert_eq!(previews.len(), 3);
         for (index, pct) in levels.into_iter().enumerate() {
             let pixels = &previews[index];
-            assert_eq!(pixels.len(), 32 * 32 * 4);
+            assert_eq!(pixels.len(), icons::NATIVE_SIDE * icons::NATIVE_SIDE * 4);
             assert_eq!(
                 pixels.as_slice(),
-                Meter::from_level(Some(pct), levels).image().rgba()
+                Meter::from_level(Some(pct), levels)
+                    .image(icons::NATIVE_SIDE)
+                    .rgba()
             );
             assert!(
                 pixels
@@ -1160,37 +1473,162 @@ mod tests {
         assert_eq!(severity(30), Severity::Low);
         assert_eq!(severity(18), Severity::Critical);
         assert_eq!(severity(8), Severity::Emergency);
-        let image = Meter::from_level(Some(0), DEFAULT_LEVELS).image();
+        let image = Meter::from_level(Some(0), DEFAULT_LEVELS).image(SIDE);
         let center_rows: Vec<_> = (0..SIDE)
             .filter(|y| image.rgba()[(y * SIDE + 14) * 4 + 3] != 0)
             .collect();
-        assert_eq!(center_rows.first(), Some(&6));
-        assert_eq!(center_rows.last(), Some(&25));
+        assert_eq!(center_rows.first(), Some(&4));
+        assert_eq!(center_rows.last(), Some(&27));
     }
 
     #[test]
     fn negative_monitor_origin_and_dpi() {
         let icon = bounds(-40, 1030, -16, 1054);
         let area = bounds(-1920, 0, 0, 1024);
-        let list = placement(icon, area, 144, 20, None);
+        let list = placement(icon, area, 144, Framed(7 * 62), None);
         assert_eq!(list.right, -12);
         assert_eq!(list.right - list.left, 516);
         assert_eq!(list.bottom - list.top, 807);
         assert_eq!(list.bottom, 1012);
         assert!(list.contains(list.center()));
-        assert_eq!(list, placement(icon, area, 144, 7, None));
+    }
+
+    #[test]
+    fn custom_layout_resizes_a_pinned_preview_and_scales_once_on_nonprimary_monitors() {
+        let old = Panel {
+            pinned: true,
+            ..PANEL.get()
+        };
+        let next = Panel {
+            size: Framed(2 * 108),
+            ..old
+        };
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        let work = bounds(-2560, -1440, 0, -44);
+        let anchor = bounds(-122, -35, -96, -8);
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let px = |n| (n * dpi as i32 + 48) / 96;
+            let rect = placement(anchor, work, dpi, next.size, None);
+            assert_eq!(rect.right - rect.left, px(344));
+            assert_eq!(rect.bottom - rect.top, px(320));
+            let tall = placement(anchor, work, dpi, Framed(7 * 228), Some(rect));
+            assert!(tall.left >= work.left && tall.right <= work.right);
+            assert!(tall.top >= work.top && tall.bottom <= work.bottom);
+        }
+    }
+
+    #[test]
+    fn canvas_uses_the_entire_popup_and_reflows_on_width_only_edits() {
+        let work = bounds(-3840, -2160, 0, -60);
+        let anchor = bounds(-227, -58, -195, -26);
+        let old = Panel {
+            size: Canvas {
+                width: 64,
+                height: 32,
+            },
+            ..PANEL.get()
+        };
+        let next = Panel {
+            size: Canvas {
+                width: 377,
+                height: 32,
+            },
+            ..old
+        };
+        assert_eq!(visibility(old, next, false), Visibility::Keep);
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        assert_eq!(visibility(next, next, true), Visibility::Keep);
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let px = |n| (n * dpi as i32 + 48) / 96;
+            for size in [old.size, next.size] {
+                let r = placement(anchor, work, dpi, size, None);
+                let (w, h) = size.logical();
+                assert_eq!((r.right - r.left, r.bottom - r.top), (px(w), px(h)));
+                assert!(r.left >= work.left && r.right <= work.right);
+                assert!(r.top >= work.top && r.bottom <= work.bottom);
+            }
+        }
+        // Even a design the exact same outer size as a framed detail
+        // changes presentation and must signal the active preview.
+        let framed = Panel {
+            size: Framed(184),
+            ..old
+        };
+        let canvas = Panel {
+            size: Canvas {
+                width: 344,
+                height: 288,
+            },
+            ..old
+        };
+        assert_eq!(framed.size.logical(), canvas.size.logical());
+        assert_eq!(visibility(framed, canvas, true), Visibility::Show);
+    }
+
+    #[test]
+    fn large_canvas_fits_both_axes_without_distorting_its_aspect_ratio() {
+        let size = Canvas {
+            width: 1280,
+            height: 960,
+        };
+        let monitor = bounds(-960, -1440, 0, 0);
+        let vertical = bounds(-998, -895, -966, -863);
+        let r = placement(vertical, monitor, 192, size, None);
+        assert_eq!((r.left, r.right), (-944, -16));
+        assert_eq!(r.bottom - r.top, 696);
+        let work = bounds(0, 48, 1920, 832);
+        let top = bounds(1000, 8, 1032, 40);
+        let r = placement(top, work, 192, size, None);
+        assert_eq!((r.top, r.bottom), (64, 816));
+        assert_eq!(r.right - r.left, 1003);
+        assert_eq!(size.fit(96, 1500, 1100), (1280, 960));
+    }
+
+    #[test]
+    fn mixed_rows_resize_around_the_tray_or_preserve_the_dragged_pin() {
+        let anchor = bounds(-420, -35, -392, -7);
+        let work = bounds(-2560, -1440, 0, -44);
+        let old = Panel {
+            size: Framed(62 + 56 + 109),
+            ..PANEL.get()
+        };
+        let next = Panel {
+            size: Framed(62 + 56 + 109 + 62),
+            ..old
+        };
+        assert_eq!(visibility(old, next, false), Visibility::Keep);
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        let first = placement(anchor, work, 120, old.size, None);
+        let resized = placement(anchor, work, 120, next.size, None);
+        assert_eq!(first.bottom, resized.bottom);
+        assert_eq!(resized.bottom - resized.top, 492); // ceil(393 * 1.25)
+        let dragged = bounds(-1810, -1230, -1380, -816);
+        let pinned = placement(anchor, work, 168, next.size, Some(dragged));
+        assert_eq!((pinned.left, pinned.top), (dragged.left, dragged.top));
+        assert_eq!(pinned.bottom - pinned.top, 688); // ceil(393 * 1.75)
+        let capped = placement(anchor, work, 192, Framed(7 * 228), Some(dragged));
+        assert_eq!(
+            (capped.top, capped.bottom),
+            (work.top + 16, work.bottom - 16)
+        );
     }
 
     #[test]
     fn top_and_side_taskbars_keep_preview_in_work_area() {
         let area = bounds(0, 50, 1920, 1080);
-        let list = placement(bounds(1850, 10, 1880, 40), area, 96, 0, None);
+        let list = placement(
+            bounds(1850, 10, 1880, 40),
+            area,
+            96,
+            Framed(slots::DEFAULT_ROW),
+            None,
+        );
         assert_eq!(list, bounds(1568, 58, 1912, 224));
         let area = bounds(54, 0, 1024, 768);
-        let list = placement(bounds(10, 510, 42, 542), area, 96, 2, None);
+        let list = placement(bounds(10, 510, 42, 542), area, 96, Framed(2 * 62), None);
         assert_eq!(list.left, 62);
         let old = bounds(134, 160, 478, 388);
-        let resized = placement(list, area, 96, 3, Some(old));
+        let resized = placement(list, area, 96, Framed(3 * 62), Some(old));
         assert_eq!(resized, bounds(134, 160, 478, 450));
     }
 
@@ -1203,7 +1641,10 @@ mod tests {
         let almost = now + Duration::from_millis(249);
         assert!(!panel.begin_preview(icon, almost));
         assert!(!panel.preview_due(Some(icon.center()), almost));
-        let next = Panel { rows: 5, ..panel };
+        let next = Panel {
+            size: Framed(5 * 62),
+            ..panel
+        };
         assert_eq!(visibility(panel, next, false), Visibility::Keep);
         assert!(panel.preview_due(Some(icon.center()), now + Duration::from_millis(250)));
         assert_eq!(panel.popup, Popup::Ready);
@@ -1291,6 +1732,7 @@ mod tests {
 
     #[test]
     fn cold_menu_runs_without_creating_a_preview_or_needing_a_timer() {
+        let _guard = slots::TARGET_TEST.lock().unwrap();
         let old = PANEL.get();
         let anchor = bounds(10, 10, 34, 34);
         PANEL.set(Panel {
@@ -1334,7 +1776,7 @@ mod tests {
                 let next = Panel {
                     popup,
                     pinned,
-                    rows: 6,
+                    size: Framed(6 * 62),
                     ..old
                 };
                 assert!(!next.may_preview(anchor, Some(anchor.center())));

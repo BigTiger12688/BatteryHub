@@ -1,0 +1,109 @@
+/* Pixel motifs live on the application chrome and stock tiles only. A
+   designed card owns its shape, typography and gauge geometry. */
+html[data-pixel] {
+  --pixel-body: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --radius: 3px;
+  --field-radius: 3px;
+  --pixel-stroke: color-mix(in srgb, var(--accent) 45%, var(--surface));
+  --pixel-shadow: color-mix(in srgb, var(--accent) 20%, var(--background));
+  --pixel-steps: polygon(0 6px,3px 6px,3px 3px,6px 3px,6px 0,calc(100% - 6px) 0,
+    calc(100% - 6px) 3px,calc(100% - 3px) 3px,calc(100% - 3px) 6px,100% 6px,
+    100% calc(100% - 6px),calc(100% - 3px) calc(100% - 6px),calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px),calc(100% - 6px) 100%,6px 100%,6px calc(100% - 3px),
+    3px calc(100% - 3px),3px calc(100% - 6px),0 calc(100% - 6px));
+}
+html[data-pixel] .shell {
+  background-image: conic-gradient(at 2px 2px, transparent 75%,
+    color-mix(in srgb, var(--accent) 12%, transparent) 0);
+  background-size: 16px 16px;
+}
+html[data-pixel] .sidebar { box-shadow: inset -2px 0 var(--pixel-shadow) }
+html[data-pixel] .sidebar nav button { border-radius: 2px }
+html[data-pixel] .sidebar nav button[aria-current] { color: var(--accent-foreground) }
+html[data-pixel] .sidebar nav .active {
+  background: var(--accent);
+  clip-path: var(--pixel-steps);
+}
+html[data-pixel] .heading h1::after {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  margin: 0 18px 2px 12px;
+  box-shadow: 6px 0 var(--pixel-highlight), 0 6px var(--pixel-highlight), 6px -6px var(--accent);
+}
+html[data-pixel] .shell .card {
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--pixel-stroke), 3px 3px var(--pixel-shadow);
+}
+html[data-pixel] .shell :is(.find, .states button, .mode-buttons, .button, .select__trigger) {
+  border-radius: 3px;
+}
+html[data-pixel] .shell .button--primary {
+  box-shadow: inset 0 -3px color-mix(in srgb, var(--accent) 80%, var(--accent-foreground));
+}
+html[data-pixel] .tile-inner .device-symbol {
+  border-radius: 0;
+  clip-path: var(--pixel-steps);
+  box-shadow: inset 0 -3px var(--pixel-shadow);
+}
+html[data-pixel] .tile-inner .readout strong:not(.label-value) {
+  font-family: Consolas, ui-monospace, monospace;
+  font-weight: bold;
+}
+html[data-pixel] .tile-inner .charge-track {
+  border-radius: 0;
+  height: 8px;
+  mask-image: repeating-linear-gradient(to right, black 0 calc(5% - 2px), transparent 0 5%);
+}
+html[data-pixel] .tile-inner :is(.charge-delta, .charge-track > span) { border-radius: 0 }
+html[data-pixel] .device-symbol.quiet [data-pixel-device] { opacity: .62; filter: grayscale(1) }
+html[data-pixel] .history-chart { font-family: Consolas, ui-monospace, monospace }
+html[data-pixel] .history-chart :is(path,line,rect) { shape-rendering: crispEdges }
+html[data-pixel] :is(.bh-context, .select__popover, .dropdown__popover, .rule-popover) {
+  border-radius: 3px;
+  border: 1px solid var(--pixel-stroke);
+  box-shadow: inset 0 0 0 2px var(--surface), 3px 3px 0 var(--pixel-shadow);
+}
+html[data-pixel] :is(.bh-context button,.dropdown__item,.list-box__item,.panel .peek,.ba-card) { border-radius: 2px }
+html[data-pixel] .bh-context button:enabled:is(:hover,:focus-visible) {
+  box-shadow: inset 3px 0 var(--pixel-highlight);
+  background: var(--accent-soft);
+}
+html[data-pixel] .bh-context kbd { font-family: Consolas, ui-monospace, monospace; font-weight: 600 }
+html[data-pixel] .panel:not(.studio-popup) { border-radius: 4px; border-color: var(--pixel-stroke) }
+html[data-pixel] :is(.panel .gauge, .ba-gauge) { font-family: Consolas, ui-monospace, monospace }
+html[data-pixel] .pixel-scene[data-energy=low] .pixel-hero { translate: 0 1px }
+@keyframes bh-pixel-hover { 0%, 100% { transform: translateY(0) } 45%,55% { transform: translateY(-2px) } }
+@keyframes bh-pixel-sky { 0%,100% { opacity: .62 } 50% { opacity: .29 } }
+@keyframes bh-pixel-bolt { 0%,100% { opacity: 1 } 50% { opacity: .48 } }
+html[data-pixel][data-motion=full] .pixel-scene:not([data-energy=low]) .pixel-hero {
+  animation: bh-pixel-hover 3.25s steps(4, end) infinite;
+}
+html[data-pixel][data-motion=full] .pixel-sky { animation: bh-pixel-sky 5s steps(5,end) infinite }
+html[data-pixel][data-motion=full] .pixel-bolt { animation: bh-pixel-bolt 2.4s steps(3,end) infinite }
+html[data-pixel][data-motion=full] .pixel-charge rect { transition: opacity .45s steps(4,end), fill .2s }
+html[data-pixel][data-motion=full] .pixel-swatches .radio[data-hovered] .pixel-mark {
+  animation: bh-pixel-hover .85s steps(4,end) 2;
+}
+.pixel-scene {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container: scenery / size;
+}
+.pixel-scene > svg { display: none }
+@container scenery (min-height: 88px) and (min-width: 112px) {
+  .pixel-scene > svg {
+    display: block;
+    position: absolute;
+    bottom: 14px;
+    left: 0;
+    height: min(100% - 28px, 112px);
+    width: 100%;
+  }
+}

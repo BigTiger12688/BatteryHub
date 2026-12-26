@@ -13,13 +13,76 @@
 
 ### Check battery levels from the taskbar
 
-Hover over the battery icon in the system tray to see your devices. If you can’t find the icon, click the small arrow near the clock. Select the pin to keep the list on screen.
+Hover over the combined icon to see the list of devices in the tray. Click it for the Dashboard. Individual icons show details for their own devices. If an icon is missing, expand the hidden icons near the clock.
 
-The tray icon shows the lowest valid battery level among connected devices you haven’t hidden. A slash means there is no current reading. A value marked “Last known” can be out of date if the device is asleep or offline.
+The combined icon uses the lowest valid online reading by default. Pick a preferred device in **Settings → Tray → Tray icons → Battery source**. A slash on the classic battery means there is no current reading. A value marked “Last known” can be out of date if the device is asleep or offline.
 
-Click the tray icon to open the main window. Closing the window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose Exit.
+Closing the main window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose **Exit**.
 
 ![Five tray icon states on light and dark taskbars](screenshots-en/tray.png)
+
+## Tray, taskbar and card design
+
+### Change only your keyboard’s tray icon
+
+1. In **Settings → Tray → Tray icons**, select **One per device**. Click the keyboard icon in this panel, or open **Choose a device** and search for keyboard or the model name. You can prepare its design while it is asleep.
+2. Check the name under **Editing**. Try **Load preset → Digits**, or drag in a device symbol, battery reading, bar or history chart. Drag a corner to resize a layer. Select text to choose a font. Check the icon at actual size, then click **Save design**.
+3. **Design shared style** applies only to devices using the shared style. To return to it, select the keyboard and choose **Use shared**. The combined icon has its own design. Switching modes preserves both.
+
+**Icon + bar** shows the remaining charge in a colored bar under the device. **Icon only** fills the available space with the device symbol and changes color at low charge. Choose **Digits** for a numerical reading.
+
+### Keep the mouse on the main display and move the keyboard to a second display
+
+1. Open **Settings → Tray → Device settings** and select **Configure device** beside each device. Set your mouse and keyboard to **Taskbar only** and your microphone to **Tray only**. Select **Both** to show a device in both places.
+2. Drag the keyboard icon onto an empty spot on the second taskbar. You can also open **Taskbar and displays**, click **Position** for the keyboard and pick the second display. A drop on the desktop makes the icon float. It also floats temporarily if the target taskbar is full or refuses docking.
+3. Click a device icon in **Taskbar and displays** to design its taskbar icon. Use **Copy from…** to reuse another design. The mouse stays in place and the keyboard keeps its separate tray design.
+
+### Show just your custom hover card
+
+1. In **Settings → Tray → Visibility**, enable **Show on hover** and disable **Pin device list**. Under **Device settings → Configure device → Edit hover**, choose **Card only** to remove the title and all buttons.
+2. Drag in the connection type, battery information, low alert or update time. Clicking an element looks for free space. Dragging places it where you release it. Select the canvas background and drag the bottom right corner to resize the whole popup.
+3. Choose **Apply designs** or press Ctrl + S to save all edited cards. Hover over an individual tray or taskbar icon to check it. The combined icon and pinned panel use the device list.
+
+Right-click a Dashboard card, or focus it and press Shift + F10, then choose **Design this card**. You can also open **Settings → Card designer → Specific device** and pick a device and view. If another device has a design for that view, use **Copy from…** to reuse its layout with readings from the current device.
+
+Select a covered layer from the layer list. Choose **Move to free space** when available. If **Move below and grow** appears, the number shows how much height will be added. Press Ctrl + Z to undo and Ctrl + Y to redo.
+
+### Position the readings for two microphones or earbuds separately
+
+1. Select a device that reports multiple batteries. Select the **Cells** layer in the card designer, or drag one onto the canvas.
+2. Choose **Split by component**. TX1 and TX2, for example, become independent layers. Move them separately, change the font size or color, or set **Contents** to **Reading only** or **Status only**. For just one component, pick it under **Battery component**.
+3. Layers follow names even if readings arrive in a different order. A missing battery shows a dash. After copying to a device with different component names, choose the matching component in each layer. Splitting requires at least two uniquely named batteries, enough space and available layers.
+
+### Start with a copy and change one detail
+
+1. Select the destination device and canvas. To make the keyboard’s taskbar reading red below 16%, open its taskbar design, choose **Add a battery range**, enter 0 and 15, and select **Create design**. Both endpoints count. The next range can start at 16.
+2. New ranges and states start with a copy of **Default design**. Select the number and change its color. To use another design, choose **Copy from…**. Pick the default, a different range, a shared or built-in design, or another device. The example uses the destination’s readings.
+3. **Copy to this canvas** keeps the destination range and other conditions. To reuse an entire set, switch to **Default design** on the destination, select a source with conditions and enable **Include all conditions**. Use the menu on the right to inspect each condition. **Copy entire design** replaces the default and all conditions on the destination. You can undo this before saving.
+4. Reuse cards across the dashboard, tray list and hover details. Only hover details support a hover title and buttons. You can also copy between tray and taskbar icons. Scaling preserves proportions. The device keeps its position, alert settings and data source.
+
+Choose **Add a device state** for charging, full, asleep or disconnected designs. A matching state takes priority over percentage ranges. Unmatched readings use the default design. Devices reporting low, medium or high levels can use those states. Select an icon layer to switch between **Outline** and **Pixel**.
+
+### Themes and motion
+
+**Settings → Themes** remembers your light and dark choices separately. Each includes 25 palettes, five with pixel art. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
+
+## Alert sounds and game mode
+
+### Different sounds for a mouse and keyboard
+
+1. Open **Settings → Alert sounds**. Normal mode and game mode have independent switches, default sounds and volume controls. In normal mode you can also play a sound at full charge or when a charge target is reached.
+2. Under **Device sounds**, open the keyboard’s **Normal mode** menu. Choose **Import and use** to assign a file directly. Set the mouse to the built-in **Glass tap**. Use the play button to listen or **Use default** to restore the mode’s default sound.
+3. Game sounds start off. Enable them if needed, set a low volume and choose a sound or **Mute** for each device in the game mode column. BatteryHub plays sounds only for new low-battery alerts during a game. Mode switches, device mutes and low-battery settings still apply.
+
+The library includes six short sounds. Import WAV, MP3, FLAC, OGG and other supported files up to 12 MB each. BatteryHub keeps a full copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds`. Moving or deleting the original file won’t affect playback. Alerts use up to the first eight seconds. Demo mode keeps sounds for the current session only.
+
+### Low battery during a game
+
+**Settings → Game mode** is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
+
+- **Low-battery strip** is on by default. Yellow, orange and red indicate the three alert levels. The segment count changes too. Use **Test strip** to check placement and size. Muted devices do not trigger it.
+- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity or reuse taskbar designs. Clicks pass through during play. Exclusive full screen may hide the overlay.
+- **Background polling** offers **Balanced** and **Low interference** to space out requests to stable devices when adaptive polling is enabled. Low batteries, charging and manual refreshes take priority. Refresh before a game and check each device’s battery change afterwards.
 
 ## AirPods and Beats battery levels
 

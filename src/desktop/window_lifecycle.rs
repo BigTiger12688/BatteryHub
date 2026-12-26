@@ -4,13 +4,9 @@ use super::*;
 use tauri::WebviewWindow;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
 use windows::core::Interface;
-use windows_sys::Win32::{
-    Foundation::RECT,
-    Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
-    UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE,
-        SW_SHOW, SetForegroundWindow, ShowWindow,
-    },
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, ShowWindow,
 };
 
 #[derive(Default)]
@@ -79,6 +75,17 @@ pub(super) fn window_ready(window: WebviewWindow) -> Option<String> {
     None
 }
 
+// Accessibility focus can move out of WebView2 without leaving the native
+// window. Only report whether the caller itself is still in front.
+#[tauri::command]
+pub(super) fn window_in_foreground(window: WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|handle| {
+        // SAFETY: GetForegroundWindow takes no arguments. We compare handles
+        // without dereferencing them or changing the foreground window.
+        unsafe { GetForegroundWindow() == handle.0 }
+    })
+}
+
 // React opts in only for a restorable read-only page. Never close a
 // minimized, maximized or newly reactivated window due to a stale timeout.
 #[tauri::command]
@@ -135,7 +142,8 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .shadow(false)
         .inner_size(1120., 758.)
-        .min_inner_size(875., 590.)
+        .min_inner_size(480., 360.)
+        .prevent_overflow()
         .center()
         .visible(false)
         .build()?;
@@ -144,6 +152,8 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some((position, size)) = placement {
         let _ = window.set_position(position);
         let _ = window.set_size(size);
+    } else {
+        let _ = display::fit(&window);
     }
     let app = app.clone();
     if let Err(e) = window.with_webview(move |view| {
@@ -293,16 +303,7 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
         if IsWindowVisible(hwnd) == 0 {
             ShowWindow(hwnd, SW_SHOW);
         }
-        let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect) != 0 {
-            // Include only the draggable top strip. A sliver of the bottom
-            // edge on a remaining monitor does not make the window usable.
-            rect.bottom = rect.top.saturating_add(40);
-            if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() {
-                window.center()?;
-                batteryhub::trace("window main re-centered");
-            }
-        }
+        let _ = display::recover(window);
         SetForegroundWindow(hwnd);
         window.set_focus()?;
         batteryhub::trace(&format!(

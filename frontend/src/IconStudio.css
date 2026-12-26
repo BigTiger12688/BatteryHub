@@ -1,0 +1,362 @@
+.icon-studio-container { padding: clamp(6px, 1.3vw, 20px) }
+.icon-studio {
+  --studio-divider: 1px solid var(--separator);
+  --studio-gap: clamp(10px, 1.45vw, 18px);
+  container: iconstudio / size;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  width: 100%;
+  max-width: 1150px;
+  height: min(800px, 96dvh);
+  min-height: 0;
+  max-height: 100%;
+  color: var(--foreground);
+  background: var(--surface);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.icon-head {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px var(--studio-gap);
+  gap: 8px;
+  border-bottom: var(--studio-divider);
+}
+.icon-head > div:first-child { min-width: 0; flex: 1 }
+.icon-head > div:first-child > span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.icon-head > div:first-child > span svg { display: inline; vertical-align: -2px; margin-right: 5px }
+.icon-design-target { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 0 }
+.icon-design-target > span { color: var(--muted); flex-shrink: 0 }
+.icon-design-target .select { min-width: 0; flex: 1; max-width: 320px }
+.icon-design-target .icon-follow { min-width: max-content; padding-inline: 6px; gap: 4px }
+.icon-design-target .select__trigger { min-width: 0; font-size: 12px; height: 30px; min-height: 30px; padding-block: 0 }
+.icon-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px }
+.icon-tools .button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft) }
+.icon-save-error { color: var(--danger); padding: 8px var(--studio-gap); overflow-wrap: anywhere }
+.icon-studio .icon-body {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  color: var(--foreground);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.icon-workspace {
+  height: 100%;
+  min-height: 490px;
+  display: grid;
+  grid-template-columns: clamp(174px, 19%, 206px) minmax(0, 1fr) clamp(245px, 26%, 286px);
+  grid-template-rows: max-content minmax(0, 1fr);
+  grid-template-areas: "library space properties" "stack space properties";
+}
+.icon-workspace > section { min-width: 0; min-height: 0; padding: var(--studio-gap) }
+.icon-workspace h3 { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 650 }
+.icon-workspace p { font-size: 12px; color: var(--muted); line-height: 1.5 }
+.icon-workspace p[role=alert] { color: var(--danger) }
+.icon-library { grid-area: library; border-bottom: var(--studio-divider) }
+.icon-library p { margin: 3px 0 10px }
+.icon-materials, .icon-measures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.icon-materials button, .icon-stack-items button {
+  background: var(--surface-secondary);
+  color: var(--foreground);
+  min-width: 0;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 9px;
+  transition: background 120ms, color 120ms;
+}
+.icon-materials button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  min-height: 54px;
+  padding: 5px 2px;
+  gap: 4px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.icon-materials button:active { cursor: grabbing }
+.icon-materials button[data-add=history] { grid-column: 1 / -1; min-height: 36px; flex-direction: row; gap: 7px }
+.icon-materials button:disabled { cursor: default; opacity: .5 }
+.icon-materials button svg { color: var(--accent); pointer-events: none }
+.icon-stack { grid-area: stack; display: flex; flex-direction: column; gap: 8px }
+.icon-stack-head, .icon-space-tools, .icon-real-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.icon-stack-head .button { font-size: 12px; height: 26px; min-width: 0; padding-inline: 5px }
+.icon-stack-items { display: flex; flex-direction: column; overflow: auto; gap: 3px }
+.icon-stack-items button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  background: transparent;
+  min-height: 32px;
+  padding: 5px 8px;
+  gap: 7px;
+}
+.icon-stack-items button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.icon-stack-items small { font-variant-numeric: tabular-nums; opacity: .7 }
+.icon-materials button:hover:enabled, .icon-stack-items button:hover {
+  background: var(--surface-tertiary);
+}
+.icon-stack-items button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+}
+.icon-studio :is(.icon-materials, .icon-stack-items) button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.icon-space {
+  grid-area: space;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--background);
+  border-inline: var(--studio-divider);
+}
+.icon-space-tools, .icon-real-caption { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums }
+.icon-stage, .icon-real {
+  --studio-board: #172232;
+  --studio-dots: #ffffff28;
+  background-color: var(--studio-board);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #879abd44;
+}
+.icon-stage[data-light=true], .icon-real[data-light=true] {
+  --studio-board: #f4f7fb;
+  --studio-dots: #23344e33;
+}
+.icon-stage {
+  container-type: size;
+  position: relative;
+  display: flex;
+  overflow: auto;
+  flex: 1;
+  min-height: 164px;
+  background-image: radial-gradient(var(--studio-dots) .8px, transparent 1px);
+  background-position: center;
+  background-size: 14px 14px;
+  padding: 20px;
+}
+.icon-studio-art {
+  position: relative;
+  margin: auto;
+  flex: none;
+  width: calc(min(100%, 100cqh * var(--icon-ratio)) * var(--icon-zoom));
+  background: var(--studio-board);
+  box-shadow: 0 0 0 1px #92a9ca80, 0 4px 16px #00152a1f;
+  touch-action: none;
+  user-select: none;
+  isolation: isolate;
+}
+.icon-studio-art:focus { outline: 1px solid #89b5eb }
+.icon-studio-art > .icon-layout-preview { position: absolute; inset: 0 }
+.icon-hit, .icon-selection {
+  position: absolute;
+  padding: 0;
+  border: none;
+  background: transparent;
+  touch-action: none;
+}
+.icon-hit { cursor: grab; display: grid; place-items: center; min-height: 0; min-width: 0; scroll-margin: 20px 8px }
+.icon-hit:active { cursor: grabbing }
+.icon-hit:hover, .icon-hit:focus-visible { outline: 1px dashed #5aa6ff }
+.icon-hit svg { color: #90aac8; max-width: 100%; max-height: 100%; pointer-events: none }
+.icon-selection {
+  outline: 2px solid #3688ff;
+  box-shadow: 0 0 0 3px #ffffffa8;
+  pointer-events: none;
+}
+.icon-selection [data-corner] {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  border: 2px solid #2474eb;
+  background: white;
+  cursor: nwse-resize;
+}
+.icon-selection :is([data-corner=sw], [data-corner=ne]) { cursor: nesw-resize }
+.icon-selection [data-corner^=s] { top: 100% }
+.icon-selection [data-corner^=n] { top: 0 }
+.icon-selection [data-corner$=w] { left: 0 }
+.icon-selection [data-corner$=e] { left: 100% }
+.icon-grip {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24px;
+  height: 12px;
+  background: radial-gradient(white 1px, transparent 1.5px) 0 0 / 6px 6px #2474eb;
+  border-radius: 4px;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+}
+.icon-grip:active { cursor: grabbing }
+.icon-zoom { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums }
+.icon-real { padding: 9px; overflow-x: auto; display: flex; min-height: 48px; align-items: center; flex: none }
+.icon-real > div { position: relative; margin-inline: auto; flex: none }
+.icon-reading-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.icon-reading-control .button { font-size: inherit; padding-inline: 5px; gap: 4px; min-width: 0 }
+.icon-reading-control .slider { display: block; min-width: 0; width: 100% }
+.icon-reading-control > span:last-child { min-width: 3.5ch; text-align: right }
+.icon-ghost {
+  position: fixed;
+  padding: 5px 10px;
+  border-radius: 10px;
+  pointer-events: none;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  z-index: 10;
+}
+.icon-properties { grid-area: properties; overflow: auto }
+.icon-properties, .icon-inspect { display: flex; flex-direction: column; gap: 12px }
+.icon-properties > *, .icon-inspect > * { flex-shrink: 0 }
+.icon-inspect .rule-icons { gap: 4px; grid-template-columns: repeat(5, minmax(0, 1fr)) }
+.icon-inspect .rule-icons .button { height: 32px; padding: 0 }
+.icon-inspect .image-import .image-adjust { grid-template-columns: minmax(0, 1fr) }
+.icon-inspect .input { display: block; width: 100%; margin-top: 4px; font-size: 13px }
+.icon-inspect label, .icon-scale .label, .icon-scale output { font-size: 12px }
+.icon-inspect .icon-tools { justify-content: space-between }
+.icon-inspect .select { width: 100%; min-width: 0 }
+.icon-inspect .select__trigger { min-width: 0; font-size: 13px }
+.icon-fit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px }
+.icon-fit .button { min-width: 0; padding-inline: 4px; font-size: 12px }
+.icon-scale { width: 100%; font-variant-numeric: tabular-nums; gap: 4px }
+.icon-number, .icon-color { display: flex; align-items: center; gap: 6px; font-size: 12px }
+.icon-number { justify-content: space-between; background: var(--surface-secondary); padding: 6px 8px; border-radius: 8px }
+.icon-number:focus-within, .icon-color:focus-within { outline: 2px solid var(--focus) }
+.icon-number > span, .icon-color code { color: var(--muted) }
+.icon-number input {
+  color: var(--foreground);
+  width: 46px;
+  min-width: 0;
+  background: transparent;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.icon-color { cursor: pointer; border-radius: 8px }
+.icon-color code { margin-left: auto; font-size: 11px }
+.icon-color > span:last-child {
+  position: relative;
+  border-radius: 7px;
+  width: 35px;
+  height: 25px;
+  box-shadow: inset 0 0 0 1px #879abd66;
+}
+.icon-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+
+.icon-panels { display: none }
+
+/* Keep the canvas and the active tools side by side, even at 480 × 360.
+   The palette can scroll independently of the drag target. */
+@container iconstudio (max-width: 875px) or (max-height: 630px) {
+  .icon-workspace {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) clamp(212px, 39%, 276px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "space panels" "space panel";
+  }
+  .icon-workspace > section { padding: 10px }
+  .icon-workspace .icon-space { gap: 8px; border-inline-start: none }
+  .icon-panels {
+    grid-area: panels;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    padding: 6px;
+    border-bottom: var(--studio-divider);
+  }
+  .icon-panels .button { width: 100%; min-width: 0; padding-inline: 2px; font-size: 12px }
+  .icon-workspace :is(.icon-stack, .icon-properties, .icon-library) {
+    grid-area: panel;
+    max-height: none;
+    border: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .icon-workspace:not([data-panel="stack"]) .icon-stack,
+  .icon-workspace:not([data-panel="properties"]) .icon-properties,
+  .icon-workspace:not([data-panel="library"]) .icon-library { display: none }
+  .icon-materials button { min-height: 42px; gap: 2px }
+  .icon-library .shape-shelf .shape-swatches { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .icon-library h3 { display: none }
+  .icon-head .icon-tools { gap: 2px }
+  .icon-inspect, .icon-properties { gap: 10px }
+  .icon-measures { gap: 4px }
+  .icon-number { gap: 3px; padding-inline: 6px }
+  .icon-number input { width: 42px }
+}
+@container iconstudio (max-width: 650px) {
+  .icon-head { flex-wrap: wrap; padding-block: 6px; gap: 4px }
+  .icon-head > div:first-child { flex-basis: 100%; display: flex; gap: 8px; align-items: center }
+  .icon-head .modal__heading { font-size: 15px; white-space: nowrap }
+  .icon-design-target { flex: 1 }
+  .icon-design-target:has(.icon-follow) > span { display: none }
+  .icon-head .icon-tools { width: 100% }
+  .icon-head .icon-tools > button:nth-last-child(2) { margin-left: auto }
+  .icon-space-tools .icon-tools { gap: 0 }
+  .icon-space-tools .button { min-width: 30px; width: 30px; height: 30px }
+  .icon-size-prefix { display: none }
+  .icon-head .button { padding-inline: 8px }
+}
+@container iconstudio (max-height: 630px) {
+  .icon-workspace .icon-space {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(92px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding: 6px 9px 8px;
+    gap: 5px 10px;
+  }
+  .icon-space > p, .icon-real-caption { display: none }
+  .icon-space-tools, .icon-stage { grid-column: 1 / -1 }
+  .icon-space-tools { flex-wrap: nowrap }
+  .icon-stage { min-height: 0; min-width: 0; padding: 10px }
+  .icon-real { padding: 4px; min-height: 36px }
+  .icon-reading-control { grid-template-columns: minmax(0, 1fr) auto; gap: 2px; min-width: 0; align-self: center; font-size: 11px }
+  .icon-reading-control .button { justify-self: start; gap: 1px; padding: 0; height: 20px; min-height: 20px }
+  .icon-reading-control > :nth-child(2) { grid-row: 2; grid-column: 1 / -1 }
+  .icon-reading-control > span:last-child { grid-column: 2; grid-row: 1 }
+  .icon-reading-control > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .icon-materials button { min-height: 36px; flex-direction: row; gap: 4px }
+  .icon-materials button svg { width: 15px; flex-shrink: 0 }
+}

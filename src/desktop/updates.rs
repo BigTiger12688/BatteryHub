@@ -36,8 +36,10 @@ impl Checks {
     pub fn view(&self) -> Value {
         json!({"software":self.software,"library":self.library,"active":library::status(),"busy":self.busy,"cacheError":self.cache_error})
     }
-    fn mark_notice(&mut self, software: bool, row: &Value, automatic: bool) -> bool {
-        if !automatic || row["state"] != "available" {
+    fn mark_notice(&mut self, software: bool, row: &Value, automatic: bool, quiet: bool) -> bool {
+        // A game can start while the update request is in flight. Muted
+        // checks must not consume that version's once-per-channel notice.
+        if !automatic || quiet || row["state"] != "available" {
             return false;
         }
         let (key, version) = if software {
@@ -159,7 +161,8 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
         let notify = c.mark_notice(
             software,
             &row,
-            automatic && !rt.stopped.load(Ordering::Relaxed),
+            automatic,
+            rt.stopped.load(Ordering::Acquire) || rt.game_active.load(Ordering::Acquire),
         );
         (c.save(), notify)
     };
@@ -168,7 +171,7 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
         let _ = app.emit("device-arrival", ());
     }
     let _ = app.emit("changed", ());
-    if notify && !rt.stopped.load(Ordering::Relaxed) {
+    if notify && !rt.stopped.load(Ordering::Acquire) && !rt.game_active.load(Ordering::Acquire) {
         // A language switch may have completed while the request was in flight.
         let locale = rt.locale();
         let title = if software {
@@ -266,6 +269,10 @@ pub fn schedule(app: AppHandle) {
         let rt = app.state::<Runtime>();
         let mut startup_pending = true;
         while !rt.stopped.load(Ordering::Acquire) {
+            if rt.game_active.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_secs(8));
+                continue;
+            }
             let s = rt.guard().settings.clone();
             let startup = startup_pending;
             let (software, rules) = {
@@ -275,7 +282,10 @@ pub fn schedule(app: AppHandle) {
             if software {
                 let _ = run(&app, true, false, true);
             }
-            if rules && !rt.stopped.load(Ordering::Acquire) {
+            if rules
+                && !rt.stopped.load(Ordering::Acquire)
+                && !rt.game_active.load(Ordering::Acquire)
+            {
                 let (auto, apply) = {
                     let m = rt.guard();
                     (m.settings.auto_library, m.settings.auto_apply_library)
@@ -296,21 +306,33 @@ mod tests {
     fn update_toasts_deduplicate_per_channel_across_restarts() {
         let mut c: Checks = serde_json::from_str("{}").unwrap();
         let mut row = json!({"state":"available","version":"1.2.3","preview":false});
-        assert!(!c.mark_notice(true, &row, false));
-        assert!(c.mark_notice(true, &row, true));
+        assert!(!c.mark_notice(true, &row, false, false));
+        assert!(!c.mark_notice(true, &row, true, true));
+        assert!(c.mark_notice(true, &row, true, false));
         row["preview"] = true.into();
-        assert!(c.mark_notice(true, &row, true));
+        assert!(c.mark_notice(true, &row, true, false));
         let lib = json!({"state":"available","version":9});
-        assert!(c.mark_notice(false, &lib, true));
+        assert!(!c.mark_notice(false, &lib, true, true));
+        assert!(c.mark_notice(false, &lib, true, false));
         let mut c: Checks = serde_json::from_value(json!(c)).unwrap();
-        assert!(!c.mark_notice(false, &lib, true));
-        assert!(!c.mark_notice(true, &row, true));
+        assert!(!c.mark_notice(false, &lib, true, false));
+        assert!(!c.mark_notice(true, &row, true, false));
         row["preview"] = false.into();
-        assert!(!c.mark_notice(true, &row, true));
+        assert!(!c.mark_notice(true, &row, true, false));
         row["version"] = "1.2.4".into();
-        assert!(c.mark_notice(true, &row, true));
-        assert!(!c.mark_notice(false, &json!({"state":"installed","version":10}), true));
-        assert!(c.mark_notice(false, &json!({"state":"available","version":10}), true));
+        assert!(c.mark_notice(true, &row, true, false));
+        assert!(!c.mark_notice(
+            false,
+            &json!({"state":"installed","version":10}),
+            true,
+            false
+        ));
+        assert!(c.mark_notice(
+            false,
+            &json!({"state":"available","version":10}),
+            true,
+            false
+        ));
     }
     #[test]
     fn both_timers_default_on_but_preserve_an_explicit_opt_out() {

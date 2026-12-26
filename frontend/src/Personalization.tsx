@@ -1,0 +1,223 @@
+import type { ReactNode } from "react"
+import { Button, Card, Switch, Tabs } from "@heroui/react"
+import {
+  Battery, ChevronRight, Eye, Gamepad2, PanelBottom, RefreshCw, SlidersHorizontal,
+  ShieldCheck, Zap, type LucideIcon,
+} from "lucide-react"
+import { t } from "./i18n"
+import { DeviceRow, IconVisibilityDefaults, Options, type DeviceFocus } from "./DeviceDisplay"
+import { TrayDefaults } from "./TrayDefaults"
+import { TaskbarDevices } from "./TaskbarDevices"
+import { GameOverlaySettings, SessionReadings } from "./GameOverlaySettings"
+import { call, type Device, type Settings, type Snapshot } from "./model"
+import { deviceIcon } from "./Devices"
+import { designNames } from "./designNames"
+import { deviceMatcher } from "./deviceMatcher"
+import { DeviceSearch } from "./DeviceSearch"
+import { formatReading, lowReading } from "./reading"
+import { deviceLevels } from "./thresholds"
+import "./personalization.css"
+
+type Props = { snap: Snapshot; change: (patch: Partial<Settings>) => void }
+function Title({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+  return <Card.Title className="settings-title flex items-center gap-2">
+    <Icon size={17} aria-hidden />{label}
+  </Card.Title>
+}
+
+function Setting({ label, hint, value, set }: {
+  label: string; hint?: string; value: boolean; set: (v: boolean) => void
+}) {
+  return <div className="flex items-center justify-between gap-4">
+    <div>
+      <p className="font-medium">{label}</p>
+      {hint && <p className="mt-1 text-xs leading-5 text-muted">{hint}</p>}
+    </div>
+    <Switch aria-label={label} isSelected={value} onChange={set}>
+      <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+    </Switch>
+  </div>
+}
+
+export type TrayView = {
+  section: "icons" | "taskbar" | "devices" | "rules"
+  focus?: DeviceFocus
+  query?: string
+}
+
+const areas = [
+  ["icons", Battery, "托盘图标"],
+  ["taskbar", PanelBottom, "任务栏与屏幕"],
+  ["devices", SlidersHorizontal, "设备设置"],
+  ["rules", Eye, "显示规则"],
+] as const
+
+function VisibilityLinks({ devices, names, open }: {
+  devices: Device[]; names: Map<string,string>; open: (target: DeviceFocus) => void
+}) {
+  if (!devices.length) return null
+  return <Card className="personal-panel tray-device-links">
+    <Title icon={SlidersHorizontal} label={t("单台设备例外")} />
+    <div>
+      {devices.map(d => {
+        const Icon = deviceIcon(d)
+        const label = names.get(d.key) ?? d.title
+        const state = (v?: boolean | null) => t(v == null ? "跟随全局" : v ? "显示" : "隐藏")
+        const summary = t("未连接时") + " " + state(d.pref.show_offline_icons) + " · " +
+          t("休眠时") + " " + state(d.pref.show_sleeping_icons)
+        return <div className="tray-device-link" key={d.key}>
+          <Icon size={18} aria-hidden />
+          <div className="min-w-0">
+            <strong className="block truncate" title={label}>{label}</strong>
+            <p className="display-caption">{summary}</p>
+          </div>
+          <Button variant="secondary" size="sm" aria-label={label + " · " + t("休眠与离线")}
+            onPress={() => open({ key: d.key, panel: "visibility" })}>
+            {t("修改规则")}<ChevronRight size={14} />
+          </Button>
+        </div>
+      })}
+    </div>
+  </Card>
+}
+
+export function TraySettings({ snap, change, save, inspect, view, navigate, designHover, hoverRules }: Props & {
+  save: (patch: Partial<Settings>) => Promise<void>
+  inspect: (key: string) => void
+  designHover: (key: string) => void
+  view: TrayView
+  navigate: (view: TrayView) => void
+  hoverRules: ReactNode
+}) {
+  const s = snap.settings
+  const visible = snap.devices.filter(d => !d.pref.hidden)
+  const names = designNames(snap.devices)
+  const query = view.query ?? ""
+  const matches = deviceMatcher(query, t)
+  const shown = visible.filter(d => matches(d, names.get(d.key)))
+  const open = (focus?: DeviceFocus) => navigate({section:"devices", focus, query})
+  return <Tabs className="tray-sections" selectedKey={view.section}
+      onSelectionChange={key => {
+        const section = areas.find(([id]) => id === key)?.[0]
+        if (section && section !== view.section) {
+          navigate({ section })
+          document.querySelector(".settings-tabs")?.closest(".workspace")?.scrollTo(0, 0)
+        }
+      }}>
+    <Tabs.ListContainer>
+      <Tabs.List aria-label={t("托盘分区")}>
+        {areas.map(([id, Icon, label]) => <Tabs.Tab id={id} key={id}>
+          <Icon size={16} aria-hidden /><span>{t(label)}</span><Tabs.Indicator />
+        </Tabs.Tab>)}
+      </Tabs.List>
+    </Tabs.ListContainer>
+    <Tabs.Panel id="icons" className="tray-section">
+      <TrayDefaults snap={snap} names={names} change={change} save={save} />
+    </Tabs.Panel>
+    <Tabs.Panel id="taskbar" className="tray-section">
+      <Card className="personal-panel taskbar-defaults">
+        <div className="taskbar-default-controls">
+          <Switch className="taskbar-toggle" aria-label={t("默认显示在任务栏")}
+            isSelected={!!s.dock_enabled} onChange={dock_enabled => change({ dock_enabled })}>
+            <Switch.Content className="flex gap-2 items-center">
+              <PanelBottom size={17} aria-hidden />
+              <span>{t("默认显示在任务栏")}</span>
+              <Switch.Control><Switch.Thumb /></Switch.Control>
+            </Switch.Content>
+          </Switch>
+          <div className="display-field">
+            <span>{t("默认大小")}</span>
+            <Options label={t("任务栏图标大小")} value={s.dock_size ?? "normal"}
+              choices={[["compact", "紧凑"], ["normal", "标准"], ["large", "大号"]]}
+              select={dock_size => change({ dock_size })} />
+          </div>
+        </div>
+        <p className="display-caption">{snap.gameActive && s.game_hide
+          ? t("游戏模式已暂时隐藏浮窗和任务栏图标。")
+          : t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}</p>
+      </Card>
+      <TaskbarDevices snap={snap} names={names} open={open} />
+    </Tabs.Panel>
+    <Tabs.Panel id="devices" className="tray-section">
+      <Card className="personal-panel display-panel">
+        <div className="taskbar-device-tools">
+          <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
+          {(visible.length > 4 || query) && <DeviceSearch value={query}
+            onChange={query => navigate({ section: "devices", query })} />}
+        </div>
+        <p className="display-caption">{t("显示位置、外观与悬停卡片仅影响对应设备。跟随全局时使用默认位置。")}</p>
+        {shown.length ? <div className="device-placements">
+          {shown.map(d => <DeviceRow key={d.key} d={d} devices={visible} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
+            focused={d.key === view.focus?.key ? view.focus : undefined} expand={open} />)}
+        </div> : <p className="display-caption">{t("未找到设备")}</p>}
+      </Card>
+    </Tabs.Panel>
+    <Tabs.Panel id="rules" className="tray-section">
+      <Card className="personal-panel">
+        <Title icon={Eye} label={t("默认显示规则")} />
+        <IconVisibilityDefaults settings={s} change={change} />
+      </Card>
+      {hoverRules}
+      <VisibilityLinks devices={visible} names={names} open={open} />
+    </Tabs.Panel>
+  </Tabs>
+}
+
+export function GameSettings({ snap, change, save, soundLink }: Props & {
+  save: (p: Partial<Settings>) => Promise<void>
+  soundLink: ReactNode
+}) {
+  const s = snap.settings
+  const live = snap.devices.filter(d => d.live && !d.pref.hidden)
+  return <>
+    <Card className="personal-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Title icon={Gamepad2} label={t("游戏模式")} />
+        <span className="game-status" role="status" data-active={!!snap.gameActive}>
+          {t(snap.gameActive ? "已开启" : s.game_mode === "auto" ? "等待全屏" : "已关闭")}
+        </span>
+      </div>
+      <Options label={t("启动方式")} value={s.game_mode ?? "off"}
+        choices={[["off", "不开启"], ["auto", "全屏自动"], ["on", "始终开启"]]}
+        select={game_mode => change({ game_mode })} />
+      <p className="text-muted">{t("全屏自动会跟随前台应用进入和退出，播放全屏视频也会触发。")}</p>
+      <div className="game-field">
+        <strong>{t("后台查询策略")}</strong>
+        <Options label={t("后台查询策略")} value={s.game_performance ?? "balanced"}
+          choices={[["normal","原有频率"],["balanced","平衡"],["quiet","低干扰"]]}
+          select={game_performance => change({game_performance})} />
+        <p>{t(s.game_performance === "normal" ? "游戏时沿用平时的查询频率。"
+          : s.adaptive_poll === false ? "自适应轮询已关闭，当前沿用原有频率。"
+          : s.game_performance === "quiet" ? "稳定设备主动查询至少间隔 30 秒，常规扫描至少间隔 120 秒。"
+          : "稳定设备主动查询至少间隔 15 秒，常规扫描至少间隔 90 秒。")}</p>
+        {s.game_performance !== "normal" && s.adaptive_poll !== false && <p>{t("输入繁忙时短暂推迟查询。低电、充电、连接确认和手动刷新优先。")}</p>}
+      </div>
+      <Setting label={t("收起桌面浮窗和任务栏图标")} hint={t("游戏电量浮窗单独控制。退出游戏模式后恢复桌面布局。")}
+        value={s.game_hide ?? true} set={game_hide => change({game_hide})} />
+      <div className="game-note"><ShieldCheck size={16} aria-hidden />
+        <p>{t("游戏中暂停所有通知弹窗、悬停详情和自动更新检查。退出后只补发仍然有效且最紧急的一条提醒。")}</p>
+      </div>
+      {soundLink}
+    </Card>
+    <Card className="personal-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Title icon={Zap} label={t("开局前检查")} />
+        <Button variant="ghost" size="sm" isDisabled={snap.polling} onPress={() => void call("action", { name: "refresh", data: {} })}>
+          <RefreshCw size={14} className={snap.polling ? "animate-spin" : ""}/>{t("刷新")}
+        </Button>
+      </div>
+      {live.length > 0 ? <div className="game-devices">{live.map(d => {
+        const Icon = deviceIcon(d)
+        const low = d.hardwareLow || (!d.charging && !d.full && lowReading(d, deviceLevels(d, s)[0]))
+        return <div key={d.key}>
+          <Icon size={18} aria-hidden />
+          <span className="min-w-0 flex-1">{d.title}</span>
+          <span className={low ? "text-danger" : "text-muted"}>{low ? t("电量偏低") : d.charging && d.level !== "Charging" ? t("充电中") : ""}</span>
+          <strong className={low ? "text-danger" : ""}>{formatReading(d)}</strong>
+        </div>
+      })}</div> : <p className="text-muted">{t("暂无实时读数")}</p>}
+    </Card>
+    <GameOverlaySettings snap={snap} save={save} />
+    <SessionReadings snap={snap} />
+  </>
+}

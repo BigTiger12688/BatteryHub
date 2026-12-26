@@ -1,0 +1,92 @@
+.placement-map {
+  min-width: 0;
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+.placement-summary, .placement-name { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.placement-summary { justify-content: space-between; margin-bottom: 7px; flex-wrap: wrap }
+.placement-name { max-width: 100%; flex: 1 1 110px }
+.placement-name svg { flex: none; color: var(--accent-ink) }
+.placement-name strong { font-weight: 600 }
+.placement-coords { color: var(--muted); font-variant-numeric: tabular-nums }
+.placement-scroll {
+  min-width: 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--surface-secondary);
+  border-radius: var(--field-radius);
+}
+.placement-desktop {
+  position: relative;
+  width: 100%;
+  margin-inline: auto;
+}
+.placement-screen {
+  position: absolute;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.placement-frame {
+  container: monitor / size;
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  transition: border-color 120ms ease;
+}
+.placement-screen:hover .placement-frame, .placement-screen[aria-pressed=true] .placement-frame {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.placement-screen[aria-pressed=true] .placement-frame { background: var(--rail) }
+button.placement-screen:not(:disabled) { cursor: crosshair }
+button.placement-screen:focus-visible { outline: none }
+.placement-screen:focus-visible .placement-frame { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px }
+.placement-screen:disabled { opacity: .6; cursor: default }
+.placement-number { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px }
+.placement-screen[data-edge=bottom] .placement-frame { padding-bottom: 22px }
+.placement-screen[data-edge=top] .placement-frame { padding-top: 22px }
+.placement-screen[data-edge=left] .placement-frame { padding-left: 22px }
+.placement-screen[data-edge=right] .placement-frame { padding-right: 22px }
+.placement-frame[data-label=top] .placement-number { align-self: start; padding-top: 5px }
+.placement-frame[data-label=bottom] .placement-number { align-self: end; padding-bottom: 5px }
+.placement-number small { font-weight: 500; font-size: 11px }
+@container monitor (width < 80px) or (height < 32px) {
+  .placement-number { font-size: 13px }
+  .placement-number small { display: none }
+}
+.placement-rail {
+  position: absolute;
+  background: color-mix(in srgb, var(--accent) 21%, var(--surface));
+}
+.placement-screen[data-edge=left] .placement-rail { inset: 0 auto 0 0 }
+.placement-screen[data-edge=right] .placement-rail { inset: 0 0 0 auto }
+.placement-screen[data-edge=top] .placement-rail { inset: 0 0 auto }
+.placement-screen[data-edge=bottom] .placement-rail { inset: auto 0 0 }
+.placement-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: 0 0 0 2px var(--surface);
+  border-radius: 8px;
+  z-index: 1;
+}
+.placement-marker:active { cursor: grabbing }
+.placement-marker[data-floating=true] { border-radius: 50% }
+.placement-map > p { margin-top: 6px }

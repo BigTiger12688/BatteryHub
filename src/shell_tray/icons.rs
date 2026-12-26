@@ -1,0 +1,578 @@
+//! Shapes use a 16-unit grid. Numerals use measured Windows glyphs.
+//! Windows can downsample the native bitmap at every scale through 400%.
+use super::{Image, Meter, Severity};
+use batteryhub::DeviceIcon;
+mod device;
+pub(super) mod pixel;
+
+pub(crate) fn symbol(kind: &str) -> DeviceIcon {
+    match kind {
+        "mouse" => DeviceIcon::Mouse,
+        "keyboard" => DeviceIcon::Keyboard,
+        "headset" | "headphones" | "earbuds" => DeviceIcon::Headset,
+        "gamepad" | "controller" => DeviceIcon::Gamepad,
+        "microphone" | "mic" => DeviceIcon::Microphone,
+        "phone" | "smartphone" => DeviceIcon::Phone,
+        "speaker" => DeviceIcon::Speaker,
+        "laptop" => DeviceIcon::Laptop,
+        "tablet" => DeviceIcon::Tablet,
+        _ => DeviceIcon::Battery,
+    }
+}
+
+pub(super) const NATIVE_SIDE: usize = 64;
+pub(super) const IDLE_SYMBOL: Rgb = [135, 146, 161];
+pub(super) const IDLE_ACCENT: Rgb = [148, 163, 184];
+type Rgb = [u8; 3];
+const DARK: Rgb = [15, 21, 32];
+const LIGHT: Rgb = [252, 253, 255];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Face {
+    Classic(Meter),
+    Battery(Meter, Rgb),
+    Ring(Meter, Rgb),
+    Number(Meter, Rgb),
+    Device(Meter, Rgb, DeviceIcon),
+    Glyph(Rgb, DeviceIcon),
+}
+
+// The composition editor owns its background and foreground colours. Keep
+// the exact selected ink, including white and black, for these layers.
+pub(super) use device::glyph;
+
+pub(super) fn warning_ink(severity: Severity) -> Option<Rgb> {
+    match severity {
+        Severity::Emergency => Some([244, 63, 94]),
+        Severity::Critical => Some([255, 126, 44]),
+        Severity::Low => Some([251, 197, 44]),
+        Severity::Normal => None,
+    }
+}
+
+pub(super) fn accent(color: &str) -> Rgb {
+    let value = color
+        .strip_prefix('#')
+        .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+        .unwrap_or(0x22c55e);
+    let [_, r, g, b] = value.to_be_bytes();
+    [r, g, b]
+}
+
+fn luminance(rgb: Rgb) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        let v = c as f32 / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+pub(super) fn contrast(rgb: Rgb) -> Rgb {
+    if luminance(rgb) >= 0.19 { DARK } else { LIGHT }
+}
+
+// A low-battery yellow meant for a solid shape is hard to read as small
+// text on a light taskbar. Use the same alert inks for native and editable
+// text, then account for a colored or translucent layer under the reading.
+pub(super) fn alert_text(severity: Severity, background: Rgb) -> Rgb {
+    let paper = luminance(background) + 0.05;
+    let light = paper >= 0.229;
+    let ink = match (severity, light) {
+        (Severity::Normal, _) => return foreground(light),
+        (Severity::Low, true) => [137, 69, 0],
+        (Severity::Low, false) => [255, 209, 101],
+        (Severity::Critical, true) => [169, 48, 0],
+        (Severity::Critical, false) => [255, 166, 107],
+        (Severity::Emergency, true) => [173, 26, 48],
+        (Severity::Emergency, false) => [255, 135, 151],
+    };
+    tune(ink, light, |c| {
+        let text = luminance(c) + 0.05;
+        if light {
+            paper / text >= 4.5
+        } else {
+            text / paper >= 4.5
+        }
+    })
+}
+
+// The thin track and symbol need contrast with both the taskbar and the
+// unfilled rail. Compare linear-light luminance: an arithmetic brightness
+// cap leaves saturated green and cyan almost invisible on a pale taskbar.
+pub(super) fn visible_ink(ink: Rgb, light: bool) -> Rgb {
+    tune(ink, light, |c| {
+        if light {
+            luminance(c) <= 0.22
+        } else {
+            luminance(c) >= 0.23
+        }
+    })
+}
+
+fn tune(ink: Rgb, light: bool, legible: impl Fn(Rgb) -> bool) -> Rgb {
+    if legible(ink) {
+        return ink;
+    }
+    // Find the smallest mix with black or white that preserves legibility.
+    let toward = if light { 0u16 } else { 255 };
+    let mix = |a: u16| ink.map(|c| ((u16::from(c) * (255 - a) + toward * a + 127) / 255) as u8);
+    let (mut lo, mut hi) = (1, 255);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if legible(mix(mid)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    mix(lo)
+}
+
+impl Face {
+    pub(super) fn new(
+        meter: Meter,
+        style: &str,
+        color: &str,
+        named: bool,
+        symbol: Option<DeviceIcon>,
+    ) -> Self {
+        let ink = warning_ink(meter.severity).unwrap_or_else(|| {
+            if meter.pct.is_none() {
+                IDLE_ACCENT
+            } else {
+                accent(color)
+            }
+        });
+        match style {
+            "device" => symbol.map_or(Self::Classic(meter), |kind| Self::Device(meter, ink, kind)),
+            "glyph" => symbol.map_or(Self::Classic(meter), |kind| Self::Glyph(ink, kind)),
+            "ring" => Self::Ring(meter, ink),
+            // A named level has only an internal sorting weight. Never print
+            // that number as a measured percentage.
+            "number" if !named => Self::Number(meter, ink),
+            "number" | "battery" => Self::Battery(meter, ink),
+            _ => Self::Classic(meter),
+        }
+    }
+
+    pub(super) fn on_light(self, light: bool) -> Painted {
+        Painted(self, light)
+    }
+}
+
+pub(super) struct Painted(Face, bool);
+
+pub(super) fn foreground(light: bool) -> Rgb {
+    if light { [34, 42, 54] } else { [246, 248, 252] }
+}
+
+pub(super) fn rail(light: bool) -> Rgb {
+    if light { [202, 211, 222] } else { [64, 76, 90] }
+}
+
+fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+    let dx = (x.abs() - w + r).max(0.);
+    let dy = (y.abs() - h + r).max(0.);
+    dx * dx + dy * dy <= r * r
+}
+
+impl Painted {
+    pub(super) fn image(self, side: usize) -> Image<'static> {
+        let Self(face, light) = self;
+        let main = foreground(light);
+        let track = rail(light);
+        match face {
+            Face::Classic(meter) => meter.image(side),
+            Face::Device(meter, ink, kind) => {
+                device::image(side, meter, visible_ink(ink, light), kind, light)
+            }
+            Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
+            Face::Battery(meter, ink) => {
+                let ink = visible_ink(ink, light);
+                let width = 10.0 * f32::from(meter.pct.unwrap_or_default()) / 100.;
+                rasterize(side, |x, y| {
+                    let x = x + 0.95;
+                    if rounded(x - 8., y, 0.73, 2.45, 0.73)
+                        || (rounded(x, y, 6.96, 6., 1.95) && !rounded(x, y, 5.62, 4.66, 0.8))
+                    {
+                        return Some(main);
+                    }
+                    if meter.pct.is_none() {
+                        return rounded(x, y, 2.4, 0.74, 0.74).then_some(track);
+                    }
+                    if meter.pct == Some(0) {
+                        return rounded(x, y, 0.74, 3.95, 0.74).then_some(ink);
+                    }
+                    let fill = width.max(1.5);
+                    rounded(x + 5.0 - fill / 2., y, fill / 2., 3.95, 0.74).then_some(ink)
+                })
+            }
+            Face::Ring(meter, ink) => {
+                let ink = visible_ink(ink, light);
+                let angle = f32::from(meter.pct.unwrap_or_default()) * std::f32::consts::TAU / 100.;
+                let (u, v) = angle.sin_cos();
+                rasterize(side, |x, y| {
+                    if (4.95..7.96).contains(&x.hypot(y)) {
+                        let progress = meter.pct.is_some()
+                            && (x.atan2(-y).rem_euclid(std::f32::consts::TAU) < angle
+                                || x.hypot(y + 6.46) <= 1.50
+                                || (x - 6.46 * u).hypot(y + 6.46 * v) <= 1.50);
+                        return Some(if progress { ink } else { track });
+                    }
+                    let warning = meter.severity != Severity::Normal
+                        && (rounded(x, y + 1.3, 1., 2.25, 1.) || x.hypot(y - 2.55) <= 1.);
+                    let unknown = meter.pct.is_none() && rounded(x, y, 3., 0.88, 0.88);
+                    (warning || unknown).then_some(if unknown { track } else { main })
+                })
+            }
+            Face::Number(meter, ink) => {
+                let paper = contrast(ink);
+                let inset = (side + 8) / 16;
+                let width = side.saturating_sub(2 * inset);
+                let text = meter.pct.map(|n| n.to_string());
+                let digits = text.as_deref().and_then(|value| {
+                    super::lettering::fitted(
+                        value,
+                        width,
+                        side,
+                        super::lettering::Style {
+                            family: "Segoe UI",
+                            bold: true,
+                            size: (side * 62 + 32) / 64,
+                            align: "center",
+                        },
+                    )
+                });
+                let plate = rasterize(side, |x, y| {
+                    rounded(x, y, 7.96, 7.48, 3.65).then_some(
+                        if digits.is_none() && rounded(x, y, 4.2, 0.97, 0.97) {
+                            paper
+                        } else {
+                            ink
+                        },
+                    )
+                });
+                let Some(mask) = digits else { return plate };
+                let mut pixels = plate.rgba().to_vec();
+                for (i, &alpha) in mask.iter().enumerate() {
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let index = ((i / width) * side + inset + i % width) * 4;
+                    let a = u32::from(alpha);
+                    for c in 0..3 {
+                        pixels[index + c] =
+                            ((u32::from(paper[c]) * a + u32::from(ink[c]) * (255 - a) + 127) / 255)
+                                as u8;
+                    }
+                }
+                Image::new_owned(pixels, side as u32, side as u32)
+            }
+        }
+    }
+}
+fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'static> {
+    rasterize_box(side, side, 16., pixel)
+}
+
+fn rasterize_box(
+    width: usize,
+    height: usize,
+    units_y: f32,
+    pixel: impl Fn(f32, f32) -> Option<Rgb>,
+) -> Image<'static> {
+    // Keep the native icon's 4x4 antialiasing. Large editor previews have
+    // many more physical pixels per stroke, and redraw during every drag.
+    if width.max(height) > 128 {
+        supersample::<2>(width, height, units_y, pixel)
+    } else {
+        supersample::<4>(width, height, units_y, pixel)
+    }
+}
+
+fn supersample<const N: usize>(
+    width: usize,
+    height: usize,
+    units_y: f32,
+    pixel: impl Fn(f32, f32) -> Option<Rgb>,
+) -> Image<'static> {
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    let dx = 16. / (width * N) as f32;
+    let dy = units_y / (height * N) as f32;
+    let axis = |coord: usize, scale: f32| (coord as f32 + 0.5) * scale - 8.;
+    let count = (N * N) as u16;
+    for row in 0..height {
+        for col in 0..width {
+            let mut sum = [0u16; 3];
+            let mut hits = 0u16;
+            for j in 0..N {
+                for i in 0..N {
+                    if let Some(rgb) = pixel(axis(col * N + i, dx), axis(row * N + j, dy)) {
+                        for k in 0..3 {
+                            sum[k] += u16::from(rgb[k]);
+                        }
+                        hits += 1;
+                    }
+                }
+            }
+            pixels.extend(sum.map(|v| (v / hits.max(1)) as u8));
+            pixels.push(((hits * 255 + count / 2) / count) as u8);
+        }
+    }
+    Image::new_owned(pixels, width as u32, height as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell_tray::{DEFAULT_LEVELS, preview_meters};
+    use std::collections::HashSet;
+
+    #[test]
+    fn device_marks_remain_distinct_at_16_px_with_a_live_or_unknown_reading() {
+        let kinds = [
+            "mouse",
+            "keyboard",
+            "microphone",
+            "headset",
+            "gamepad",
+            "phone",
+            "speaker",
+            "laptop",
+            "tablet",
+            "battery",
+        ];
+        assert_eq!(symbol("unknown"), DeviceIcon::Battery);
+        for pct in [Some(76), None] {
+            let mut marks = HashSet::new();
+            for kind in kinds {
+                let meter = Meter::from_level(pct, DEFAULT_LEVELS);
+                let pixels = Face::new(meter, "device", "#22c55e", false, Some(symbol(kind)))
+                    .on_light(true)
+                    .image(16);
+                let upper = &pixels.rgba()[..16 * 13 * 4];
+                assert!(marks.insert(upper.to_vec()), "indistinct device {kind}");
+                let coverage = upper.chunks_exact(4).filter(|px| px[3] > 128).count();
+                assert!((38..=115).contains(&coverage), "{kind}: {coverage} pixels");
+                let gap = pixels.rgba()[4 * (14 * 16 + 10) + 3];
+                assert_eq!(gap == 0, pct.is_none(), "dashed track for {kind}");
+            }
+        }
+        let sample = |kind| preview_meters(DEFAULT_LEVELS, "device", "#22c55e", Some(76), kind);
+        assert_eq!(sample(None), sample(Some("mouse")));
+        assert_ne!(sample(None), sample(Some("microphone")));
+    }
+
+    #[test]
+    fn device_rail_stays_separate_at_common_display_scales() {
+        for side in [16, 20, 24, 28, 32, 40, 48, 64] {
+            for pct in [None, Some(0), Some(1), Some(62), Some(100)] {
+                for kind in [
+                    "mouse",
+                    "keyboard",
+                    "microphone",
+                    "headset",
+                    "gamepad",
+                    "phone",
+                    "speaker",
+                    "laptop",
+                    "tablet",
+                    "battery",
+                ] {
+                    let image = Face::new(
+                        Meter::from_level(pct, DEFAULT_LEVELS),
+                        "device",
+                        "#58a6ff",
+                        false,
+                        Some(symbol(kind)),
+                    )
+                    .on_light(false)
+                    .image(side);
+                    let rows: Vec<_> = image
+                        .rgba()
+                        .chunks_exact(side * 4)
+                        .map(|row| row.chunks_exact(4).any(|p| p[3] != 0))
+                        .collect();
+                    let gap = (side * 12 / 16)..(side * 14 / 16);
+                    assert!(rows[..gap.start].iter().any(|&v| v));
+                    assert!(rows[gap.end..].iter().any(|&v| v));
+                    assert!(rows[gap].iter().all(|&v| !v), "{kind} {side}px at {pct:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_device_meter_tracks_charge_without_distorting_the_symbol() {
+        let mut last = 0;
+        let mut body = Vec::new();
+        for pct in [21, 31, 50, 75, 100] {
+            let pixels = preview_meters(
+                DEFAULT_LEVELS,
+                "device",
+                "#22c55e",
+                Some(pct),
+                Some("keyboard"),
+            );
+            let (top, bottom) = pixels[0].split_at(NATIVE_SIDE * (13 * NATIVE_SIDE / 16) * 4);
+            if body.is_empty() {
+                body.extend_from_slice(top);
+            }
+            assert_eq!(top, body);
+            let ink = visible_ink([34, 197, 94], true);
+            let count = bottom.chunks_exact(4).filter(|px| px[..3] == ink).count();
+            assert!(count > last);
+            last = count;
+        }
+    }
+
+    #[test]
+    fn visual_samples_for_shell_scale_review() {
+        let Some(path) = std::env::var_os("BATTERYHUB_TEST_ICON_SHEET") else {
+            return;
+        };
+        let mut rgba = Vec::new();
+        for side in [16, 20, 24, 28, 32, 64] {
+            for pct in (0..=100).map(Some).chain([None]) {
+                let face = Face::Number(
+                    Meter {
+                        pct,
+                        severity: Severity::Normal,
+                    },
+                    [84, 59, 160],
+                );
+                rgba.extend_from_slice(face.on_light(false).image(side).rgba());
+            }
+            for light in [false, true] {
+                let meter = Meter {
+                    pct: Some(60),
+                    severity: Severity::Normal,
+                };
+                for style in ["device", "glyph", "classic", "battery", "ring", "number"] {
+                    for name in [
+                        "mouse",
+                        "keyboard",
+                        "microphone",
+                        "headset",
+                        "gamepad",
+                        "phone",
+                        "speaker",
+                        "laptop",
+                        "tablet",
+                        "battery",
+                    ] {
+                        let face = Face::new(meter, style, "#58a6ff", false, Some(symbol(name)));
+                        rgba.extend_from_slice(face.on_light(light).image(side).rgba());
+                    }
+                }
+            }
+        }
+        std::fs::write(path, rgba).unwrap();
+    }
+
+    #[test]
+    fn number_face_has_unique_legible_glyphs_at_100_percent_scale() {
+        let mut glyphs = HashSet::new();
+        for pct in (0..=100).map(Some).chain([None]) {
+            let image = Face::Number(
+                Meter {
+                    pct,
+                    severity: Severity::Normal,
+                },
+                [0; 3],
+            )
+            .on_light(false)
+            .image(16);
+            let glyph: Vec<_> = image
+                .rgba()
+                .chunks_exact(4)
+                .map(|px| px[0] >= 124)
+                .collect();
+            assert!(
+                glyph.iter().filter(|p| **p).count() >= 16,
+                "thin glyph {pct:?}"
+            );
+            assert!(glyphs.insert(glyph), "duplicate glyph {pct:?}");
+        }
+    }
+
+    #[test]
+    fn styles_render_in_custom_colors_and_preserve_all_warning_stages() {
+        let mut samples = HashSet::new();
+        for style in ["classic", "battery", "number", "ring", "device", "glyph"] {
+            let sample = preview_meters(DEFAULT_LEVELS, style, "#12fe56", Some(76), None);
+            assert_eq!(sample.len(), 1);
+            assert_eq!(sample[0].len(), NATIVE_SIDE * NATIVE_SIDE * 4);
+            assert!(samples.insert(sample[0].clone()));
+            if style != "classic" {
+                let rgb = [18, 254, 86];
+                let [r, g, b] = if style == "number" {
+                    rgb
+                } else {
+                    visible_ink(rgb, true)
+                };
+                assert!(sample[0].chunks_exact(4).any(|p| p == [r, g, b, 255]));
+            }
+            let thresholds = preview_meters(DEFAULT_LEVELS, style, "#12fe56", None, None);
+            assert_eq!(thresholds.into_iter().collect::<HashSet<_>>().len(), 3);
+            let meter = Meter::from_level(Some(100), DEFAULT_LEVELS);
+            let native = Face::new(meter, style, "#abcdee", false, Some(DeviceIcon::Mouse))
+                .on_light(true)
+                .image(NATIVE_SIDE);
+            assert_eq!(native.rgba().len(), 4 * NATIVE_SIDE * NATIVE_SIDE);
+        }
+        assert_eq!(contrast(accent("#000000")), LIGHT);
+        assert_eq!(contrast(accent("#ffffff")), DARK);
+        assert_eq!(accent("#gggggg"), [34, 197, 94]);
+        assert_eq!(visible_ink([255; 3], true), [129; 3]);
+        assert_eq!(visible_ink([0; 3], false), [132; 3]);
+        for stage in [Severity::Low, Severity::Critical, Severity::Emergency] {
+            let ink = warning_ink(stage).unwrap();
+            assert_eq!(visible_ink(ink, false), ink);
+        }
+    }
+
+    #[test]
+    fn small_alert_digits_keep_text_contrast_over_custom_plates() {
+        for level in [Severity::Low, Severity::Critical, Severity::Emergency] {
+            for r in (0..=255).step_by(17) {
+                for g in (0..=255).step_by(17) {
+                    for b in (0..=255).step_by(17) {
+                        let backing = [r, g, b];
+                        let ink = alert_text(level, backing);
+                        let x = luminance(ink) + 0.05;
+                        let y = luminance(backing) + 0.05;
+                        assert!(x.max(y) / x.min(y) >= 4.5, "{ink:?} on {backing:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_ink_separates_the_fill_from_the_rail_and_taskbar() {
+        let ratio = |a, b| {
+            let x = luminance(a) + 0.05;
+            let y = luminance(b) + 0.05;
+            x.max(y) / x.min(y)
+        };
+        for light in [false, true] {
+            let surface = if light { [237, 240, 244] } else { [32, 37, 44] };
+            for r in (0..=255).step_by(17) {
+                for g in (0..=255).step_by(17) {
+                    for b in (0..=255).step_by(17) {
+                        let ink = visible_ink([r, g, b], light);
+                        assert!(ratio(ink, surface) >= 3.0);
+                        assert!(ratio(ink, rail(light)) >= 2.3);
+                        assert_eq!(visible_ink(ink, light), ink);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,11 +1,15 @@
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
-import { useState } from "react"
+import { useRef, useState, type KeyboardEvent } from "react"
 import { cellName, formatReading, formatCellStatus } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
-import { Button, Input, Modal, Switch } from "@heroui/react"
-import { Activity, ChartSpline, Check, ChevronRight, MicOff, Trash2, Usb, Zap } from "lucide-react"
+import { DeviceAppearance, Placement } from "./DeviceDisplay"
+import { IconPicker } from "./ProfileEditor"
+import { AlertDialog, Button, Input, Modal, Switch } from "@heroui/react"
+import { saveShortcut } from "./useDesignDrag"
+import { useNavigationGuard } from "./NativeNavigation"
+import { Activity, ChartSpline, Check, ChevronDown, ChevronRight, MicOff, PencilRuler, Trash2, Usb, Zap } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t, localizeMessage } from "./i18n"
 import { deviceLevels, LevelEditor } from "./Levels"
@@ -30,14 +34,50 @@ export function Details({
   history: () => void
 }) {
   const [showStudy,study]=useState(false)
-  const [pref, set] = useState(d.pref)
+  // Position can change from the taskbar while this dialog remains open.
+  // Save only the fields explicitly edited in this session.
+  const [edits, set] = useState<Partial<Preference>>({})
+  const [designing, design] = useState(false)
+  const pref = { ...d.pref, ...edits }
   const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
   const [custom, editCustom] = useState<Levels>(() => d.pref.previous_levels ?? deviceLevels(d, snap.settings))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  if(showStudy) return <Analysis d={d} back={()=>study(false)} close={close} record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
+  const [pending, ask] = useState<() => void>()
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const dirty = Object.keys(edits).length > 0
+  const iconDirty = "tray_layout" in edits || "dock_layout" in edits
+  useNavigationGuard((to, next) => {
+    if (to === "device:" + d.key) return
+    if (showStudy && dirty) study(false)
+    leave(next)
+  })
+  if(showStudy) return <Analysis d={d} back={()=>study(false)} close={() => { study(false); leave(close) }}
+    record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
   function patch(p: Partial<Preference>) {
-    set((old) => ({ ...old, ...p }))
+    set(old => {
+      const next = { ...old, ...p }
+      for (const key of Object.keys(p) as (keyof Preference)[]) {
+        const value = next[key], saved = d.pref[key]
+        if (value === saved || (value == null && saved == null) ||
+            (typeof value === "object" && JSON.stringify(value) === JSON.stringify(saved))) delete next[key]
+      }
+      return next
+    })
+  }
+  function leave(next: () => void) {
+    if (busy || pending) return
+    if (dirty) ask(() => next)
+    else next()
+  }
+  function save(next: () => void) {
+    void run(async () => {
+      await call("device", { key: d.key, patch: edits })
+      next()
+    })
+  }
+  function shortcut(e: KeyboardEvent) {
+    if (e.currentTarget.contains(e.target as Node)) saveShortcut(e, saveButton, busy || !!pending)
   }
   async function run(fn: () => Promise<void>) {
     setError("")
@@ -54,16 +94,18 @@ export function Details({
     <Modal>
       <Modal.Backdrop
         isOpen
+        isDismissable={!busy && !pending}
+        isKeyboardDismissDisabled={busy || !!pending}
         onOpenChange={(v) => {
-          if (!v) close()
+          if (!v) leave(close)
         }}
       >
         <Modal.Container scroll="inside">
           <Modal.Dialog className="device-dialog sm:max-w-[510px]">
-            <Modal.CloseTrigger />
+            <Modal.CloseTrigger isDisabled={busy} />
             <Modal.Header>
               <div className="flex gap-4 items-center min-w-0 pr-5">
-                <SymbolIcon d={d} />
+                <SymbolIcon d={{ ...d, pref }} />
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
@@ -79,10 +121,10 @@ export function Details({
                 </div>
               </div>
             </Modal.Header>
-            <Modal.Body>
-              <div className="flex flex-col gap-4 text-sm py-1">
+            <Modal.Body onKeyDown={shortcut}>
+              <div className="flex flex-col gap-4 text-sm py-1" inert={busy}>
                 <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
-                {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={capture}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
+                {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={() => leave(capture)}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
@@ -153,6 +195,28 @@ export function Details({
                     />
                   </label>
                 </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <span className="font-medium">{t("显示位置")}</span>
+                  <Placement d={{ ...d, pref }} disabled={busy} patch={patch} />
+                  <Button variant="secondary" size="sm" aria-expanded={designing} isDisabled={busy}
+                    className="display-design-toggle" onPress={() => design(!designing)}>
+                    <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
+                  </Button>
+                  {designing && <>
+                    <p className="text-xs text-muted">{t("图标设置随设备详情一起保存。隐藏图标不影响监控，设备重新连接或唤醒后会自动恢复显示。")}</p>
+                    <DeviceAppearance d={{ ...d, pref }} devices={snap.devices} settings={snap.settings} patch={patch} disabled={busy}
+                      positionDraft={"dock_position" in edits || "dock_floating" in edits} />
+                  </>}
+                </div>
+                <div className="flex flex-col gap-2">
+                  <IconPicker kind={d.icon ?? d.kind} value={pref.display_icon ?? undefined}
+                    disabled={busy} change={icon => patch({ display_icon: icon ?? null })} />
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>{t("默认设备图标用于卡片，也用于未单独更改图案的托盘和任务栏。")}</span>
+                    <Button size="sm" variant="ghost" isDisabled={busy || !pref.display_icon}
+                      onPress={() => patch({ display_icon: null })}>{t("恢复自动")}</Button>
+                  </div>
+                </div>
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-medium">{t("低电提醒")}</span>
@@ -183,6 +247,8 @@ export function Details({
                   {mode === "custom" && (
                     <LevelEditor
                       compact
+                      settings={snap.settings}
+                      kind={pref.display_icon ?? d.icon ?? d.kind}
                       levels={custom}
                       deviceName={pref.alias || d.name}
                       onChange={(levels) => {
@@ -243,14 +309,11 @@ export function Details({
                     </Switch.Content>
                   </Switch>
                 ))}
-                {error && (
-                  <p role="alert" className="text-danger">
-                    {error}
-                  </p>
-                )}
               </div>
             </Modal.Body>
-            <Modal.Footer>
+            {error && !pending && <p role="alert" className="text-danger text-sm mx-1 wrap-anywhere">{error}</p>}
+            <Modal.Footer className="flex-wrap" onKeyDown={shortcut}>
+              {iconDirty && <p role="status" className="text-xs text-muted w-full text-end">{t("图标设计尚未保存")}</p>}
               {!d.connected && !d.key.startsWith("custom:") && (
                 <ConfirmAction title={t("从列表中移除此设备？历史记录会保留。")} accept={t("移除设备")}
                   disabled={busy} onConfirm={() => void run(async () => {
@@ -262,27 +325,43 @@ export function Details({
                   </Button>
                 </ConfirmAction>
               )}
-              <Button variant="ghost" onPress={history}>
+              <Button variant="ghost" isDisabled={busy} onPress={() => leave(history)}>
                 <ChartSpline size={16} />
                 {t("电量历史")}
               </Button>
               <div className="flex-1" />
-              <Button variant="tertiary" slot="close">
+              <Button variant="tertiary" isDisabled={busy} slot="close">
                 {t("取消")}
               </Button>
               <Button
+                ref={saveButton}
                 isDisabled={busy}
-                onPress={() =>
-                  void run(async () => {
-                    await call("device", { key: d.key, patch: pref })
-                    close()
-                  })
-                }
+                isPending={busy}
+                onPress={() => save(close)}
               >
                 <Check size={16} />
                 {t("保存")}
               </Button>
             </Modal.Footer>
+            <AlertDialog.Backdrop isOpen={!!pending} isKeyboardDismissDisabled={busy}
+              onOpenChange={open => { if (!open && !busy) ask(undefined) }}>
+              <AlertDialog.Container>
+                <AlertDialog.Dialog className="max-w-md">
+                  <AlertDialog.Header>
+                    <AlertDialog.Heading>{t("要保存对这台设备的修改吗？")}</AlertDialog.Heading>
+                  </AlertDialog.Header>
+                  <AlertDialog.Body>
+                    <p className="text-sm text-muted wrap-anywhere">{d.title}</p>
+                    {error && <p role="alert" className="text-danger text-sm wrap-anywhere">{error}</p>}
+                  </AlertDialog.Body>
+                  <AlertDialog.Footer className="flex-wrap">
+                    <Button variant="tertiary" isDisabled={busy} slot="close">{t("继续编辑")}</Button>
+                    <Button variant="danger-soft" isDisabled={busy} onPress={() => pending?.()}>{t("放弃修改")}</Button>
+                    <Button isDisabled={busy} isPending={busy} onPress={() => pending && save(pending)}>{t("保存并继续")}</Button>
+                  </AlertDialog.Footer>
+                </AlertDialog.Dialog>
+              </AlertDialog.Container>
+            </AlertDialog.Backdrop>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

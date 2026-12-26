@@ -1,0 +1,148 @@
+.studio-tile, .studio-art {
+  container-type: inline-size;
+  display: block;
+  width: 100%;
+  position: relative;
+  min-width: 0;
+  border-radius: var(--field-radius);
+}
+.studio-tile {
+  align-self: start;
+}
+.studio-tile:hover {
+  filter: brightness(.965);
+}
+.studio-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.studio-list .studio-tile {
+  flex: none;
+}
+.studio-content[data-empty-layer] {
+  visibility: hidden;
+}
+.studio-face, .studio-content {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.studio-face {
+  inset: 0;
+}
+.studio-content > span {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studio-detail {
+  display: flex;
+  align-items: baseline;
+  gap: .75em;
+}
+.studio-detail-label, .studio-detail-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-detail-label {
+  flex: none;
+  max-width: 45%;
+  text-align: start;
+  opacity: .76;
+}
+.studio-detail-value {
+  flex: 1;
+}
+.studio-cell-text {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.studio-history-empty { text-align: center; opacity: .78 }
+
+/* A custom popup draws its entire surface, including caption and actions.
+   Leave the area outside its fitted, clipped face transparent. */
+.panel.studio-popup {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+.studio-popup .studio-list { padding: 0; gap: 0 }
+.studio-popup .studio-tile { border-radius: 0; filter: none }
+.studio-popup .studio-content { pointer-events: none }
+.studio-popup .studio-inspect-area {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: inherit;
+}
+.studio-content.studio-control {
+  display: flex;
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  line-height: 1.1;
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+  box-shadow: none;
+  font-family: inherit;
+  letter-spacing: normal;
+}
+.studio-control-inner {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .4em;
+  pointer-events: none;
+}
+.studio-control-inner > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.studio-control-inner > :is(img, svg) {
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+  margin: 0;
+  object-fit: contain;
+}
+.studio-control[data-kind=hoverTitle] img { width: 1.4em; height: 1.4em }
+.studio-popup .studio-control[data-tauri-drag-region] {
+  pointer-events: auto;
+  app-region: drag;
+  cursor: move;
+}
+.studio-popup button { app-region: no-drag }
+.studio-popup button.studio-control {
+  pointer-events: auto;
+  transform: none;
+}
+/* Round only the highlight so every corner of a control's design box is
+   still clickable, instead of falling through to the device underneath. */
+.studio-popup button.studio-control::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: .45em;
+  pointer-events: none;
+  transition: background-color 120ms;
+}
+.studio-popup button.studio-control[data-hovered]::before { background: color-mix(in srgb, currentColor 10%, transparent) }
+.studio-popup button.studio-control[data-pressed]::before { background: color-mix(in srgb, currentColor 18%, transparent) }
+.studio-popup button:is(:focus-visible, [data-focus-visible]) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

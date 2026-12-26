@@ -4,9 +4,14 @@ import { Feedback } from "./Feedback"
 import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
+import { useAppTheme } from "./useAppTheme"
+import { MotionContext, useAppMotion } from "./useMotion"
+import { selectedPalette } from "./palettes"
+import { PixelContext, PixelScene } from "./PixelMark"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import {
   Database,
+  Gamepad2,
   Usb,
   Moon,
   Sun,
@@ -38,7 +43,9 @@ import { History as HistoryView } from "./History"
 import { DeviceRequest } from "./DeviceRequest"
 import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
-import { SettingsPage } from "./Settings"
+import { SettingsPage, type SettingsTarget } from "./Settings"
+import { useCardSession } from "./CardStudioSession"
+import { NativeNavigation, NavigationContext } from "./NativeNavigation"
 import { Analysis } from "./Analysis"
 
 // Keep the animated page mounted when opening editors and dialogs. Suspending
@@ -65,7 +72,7 @@ const pages = [
 type Page = (typeof pages)[number][0]
 function Frame() {
   return (
-    <div className="window-controls" data-tauri-drag-region>
+    <div className="window-controls">
       <button aria-label={t("最小化")} title={t("最小化")} onClick={() => void win?.minimize()}>
         <Minus size={15} />
       </button>
@@ -123,7 +130,10 @@ function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings
 }
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
+  const [navigation] = useState(() => new NativeNavigation())
+  const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>()
   const [startupReady, setStartupReady] = useState(false)
   const [study, analyze] = useState("")
   const [inspect, setInspect] = useState("")
@@ -140,7 +150,7 @@ function App() {
   }, [page, lockedUsb, captureDraft])
   // Editors, open confirmations, filters and captures own transient state.
   // A click or completed refresh alone must not pin the renderer forever.
-  const canRelease = !!snap && !snap.updates?.busy && !busy && !notice && !usb &&
+  const canRelease = !!snap && !cards.dirty && !cards.saving && !snap.updates?.busy && !busy && !notice && !usb &&
     !inspect && !study && request === undefined && (page === "overview" || page === "history")
   useEffect(() => {
     if (!win || !canRelease) return
@@ -171,6 +181,13 @@ function App() {
     const key = to.startsWith("device:") ? to.slice(7) : ""
     analyze("")
     setInspect(key)
+    if (to.startsWith("taskbar:") || to.startsWith("card:")) {
+      setSettingsTarget(to.startsWith("taskbar:") ? { key: to.slice(8), target: "position" }
+        : { key: to.slice(5), target: "overview" })
+      show("settings")
+      return
+    }
+    setSettingsTarget(undefined)
     show(pages.find((p) => p[0] === to)?.[0] ?? "overview")
   }, [])
   const help = useCallback(() => route("help"), [route])
@@ -228,7 +245,7 @@ function App() {
           if (request.page === "settings") setStartupReady(true)
           if (first && value.history && !routed) show("history")
           first = false
-          setSnap(old => shareSnapshot(old, value))
+          setSnap(old => shareSnapshot(old, value, request.page === "settings"))
         } while (pending && !stop && (first || !document.hidden))
       } catch (e) {
         tell(String(e))
@@ -241,10 +258,8 @@ function App() {
       if (!document.hidden && timer === undefined) timer = window.setTimeout(update, 80)
     }
     function visibility() {
-      document.documentElement.toggleAttribute("data-hidden", document.hidden)
       void update()
     }
-    document.documentElement.toggleAttribute("data-hidden", document.hidden)
     const shortcut = (e: KeyboardEvent) => {
       if (e.key === "F5") {
         e.preventDefault()
@@ -257,7 +272,7 @@ function App() {
       listen("changed", changed),
       listen<string>("route", (e) => {
         routed = true
-        route(e.payload)
+        navigation.request(e.payload, route)
       }, { target: "main" }),
       listen<string>("notice", (e) => tell(e.payload)),
     ]
@@ -280,19 +295,8 @@ function App() {
       window.removeEventListener("unhandledrejection", failed)
     }
   }, [])
-  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
-  const dark = snap?.settings.dark ?? systemDark
-  useLayoutEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)")
-    const sync = () => setSystemDark(media.matches)
-    media.addEventListener("change", sync)
-    sync()
-    return () => media.removeEventListener("change", sync)
-  }, [])
-  useLayoutEffect(() => {
-    const html = document.documentElement
-    html.className = html.dataset.theme = html.style.colorScheme = dark ? "dark" : "light"
-  }, [dark])
+  const dark = useAppTheme(snap?.settings, page === "capture")
+  const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
   useEffect(() => {
     if (notice && snap) {
       const timer = setTimeout(() => tell(""), 4800)
@@ -316,7 +320,12 @@ function App() {
     )
   const studied = snap.devices.find(d => d.key === study)
   const chosen = snap.devices.find((d) => d.key === inspect)
+  const palette = selectedPalette(snap.settings, dark)
   return (
+    <NavigationContext value={navigation}>
+    <MotionContext value={mode}>
+    <PixelContext value={page !== "capture" && !!palette.pixel}>
+    <MotionConfig reducedMotion={mode === "full" ? "never" : "always"}>
     <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
@@ -334,7 +343,7 @@ function App() {
             >
               {id === page && (
                 <motion.span
-                  layoutId={"active-" + snap.locale}
+                  layoutId={mode === "full" ? "active-" + snap.locale : undefined}
                   className="active"
                   transition={{ type: "spring", stiffness: 430, damping: 38 }}
                 />
@@ -344,12 +353,14 @@ function App() {
             </button>
           ))}
         </nav>
+        {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
-          <ThemeButton dark={dark} save={save} />
+          {page !== "capture" && <ThemeButton dark={dark} save={save} />}
         </footer>
       </aside>
-      <div className="titlebar" data-tauri-drag-region>
+      <div className="titlebar">
+        <div className="window-handle" data-tauri-drag-region />
         <Frame />
       </div>
       <main className="workspace" ref={pane}>
@@ -358,10 +369,16 @@ function App() {
             <h1>{t(pages.find((p) => p[0] === page)![1])}</h1>
             {page === "overview" && (
               <div className="tools">
+                <Tool label={snap.gameActive ? t("退出游戏模式") : t("开启游戏模式")}
+                  active={!!snap.gameActive}
+                  press={() => void save({ game_mode: snap.gameActive ? "off" : "on" })}>
+                  <Gamepad2 size={18} />
+                </Tool>
                 <Tool
                   label={snap.settings.pinned ? t("取消固定") : t("固定浮窗")}
                   press={() => void action("pin")}
                   active={snap.settings.pinned}
+                  disabled={snap.gameActive && snap.settings.game_hide}
                 >
                   {snap.settings.pinned ? <PinOff size={17} /> : <Pin size={17} />}
                 </Tool>
@@ -384,11 +401,13 @@ function App() {
           )}
           <motion.div
             key={page + snap.locale}
-            initial={{ opacity: 0, y: 5 }}
+            className="page-body"
+            initial={mode === "off" ? false : { opacity: mode === "full" ? .4 : .84, y: mode === "full" ? 7 : 0 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: mode === "off" ? 0 : mode === "full" ? .22 : .09, ease: "easeOut" }}
           >
-            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling} settings={snap.settings} inspect={setInspect} />}
+            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
+              updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
             {page === "profiles" && (
               <>
                 <Onboarding demo={snap.demo} help={help} request={setRequest} />
@@ -404,7 +423,8 @@ function App() {
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} />}
+            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} cards={cards} library={library}
+              entry={settingsTarget} inspect={setInspect} />}
           </motion.div>
         </div>
       </main>
@@ -431,6 +451,10 @@ function App() {
       )}
       {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
+    </MotionConfig>
+    </PixelContext>
+    </MotionContext>
+    </NavigationContext>
   )
 }
 

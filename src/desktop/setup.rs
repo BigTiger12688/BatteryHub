@@ -278,10 +278,12 @@ pub(crate) fn run(args: &[String]) -> Option<u8> {
                 .shadow(true)
                 .resizable(false)
                 .inner_size(580., if remove { 432. } else { 552. })
+                .prevent_overflow()
                 .center()
                 .theme(Some(tauri::Theme::Light))
                 .build()?;
             platform::style_frame(&win);
+            let _ = display::fit(&win);
             Ok(())
         })
         .on_window_event(|win, event| {

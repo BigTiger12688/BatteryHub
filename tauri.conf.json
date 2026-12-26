@@ -24,9 +24,15 @@
           "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
         },
         {
+          "identifier": "main-caption",
+          "windows": ["main"],
+          "permissions": ["core:window:allow-internal-toggle-maximize"]
+        },
+        {
           "identifier": "local-ui",
           "windows": [
             "main",
+            "desk-bar",
             "hover"
           ],
           "permissions": [

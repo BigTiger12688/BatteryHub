@@ -46,7 +46,10 @@ pub(super) fn style_frame(window: &tauri::WebviewWindow) {
 }
 
 fn class(demo: bool) -> &'static str {
-    if demo {
+    // Native UI smoke tests must never route input to a user's open demo.
+    if demo && std::env::var_os("BATTERYHUB_TEST_DEMO").is_some() {
+        "BatteryHub.Rust.Demo.LocalTest"
+    } else if demo {
         "BatteryHub.Rust.Demo"
     } else {
         "BatteryHub.Rust.Monitor"

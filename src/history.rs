@@ -6,6 +6,8 @@ use crate::Device;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
+mod chart;
+pub use chart::{CHART_LIMIT, CHART_WINDOWS, ChartPoint};
 mod cycles;
 mod forecast;
 mod habits;
@@ -639,26 +641,7 @@ impl History {
         let series = self.series.get(&d.key).unwrap_or(&empty);
         let since = now.saturating_sub(days.clamp(1, 30) * DAY);
         let retained = now.saturating_sub(RETENTION)..=now;
-        let mut points: Vec<Point> = series
-            .samples
-            .iter()
-            .filter(|p| {
-                p.time >= since
-                    && valid_time(p.time)
-                    && retained.contains(&p.time)
-                    && (0..=100).contains(&p.percent)
-            })
-            .copied()
-            .collect();
-        for i in 1..points.len() {
-            let previous = points[i - 1];
-            let current = &mut points[i];
-            current.gap |= !(1..=MAX_GAP).contains(&(current.time - previous.time))
-                || (current.percent - previous.percent).abs() > 25
-                || (!previous.charging
-                    && !current.charging
-                    && current.percent - previous.percent >= 5);
-        }
+        let points: Vec<Point> = series.chart_points(since, now).collect();
         let mut summary = Summary::default();
         summary.forecast = self.forecast(d, now);
         summary.remaining_hours = summary.forecast.hours;
@@ -670,7 +653,6 @@ impl History {
             summary.change = Some(last.percent - first.percent);
             summary.min = points.iter().map(|p| p.percent).min();
             summary.max = points.iter().map(|p| p.percent).max();
-            points[0].gap = false;
         }
         summary.count = points.len();
         summary.points = points;

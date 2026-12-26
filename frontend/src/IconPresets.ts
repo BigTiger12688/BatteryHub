@@ -1,0 +1,193 @@
+import type { IconKind, IconLayer, IconLayout, PreviewReading } from "./IconLayout"
+import type { Condition } from "./batteryRules"
+import type { Device, Settings } from "./model"
+import { baseChart, baseGauge, baseShape, type GaugeStyle } from "./StudioLayers.ts"
+import { defaultIconFont } from "./StudioFonts.ts"
+
+export type Frame = Pick<IconLayout, "width" | "height">
+export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
+export const symbolFaces = [["device", "图标＋电量条"], ["glyph", "仅彩色图标"]] as const
+export const maxItems = 24
+export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
+export const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
+export function iconColor(d: Device, settings: Settings, dock: boolean) {
+  return dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
+}
+
+// A design carries no device ID or data. Dynamic icon, name, charge and
+// history layers will be evaluated against the destination device.
+export function readIconDesign(d: Device, settings: Settings, dock: boolean, pixel = false) {
+  const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
+  const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
+  if (saved) return { layout:saved, image }
+  const layout = starter(d,settings,dock,iconColor(d,settings,dock),image)
+  if (pixel && dock && !image && !d.pref.dock_style && !d.pref.dock_color) {
+    layout.items = layout.items.map(l=>l.kind === "icon" ? {...l,pixel:true} : l)
+  }
+  return { layout, image }
+}
+
+export function iconExample(c?: Condition, reading:PreviewReading = "sample", percent?:number) {
+  const state = c?.kind
+  const band = c?.kind === "range" ? c : undefined
+  const level = !state ? reading : state === "sleep" ? "unknown" :
+    state === "range" || state === "charging" || state === "full" ? "sample" : state
+  const pct = state === "full" ? 100 : band ?
+    clamp(percent ?? (band.min+band.max)/2,band.min,band.max) : percent ?? 76
+  return {state,band,level,pct} as const
+}
+
+export function fit(frame: Frame, item: IconLayer): IconLayer {
+  const w = clamp(item.w, 1, frame.width), h = clamp(item.h, 1, frame.height)
+  return { ...item, w, h, x: clamp(item.x, 0, frame.width - w), y: clamp(item.y, 0, frame.height - h) }
+}
+export function fitToCanvas({ width, height }: Frame, item: IconLayer): IconLayer {
+  if (item.kind === "bar") return item.gauge?.vertical
+    ? { ...item, y: 0, h: height } : { ...item, x: 0, w: width }
+  const full = { ...item, x: 0, y: 0, w: width, h: height }
+  if (words(item.kind)) return { ...full, fitText: true, size: Math.min(128, height) }
+  if (item.kind === "history" || (item.kind === "icon" && item.iconFit === "stretch")) return full
+  const ratio = item.kind === "shape" ? item.w / item.h : item.kind === "icon" && item.iconFit === "wide" ? 4/3 : 1
+  const w = Math.max(1, Math.round(Math.min(width, height * ratio)))
+  const h = Math.max(1, Math.round(Math.min(height, width / ratio)))
+  return { ...item, w, h, x: Math.floor((width - w) / 2), y: Math.floor((height - h) / 2) }
+}
+
+// At 100% Windows scaling, a 64-unit design is displayed in a 16px slot.
+// Give feedback for gaps below a pixel while keeping all custom values valid.
+export function denseGauge(item: IconLayer) {
+  const g = item.gauge
+  if (!g || g.segments < 2 || !g.gap) return false
+  const ring = item.kind === "ring"
+  const diameter = Math.min(item.w, item.h)
+  const length = ring ? Math.PI * (diameter - Math.min(item.size, diameter / 2)) * g.span / 360
+    : g.vertical ? item.h : item.w
+  const space = g.gap / 100
+  const pitch = length / 4 / (g.segments - (ring && g.span === 360 ? 0 : space))
+  return pitch * Math.min(space, 1 - space) < .65
+}
+export function nextId(items: IconLayer[]) {
+  const ids = new Set(items.map(i => i.id))
+  let n = 1
+  while (ids.has("l" + n)) n++
+  return "l" + n
+}
+
+export function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string, patch: Partial<IconLayer> = {}) {
+  const side = Math.min(layout.width, layout.height)
+  const reading = kind === "reading" && !dock
+  const main = !dock && !layout.items.length && (kind === "icon" || kind === "ring" || kind === "image")
+  const mark = main ? side : side * .78
+  const w = reading ? layout.width * .88 : kind === "bar" || words(kind) ? layout.width * .7 : mark
+  const h = kind === "bar" ? side * .13 : reading ? side * .8 : words(kind) ? side * .54 : mark
+  return fit(layout, {
+    kind, id: nextId(layout.items), w, h, x: (layout.width - w) / 2, y: (layout.height - h) / 2,
+    size: kind === "ring" ? (dock ? 4 : main ? 12 : 9) : Math.round(side * (reading ? .94 : .42)), bold: true,
+    ...(words(kind) && { fitText: true }),
+    ...((kind === "ring" || kind === "bar") && { gauge: baseGauge }),
+    percent: dock, align: "center", color, track: "#485366", font: defaultIconFont,
+    text: "BT", opacity: 100, radius: 4, icon: null,
+    ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
+      w: layout.width * .88, h: layout.height * .68 }),
+    warning: kind === "bar" || kind === "reading" || kind === "ring", ...patch,
+  })
+}
+
+// Round shared edges in the same 64-unit design grid, including on the taskbar.
+function faceBox(side: number, inset: number) {
+  const edge = (n: number) => Math.round(side * n / 64)
+  return (x: number, y: number, w: number, h: number) => ({
+    x: inset + edge(x), y: inset + edge(y),
+    w: edge(x + w) - edge(x), h: edge(y + h) - edge(y),
+  })
+}
+
+function devicePair(box: ReturnType<typeof faceBox>, vertical: boolean) {
+  return vertical
+    ? { icon: { ...box(0,8,48,48), iconFit: undefined }, bar: box(56,4,8,56) }
+    : { icon: { ...box(0,0,64,48), iconFit: "wide" as const }, bar: box(4,56,56,8) }
+}
+
+// Only rearrange the original preset pair. A manually positioned layer, a second
+// icon or a different canvas must keep its independent geometry.
+export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: GaugeStyle, dock: boolean) {
+  if (bar.kind !== "bar" || gauge.vertical === !!bar.gauge?.vertical) return
+  const { height, width, items } = layout
+  const side = dock ? ({26:20, 34:26, 42:31} as Record<number, number>)[height]
+    : width === 64 && height === 64 ? 64 : 0
+  if (!side || width < height) return
+  const icons = items.filter(l => l.kind === "icon")
+  if (icons.length !== 1 || items.filter(l => l.kind === "bar").length !== 1) return
+  const icon = icons[0]
+  const box = faceBox(side, Math.floor((height - side) / 2))
+  const current = devicePair(box, !gauge.vertical)
+  const matches = (l: IconLayer, r: ReturnType<typeof box>) =>
+    l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h
+  if (!matches(bar, current.bar) || !matches(icon, current.icon) || icon.iconFit !== current.icon.iconFit) return
+  const next = devicePair(box, gauge.vertical)
+  return { ...layout, items: items.map(l => l === icon ? { ...l, ...next.icon }
+    : l === bar ? { ...l, ...next.bar, gauge } : l) }
+}
+
+// Translate a built-in face to ordinary, independently selectable layers.
+// Layer edits are saved to a new canvas. The underlying preset stays intact
+// so removing the override restores its original appearance and colour.
+export function starter(d: Device, settings: Settings, dock: boolean, color: string,
+  image: string | null, preset?: Settings["tray_style"]): IconLayout {
+  const p = d.pref
+  const label = p.dock_label ?? "value"
+  const style = preset ?? (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style ?? "device")
+  const scale = p.dock_size ?? settings.dock_size ?? "normal"
+  const [height, mark, font, gap] = scale === "compact" ? [26,20,12,4] : scale === "large" ? [42,31,16,7] : [34,26,14,5]
+  const nameWidth = label === "name" ? font * 7 + gap : 0
+  const valueWidth = label === "icon" ? 0 : font * 3 + gap
+  const layout: IconLayout = { version: 1,
+    width: dock ? height + nameWidth + valueWidth : 64,
+    height: dock ? height : 64, items: [] }
+  const side = dock ? mark : 64
+  const inset = dock ? Math.floor((height - side) / 2) : 0
+  const deviceIcon = (dock ? p.dock_icon : p.tray_icon) ?? null
+  function put(kind: IconKind, patch: Partial<IconLayer>) {
+    layout.items.push(fresh(layout, kind, dock, color, patch))
+  }
+  const box = faceBox(side, inset)
+  const size = (n: number) => Math.max(1, Math.round(side * n / 64))
+  const full = box(0,0,64,64)
+  if (image && !preset) put("image", full)
+  else switch (style) {
+    case "glyph":
+      put("icon", { ...full, icon: deviceIcon, warning: true, tone: "adaptive" })
+      break
+    case "device": {
+      const pair = devicePair(box, false)
+      put("icon", { ...pair.icon, icon: deviceIcon, tone: "foreground" })
+      put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true })
+      break
+    }
+    case "ring":
+      put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })
+      break
+    case "number":
+      put("shape", { ...box(0,2,64,60), radius: size(14), warning: true })
+      put("reading", { ...box(4,5,56,54), size: size(62), percent: false, tone: "contrast", warning: false })
+      break
+    case "classic":
+    case "battery": {
+      const mono = style === "classic"
+      put("shape", { ...box(0,8,56,48), radius: size(6), tone: "foreground",
+        geometry: { ...baseShape, width: size(5), hollow: true } })
+      put("shape", { ...box(58,22,6,20), radius: size(3), tone: "foreground" })
+      put("bar", { ...box(8,16,40,32), radius: size(2), warning: !mono,
+        tone: mono ? "foreground" : "adaptive", trackAuto: true, trackOpacity: mono ? 0 : 12 })
+      break
+    }
+  }
+  if (dock && label !== "icon") {
+    const left = inset + mark + gap
+    if (nameWidth) put("name", { x: left, y: 0, w: nameWidth-gap, h: height,
+      align: "left", size: font, bold: false, tone: "foreground" })
+    put("reading", { x: left+nameWidth, y: 0, w: valueWidth-gap, h: height,
+      percent: true, size: font, tone: "foreground" })
+  }
+  return layout
+}

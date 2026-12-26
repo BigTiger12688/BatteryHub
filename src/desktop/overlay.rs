@@ -39,6 +39,12 @@ pub(super) fn overlay_data(window: WebviewWindow, state: State<'_, Controller>) 
         .clone()
 }
 
+// The native game HUD owns the screen while its shortcut or display policy
+// is active. The edge indicator alone does not replace the fullscreen list.
+fn active(settings: &Settings, game_active: bool, preview: bool) -> bool {
+    preview || (settings.overlay.enabled && !(game_active && settings.game_overlay.enabled))
+}
+
 fn content(m: &Monitor, preview: bool) -> Value {
     let cfg = &m.settings.overlay;
     let locale = language(&m.settings);
@@ -133,20 +139,25 @@ fn bounds(cfg: &Overlay, preview: bool, n: usize) -> Option<[i32; 4]> {
 }
 
 fn render(app: &AppHandle, preview: bool) -> tauri::Result<()> {
-    let (cfg, data) = {
+    let frame = {
         let rt = app.state::<Runtime>();
         let m = rt.guard();
-        (m.settings.overlay.clone(), content(&m, preview))
+        active(&m.settings, rt.game_active.load(Ordering::Acquire), preview)
+            .then(|| (m.settings.overlay.clone(), content(&m, preview)))
+    };
+    let window = app.get_webview_window(WINDOW);
+    let Some((cfg, data)) = frame else {
+        if let Some(win) = window {
+            win.destroy()?
+        }
+        return Ok(());
     };
     let n = data["rows"].as_array().map_or(0, Vec::len);
-    let window = app.get_webview_window(WINDOW);
     let Some([x, y, w, h]) = bounds(&cfg, preview, n) else {
-        if let Some(win) = window {
-            if !cfg.enabled && !preview {
-                win.destroy()?
-            } else if win.is_visible()? {
-                win.hide()?
-            }
+        if let Some(win) = window
+            && win.is_visible()?
+        {
+            win.hide()?
         }
         return Ok(());
     };
@@ -200,13 +211,18 @@ fn render(app: &AppHandle, preview: bool) -> tauri::Result<()> {
 
 // No timer or WebView while disabled. Preview expires independently of polling.
 pub(super) fn refresh(app: &AppHandle, preview: bool) {
-    let enabled = app.state::<Runtime>().guard().settings.overlay.enabled;
+    let rt = app.state::<Runtime>();
+    let enabled = active(
+        &rt.guard().settings,
+        rt.game_active.load(Ordering::Acquire),
+        preview,
+    );
     let ctl = app.state::<Controller>();
     let mut s = ctl.0.lock().unwrap_or_else(|e| e.into_inner());
     if preview {
         s.until = Some(Instant::now() + Duration::from_secs(6))
     }
-    if s.running || !(enabled || preview) {
+    if s.running || !enabled {
         return;
     }
     s.running = true;
@@ -228,8 +244,7 @@ pub(super) fn refresh(app: &AppHandle, preview: bool) {
                 }
                 let m = rt.guard();
                 let mut s = state.0.lock().unwrap_or_else(|e| e.into_inner());
-                if !preview
-                    && !m.settings.overlay.enabled
+                if !active(&m.settings, rt.game_active.load(Ordering::Acquire), preview)
                     && !s.until.is_some_and(|t| Instant::now() < t)
                     && app.get_webview_window(WINDOW).is_none()
                 {
@@ -250,6 +265,20 @@ pub(super) fn refresh(app: &AppHandle, preview: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_game_display_takes_priority_except_during_explicit_preview() {
+        let mut s = Settings::default();
+        assert!(!active(&s, false, false));
+        assert!(active(&s, false, true));
+        s.overlay.enabled = true;
+        s.game_overlay.edge = true;
+        assert!(active(&s, true, false));
+        s.game_overlay.enabled = true;
+        assert!(!active(&s, true, false));
+        assert!(active(&s, true, true));
+        assert!(active(&s, false, false));
+    }
+
     #[test]
     fn overlay_excludes_hidden_stale_and_user_disabled_devices() {
         let mut m = Monitor::default();

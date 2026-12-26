@@ -1,36 +1,55 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, Monitor, RotateCcw } from "lucide-react"
 import { BatteryCard } from "./BatteryAlert"
 import { action, call, type Levels, type Settings } from "./model"
 import { t } from "./i18n"
 import { stages } from "./thresholds"
+import { useDarkMode } from "./useAppTheme"
 export { deviceLevels, warningLabel } from "./thresholds"
 
 const initial: Levels = [20, 10, 5]
 
-// Render the Windows tray's own RGBA buffer, including its antialiased edges.
-function Meter({ pixels, size }: { pixels?: number[]; size: number }) {
+const side = 64
+const stride = side * side * 4
+export type MeterImage = Uint8ClampedArray<ArrayBuffer>
+
+export async function previewMeters(args: {
+  levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean
+}): Promise<MeterImage[]> {
+  const bytes = await call<ArrayBuffer>("preview_meters", args)
+  const count = args.percent == null ? 3 : 1
+  if (bytes.byteLength !== count * stride) throw new Error("Invalid tray preview")
+  return Array.from({length: count}, (_, i) => new Uint8ClampedArray(bytes, i * stride, stride))
+}
+
+// Keep the native 64px image in the backing store at every Windows scale.
+export function Meter({ pixels, size }: { pixels?: MeterImage | number[]; size: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d")
     if (!ctx) return
-    ctx.clearRect(0, 0, 32, 32)
-    if (pixels?.length === 32 * 32 * 4)
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), 32, 32), 0, 0)
+    if (pixels?.length === stride) {
+      const bytes = Array.isArray(pixels) ? new Uint8ClampedArray(pixels) : pixels
+      ctx.putImageData(new ImageData(bytes, side, side), 0, 0)
+    } else ctx.clearRect(0, 0, side, side)
   }, [pixels])
-  return <canvas ref={canvas} width={32} height={32} style={{ width: size, height: size }} aria-hidden />
+  return <canvas ref={canvas} width={side} height={side} style={{ width: size, height: size }} aria-hidden />
 }
 
 type EditorProps = {
   levels: Levels
   onChange: (next: Levels) => void
   deviceName: string
+  settings: Settings
+  kind?: string
   compact?: boolean
+  quiet?: boolean
 }
 
-export function LevelEditor({ levels, onChange, deviceName, compact = false }: EditorProps) {
-  const [images, setImages] = useState<number[][]>()
+export function LevelEditor({ levels, onChange, deviceName, settings, kind, compact = false, quiet = false }: EditorProps) {
+  const dark = useDarkMode(settings.dark)
+  const [images, setImages] = useState<MeterImage[][]>()
   const [failed, setFailed] = useState(false)
   const [active, setActive] = useState(0)
   const [full, setFull] = useState(false)
@@ -48,10 +67,11 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
   useEffect(() => {
     let ignore = false
     setFailed(false)
-    void call<number[][]>("preview_meters", { levels: [a, b, c] })
+    void Promise.all([true, false].map(light =>
+      previewMeters({ levels: [a, b, c], light, kind })
+    ))
       .then((meters) => {
         if (ignore) return
-        if (meters.length !== 3 || meters.some((x) => x.length !== 4096)) throw new Error()
         setImages(meters)
       })
       .catch(() => {
@@ -63,7 +83,8 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
     return () => {
       ignore = true
     }
-  }, [a, b, c])
+  }, [a, b, c, kind, settings.tray_mode, settings.tray_style, settings.tray_color,
+    settings.device_tray_style, settings.device_tray_color])
   const fields = (
     <div className="level-fields">
       {stages.map((label, i) => {
@@ -72,7 +93,7 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
         const start = i === 2 ? 0 : min
         return (
           <div className="level-row" key={label}>
-            <Meter size={28} pixels={images?.[i]} />
+            <Meter size={28} pixels={images?.[Number(dark)][i]} />
             <div className="level-label">
               <strong>{t(label)}</strong>
               <span>{start === levels[i] ? start + "%" : start + "% – " + levels[i] + "%"}</span>
@@ -131,10 +152,10 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
   const preview = (
     <div className="level-preview" aria-live="polite">
       <div className="meter-contrast" aria-label={t("浅色和深色托盘图标")}>
-        {["light", "dark"].map((tone) => (
+        {["light", "dark"].map((tone, index) => (
           <div key={tone} className={"tray-sample " + tone + "-sample"}>
-            <Meter pixels={images?.[active]} size={compact ? 28 : 44} />
-            {!compact && <Meter pixels={images?.[active]} size={16} />}
+            <Meter pixels={images?.[index][active]} size={compact ? 28 : 44} />
+            {!compact && <Meter pixels={images?.[index][active]} size={16} />}
           </div>
         ))}
       </div>
@@ -154,6 +175,7 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
               variant="ghost"
               isIconOnly
               aria-label={t("试发通知")}
+              isDisabled={quiet}
               onPress={() => void action("previewAlert", { stage: example.stage, percent: example.percent })}
             >
               <Monitor size={16} />
@@ -162,6 +184,7 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
           </Tooltip>
         </div>
       )}
+      {quiet && <p className="level-note">{t("游戏中不会弹出通知，试发功能已暂停。")}</p>}
       <BatteryCard data={example} />
     </div>
   )
@@ -206,18 +229,23 @@ export function LevelSettings({
   settings,
   name,
   change,
+  quiet,
+  soundLink,
 }: {
+  quiet?: boolean
+  soundLink: ReactNode
   settings: Settings
   name: string
   change: (patch: Partial<Settings>) => void
 }) {
   return (
     <>
-      <LevelEditor levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
+      <LevelEditor quiet={quiet} settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
       <Card className="alert-toggle">
         <div>
           <Card.Title>{t("低电量通知")}</Card.Title>
           <p className="level-note">{t("放电时每档提醒一次。关闭后，托盘图标仍随电量变化。")}</p>
+          {soundLink}
         </div>
         <Switch
           aria-label={t("低电量通知")}

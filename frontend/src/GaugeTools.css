@@ -1,0 +1,18 @@
+.gauge-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-block: 1px solid var(--separator);
+  padding-block: 12px;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.gauge-settings :is(.label, output, .switch) { font-size: inherit }
+.gauge-settings p { line-height: 1.5; color: var(--muted); text-wrap: pretty }
+.gauge-settings .slider { width: 100%; min-width: 0; gap: 3px }
+.gauge-directions { display: flex; gap: 3px }
+.gauge-directions .button { flex: 1 0 auto; min-width: 0; padding-inline: 4px; gap: 5px; font-size: inherit }
+.gauge-directions:has(.button + .button:last-child) { flex-wrap: wrap }
+.gauge-directions .button[aria-pressed="true"] { color: var(--accent-soft-foreground); background: var(--accent-soft) }
+.gauge-directions .button svg { flex-shrink: 0 }

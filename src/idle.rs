@@ -495,7 +495,11 @@ impl QueryPlan {
         normal: Duration,
         policy: crate::energy::PowerPolicy,
     ) -> Duration {
-        if !self.idle || self.exempt.contains(key) || policy.mode == crate::energy::Mode::Normal {
+        if (!self.idle && !self.minimum.contains_key(key))
+            || self.exempt.contains(key)
+            || policy.mode == crate::energy::Mode::Normal
+            || (!self.idle && policy.mode != crate::energy::Mode::Adaptive)
+        {
             return normal;
         }
         let floor = self
@@ -507,16 +511,63 @@ impl QueryPlan {
     }
 }
 
+/// A temporary policy used only by BatteryHub's own polling workers.
+/// No system-wide settings, device configuration or game process is changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GamePerformance {
+    Normal,
+    #[default]
+    Balanced,
+    Quiet,
+}
+impl GamePerformance {
+    fn minimum(self, feed: crate::monitor::Feed) -> u64 {
+        match (self, feed) {
+            (Self::Normal, _) => 0,
+            (Self::Balanced, crate::monitor::Feed::Standard) => 90,
+            (Self::Quiet, crate::monitor::Feed::Standard) => 120,
+            (Self::Balanced, _) => 15,
+            (Self::Quiet, _) => 30,
+        }
+    }
+    fn defer_ms(self) -> u32 {
+        match self {
+            Self::Normal => 0,
+            Self::Balanced => 240,
+            Self::Quiet => 600,
+        }
+    }
+}
+
 /// Session inactivity is a scheduling hint, never evidence that a peripheral
 /// is asleep or disconnected. We do not inspect key codes or coordinates.
-#[derive(Default)]
 pub struct PollBudget {
     last: Option<(u32, Instant)>,
     used: BTreeMap<String, Instant>,
     idle: bool,
     pub conserving: bool,
     standard_floor: Option<u64>,
+    game: GamePerformance,
+    game_floor: u64,
 }
+
+impl Default for PollBudget {
+    fn default() -> Self {
+        Self {
+            last: None,
+            used: BTreeMap::new(),
+            idle: false,
+            conserving: false,
+            standard_floor: None,
+            // Balanced is a preference for an active game, not the initial
+            // polling state before a game has been detected.
+            game: GamePerformance::Normal,
+            game_floor: 0,
+        }
+    }
+}
+
 impl PollBudget {
     pub fn update(
         &mut self,
@@ -524,21 +575,92 @@ impl PollBudget {
         m: &crate::monitor::Monitor,
         feed: crate::monitor::Feed,
     ) {
+        self.update_game(now, m, feed, false);
+    }
+    pub fn update_game(
+        &mut self,
+        now: Instant,
+        m: &crate::monitor::Monitor,
+        feed: crate::monitor::Feed,
+        active: bool,
+    ) {
+        self.game = if m.settings.adaptive_poll && active {
+            m.settings.game_performance
+        } else {
+            GamePerformance::Normal
+        };
+        self.game_floor = 0;
         self.observe(now, input_stamp(), m, feed);
+        self.apply_game(m, feed);
         if feed == crate::monitor::Feed::Standard {
             let recent = crate::activity::recent_keys(&m.devices);
             for d in &m.devices {
+                let policy = crate::hid::custom::power_policy(d);
+                let defer = if self.can_slow(m, d, policy) {
+                    self.game.defer_ms()
+                } else {
+                    0
+                };
                 crate::hid::traffic::priority(
                     &d.key,
-                    Self::urgent(m, d) || m.confirming(crate::monitor::Feed::of(&d.key), &d.key),
+                    Self::urgent(m, d) || Self::targeted(m, d),
                     recent.contains(&d.key),
-                    crate::hid::custom::power_policy(d),
+                    policy,
+                    defer,
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
             crate::hid::conserve_power(&quiet);
         }
     }
+    fn targeted(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
+        let feed = crate::monitor::Feed::of(&d.key);
+        m.confirming(feed, &d.key)
+            || (feed == crate::monitor::Feed::Standard
+                && m.retrying_link(&d.key)
+                && m.settings.visible(d))
+    }
+
+    fn can_slow(
+        &self,
+        m: &crate::monitor::Monitor,
+        d: &crate::Device,
+        policy: crate::energy::PowerPolicy,
+    ) -> bool {
+        self.game != GamePerformance::Normal
+            && d.live()
+            && policy.mode == crate::energy::Mode::Adaptive
+            && !Self::urgent(m, d)
+            && !Self::targeted(m, d)
+            && !matches!(d.level.as_str(), "Empty" | "Critical" | "Low" | "Charging")
+    }
+
+    fn apply_game(&mut self, m: &crate::monitor::Monitor, feed: crate::monitor::Feed) {
+        // Only standard inventory has a separate, targeted follow-up clock.
+        // A disconnect or a wake must not advance a full scan of its peers.
+        let standard = feed == crate::monitor::Feed::Standard;
+        if self.game == GamePerformance::Normal || (!standard && m.needs_confirmation(feed)) {
+            return;
+        }
+        let mut connected = m
+            .devices
+            .iter()
+            .filter(|d| crate::monitor::Feed::of(&d.key) == feed && d.connected)
+            .peekable();
+        if connected.peek().is_some()
+            && connected.all(|d| {
+                let policy = crate::hid::custom::power_policy(d);
+                if standard && !d.live() && Self::targeted(m, d) {
+                    return policy.mode == crate::energy::Mode::Adaptive && !Self::urgent(m, d);
+                }
+                self.can_slow(m, d, policy)
+            })
+        {
+            self.game_floor = self.game.minimum(feed);
+            self.conserving = true;
+        }
+    }
+
     pub fn plan(&self, m: &crate::monitor::Monitor, feed: crate::monitor::Feed) -> QueryPlan {
         if !m.settings.adaptive_poll {
             return QueryPlan::default();
@@ -555,12 +677,21 @@ impl PollBudget {
             let policy = crate::hid::custom::power_policy(d);
             if policy.mode == crate::energy::Mode::Normal
                 || Self::urgent(m, d)
-                || m.confirming(feed, &d.key)
+                || Self::targeted(m, d)
             {
                 plan.exempt.insert(d.key.clone());
-            } else if self.idle {
-                plan.minimum
-                    .insert(d.key.clone(), crate::energy::learned(&d.key, policy));
+            } else {
+                let mut floor = if self.idle {
+                    crate::energy::learned(&d.key, policy)
+                } else {
+                    0
+                };
+                if self.can_slow(m, d, policy) {
+                    floor = floor.max(self.game.minimum(feed));
+                }
+                if floor > 0 {
+                    plan.minimum.insert(d.key.clone(), floor);
+                }
             }
         }
         plan
@@ -616,7 +747,7 @@ impl PollBudget {
             });
             if idle
                 && !Self::urgent(m, d)
-                && !m.confirming(crate::monitor::Feed::of(&d.key), &d.key)
+                && !Self::targeted(m, d)
                 && crate::hid::custom::power_policy(d).mode != crate::energy::Mode::Normal
             {
                 quiet.insert(pair);
@@ -684,13 +815,16 @@ impl PollBudget {
         if !self.conserving {
             return normal;
         }
-        normal.max(Duration::from_secs(
+        if self.game_floor > 0 && !self.idle {
+            return normal.max(Duration::from_secs(self.game_floor));
+        }
+        normal.max(Duration::from_secs(self.game_floor.max(
             if feed == crate::monitor::Feed::Standard {
                 self.standard_floor.unwrap_or(120)
             } else {
                 30
             },
-        ))
+        )))
     }
 }
 
@@ -965,6 +1099,68 @@ mod tests {
         assert_eq!(budget.delay(Standard, base), base);
     }
     #[test]
+    fn game_confirmation_keeps_the_shared_clock_and_honors_urgent_peers() {
+        use crate::monitor::{Feed::Standard, Monitor};
+        let mut m = Monitor::default();
+        let row = |key: &str| crate::Device {
+            key: key.into(),
+            percent: 73,
+            ..Default::default()
+        };
+        m.receive(Standard, vec![row("sim:first"), row("sim:peer")], 100);
+        let mut budget = PollBudget::default();
+        let now = Instant::now();
+        let base = Duration::from_secs(60);
+        assert_eq!(budget.plan(&m, Standard).interval("sim:peer", base), base);
+        m.receive(Standard, vec![row("sim:peer")], 165);
+        assert!(m.confirming(Standard, "sim:first"));
+        for (mode, sec) in [
+            (GamePerformance::Quiet, 120),
+            (GamePerformance::Balanced, 90),
+            (GamePerformance::Normal, 60),
+        ] {
+            m.settings.game_performance = mode;
+            budget.update_game(now, &m, Standard, true);
+            let plan = budget.plan(&m, Standard);
+            assert_eq!(budget.delay(Standard, base).as_secs(), sec);
+            assert!(plan.exempt("sim:first"));
+            assert_eq!(plan.interval("sim:first", base), base);
+            assert_eq!(plan.interval("sim:peer", base).as_secs(), sec);
+        }
+        m.settings.game_performance = GamePerformance::Quiet;
+        for (charging, percent) in [(true, 73), (false, 8)] {
+            let peer = m.devices.iter_mut().find(|d| d.key == "sim:peer").unwrap();
+            peer.charging = charging;
+            peer.percent = percent;
+            budget.update_game(now, &m, Standard, true);
+            assert_eq!(budget.delay(Standard, base), base);
+        }
+    }
+
+    #[test]
+    fn a_nonstandard_confirmation_still_requires_the_regular_worker_clock() {
+        use crate::monitor::{Feed::Custom, Monitor};
+        let mut m = Monitor::default();
+        let device = |key: &str| crate::Device {
+            key: format!("custom:{key}"),
+            percent: 75,
+            ..Default::default()
+        };
+        m.receive(Custom, vec![device("first"), device("peer")], 100);
+        let mut offline = device("first");
+        offline.connected = false;
+        m.receive(Custom, vec![offline, device("peer")], 105);
+        assert!(m.needs_confirmation(Custom));
+        let mut budget = PollBudget::default();
+        let base = Duration::from_secs(3);
+        budget.update_game(Instant::now(), &m, Custom, true);
+        assert_eq!(budget.delay(Custom, base), base);
+        let plan = budget.plan(&m, Custom);
+        assert!(plan.exempt("custom:first"));
+        assert_eq!(plan.interval("custom:peer", base).as_secs(), 15);
+    }
+
+    #[test]
     fn recent_input_overrides_stale_global_idle_only_for_its_receiver() {
         use crate::monitor::{Feed, Monitor};
         let mut m = Monitor::default();
@@ -1033,6 +1229,100 @@ mod tests {
         assert!(budget.plan(&m, feed).exempt("custom:link"));
         m.expire_sleep_holds(160);
         assert!(!budget.plan(&m, feed).exempt("custom:link"));
+    }
+
+    #[test]
+    fn game_changes_only_eligible_receiver_deadlines_and_reverts_exactly() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut budget = PollBudget::default();
+        let at = Instant::now();
+        let feed = Feed::Custom;
+        let row = |key: &str, percent: i32| crate::Device {
+            key: format!("custom:{key}"),
+            percent,
+            connected: true,
+            ..Default::default()
+        };
+        m.devices = vec![row("mouse", 82), row("keyboard", 14)];
+        let base = Duration::from_secs(5);
+        let prior = m.settings.clone();
+        for (mode, expected) in [
+            (GamePerformance::Balanced, 15),
+            (GamePerformance::Quiet, 30),
+            (GamePerformance::Normal, 5),
+        ] {
+            m.settings.game_performance = mode;
+            budget.update_game(at, &m, feed, true);
+            let plan = budget.plan(&m, feed);
+            assert_eq!(plan.interval("custom:mouse", base).as_secs(), expected);
+            assert_eq!(plan.interval("custom:keyboard", base), base);
+            assert_eq!(
+                plan.interval("custom:mouse", Duration::from_secs(60))
+                    .as_secs(),
+                60
+            );
+            assert_eq!(plan.interval("custom:new", base), base);
+            assert_eq!(
+                plan.for_policy(
+                    "custom:mouse",
+                    base,
+                    crate::energy::PowerPolicy {
+                        mode: crate::energy::Mode::Fixed,
+                        ..Default::default()
+                    }
+                ),
+                base
+            );
+            assert_eq!(budget.delay(feed, base), base);
+        }
+        m.settings = prior;
+        m.devices[1].percent = 77;
+        budget.update_game(at, &m, feed, true);
+        assert_eq!(budget.delay(feed, base).as_secs(), 15);
+        m.devices[0].charging = true;
+        budget.update_game(at, &m, feed, true);
+        assert_eq!(budget.plan(&m, feed).interval("custom:mouse", base), base);
+        m.devices[0].charging = false;
+        budget.update_game(at, &m, feed, false);
+        assert_eq!(budget.delay(feed, base), base);
+        assert_eq!(budget.plan(&m, feed).interval("custom:mouse", base), base);
+        m.settings.adaptive_poll = false;
+        budget.update_game(at, &m, feed, true);
+        assert_eq!(budget.plan(&m, feed).interval("custom:mouse", base), base);
+    }
+    #[test]
+    fn game_inventory_never_delays_a_charge_or_low_warning() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut b = PollBudget::default();
+        let row = |key: &str| crate::Device {
+            key: key.into(),
+            connected: true,
+            percent: 73,
+            ..Default::default()
+        };
+        m.devices = vec![row("game-healthy"), row("game-headset")];
+        let normal = Duration::from_secs(60);
+        let mut delay = |m: &Monitor, mode: GamePerformance| {
+            b.observe(Instant::now(), Some(1), m, Feed::Standard);
+            b.game = mode;
+            b.game_floor = 0;
+            b.apply_game(m, Feed::Standard);
+            b.delay(Feed::Standard, normal).as_secs()
+        };
+        assert_eq!(delay(&m, GamePerformance::Balanced), 90);
+        assert_eq!(delay(&m, GamePerformance::Quiet), 120);
+        m.devices[1].percent = 8;
+        assert_eq!(delay(&m, GamePerformance::Quiet), 60);
+        m.devices[1].percent = 75;
+        m.devices[1].level = "Low".into();
+        assert_eq!(delay(&m, GamePerformance::Quiet), 60);
+        m.devices[1].level.clear();
+        m.devices[1].charging = true;
+        assert_eq!(delay(&m, GamePerformance::Balanced), 60);
+        m.devices[1].charging = false;
+        assert_eq!(delay(&m, GamePerformance::Normal), 60);
     }
 
     #[test]

@@ -5,6 +5,15 @@ use super::{
     history::History,
 };
 use chrono::Utc;
+pub mod battery_rules;
+mod game_overlay;
+pub mod sounds;
+pub use game_overlay::{GameOverlay, parse_shortcut};
+mod icon_layout;
+pub use icon_layout::{
+    ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, IconRule, ShapeSpec, shapes,
+    valid_icon_image,
+};
 mod initial;
 #[cfg(test)]
 mod lifecycle;
@@ -49,10 +58,46 @@ fn device_levels<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<[i32;
     Ok(levels)
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayLocation {
+    #[default]
+    Default,
+    Tray,
+    Taskbar,
+    Both,
+}
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preference {
     pub alias: String,
+    pub normal_sound: Option<String>,
+    pub game_sound: Option<String>,
+    /// Presentation only. Leave the hardware classification and driver intact.
+    pub display_icon: Option<crate::DeviceIcon>,
+    pub display_location: DisplayLocation,
+    /// None inherits the corresponding global icon visibility setting.
+    pub show_offline_icons: Option<bool>,
+    pub show_sleeping_icons: Option<bool>,
+    pub tray_style: Option<String>,
+    pub tray_color: Option<String>,
+    pub tray_icon: Option<crate::DeviceIcon>,
+    /// Hex-encoded 64x64 RGBA pixels only. Never persist an original file
+    /// path, decoder metadata or a remote URL in the settings.
+    pub tray_image: Option<std::sync::Arc<str>>,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub tray_layout: Option<std::sync::Arc<IconLayout>>,
+    pub dock_style: Option<String>,
+    pub dock_color: Option<String>,
+    pub dock_icon: Option<crate::DeviceIcon>,
+    pub dock_image: Option<std::sync::Arc<str>>,
+    #[serde(deserialize_with = "icon_layout::dock")]
+    pub dock_layout: Option<std::sync::Arc<IconLayout>>,
+    pub dock_size: Option<String>,
+    pub dock_label: Option<String>,
+    pub dock_position: Option<DockPosition>,
+    pub dock_floating: bool,
     pub hidden: bool,
     pub keep_connected: bool,
     pub query_mode: crate::energy::Interaction,
@@ -66,7 +111,52 @@ pub struct Preference {
     pub order: i32,
 }
 
+fn valid_icon_style(style: &str) -> bool {
+    matches!(
+        style,
+        "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+    )
+}
+
 impl Preference {
+    pub fn has_tray_design(&self) -> bool {
+        self.tray_style.is_some()
+            || self.tray_icon.is_some()
+            || self.tray_color.is_some()
+            || self.tray_image.is_some()
+            || self.tray_layout.is_some()
+    }
+
+    pub fn valid_appearance(&self) -> bool {
+        use icon_layout::color;
+        self.normal_sound.as_deref().is_none_or(sounds::override_ok)
+            && self.game_sound.as_deref().is_none_or(sounds::override_ok)
+            && self.tray_image.as_deref().is_none_or(valid_icon_image)
+            && self.dock_image.as_deref().is_none_or(valid_icon_image)
+            && self.tray_layout.as_ref().is_none_or(|layout| {
+                layout.valid(false) && (!layout.needs_image() || self.tray_image.is_some())
+            })
+            && self.dock_layout.as_ref().is_none_or(|layout| {
+                layout.valid(true) && (!layout.needs_image() || self.dock_image.is_some())
+            })
+            && self.tray_style.as_deref().is_none_or(valid_icon_style)
+            && self.dock_style.as_deref().is_none_or(valid_icon_style)
+            && self.tray_color.as_deref().is_none_or(color)
+            && self.dock_color.as_deref().is_none_or(color)
+            && self
+                .dock_size
+                .as_deref()
+                .is_none_or(|s| matches!(s, "compact" | "normal" | "large"))
+            && self
+                .dock_label
+                .as_deref()
+                .is_none_or(|s| matches!(s, "value" | "icon" | "name"))
+            && self
+                .dock_position
+                .as_ref()
+                .is_none_or(|p| p.x <= 10000 && p.y <= 10000 && p.monitor.len() <= 256)
+    }
+
     // Muting must not discard a user's three custom thresholds.
     pub fn remember_levels(&mut self, before: &Self) {
         self.previous_levels = if self.levels == Some([0; 3]) {
@@ -79,6 +169,15 @@ impl Preference {
             None
         };
     }
+}
+
+/// Coordinates in ten-thousandths of the available travel on the selected
+/// display, including the taskbar. Independent of resolution and scaling.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DockPosition {
+    pub monitor: String,
+    pub x: u16,
+    pub y: u16,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,6 +215,40 @@ pub struct Settings {
     pub full: bool,
     pub record: bool,
     pub dark: Option<bool>,
+    pub theme_dark: String,
+    pub theme_light: String,
+    pub motion: String,
+    pub card_layouts: String,
+    pub tray_mode: String,
+    /// Request visibility for our own Explorer tray group in device mode.
+    pub tray_auto_show: bool,
+    /// The original fields belong to the single, combined slot.
+    pub tray_style: String,
+    pub tray_color: String,
+    pub tray_focus: Option<String>,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub single_tray_layout: Option<std::sync::Arc<IconLayout>>,
+    pub single_tray_image: Option<std::sync::Arc<str>>,
+    /// Missing on disk means the old version used one appearance in both
+    /// modes. Materialize a separate copy once in read_from.
+    #[serde(default)]
+    pub device_tray_style: String,
+    #[serde(default)]
+    pub device_tray_color: String,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub device_tray_layout: Option<std::sync::Arc<IconLayout>>,
+    pub device_tray_image: Option<std::sync::Arc<str>>,
+    pub show_offline_icons: bool,
+    pub show_sleeping_icons: bool,
+    pub dock_enabled: bool,
+    pub dock_size: String,
+    pub dock_position: Option<DockPosition>,
+    pub game_mode: String,
+    pub game_performance: crate::idle::GamePerformance,
+    pub game_hide: bool,
+    pub game_overlay: GameOverlay,
+    pub normal_sound: sounds::SoundProfile,
+    pub game_sound: sounds::SoundProfile,
     pub hover: bool,
     pub pinned: bool,
     pub hover_percent: bool,
@@ -148,6 +281,32 @@ impl Default for Settings {
             full: true,
             record: true,
             dark: None,
+            theme_dark: "onyx".into(),
+            theme_light: "snow".into(),
+            motion: "auto".into(),
+            card_layouts: String::new(),
+            tray_mode: "single".into(),
+            tray_auto_show: true,
+            tray_style: "classic".into(),
+            tray_color: "#22c55e".into(),
+            tray_focus: None,
+            single_tray_layout: None,
+            single_tray_image: None,
+            device_tray_style: "device".into(),
+            device_tray_color: "#58a6ff".into(),
+            device_tray_layout: None,
+            device_tray_image: None,
+            show_offline_icons: true,
+            show_sleeping_icons: true,
+            dock_enabled: false,
+            dock_size: "normal".into(),
+            dock_position: None,
+            game_mode: "off".into(),
+            game_performance: crate::idle::GamePerformance::default(),
+            game_hide: true,
+            game_overlay: GameOverlay::default(),
+            normal_sound: sounds::SoundProfile::default(),
+            game_sound: sounds::SoundProfile::game(),
             hover: true,
             pinned: false,
             hover_percent: true,
@@ -170,6 +329,76 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    fn location(&self, d: &Device) -> DisplayLocation {
+        self.devices
+            .get(&d.key)
+            .map(|p| p.display_location)
+            .unwrap_or_default()
+    }
+
+    /// Shell presentation only. Keep monitoring, alerts, history and the
+    /// overview independent of temporary connection or sleep transitions.
+    pub fn icons_visible(&self, d: &Device) -> bool {
+        let pref = self.devices.get(&d.key);
+        if pref.is_some_and(|p| p.hidden) {
+            return false;
+        }
+        // A disconnected receiver may also mark the device asleep. A brief
+        // sleep hold still appears connected, matching the UI snapshot.
+        if !d.connected {
+            pref.and_then(|p| p.show_offline_icons)
+                .unwrap_or(self.show_offline_icons)
+        } else if d.sleeping_for_display() {
+            pref.and_then(|p| p.show_sleeping_icons)
+                .unwrap_or(self.show_sleeping_icons)
+        } else {
+            true
+        }
+    }
+
+    pub fn in_tray(&self, d: &Device) -> bool {
+        self.icons_visible(d) && self.location(d) != DisplayLocation::Taskbar
+    }
+
+    /// Placement decides membership. Only the selected mode decides the
+    /// number of icons, regardless of any saved per-device artwork.
+    pub fn shares_tray_icon(&self, d: &Device) -> bool {
+        self.tray_mode != "device" && self.in_tray(d)
+    }
+
+    pub fn valid_tray_defaults(&self) -> bool {
+        let design = |layout: Option<&IconLayout>, image: Option<&str>| {
+            image.is_none_or(valid_icon_image)
+                && layout.is_none_or(|l| l.valid(false))
+                && layout.is_some_and(IconLayout::needs_image) == image.is_some()
+        };
+        matches!(self.tray_mode.as_str(), "single" | "device")
+            && valid_icon_style(&self.tray_style)
+            && valid_icon_style(&self.device_tray_style)
+            && icon_layout::color(&self.tray_color)
+            && icon_layout::color(&self.device_tray_color)
+            && self.tray_focus.as_deref().is_none_or(|k| {
+                !k.trim().is_empty() && k.len() <= 4096 && !k.chars().any(char::is_control)
+            })
+            && design(
+                self.single_tray_layout.as_deref(),
+                self.single_tray_image.as_deref(),
+            )
+            && design(
+                self.device_tray_layout.as_deref(),
+                self.device_tray_image.as_deref(),
+            )
+    }
+
+    pub fn on_taskbar(&self, d: &Device) -> bool {
+        self.icons_visible(d)
+            && match self.location(d) {
+                DisplayLocation::Default => self.dock_enabled,
+                DisplayLocation::Tray => false,
+                DisplayLocation::Taskbar | DisplayLocation::Both => true,
+            }
+    }
+
     /// A device-specific mute affects notifications only. The meter still
     /// uses the user's global levels for a muted device.
     pub fn display_levels(&self, key: &str) -> [i32; 3] {
@@ -180,8 +409,64 @@ impl Settings {
             .unwrap_or(self.levels)
     }
 
+    fn read_from(dir: &Path) -> io::Result<Self> {
+        let mut s: Self = load(&dir.join("settings.json"))?;
+        if !s.normal_sound.valid() {
+            s.normal_sound = Default::default();
+        }
+        if !s.game_sound.valid() {
+            s.game_sound = sounds::SoundProfile::game();
+        }
+        for pref in s.devices.values_mut() {
+            icon_layout::restore_artwork(&mut pref.tray_layout, &mut pref.tray_image, true);
+            icon_layout::restore_artwork(&mut pref.dock_layout, &mut pref.dock_image, true);
+            if !pref.normal_sound.as_deref().is_none_or(sounds::override_ok) {
+                pref.normal_sound = None;
+            }
+            if !pref.game_sound.as_deref().is_none_or(sounds::override_ok) {
+                pref.game_sound = None;
+            }
+        }
+        if !s.game_overlay.valid() {
+            s.game_overlay = GameOverlay::default();
+        }
+        let defaults = Self::default();
+        if !valid_icon_style(&s.tray_style) {
+            s.tray_style = defaults.tray_style.clone();
+        }
+        if !icon_layout::color(&s.tray_color) {
+            s.tray_color = defaults.tray_color.clone();
+        }
+        if !matches!(s.motion.as_str(), "auto" | "full" | "reduced" | "off") {
+            s.motion = defaults.motion.clone();
+        }
+        let migrate = s.tray_mode == "device"
+            || s.tray_style != defaults.tray_style
+            || s.tray_color != defaults.tray_color;
+        if !valid_icon_style(&s.device_tray_style) {
+            s.device_tray_style = if migrate {
+                s.tray_style.clone()
+            } else {
+                defaults.device_tray_style
+            };
+        }
+        if !icon_layout::color(&s.device_tray_color) {
+            s.device_tray_color = if migrate {
+                s.tray_color.clone()
+            } else {
+                defaults.device_tray_color
+            };
+        }
+        for (layout, image) in [
+            (&mut s.single_tray_layout, &mut s.single_tray_image),
+            (&mut s.device_tray_layout, &mut s.device_tray_image),
+        ] {
+            icon_layout::restore_artwork(layout, image, false);
+        }
+        Ok(s)
+    }
     pub fn load_current() -> Self {
-        load(&data_dir().join("settings.json")).unwrap_or_default()
+        Self::read_from(&data_dir()).unwrap_or_default()
     }
     /// The installer runs after the monitor has stopped. Merge just the
     /// selected language into the latest file, including unknown settings.
@@ -895,7 +1180,7 @@ impl Monitor {
     }
 
     fn from_dir(dir: PathBuf) -> io::Result<Self> {
-        let mut settings: Settings = load(&dir.join("settings.json"))?;
+        let mut settings = Settings::read_from(&dir)?;
         settings.interval = settings.interval.clamp(5, 3600);
         let mut history: History = load(&dir.join("history.json"))?;
         let model_path = dir.join("runtime-learning.json");
@@ -1653,7 +1938,10 @@ impl Monitor {
     }
 
     pub fn needs_link_retry(&self) -> bool {
-        self.visible().any(|d| self.link_retries.contains(&d.key))
+        self.visible().any(|d| self.retrying_link(&d.key))
+    }
+    pub(crate) fn retrying_link(&self, key: &str) -> bool {
+        self.link_retries.contains(key)
     }
 
     /// Only the standard poller consumes this hint. Replayed responses
@@ -1668,36 +1956,50 @@ impl Monitor {
     }
 
     pub fn minimum(&self) -> Option<i32> {
-        self.lowest_reading().map(|(percent, _, _)| percent)
-    }
-
-    /// Select the lowest displayed reading. For equal percentages the more
-    /// urgent per-device rule wins, regardless of display ordering.
-    fn lowest_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
         self.visible()
             .filter(|d| d.live() || d.holding())
+            .map(|d| d.percent)
+            .min()
+    }
+
+    /// A preferred source only participates in the combined slot. If its
+    /// reading disappears, use the lowest available one until it returns.
+    pub fn tray_source(&self) -> Option<(&Device, Severity)> {
+        let preferred = if self.settings.tray_mode == "single" {
+            self.settings.tray_focus.as_deref()
+        } else {
+            None
+        };
+        self.visible()
+            .filter(|d| d.live() || d.holding())
+            .filter(|d| self.settings.in_tray(d))
             .map(|d| {
                 let levels = self.settings.display_levels(&d.key);
                 (
-                    d.percent,
-                    levels,
+                    d,
                     Severity::measured(&d.level, d.percent, levels, hardware_warning(d)),
                 )
             })
-            .min_by_key(|&(pct, _, severity)| (pct, std::cmp::Reverse(severity)))
+            .min_by_key(|&(d, severity)| {
+                (
+                    preferred != Some(&d.key),
+                    d.percent,
+                    std::cmp::Reverse(severity),
+                )
+            })
     }
 
     pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
-        self.lowest_reading()
-            .map_or((None, self.settings.levels), |(pct, levels, _)| {
-                (Some(pct), levels)
+        self.tray_source()
+            .map_or((None, self.settings.levels), |(d, _)| {
+                (Some(d.percent), self.settings.display_levels(&d.key))
             })
     }
 
     pub fn tray_meter(&self) -> (Option<i32>, Severity) {
-        self.lowest_reading()
-            .map_or((None, Severity::Normal), |(pct, _, severity)| {
-                (Some(pct), severity)
+        self.tray_source()
+            .map_or((None, Severity::Normal), |(d, severity)| {
+                (Some(d.percent), severity)
             })
     }
 
@@ -1721,6 +2023,9 @@ impl Monitor {
         self.cache[feed].0.remove(key);
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
+        if self.settings.tray_focus.as_deref() == Some(key) {
+            self.settings.tray_focus = None;
+        }
         self.devices.retain(|d| d.key != key);
         self.dirty |= self.history.pause_device(key);
         self.initial_zeros.remove(key);
@@ -1812,6 +2117,20 @@ impl Monitor {
         serde_json::json!({"version":1, "source":if self.demo{"demo"}else{"BatteryHub"},
             "updated":chrono::DateTime::from_timestamp(self.updated,0).map(|t|t.to_rfc3339()),
             "devices":devices})
+    }
+
+    /// Anchor the time window to the latest scan so different views of the
+    /// same device agree and a repaint alone cannot move historical samples.
+    pub fn chart(&self, key: &str, hours: u16) -> Vec<crate::history::ChartPoint> {
+        if !self.settings.record {
+            return Vec::new();
+        }
+        let now = if self.updated > 0 {
+            self.updated
+        } else {
+            Utc::now().timestamp()
+        };
+        self.history.chart(key, now, hours)
     }
 
     pub fn forecast(&self, d: &Device, now: i64) -> crate::history::Forecast {
@@ -1980,6 +2299,300 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_device_appearance_defaults_roundtrip_and_reject_invalid_values() {
+        use serde_json::json;
+        let old: Preference = serde_json::from_value(json!({"alias": "Work"})).unwrap();
+        assert!(old.valid_appearance());
+        assert!(old.tray_style.is_none() && old.dock_position.is_none() && !old.dock_floating);
+        let mut raw = json!({
+            "tray_style": "glyph", "tray_color": "#CaB384", "tray_icon": "microphone",
+            "dock_style": "ring", "dock_color": "#0080ff", "dock_icon": "keyboard",
+            "dock_label": "name", "dock_size": "large", "dock_floating": true,
+            "dock_position": {"monitor":"Display 2", "x":0, "y":10000}
+        });
+        let pref: Preference = serde_json::from_value(raw.clone()).unwrap();
+        assert!(pref.valid_appearance());
+        let saved = json!(pref);
+        for (key, value) in raw.as_object().unwrap() {
+            assert_eq!(&saved[key], value);
+        }
+        for style in ["classic", "battery", "ring", "number", "device", "glyph"] {
+            raw["tray_style"] = json!(style);
+            raw["dock_style"] = json!(style);
+            assert!(
+                serde_json::from_value::<Preference>(raw.clone())
+                    .unwrap()
+                    .valid_appearance()
+            );
+        }
+        for (key, invalid) in [
+            ("tray_image", json!("012345ff")),
+            ("dock_image", json!("00000000".repeat(4096))),
+            ("dock_image", json!("00000zff".repeat(4096))),
+            ("tray_style", json!("other")),
+            ("dock_style", json!("")),
+            ("tray_color", json!("#123")),
+            ("dock_color", json!("00aabb")),
+            ("tray_color", json!("#abé12")),
+            ("dock_color", json!("#f0z000")),
+            ("dock_size", json!("medium")),
+            ("dock_label", json!("value-only")),
+            ("dock_position", json!({"monitor":"M","x":10001,"y":0})),
+            ("dock_position", json!({"monitor":"M","x":0,"y":10001})),
+            (
+                "dock_position",
+                json!({"monitor":"x".repeat(257),"x":0,"y":0}),
+            ),
+        ] {
+            let mut bad = raw.clone();
+            bad[key] = invalid;
+            assert!(
+                !serde_json::from_value::<Preference>(bad)
+                    .unwrap()
+                    .valid_appearance(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_visibility_defaults_and_overrides_survive_settings_roundtrips() {
+        use serde_json::json;
+        let mut s: Settings = serde_json::from_value(json!({
+            "dock_enabled": true,
+            "devices": {"mouse": {"alias": "Desk mouse"}}
+        }))
+        .unwrap();
+        let mut d = Device {
+            key: "mouse".into(),
+            connected: false,
+            asleep: true,
+            ..Default::default()
+        };
+        assert!(s.show_offline_icons && s.show_sleeping_icons);
+        assert_eq!(s.pref(&d.key).show_offline_icons, None);
+        assert_eq!(s.pref(&d.key).show_sleeping_icons, None);
+        assert!(s.in_tray(&d) && s.on_taskbar(&d) && s.shares_tray_icon(&d));
+
+        // A disconnected device uses the offline rule, even if asleep is set.
+        s.show_offline_icons = false;
+        assert!(!s.icons_visible(&d));
+        d.connected = true;
+        assert!(s.icons_visible(&d));
+        let pref = s.edit(&d.key);
+        pref.show_sleeping_icons = Some(false);
+        pref.show_offline_icons = Some(true);
+        let mut s: Settings = serde_json::from_value(json!(s)).unwrap();
+        assert!(!s.icons_visible(&d));
+        assert!(s.visible(&d));
+        d.connected = false;
+        assert!(s.shares_tray_icon(&d) && s.on_taskbar(&d));
+        d.key = "other".into();
+        assert!(!s.icons_visible(&d));
+        d.key = "mouse".into();
+        s.edit(&d.key).show_offline_icons = None;
+        assert!(!s.icons_visible(&d));
+        d.connected = true;
+        s.edit(&d.key).show_sleeping_icons = None;
+        assert!(s.icons_visible(&d));
+        s.edit(&d.key).hidden = true;
+        assert!(!s.icons_visible(&d));
+    }
+
+    #[test]
+    fn shell_filters_match_snapshot_when_a_receiver_stops_reporting() {
+        let s = Settings {
+            show_sleeping_icons: false,
+            show_offline_icons: true,
+            ..Default::default()
+        };
+        for (mut d, reason) in [
+            (Device::default(), "sleeping"),
+            (
+                Device {
+                    poll_deferred: true,
+                    ..Default::default()
+                },
+                "deferred",
+            ),
+            (
+                Device {
+                    radio_silent: true,
+                    ..Default::default()
+                },
+                "noResponse",
+            ),
+            (
+                Device {
+                    no_response: true,
+                    ..Default::default()
+                },
+                "noResponse",
+            ),
+        ] {
+            d.connected = true;
+            d.asleep = true;
+            let snapshot = d.external_reading();
+            assert_eq!(snapshot["readingReason"], reason);
+            assert_eq!(snapshot["asleep"], reason == "sleeping");
+            assert_eq!(s.icons_visible(&d), reason != "sleeping");
+        }
+    }
+
+    #[test]
+    fn temporary_icon_filters_preserve_all_destinations_and_saved_positions() {
+        let mut s = Settings {
+            dock_enabled: true,
+            show_offline_icons: false,
+            show_sleeping_icons: false,
+            ..Default::default()
+        };
+        let pos = DockPosition {
+            monitor: "Display 2".into(),
+            x: 8275,
+            y: 1600,
+        };
+        let mut d = Device {
+            key: "desk".into(),
+            ..Default::default()
+        };
+        for (location, tray, bar) in [
+            (DisplayLocation::Default, true, true),
+            (DisplayLocation::Tray, true, false),
+            (DisplayLocation::Taskbar, false, true),
+            (DisplayLocation::Both, true, true),
+        ] {
+            let p = s.edit(&d.key);
+            p.display_location = location;
+            p.dock_floating = true;
+            p.dock_position = Some(pos.clone());
+            for (connected, asleep) in [(false, false), (true, true)] {
+                d.connected = connected;
+                d.asleep = asleep;
+                assert!(!s.in_tray(&d) && !s.on_taskbar(&d) && !s.shares_tray_icon(&d));
+                assert!(s.visible(&d));
+                // A newly connected device waiting for its first gauge is
+                // already awake, even when its percentage is still unknown.
+                d.connected = true;
+                d.asleep = false;
+                assert_eq!((s.in_tray(&d), s.on_taskbar(&d)), (tray, bar));
+                assert_eq!(s.shares_tray_icon(&d), tray);
+                let p = &s.devices[&d.key];
+                assert!(p.dock_floating);
+                assert_eq!(p.dock_position.as_ref(), Some(&pos));
+                assert_eq!(p.display_location, location);
+            }
+        }
+    }
+
+    #[test]
+    fn sleeping_icons_leave_the_aggregate_only_after_the_hold_and_return_on_wake() {
+        let mut m = Monitor::default();
+        m.settings.show_sleeping_icons = false;
+        m.settings.show_offline_icons = false;
+        m.settings.dock_enabled = true;
+        let now = 1_760_000_000;
+        let live = Device {
+            key: "keyboard".into(),
+            kind: "keyboard".into(),
+            percent: 60,
+            grace_sec: 1800,
+            ..Default::default()
+        };
+        let sleep = Device {
+            asleep: true,
+            percent: -1,
+            ..live.clone()
+        };
+        m.accept(vec![live.clone()], now);
+        // The first sleep transition is provisional. Confirm it with a
+        // second report after the receiver's two-second debounce.
+        m.accept(vec![sleep.clone()], now + 10);
+        m.accept(vec![sleep], now + 13);
+        let held = &m.devices[0];
+        assert!(held.holding() && m.settings.shares_tray_icon(held));
+        assert!(m.settings.on_taskbar(held));
+        assert_eq!(m.tray_meter().0, Some(60));
+        assert!(m.expire_sleep_holds(now + 10 + SLEEP_HOLD_SEC));
+        let asleep = m.visible().next().unwrap();
+        assert!(asleep.asleep && !m.settings.icons_visible(asleep));
+        assert_eq!(m.tray_reading().0, None);
+        assert_eq!(m.history.last_sample(&live.key).unwrap().percent, 60);
+        assert_eq!(m.status()["devices"].as_array().unwrap().len(), 1);
+        let events = m.accept(vec![Device { percent: 4, ..live }], now + 100);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1, Alert::Emergency);
+        assert_eq!(m.history.last_sample("keyboard").unwrap().percent, 4);
+        assert_eq!(m.tray_meter(), (Some(4), Severity::Emergency));
+        assert!(m.settings.on_taskbar(&m.devices[0]));
+    }
+
+    #[test]
+    fn combined_source_ignores_individual_artwork_and_tracks_an_optional_preferred_device() {
+        let mut m = Monitor {
+            devices: crate::demo(),
+            ..Default::default()
+        };
+        m.devices[0].percent = 58;
+        m.settings.edit("demo:keyboard").tray_color = Some("#0055ff".into());
+        m.settings.edit("demo:headset").levels = Some([70, 60, 20]);
+        m.settings.edit("demo:gamepad").display_location = DisplayLocation::Taskbar;
+        assert_eq!(m.minimum(), Some(18));
+        assert_eq!(m.tray_source().unwrap().0.key, "demo:keyboard");
+        m.settings.tray_focus = Some("demo:headset".into());
+        assert_eq!(m.tray_reading(), (Some(58), [70, 60, 20]));
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Critical));
+        assert_eq!(m.tray_source().unwrap().0.key, "demo:headset");
+        m.settings.edit("demo:headset").display_location = DisplayLocation::Both;
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Critical));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Tray;
+        m.settings.tray_focus = Some("demo:mouse".into());
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Normal));
+        m.devices[0].connected = false;
+        assert_eq!(m.tray_meter().0, Some(18));
+        m.devices[0].connected = true;
+        assert_eq!(m.tray_meter().0, Some(58));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Taskbar;
+        assert_eq!(m.tray_meter().0, Some(18));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Both;
+        assert_eq!(m.minimum(), Some(18));
+        m.settings.tray_mode = "device".into();
+        assert_eq!(m.tray_meter().0, Some(18));
+        m.settings.tray_mode = "single".into();
+        assert_eq!(m.tray_meter().0, Some(58));
+    }
+
+    #[test]
+    fn legacy_tray_appearance_is_copied_once_then_modes_persist_independently() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-tray-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let path = dir.join("settings.json");
+        fs::create_dir_all(&dir).unwrap();
+        save(
+            &path,
+            &serde_json::json!({"tray_mode":"device","tray_style":"glyph","tray_color":"#ffaa33"}),
+        )
+        .unwrap();
+        let mut old = Settings::read_from(&dir).unwrap();
+        assert_eq!(old.device_tray_style, "glyph");
+        assert_eq!(old.device_tray_color, "#ffaa33");
+        old.tray_mode = "single".into();
+        old.tray_style = "number".into();
+        old.tray_color = "#48b4ac".into();
+        save(&path, &old).unwrap();
+        let saved = Settings::read_from(&dir).unwrap();
+        assert_eq!(saved.tray_style, "number");
+        assert_eq!(saved.tray_color, "#48b4ac");
+        assert_eq!(saved.device_tray_style, "glyph");
+        assert_eq!(saved.device_tray_color, "#ffaa33");
+        assert!(saved.valid_tray_defaults());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn blocked_settings_retry_until_success_and_never_leave_partial_files() {
@@ -2644,6 +3257,17 @@ mod tests {
         let plan = m.follow_up(false);
         assert!(plan.windows.contains_key("keyboard"));
         assert!(plan.hid.untouched.contains("sibling"));
+
+        // The keyboard can be verified immediately without rescheduling its
+        // otherwise healthy peer while game mode limits full inventories.
+        let mut budget = crate::idle::PollBudget::default();
+        budget.update_game(std::time::Instant::now(), &m, Feed::Standard, true);
+        let normal = std::time::Duration::from_secs(60);
+        let game = std::time::Duration::from_secs(90);
+        assert_eq!(budget.delay(Feed::Standard, normal), game);
+        let query = budget.plan(&m, Feed::Standard);
+        assert_eq!(query.interval("keyboard", normal), normal);
+        assert_eq!(query.interval("sibling", normal), game);
         for now in 103..110 {
             m.receive_power(vec![sibling.clone()], now);
             assert!(!m.apply_activity(&active));

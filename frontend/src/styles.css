@@ -1,7 +1,9 @@
 @import "tailwindcss";
 @import "@heroui/styles";
+@import "./palettes.css";
+@import "./display.css";
 
-/* Keep the same neutral palette in the main webview, popovers and tray list. */
+/* Neutral defaults while loading. Active app colours are shared across webviews. */
 @layer base {
   html:root {
     --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
@@ -42,13 +44,6 @@
     --warning-ink: var(--foreground);
     accent-color: var(--accent);
   }
-  /* A filter on any ancestor would desaturate the tiger too. Filter the other
-     branches on the author page, including overlays rendered outside #root. */
-  html:root:not(:has(.author-logo, .shell[data-page="capture"])),
-  :is(body, #root, .shell, .workspace, .content, .bh-author, .author-header):has(.author-logo)
-    > :not(.author-logo, :has(.author-logo)) {
-    filter: grayscale(1);
-  }
   /* The view stays mounted when navigating away. Only the active page opts in,
      including its selects and feedback rendered in a portal under body. */
   html:root:has(.shell[data-page="capture"]) {
@@ -73,6 +68,7 @@
     --field-foreground: var(--foreground);
     --overlay-foreground: var(--foreground);
     --rail: #11331e;
+    --segment: var(--surface-tertiary);
     --shadow-field: inset 0 0 0 1px var(--border);
   }
   .shell[data-page="capture"] .brand .mark {
@@ -285,6 +281,15 @@
   .titlebar {
     display: flex;
     justify-content: flex-end;
+  }
+  .window-handle {
+    flex: 1;
+  }
+  /* Let WebView2 pass caption hit tests directly to Windows. The Tauri
+     attributes still cover older engines. Never drag behind an overlay. */
+  body:not(:has([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]))
+    :is(.titlebar .window-handle, .shell .brand, .panel > header > strong, .installer header .grow) {
+    app-region: drag;
   }
   .window-controls {
     display: flex;

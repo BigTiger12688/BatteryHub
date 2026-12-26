@@ -1,4 +1,4 @@
-import type { Cell } from "./model"
+import type { Cell, Device } from "./model"
 import { t } from "./i18n"
 
 type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; batteries?: Cell[] }
@@ -34,6 +34,12 @@ export function formatReading({ level, percent, charging, full, batteries }: Rea
   }
   if (level) return stateLabel(level) ?? level
   return percent >= 0 && percent <= 100 ? percent + "%" : t("暂无读数")
+}
+
+export function iconReading(d: Device): string {
+  if (!d.connected) return t("未连接")
+  if (!d.live && !d.holding) return d.asleep ? t("休眠") : t("暂无读数")
+  return (d.holding && !d.level ? "≈" : "") + formatReading(d)
 }
 
 export function lowReading({ level, percent }: Reading, threshold: number) {

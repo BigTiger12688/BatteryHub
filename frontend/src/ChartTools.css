@@ -1,0 +1,20 @@
+.chart-inspector { display: grid; gap: 11px; width: 100%; min-width: 0 }
+.chart-inspector :is(.select, .select__trigger, .chart-line-width) { width: 100%; min-width: 0 }
+.chart-inspector :is(.label, output, .button) { font-size: 12px }
+.chart-modes, .chart-flags {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  padding: 3px;
+  border-radius: var(--field-radius);
+  background: var(--surface-secondary);
+}
+.chart-flags { grid-template-columns: repeat(2,minmax(0,1fr)) }
+.chart-inspector .button { width: 100%; min-width: 0; height: auto; min-height: 31px; padding-inline: 3px }
+.chart-modes .button { flex-direction: column; gap: 5px; padding-block: 7px }
+.chart-inspector .button[aria-pressed=true] {
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.chart-source { overflow-wrap: anywhere; font-size: 12px; color: var(--muted); line-height: 1.55 }
