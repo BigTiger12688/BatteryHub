@@ -393,6 +393,8 @@ impl Settings {
             s.game_sound = sounds::SoundProfile::game();
         }
         for pref in s.devices.values_mut() {
+            icon_layout::restore_artwork(&mut pref.tray_layout, &mut pref.tray_image, true);
+            icon_layout::restore_artwork(&mut pref.dock_layout, &mut pref.dock_image, true);
             if !pref.normal_sound.as_deref().is_none_or(sounds::override_ok) {
                 pref.normal_sound = None;
             }
@@ -430,18 +432,11 @@ impl Settings {
                 defaults.device_tray_color
             };
         }
-        // Skip an incomplete template without blocking edits to the other
-        // mode or discarding an unrelated per-device design.
         for (layout, image) in [
             (&mut s.single_tray_layout, &mut s.single_tray_image),
             (&mut s.device_tray_layout, &mut s.device_tray_image),
         ] {
-            if !layout.as_ref().is_some_and(|l| l.needs_image()) {
-                *image = None;
-            } else if !image.as_deref().is_some_and(valid_icon_image) {
-                *layout = None;
-                *image = None;
-            }
+            icon_layout::restore_artwork(layout, image, false);
         }
         Ok(s)
     }

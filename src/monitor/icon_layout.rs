@@ -179,6 +179,14 @@ impl IconLayout {
 
     /// Empty or temporarily invisible drafts may be previewed, never installed.
     pub fn valid_draft(&self, dock: bool) -> bool {
+        self.valid_structure(dock)
+            && self.rules.iter().all(|r| {
+                r.image.is_some() == r.design.needs_image()
+                    && r.image.as_deref().is_none_or(valid_icon_image)
+            })
+    }
+
+    fn valid_structure(&self, dock: bool) -> bool {
         let size_ok = if dock {
             (24..=320).contains(&self.width) && (20..=48).contains(&self.height)
         } else {
@@ -188,12 +196,10 @@ impl IconLayout {
             && size_ok
             && self.items.len() <= 24
             && battery_rules::valid(self.rules.iter().map(|r| r.condition))
-            && self.rules.iter().all(|r| {
-                r.design.rules.is_empty()
-                    && r.design.valid(dock)
-                    && r.image.is_some() == r.design.needs_image()
-                    && r.image.as_deref().is_none_or(valid_icon_image)
-            })
+            && self
+                .rules
+                .iter()
+                .all(|r| r.design.rules.is_empty() && r.design.valid(dock))
             && self.items.iter().enumerate().all(|(i, layer)| {
                 matches!(
                     layer.kind.as_str(),
@@ -252,20 +258,53 @@ impl IconLayout {
     }
 
     pub fn valid(&self, dock: bool) -> bool {
-        self.valid_draft(dock)
-            && self.items.iter().any(|item| {
-                item.opacity > 0 && (item.kind != "text" || !item.text.trim().is_empty())
-            })
+        self.valid_draft(dock) && self.items.iter().any(visible)
+    }
+}
+
+fn visible(item: &IconLayer) -> bool {
+    item.opacity > 0 && (item.kind != "text" || !item.text.trim().is_empty())
+}
+
+// Only repair pictures while loading persisted settings. Keep strict validation
+// for edits arriving over IPC. Old per-device icons may be a picture alone.
+pub(super) fn restore_artwork(
+    layout: &mut Option<Arc<IconLayout>>,
+    image: &mut Option<Arc<str>>,
+    standalone: bool,
+) {
+    fn canvas(layout: &mut IconLayout, image: &mut Option<Arc<str>>) {
+        if !layout.needs_image() {
+            *image = None;
+        } else if !image.as_deref().is_some_and(valid_icon_image) {
+            *image = None;
+            // Keep the positions, stacking and conditions. A missing picture
+            // must not leave an image-only design completely invisible.
+            for item in layout.items.iter_mut().filter(|l| l.kind == "image") {
+                item.kind = "icon".into();
+                item.icon = None;
+                item.tone = Some("foreground".into());
+            }
+        }
+    }
+    if let Some(layout) = layout {
+        let design = Arc::make_mut(layout);
+        canvas(design, image);
+        for rule in &mut design.rules {
+            canvas(Arc::make_mut(&mut rule.design), &mut rule.image);
+        }
+    } else if !standalone || !image.as_deref().is_none_or(valid_icon_image) {
+        *image = None;
     }
 }
 
 // Skip a broken or newer design on disk without losing the other channel,
-// devices or monitor settings. The IPC write path rejects invalid edits.
+// devices or monitor settings. Images are checked separately with their canvas.
 fn load<'de, D: Deserializer<'de>>(de: D, dock: bool) -> Result<Option<Arc<IconLayout>>, D::Error> {
     let raw = Option::<serde_json::Value>::deserialize(de)?;
     Ok(raw
         .and_then(|value| serde_json::from_value::<IconLayout>(value).ok())
-        .filter(|layout| layout.valid(dock))
+        .filter(|layout| layout.valid_structure(dock) && layout.items.iter().any(visible))
         .map(Arc::new))
 }
 
@@ -509,6 +548,125 @@ mod tests {
             json!(loaded.pref("keyboard")),
             json!(settings.pref("keyboard"))
         );
+    }
+
+    #[test]
+    fn copied_artwork_and_fonts_survive_restart_without_binding_other_channels() {
+        use super::{IconRule, battery_rules::Condition};
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-copy-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let file = dir.join("settings.json");
+        let mut template = layout(64, 64, &["image", "reading"]);
+        let mut low = layout(64, 64, &["image", "reading"]);
+        low.items[1].font = "Consolas".into();
+        template.rules.push(IconRule {
+            condition: Condition::Range { min: 0, max: 20 },
+            design: Arc::new(low),
+            image: Some("886699ff".repeat(4096).into()),
+        });
+        let mut original = Settings {
+            device_tray_layout: Some(Arc::new(template)),
+            device_tray_image: Some("55aaddff".repeat(4096).into()),
+            ..Default::default()
+        };
+        let image = original.device_tray_image.clone();
+        let design = original.device_tray_layout.clone();
+        for key in ["mouse", "keyboard"] {
+            let pref = original.edit(key);
+            pref.tray_image = image.clone();
+            pref.tray_layout = design.clone();
+            pref.dock_layout = Some(Arc::new(layout(80, 34, &["image", "reading"])));
+            pref.dock_image = Some("2244bbff".repeat(4096).into());
+        }
+        monitor::save(&file, &original).unwrap();
+        let mut edited = Settings::read_from(&dir).unwrap();
+        assert_eq!(json!(edited), json!(original));
+        let target = edited.edit("keyboard");
+        let rule = &mut Arc::make_mut(target.tray_layout.as_mut().unwrap()).rules[0];
+        rule.image = Some("ee3355ff".repeat(4096).into());
+        Arc::make_mut(&mut rule.design).items[1].font = "Arial".into();
+        monitor::save(&file, &edited).unwrap();
+        let loaded = Settings::read_from(&dir).unwrap();
+        assert_eq!(json!(loaded), json!(edited));
+        assert_eq!(loaded.device_tray_layout, original.device_tray_layout);
+        assert_eq!(json!(loaded.pref("mouse")), json!(original.pref("mouse")));
+
+        // A truncated base picture used to prevent *any* subsequent edit
+        // to this device, including a sound or a different display surface.
+        let mut broken = json!(loaded);
+        broken["devices"]["keyboard"]["tray_image"] = json!("truncated");
+        monitor::save(&file, &broken).unwrap();
+        let recovered = Settings::read_from(&dir).unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        let keyboard = recovered.pref("keyboard");
+        assert!(keyboard.valid_appearance());
+        assert!(keyboard.tray_image.is_none());
+        let restored = keyboard.tray_layout.unwrap();
+        assert!(!restored.needs_image());
+        assert_eq!(restored.items.len(), 2);
+        assert_eq!(restored.items[0].kind, "icon");
+        let before = loaded.pref("keyboard");
+        let tray = before.tray_layout.unwrap();
+        assert_eq!(restored.items[1], tray.items[1]);
+        assert_eq!(restored.rules, tray.rules);
+        assert_eq!(keyboard.dock_layout, before.dock_layout);
+        assert_eq!(keyboard.dock_image, before.dock_image);
+        assert_eq!(
+            json!(recovered.pref("mouse")),
+            json!(original.pref("mouse"))
+        );
+    }
+
+    #[test]
+    fn only_stored_pictures_are_repaired_and_only_on_the_affected_canvas() {
+        use super::{IconRule, battery_rules::Condition};
+        let mut base = layout(64, 64, &["reading"]);
+        let mut picture = layout(64, 64, &["image"]);
+        picture.items[0].x = 11;
+        picture.items[0].w = 40;
+        let intact: Arc<str> = "44dd22ff".repeat(4096).into();
+        for condition in [Condition::Charging, Condition::Sleep, Condition::Offline] {
+            base.rules.push(IconRule {
+                condition,
+                design: Arc::new(picture.clone()),
+                image: match condition {
+                    Condition::Charging => Some("bad".into()),
+                    Condition::Sleep => None,
+                    _ => Some(intact.clone()),
+                },
+            });
+        }
+        let mut raw = json!(Settings::default());
+        raw["single_tray_layout"] = json!(base);
+        raw["devices"]["legacy"] = json!({"tray_image": intact});
+        let mut settings: Settings = serde_json::from_value(raw).unwrap();
+        assert!(settings.single_tray_layout.is_some());
+        // Sending the same malformed design through the settings command
+        // must fail validation instead of silently accepting partial edits.
+        assert!(!settings.valid_tray_defaults());
+        super::restore_artwork(
+            &mut settings.single_tray_layout,
+            &mut settings.single_tray_image,
+            false,
+        );
+        assert!(settings.valid_tray_defaults());
+        let fixed = settings.single_tray_layout.unwrap();
+        assert_eq!(fixed.items, base.items);
+        assert_eq!(fixed.rules.len(), 3);
+        for r in &fixed.rules[..2] {
+            let layer = &r.design.items[0];
+            assert!(r.image.is_none() && layer.icon.is_none());
+            assert_eq!(layer.kind, "icon");
+            assert_eq!((layer.x, layer.w), (11, 40));
+        }
+        assert_eq!(fixed.rules[2], base.rules[2]);
+        let legacy = settings.devices.get_mut("legacy").unwrap();
+        super::restore_artwork(&mut legacy.tray_layout, &mut legacy.tray_image, true);
+        assert_eq!(legacy.tray_image, Some(intact));
     }
 
     #[test]
