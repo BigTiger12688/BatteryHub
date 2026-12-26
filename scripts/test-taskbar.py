@@ -287,7 +287,7 @@ def check_game(pid, invoke, main, fullscreen):
     invoke("^(游戏模式|Game mode)$", tab=True)
     invoke("^(始终开启|Always on)$")
     wait(lambda: positions() == ({}, []), "suspend pinned list and taskbar badges")
-    toggle = "^(隐藏浮窗和任务栏图标|Hide popup and taskbar icons)$"
+    toggle = "^(收起桌面浮窗和任务栏图标|Hide desktop widget and taskbar icons)$"
     invoke(toggle)
     wait(lambda: positions() == before, "show overlays in game mode")
     invoke(toggle)
