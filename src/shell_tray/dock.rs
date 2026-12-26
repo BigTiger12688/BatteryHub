@@ -146,9 +146,9 @@ impl Badge {
     fn layout(&self, h: i32) -> Layout {
         let scale = |n: i32| ((n * h + self.height / 2) / self.height).max(1);
         let (side, pad, gap, font) = match self.height {
-            26 => (16, 5, 4, 12),
-            42 => (25, 8, 7, 16),
-            _ => (20, 7, 5, 14),
+            26 => (20, 3, 4, 12),
+            42 => (31, 5, 7, 16),
+            _ => (26, 4, 5, 14),
         };
         let side = scale(side);
         let pad = scale(pad);
@@ -571,6 +571,7 @@ pub(crate) fn example_layout(
             track_auto: None,
             track_opacity: None,
             font: "Segoe UI".into(),
+            fit_text: None,
             size: 14,
             bold: true,
             percent: true,

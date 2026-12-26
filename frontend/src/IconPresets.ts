@@ -22,11 +22,13 @@ export function nextId(items: IconLayer[]) {
 
 export function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string, patch: Partial<IconLayer> = {}) {
   const side = Math.min(layout.width, layout.height)
-  const w = kind === "bar" || words(kind) ? layout.width * .7 : side * .68
-  const h = kind === "bar" ? side * .13 : words(kind) ? side * .54 : side * .68
+  const reading = kind === "reading" && !dock
+  const w = reading ? layout.width * .88 : kind === "bar" || words(kind) ? layout.width * .7 : side * .78
+  const h = kind === "bar" ? side * .13 : reading ? side * .8 : words(kind) ? side * .54 : side * .78
   return fit(layout, {
     kind, id: nextId(layout.items), w, h, x: (layout.width - w) / 2, y: (layout.height - h) / 2,
-    size: kind === "ring" ? (dock ? 3 : 5) : Math.round(side * .38), bold: true,
+    size: kind === "ring" ? (dock ? 4 : 9) : Math.round(side * (reading ? .94 : .42)), bold: true,
+    ...(words(kind) && { fitText: true }),
     percent: dock, align: "center", color, track: "#485366", font: fonts[0],
     text: "BT", opacity: 100, radius: 4, icon: null,
     ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
@@ -44,7 +46,7 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
   const label = p.dock_label ?? "value"
   const style = preset ?? (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style ?? "device")
   const scale = p.dock_size ?? settings.dock_size ?? "normal"
-  const [height, mark, font, gap] = scale === "compact" ? [26,16,12,4] : scale === "large" ? [42,25,16,7] : [34,20,14,5]
+  const [height, mark, font, gap] = scale === "compact" ? [26,20,12,4] : scale === "large" ? [42,31,16,7] : [34,26,14,5]
   const nameWidth = label === "name" ? font * 7 + gap : 0
   const valueWidth = label === "icon" ? 0 : font * 3 + gap
   const layout: IconLayout = { version: 1,
@@ -71,22 +73,22 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       break
     case "device":
       put("icon", { ...box(0,0,64,48), icon: deviceIcon, tone: "foreground", iconFit: "wide" })
-      put("bar", { ...box(8,56,48,7), radius: size(4), tone: "adaptive", trackAuto: true })
+      put("bar", { ...box(4,56,56,8), radius: size(4), tone: "adaptive", trackAuto: true })
       break
     case "ring":
-      put("ring", { ...box(2,2,60,60), size: size(10), tone: "adaptive", trackAuto: true })
+      put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })
       break
     case "number":
       put("shape", { ...box(0,2,64,60), radius: size(14), warning: true })
-      put("reading", { ...box(1,5,62,54), size: size(32), percent: false, tone: "contrast", warning: false })
+      put("reading", { ...box(4,5,56,54), size: size(62), percent: false, tone: "contrast", warning: false })
       break
     case "classic":
     case "battery": {
       const mono = style === "classic"
-      put("shape", { ...box(0,12,56,40), radius: size(6), tone: "foreground",
+      put("shape", { ...box(0,8,56,48), radius: size(6), tone: "foreground",
         geometry: { ...baseShape, width: size(5), hollow: true } })
-      put("shape", { ...box(58,24,6,16), radius: size(3), tone: "foreground" })
-      put("bar", { ...box(9,21,38,22), radius: size(2), warning: !mono,
+      put("shape", { ...box(58,22,6,20), radius: size(3), tone: "foreground" })
+      put("bar", { ...box(8,16,40,32), radius: size(2), warning: !mono,
         tone: mono ? "foreground" : "adaptive", trackAuto: true, trackOpacity: mono ? 0 : 12 })
       break
     }

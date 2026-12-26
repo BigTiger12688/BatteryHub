@@ -49,6 +49,7 @@ export type Settings = {
   show_offline_icons: boolean
   show_sleeping_icons: boolean
   tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+  tray_auto_show: boolean
   tray_color: string
   tray_focus?: string | null
   single_tray_layout?: IconLayout | null

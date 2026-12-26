@@ -30,7 +30,7 @@ fn mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
                 || rounded(x, y - 11., 0.78, 1.52, 0.78)
         }
         DeviceIcon::Headset => {
-            let arc = y <= 7.7 && circle(x, y - 7., 6.52) && !circle(x, y - 7., 5.04);
+            let arc = y <= 7.2 && circle(x, y - 7., 6.52) && !circle(x, y - 7., 5.04);
             arc || frame(a - 4.6, y - 9.1, 1.92, 3.1, 1.66)
         }
         DeviceIcon::Gamepad => {
@@ -80,43 +80,37 @@ pub(in crate::shell_tray) fn glyph(
     wide: bool,
 ) -> Image<'static> {
     if wide {
-        return super::rasterize_box(width, height, |x, y| {
-            wide_mark(kind, x, (y + 8.) * 0.75).then_some(ink)
+        return super::rasterize_box(width, height, 12., |x, y| {
+            wide_mark(kind, x, y + 8.).then_some(ink)
         });
     }
-    // Use the space freed by the rail for taller silhouettes.
-    let scale = match kind {
-        DeviceIcon::Phone | DeviceIcon::Mouse | DeviceIcon::Microphone | DeviceIcon::Speaker => {
-            1.22
-        }
-        DeviceIcon::Headset => 1.16,
-        _ => 1.,
-    };
-    super::rasterize_box(width, height, |x, y| {
-        mark(kind, x / scale, y / scale + 6.4).then_some(ink)
+    super::rasterize_box(width, height, 16., |x, y| {
+        scaled_mark(kind, x, y, false).then_some(ink)
     })
 }
 
-// The 4:3 layer and the symbol above the built-in rail share one drawing.
-fn wide_mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
-    let height = match kind {
-        DeviceIcon::Keyboard
-        | DeviceIcon::Gamepad
-        | DeviceIcon::Laptop
-        | DeviceIcon::Tablet
-        | DeviceIcon::Battery => 0.97,
-        DeviceIcon::Headset | DeviceIcon::Microphone => 0.94,
-        DeviceIcon::Phone | DeviceIcon::Speaker => 0.95,
-        _ => 0.92,
+// Each outline has different optical bounds. Fit its actual strokes in
+// 16 × 12 above the rail, or in the full 16 × 16 cell when used alone.
+fn scaled_mark(kind: DeviceIcon, x: f32, y: f32, wide: bool) -> bool {
+    let (cx, cy, sx, compact, full) = match kind {
+        DeviceIcon::Mouse => (0., 6.4, 1.24, 0.98, 1.28),
+        DeviceIcon::Keyboard => (0., 6.5, 1.025, 1.15, 1.26),
+        DeviceIcon::Microphone => (0., 6.3, 1.17, 0.96, 1.26),
+        DeviceIcon::Headset => (0., 6.34, 1.13, 1.01, 1.21),
+        DeviceIcon::Gamepad => (0., 6.7, 1., 1.15, 1.23),
+        DeviceIcon::Phone => (0., 6.35, 1.28, 0.97, 1.26),
+        DeviceIcon::Speaker => (0., 6.35, 1.22, 0.97, 1.26),
+        DeviceIcon::Laptop => (0., 6.18, 1.01, 1.15, 1.26),
+        DeviceIcon::Tablet => (0., 6.42, 1.10, 1.08, 1.22),
+        DeviceIcon::Battery => (-0.2, 6.42, 1.04, 1.25, 1.32),
     };
-    let x = if kind == DeviceIcon::Phone {
-        x / 1.06
-    } else {
-        x
-    };
-    mark(kind, x, y / height)
+    let sy = if wide { compact } else { full };
+    mark(kind, x / sx + cx, y / sy + cy)
 }
 
+fn wide_mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
+    scaled_mark(kind, x, y - 6., true)
+}
 pub(super) fn image(
     side: usize,
     meter: Meter,
@@ -132,7 +126,7 @@ pub(super) fn image(
     let track = super::rail(light);
     // Leave rows 12 and 13 completely clear on a 16px taskbar. A one-pixel
     // gap gets blended away when Explorer reduces the 32px source bitmap.
-    const RAIL: f32 = 12.;
+    const RAIL: f32 = 14.;
     const MID: f32 = 14.94;
     let fill = RAIL * f32::from(meter.pct.unwrap_or_default()) / 100.;
     rasterize(side, |x, y| {

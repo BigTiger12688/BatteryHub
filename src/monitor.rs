@@ -187,6 +187,8 @@ pub struct Settings {
     pub theme_light: String,
     pub card_layouts: String,
     pub tray_mode: String,
+    /// Request visibility for our own Explorer tray group in device mode.
+    pub tray_auto_show: bool,
     /// The original fields belong to the single, combined slot.
     pub tray_style: String,
     pub tray_color: String,
@@ -245,6 +247,7 @@ impl Default for Settings {
             theme_light: "snow".into(),
             card_layouts: String::new(),
             tray_mode: "single".into(),
+            tray_auto_show: true,
             tray_style: "classic".into(),
             tray_color: "#22c55e".into(),
             tray_focus: None,

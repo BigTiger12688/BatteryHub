@@ -636,20 +636,31 @@ fn preview_meters(
 #[derive(serde::Serialize)]
 struct TraySamples {
     source: Option<String>,
+    visibility: &'static str,
     icons: Vec<(Option<String>, Vec<u8>)>,
 }
 
 #[tauri::command]
-async fn preview_tray_slots(state: State<'_, Runtime>, light: bool) -> Result<TraySamples, String> {
+async fn preview_tray_slots(
+    state: State<'_, Runtime>,
+    light: bool,
+    offset: Option<usize>,
+) -> Result<TraySamples, String> {
     let (source, tray) = {
         let monitor = state.guard();
         let source = monitor.tray_source().map(|(d, _)| d.key.clone());
         (source, crate::shell_tray::TrayState::from_monitor(&monitor))
     };
-    let icons = tauri::async_runtime::spawn_blocking(move || tray.samples(light))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(TraySamples { source, icons })
+    let icons = tauri::async_runtime::spawn_blocking(move || {
+        tray.samples(light, offset.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(TraySamples {
+        source,
+        icons,
+        visibility: crate::shell_tray::visibility::status(),
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -1412,6 +1423,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 window_lifecycle::destroyed(app);
             }
             if let tauri::RunEvent::Exit = event {
+                crate::shell_tray::visibility::shutdown();
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
                 desk_bar::sync(app);
@@ -1527,6 +1539,7 @@ mod personalization_tests {
         assert_eq!(old.interval, 42);
         assert_eq!(old.dark, Some(true));
         assert_eq!(old.tray_mode, "single");
+        assert!(old.tray_auto_show);
         assert_eq!(old.tray_style, "classic");
         assert_eq!(old.game_mode, "off");
         assert!(!old.dock_enabled);
@@ -1642,7 +1655,7 @@ mod personalization_tests {
         let patch = json!({
             "card_layouts": layouts, "game_mode":"auto", "theme_light":"lagoon",
             "dock_position":{"monitor":"Display 2","x":7500,"y":10000},
-            "tray_mode":"device", "tray_style":"ring", "tray_color":"#ff8cb1",
+            "tray_mode":"device", "tray_auto_show":false, "tray_style":"ring", "tray_color":"#ff8cb1",
             "device_tray_style":"device", "device_tray_color":"#22acc8", "tray_focus":"demo:mouse"
         });
         patch_settings(&mut m, &patch).unwrap();
@@ -1658,6 +1671,7 @@ mod personalization_tests {
         }
         for invalid in [
             json!({"tray_mode":"device2"}),
+            json!({"tray_auto_show":"yes"}),
             json!({"device_tray_style":"invalid"}),
             json!({"device_tray_color":"#123"}),
             json!({"tray_focus":""}),

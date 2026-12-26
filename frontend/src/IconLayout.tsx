@@ -19,6 +19,7 @@ export type IconLayer = {
   trackAuto?: boolean
   trackOpacity?: number
   font: string
+  fitText?: boolean
   size: number
   bold: boolean
   percent: boolean

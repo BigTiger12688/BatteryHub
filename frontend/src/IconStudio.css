@@ -2,7 +2,7 @@
 .icon-studio {
   --studio-divider: 1px solid var(--separator);
   --studio-gap: clamp(10px, 1.45vw, 18px);
-  container: iconstudio / inline-size;
+  container: iconstudio / size;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -36,6 +36,10 @@
   text-overflow: ellipsis;
 }
 .icon-head > div:first-child > span svg { display: inline; vertical-align: -2px; margin-right: 5px }
+.icon-design-target { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 0 }
+.icon-design-target > span { color: var(--muted); flex-shrink: 0 }
+.icon-design-target .select { min-width: 0; flex: 1; max-width: 320px }
+.icon-design-target .select__trigger { min-width: 0; font-size: 12px; height: 30px; min-height: 30px; padding-block: 0 }
 .icon-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px }
 .icon-tools .button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft) }
 .icon-save-error { color: var(--danger); padding: 8px var(--studio-gap); overflow-wrap: anywhere }
@@ -270,41 +274,73 @@
 .icon-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
 .icon-fonts button { padding: 5px; font-size: 11px }
 
-@container iconstudio (max-width: 875px) {
+.icon-panels { display: none }
+
+/* Keep the canvas and the active tools side by side, even at 480 × 360.
+   The palette can scroll independently of the drag target. */
+@container iconstudio (max-width: 875px) or (max-height: 550px) {
   .icon-workspace {
-    height: auto;
-    min-height: 100%;
-    grid-template-columns: minmax(0, 1fr) 240px;
-    grid-template-rows: max-content max-content minmax(100px, 1fr);
-    grid-template-areas: "library library" "space properties" "stack properties";
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) clamp(212px, 39%, 276px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "space panels" "space panel";
   }
-  .icon-workspace .icon-library { padding-block: 8px }
-  .icon-library h3, .icon-library p { display: inline; margin-right: 10px }
-  .icon-materials { grid-template-columns: repeat(9, minmax(0, 1fr)); margin-top: 6px }
-  .icon-materials button[data-add=history] { grid-column: auto; flex-direction: column; gap: 4px }
-  .icon-materials button { min-height: 46px }
-  .icon-space { border: none }
-  .icon-stage { flex: none; height: clamp(175px, 36dvh, 350px) }
-  .icon-stack { border-top: var(--studio-divider) }
-  .icon-stack-items { max-height: 190px }
-  .icon-properties { border-left: var(--studio-divider) }
+  .icon-workspace > section { padding: 10px }
+  .icon-workspace .icon-space { gap: 8px; border-inline-start: none }
+  .icon-panels {
+    grid-area: panels;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    padding: 6px;
+    border-bottom: var(--studio-divider);
+  }
+  .icon-panels .button { width: 100%; min-width: 0; padding-inline: 2px; font-size: 12px }
+  .icon-workspace :is(.icon-stack, .icon-properties, .icon-library) {
+    grid-area: panel;
+    max-height: none;
+    border: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .icon-workspace:not([data-panel="stack"]) .icon-stack,
+  .icon-workspace:not([data-panel="properties"]) .icon-properties,
+  .icon-workspace:not([data-panel="library"]) .icon-library { display: none }
+  .icon-materials button { min-height: 42px; gap: 2px }
+  .icon-library .shape-shelf .shape-swatches { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .icon-library h3 { display: none }
+  .icon-head .icon-tools { gap: 2px }
+  .icon-inspect, .icon-properties { gap: 10px }
+  .icon-measures { gap: 4px }
+  .icon-number { gap: 3px; padding-inline: 6px }
+  .icon-number input { width: 42px }
 }
-@container iconstudio (max-width: 610px) {
-  .icon-head { flex-wrap: wrap; padding-block: 8px }
-  .icon-head > div:first-child { flex-basis: 100%; display: flex; gap: 8px; align-items: baseline }
+@container iconstudio (max-width: 650px) {
+  .icon-head { flex-wrap: wrap; padding-block: 6px; gap: 4px }
+  .icon-head > div:first-child { flex-basis: 100%; display: flex; gap: 8px; align-items: center }
   .icon-head .modal__heading { font-size: 15px; white-space: nowrap }
-  .icon-head .icon-tools { width: 100%; gap: 2px }
+  .icon-design-target { flex: 1 }
+  .icon-head .icon-tools { width: 100% }
   .icon-head .icon-tools > button:nth-last-child(2) { margin-left: auto }
-  .icon-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "library" "space" "stack" "properties";
-    grid-template-rows: repeat(4, max-content);
+  .icon-space-tools .icon-tools { gap: 0 }
+  .icon-space-tools .button { min-width: 30px; width: 30px; height: 30px }
+  .icon-size-prefix { display: none }
+  .icon-head .button { padding-inline: 8px }
+}
+@container iconstudio (max-height: 550px) {
+  .icon-workspace .icon-space {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(92px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding: 6px 9px 8px;
+    gap: 5px 10px;
   }
-  .icon-materials { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-  .icon-materials button[data-add=history] { grid-column: 1 / -1; flex-direction: row }
-  .icon-materials button { min-height: 36px; flex-direction: row; gap: 3px }
-  .icon-materials button svg { width: 14px; flex-shrink: 0 }
-  .icon-stack-items { flex-direction: row; max-height: none; overflow-x: auto }
-  .icon-stack-items button { min-width: 110px; max-width: 160px }
-  .icon-properties { border-left: none; border-top: var(--studio-divider) }
+  .icon-space > p, .icon-real-caption { display: none }
+  .icon-space-tools, .icon-stage { grid-column: 1 / -1 }
+  .icon-space-tools { flex-wrap: nowrap }
+  .icon-stage { min-height: 0; min-width: 0 }
+  .icon-real { padding: 4px; min-height: 36px }
+  .icon-space > .icon-scale { align-self: center; min-width: 0; gap: 2px; font-size: 12px }
+  .icon-materials button { min-height: 36px; flex-direction: row; gap: 4px }
+  .icon-materials button svg { width: 15px; flex-shrink: 0 }
 }

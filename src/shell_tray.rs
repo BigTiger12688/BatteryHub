@@ -6,8 +6,10 @@ pub(crate) mod canvas;
 mod composition;
 pub(crate) mod dock;
 mod icons;
+mod lettering;
 mod overflow;
 mod slots;
+pub(crate) mod visibility;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
 pub(crate) use icons::symbol as device_symbol;
@@ -85,12 +87,12 @@ impl Meter {
                         let y = ((row * 4 + j) as f32 + 0.5) / samples_per_unit - 8.;
                         // Use the entire 16 px slot but keep a landscape
                         // silhouette. Reusing a square outline squeezes the fill.
-                        let shell = rounded(x - 7.25, y, 7.25, 5., 2.);
-                        let tip = rounded(x - 15.25, y, 0.75, 2., 0.6);
+                        let shell = rounded(x - 7.25, y, 7.25, 6., 2.);
+                        let tip = rounded(x - 15.25, y, 0.75, 2.5, 0.6);
                         if !shell && !tip {
                             continue;
                         }
-                        let well = rounded(x - 7.25, y, 6.25, 4., 1.1);
+                        let well = rounded(x - 7.25, y, 6.25, 5., 1.1);
                         // Only the ordinary battery uses the entire width for
                         // fill. Low keeps a left-hand gauge and a small mark.
                         // Critical uses a centered, bold mark. Emergency flips
@@ -102,7 +104,7 @@ impl Meter {
                         } else if !well {
                             dark
                         } else {
-                            let fill = rounded(x - 7.25, y, 5.25, 3., 0.7);
+                            let fill = rounded(x - 7.25, y, 5.25, 4., 0.7);
                             let large = rounded(x - 7., y + 1.4, 1.55, 2.1, 0.5)
                                 || rounded(x - 7., y - 2.65, 1.3, 1., 0.85);
                             let small = rounded(x - 10., y + 1.25, 1., 1.8, 0.4)
@@ -1449,8 +1451,8 @@ mod tests {
         let center_rows: Vec<_> = (0..SIDE)
             .filter(|y| image.rgba()[(y * SIDE + 14) * 4 + 3] != 0)
             .collect();
-        assert_eq!(center_rows.first(), Some(&6));
-        assert_eq!(center_rows.last(), Some(&25));
+        assert_eq!(center_rows.first(), Some(&4));
+        assert_eq!(center_rows.last(), Some(&27));
     }
 
     #[test]

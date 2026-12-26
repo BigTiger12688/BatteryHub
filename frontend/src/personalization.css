@@ -73,6 +73,9 @@
   gap: 12px;
 }
 .tray-logic { gap: 16px }
+.tray-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.tray-actions .button.tray-design { flex: 1 1 130px; min-width: 0; padding-inline: 8px }
+.tray-device-menu { width: min(360px, 86vw); max-height: min(380px, 70dvh); overflow-y: auto }
 .tray-logic .tray-design { width: 100%; white-space: normal; height: auto; min-height: 36px; padding-block: 7px }
 .tray-source {
   display: grid;
@@ -81,17 +84,25 @@
   gap: 12px;
 }
 .tray-source p { max-width: 18ch; overflow-wrap: anywhere }
+.tray-preview { display: grid; min-width: 0; gap: 6px }
+.tray-preview .button { font-size: 12px }
+.tray-preview-meta, .tray-preview-meta > div { display: flex; align-items: center; gap: 4px }
+.tray-preview-meta { flex-wrap: wrap; justify-content: space-between }
+.tray-preview-meta > div { margin-left: auto }
 .tray-current {
   display: flex;
   align-items: center;
-  gap: 8px 12px;
-  min-height: 68px;
-  padding: 12px 14px;
+  justify-content: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 8px;
   border-radius: var(--field-radius);
   background: var(--surface-secondary);
   font-variant-numeric: tabular-nums;
 }
-.tray-current canvas { flex-shrink: 0 }
+.tray-current canvas { display: block; flex-shrink: 0 }
+.tray-current .button { width: auto; height: auto; min-width: 32px; min-height: 32px; padding: 5px; border-radius: 8px }
+.tray-current .button:hover { background: var(--surface-tertiary); box-shadow: inset 0 0 0 1px var(--separator) }
 [data-tray-mode=device] .tray-current { flex-wrap: wrap }
 .tray-ink { gap: 6px }
 .tray-design-profile { border-left: 1px solid var(--separator); padding-left: clamp(18px, 3cqw, 36px) }

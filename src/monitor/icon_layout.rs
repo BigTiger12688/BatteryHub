@@ -107,6 +107,8 @@ pub struct IconLayer {
     )]
     pub track_opacity: Option<u8>,
     pub font: String,
+    #[serde(rename = "fitText", default, skip_serializing_if = "Option::is_none")]
+    pub fit_text: Option<bool>,
     pub size: u16,
     pub bold: bool,
     pub percent: bool,
@@ -192,6 +194,8 @@ impl IconLayout {
                         || (matches!(layer.kind.as_str(), "bar" | "ring")
                             && layer.track_opacity.unwrap_or(100) <= 100))
                     && !layer.font.trim().is_empty()
+                    && (layer.fit_text.is_none()
+                        || matches!(layer.kind.as_str(), "reading" | "name" | "text"))
                     && layer.font.encode_utf16().count() <= 31
                     && !layer.font.chars().any(char::is_control)
                     && layer.text.chars().count() <= 64
@@ -254,6 +258,7 @@ mod tests {
                 track_auto: None,
                 track_opacity: None,
                 font: "Microsoft YaHei UI".into(),
+                fit_text: None,
                 size: 16,
                 bold: true,
                 percent: false,

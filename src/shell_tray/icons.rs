@@ -156,11 +156,11 @@ impl Painted {
             Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {
                 let ink = visible_ink(ink, light);
-                let width = 9.5 * f32::from(meter.pct.unwrap_or_default()) / 100.;
+                let width = 10.0 * f32::from(meter.pct.unwrap_or_default()) / 100.;
                 rasterize(side, |x, y| {
                     let x = x + 0.95;
-                    if rounded(x - 8., y, 0.73, 2., 0.73)
-                        || (rounded(x, y, 6.96, 5., 1.95) && !rounded(x, y, 5.62, 3.66, 0.8))
+                    if rounded(x - 8., y, 0.73, 2.45, 0.73)
+                        || (rounded(x, y, 6.96, 6., 1.95) && !rounded(x, y, 5.62, 4.66, 0.8))
                     {
                         return Some(main);
                     }
@@ -168,10 +168,10 @@ impl Painted {
                         return rounded(x, y, 2.4, 0.74, 0.74).then_some(track);
                     }
                     if meter.pct == Some(0) {
-                        return rounded(x, y, 0.74, 2.75, 0.74).then_some(ink);
+                        return rounded(x, y, 0.74, 3.95, 0.74).then_some(ink);
                     }
                     let fill = width.max(1.5);
-                    rounded(x + 4.75 - fill / 2., y, fill / 2., 2.75, 0.74).then_some(ink)
+                    rounded(x + 5.0 - fill / 2., y, fill / 2., 3.95, 0.74).then_some(ink)
                 })
             }
             Face::Ring(meter, ink) => {
@@ -179,11 +179,11 @@ impl Painted {
                 let angle = f32::from(meter.pct.unwrap_or_default()) * std::f32::consts::TAU / 100.;
                 let (u, v) = angle.sin_cos();
                 rasterize(side, |x, y| {
-                    if (5.1..7.62).contains(&x.hypot(y)) {
+                    if (4.95..7.96).contains(&x.hypot(y)) {
                         let progress = meter.pct.is_some()
                             && (x.atan2(-y).rem_euclid(std::f32::consts::TAU) < angle
-                                || x.hypot(y + 6.36) <= 1.26
-                                || (x - 6.36 * u).hypot(y + 6.36 * v) <= 1.26);
+                                || x.hypot(y + 6.46) <= 1.50
+                                || (x - 6.46 * u).hypot(y + 6.46 * v) <= 1.50);
                         return Some(if progress { ink } else { track });
                     }
                     let warning = meter.severity != Severity::Normal
@@ -194,40 +194,79 @@ impl Painted {
             }
             Face::Number(meter, ink) => {
                 let paper = contrast(ink);
-                rasterize(side, |x, y| {
-                    rounded(x, y, 7.96, 7.48, 3.65)
-                        .then(|| if digit(meter.pct, x, y) { paper } else { ink })
-                })
+                let inset = (side + 8) / 16;
+                let width = side.saturating_sub(2 * inset);
+                let text = meter.pct.map(|n| n.to_string());
+                let digits = text.as_deref().and_then(|value| {
+                    super::lettering::fitted(
+                        value,
+                        width,
+                        side,
+                        super::lettering::Style {
+                            family: "Segoe UI",
+                            bold: true,
+                            size: (side * 62 + 32) / 64,
+                            align: "center",
+                        },
+                    )
+                });
+                let plate = rasterize(side, |x, y| {
+                    rounded(x, y, 7.96, 7.48, 3.65).then_some(
+                        if digits.is_none() && rounded(x, y, 4.2, 0.97, 0.97) {
+                            paper
+                        } else {
+                            ink
+                        },
+                    )
+                });
+                let Some(mask) = digits else { return plate };
+                let mut pixels = plate.rgba().to_vec();
+                for (i, &alpha) in mask.iter().enumerate() {
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let index = ((i / width) * side + inset + i % width) * 4;
+                    let a = u32::from(alpha);
+                    for c in 0..3 {
+                        pixels[index + c] =
+                            ((u32::from(paper[c]) * a + u32::from(ink[c]) * (255 - a) + 127) / 255)
+                                as u8;
+                    }
+                }
+                Image::new_owned(pixels, side as u32, side as u32)
             }
         }
     }
 }
 fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'static> {
-    rasterize_box(side, side, pixel)
+    rasterize_box(side, side, 16., pixel)
 }
 
 fn rasterize_box(
     width: usize,
     height: usize,
+    units_y: f32,
     pixel: impl Fn(f32, f32) -> Option<Rgb>,
 ) -> Image<'static> {
     // Keep the native icon's 4x4 antialiasing. Large editor previews have
     // many more physical pixels per stroke, and redraw during every drag.
     if width.max(height) > 128 {
-        supersample::<2>(width, height, pixel)
+        supersample::<2>(width, height, units_y, pixel)
     } else {
-        supersample::<4>(width, height, pixel)
+        supersample::<4>(width, height, units_y, pixel)
     }
 }
 
 fn supersample<const N: usize>(
     width: usize,
     height: usize,
+    units_y: f32,
     pixel: impl Fn(f32, f32) -> Option<Rgb>,
 ) -> Image<'static> {
     let mut pixels = Vec::with_capacity(width * height * 4);
-    let axis =
-        |coord: usize, side: usize| (coord as f32 + 0.5) * (16. / N as f32) / side as f32 - 8.;
+    let dx = 16. / (width * N) as f32;
+    let dy = units_y / (height * N) as f32;
+    let axis = |coord: usize, scale: f32| (coord as f32 + 0.5) * scale - 8.;
     let count = (N * N) as u16;
     for row in 0..height {
         for col in 0..width {
@@ -235,7 +274,7 @@ fn supersample<const N: usize>(
             let mut hits = 0u16;
             for j in 0..N {
                 for i in 0..N {
-                    if let Some(rgb) = pixel(axis(col * N + i, width), axis(row * N + j, height)) {
+                    if let Some(rgb) = pixel(axis(col * N + i, dx), axis(row * N + j, dy)) {
                         for k in 0..3 {
                             sum[k] += u16::from(rgb[k]);
                         }
@@ -250,59 +289,6 @@ fn supersample<const N: usize>(
     Image::new_owned(pixels, width as u32, height as u32)
 }
 
-// Rounded, proportional strokes, sampled at the same resolution as the shell.
-// Avoid both installed font dependencies and a blocky bitmap at high DPI.
-fn digit(percent: Option<u8>, x: f32, y: f32) -> bool {
-    let Some(pct) = percent else {
-        return rounded(x, y, 4.2, 0.97, 0.97);
-    };
-    if y.abs() > 4.85 {
-        return false;
-    }
-    let (number, x) = match pct {
-        100 if x < -3.25 => (1, x + 5.0),
-        100 if x < 1.5 => (0, (x + 1.) * 1.38),
-        100 => (0, (x - 4.) * 1.38),
-        0..=9 => (pct, x),
-        _ if x < 0. => (pct / 10, x + 3.45),
-        _ => (pct % 10, x - 3.45),
-    };
-    let line = |ax: f32, ay: f32, bx: f32, by: f32| {
-        let (dx, dy) = (bx - ax, by - ay);
-        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
-        (x - ax - t * dx).hypot(y - ay - t * dy) <= 0.84
-    };
-    let bowl = |y: f32| rounded(x, y, 2.92, 2.8, 2.58) && !rounded(x, y, 1.3, 1.2, 1.17);
-    match number {
-        0 => rounded(x, y, 2.94, 4.8, 2.8) && !rounded(x, y, 1.26, 3.2, 1.26),
-        1 => line(0., -3.96, 0., 3.96) || line(-1.46, -2.64, 0., -3.96),
-        2 => {
-            (bowl(y + 2.) && (y < -2. || (x >= 1.5 && y <= -0.75)))
-                || line(1.84, -1.07, -2.12, 3.92)
-                || line(-2.12, 3.92, 2.12, 3.92)
-        }
-        3 => {
-            (bowl(y + 2.) && (x >= 0. || y < -3.12))
-                || (bowl(y - 2.) && (x >= 0. || y > 3.12))
-                || line(-0.55, 0., 0.4, 0.)
-        }
-        4 => {
-            line(1., -3.96, -2.32, 1.44)
-                || line(-2.32, 1.44, 2.28, 1.44)
-                || line(1.1, -3.96, 1.1, 3.96)
-        }
-        5 => {
-            line(-1.76, -3.92, 1.9, -3.92)
-                || line(-1.76, -3.92, -2., -0.52)
-                || line(-2., -0.52, 0., -0.52)
-                || (bowl(y - 2.) && (x >= 0. || y > 3.))
-        }
-        6 => bowl(y - 2.) || (bowl(y + 2.) && (x <= 0. || y < -3.1)),
-        7 => line(-2.08, -3.92, 2.08, -3.92) || line(2.08, -3.92, -1.24, 3.96),
-        8 => bowl(y - 2.) || bowl(y + 2.),
-        _ => bowl(y + 2.) || (bowl(y - 2.) && (x >= 0. || y > 3.1)),
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,11 +396,66 @@ mod tests {
     }
 
     #[test]
+    fn visual_samples_for_shell_scale_review() {
+        let Some(path) = std::env::var_os("BATTERYHUB_TEST_ICON_SHEET") else {
+            return;
+        };
+        let mut rgba = Vec::new();
+        for side in [16, 20, 24, 28, 32, 64] {
+            for pct in (0..=100).map(Some).chain([None]) {
+                let face = Face::Number(
+                    Meter {
+                        pct,
+                        severity: Severity::Normal,
+                    },
+                    [84, 59, 160],
+                );
+                rgba.extend_from_slice(face.on_light(false).image(side).rgba());
+            }
+            for light in [false, true] {
+                let meter = Meter {
+                    pct: Some(60),
+                    severity: Severity::Normal,
+                };
+                for style in ["device", "glyph", "classic", "battery", "ring", "number"] {
+                    for name in [
+                        "mouse",
+                        "keyboard",
+                        "microphone",
+                        "headset",
+                        "gamepad",
+                        "phone",
+                        "speaker",
+                        "laptop",
+                        "tablet",
+                        "battery",
+                    ] {
+                        let face = Face::new(meter, style, "#58a6ff", false, Some(symbol(name)));
+                        rgba.extend_from_slice(face.on_light(light).image(side).rgba());
+                    }
+                }
+            }
+        }
+        std::fs::write(path, rgba).unwrap();
+    }
+
+    #[test]
     fn number_face_has_unique_legible_glyphs_at_100_percent_scale() {
         let mut glyphs = HashSet::new();
         for pct in (0..=100).map(Some).chain([None]) {
-            let glyph: Vec<_> = (-8..8)
-                .flat_map(|y| (-8..8).map(move |x| digit(pct, x as f32 + 0.5, y as f32 + 0.5)))
+            let image = Face::Number(
+                Meter {
+                    pct,
+                    severity: Severity::Normal,
+                },
+                [0; 3],
+            )
+            .on_light(false)
+            .image(16);
+            let glyph: Vec<_> = image
+                .rgba()
+                .chunks_exact(4)
+                .map(|px| px[0] >= 124)
                 .collect();
             assert!(
                 glyph.iter().filter(|p| **p).count() >= 16,

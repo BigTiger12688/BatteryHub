@@ -254,17 +254,34 @@ impl Composition {
                 if value.is_empty() {
                     return;
                 }
-                let mask = dock::text_mask(
-                    "",
-                    value,
-                    area.w as i32,
-                    area.h as i32,
-                    size.round() as i32,
-                    0,
-                    &item.font,
-                    if item.bold { 700 } else { 400 },
-                    &item.align,
-                );
+                let fitted = if item.fit_text == Some(true) {
+                    super::lettering::fitted(
+                        value,
+                        area.w,
+                        area.h,
+                        super::lettering::Style {
+                            family: &item.font,
+                            bold: item.bold,
+                            size: size.round() as usize,
+                            align: &item.align,
+                        },
+                    )
+                } else {
+                    None
+                };
+                let mask = fitted.unwrap_or_else(|| {
+                    dock::text_mask(
+                        "",
+                        value,
+                        area.w as i32,
+                        area.h as i32,
+                        size.round() as i32,
+                        0,
+                        &item.font,
+                        if item.bold { 700 } else { 400 },
+                        &item.align,
+                    )
+                });
                 if mask.len() == area.w * area.h {
                     let [r, g, b] = ink;
                     canvas.paint(area, item.opacity, |x, y| [r, g, b, mask[y * area.w + x]]);
@@ -593,7 +610,7 @@ mod tests {
         mark.icon_fit = Some("wide".into());
         let mut bar = sample("bar").layout.items[0].clone();
         bar.id = "rail".into();
-        (bar.x, bar.y, bar.w, bar.h, bar.radius) = (8, 56, 48, 7, 4);
+        (bar.x, bar.y, bar.w, bar.h, bar.radius) = (4, 56, 56, 8, 4);
         bar.track_auto = Some(true);
         Arc::make_mut(&mut c.layout).items.push(bar);
         let meter = crate::shell_tray::Meter {

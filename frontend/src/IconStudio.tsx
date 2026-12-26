@@ -22,6 +22,11 @@ import "./IconStudio.css"
 type Props = {
   d: Device
   channelTitle?: string
+  targets?: {
+    value: string
+    choices: { id: string; label: string }[]
+    select: (id: string) => void
+  }
   dock: boolean
   deferred: boolean
   settings: Settings
@@ -44,6 +49,7 @@ const tones = [
   ["manual", "固定颜色"], ["adaptive", "随任务栏调亮度"],
   ["foreground", "跟随任务栏文字"], ["contrast", "与下层颜色对比"],
 ] as const
+const panels = [["library", "元素"], ["stack", "图层"], ["properties", "属性"]] as const
 
 function bounds(layout: IconLayout, item: IconLayer) {
   return {
@@ -156,6 +162,13 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
     </>}
     {(words(type) || type === "ring") && <Scale label={t(type === "ring" ? "线宽" : "字号")}
       value={item.size} min={1} max={128} set={size => update({ size })} />}
+    {words(type) && <Switch aria-label={t("文字自动适应图层")} isSelected={!!item.fitText}
+      className="w-full" onChange={fitText => update({ fitText })}>
+      <Switch.Content className="w-full justify-between">
+        <span>{t("文字自动适应图层")}</span>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Content>
+    </Switch>}
     {type === "shape" && <ShapeInspector value={item.geometry}
       change={(geometry, merge) => update({ geometry }, merge)} />}
     {item.chart && <ChartTools value={item.chart} native d={d} record={record}
@@ -201,7 +214,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
   </div>
 }
 
-export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose, onSave }: Props) {
+export function IconStudio({ d, dock, channelTitle, targets, settings, deferred, onClose, onSave }: Props) {
   const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
@@ -210,9 +223,18 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
     return { layout: saved ?? starter(d, settings, dock, color, image), image }
   })
-  const [selected, select] = useState<string>()
+  const [selected, selectLayer] = useState<string>()
+  const [panel, showPanel] = useState<typeof panels[number][0]>("library")
+  const inspector = useRef<HTMLElement>(null)
+  function select(id?: string) {
+    selectLayer(id)
+    if (id) showPanel("properties")
+  }
+  useLayoutEffect(() => {
+    if (inspector.current) inspector.current.scrollTop = 0
+  }, [selected])
   const initial = useRef(draft)
-  const [confirmClose, setConfirmClose] = useState<() => void>()
+  const [confirmClose, setConfirmClose] = useState<{ proceed: () => void; switching: boolean }>()
   const saveButton = useRef<HTMLButtonElement>(null)
   const [percent, setPercent] = useState(76)
   const [saving, setSaving] = useState(false)
@@ -273,12 +295,13 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     return () => observer.disconnect()
   }, [zoom])
 
-  async function save() {
+  async function save(after = onClose) {
     if (problem || saving) return
     setSaving(true)
     fail("")
     try {
       await onSave(layout, items.some(l => l.kind === "image") ? image : null)
+      after()
     } catch (e) {
       fail(localizeMessage(e))
     } finally {
@@ -313,12 +336,13 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (JSON.stringify(layer) === JSON.stringify(item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function loadPreset(face?: Settings["tray_style"]) {
     commit(starter(d, settings, dock, color, image, face))
     select(undefined)
+    showPanel("stack")
     setZoom(1)
   }
   function resize(frame: Frame) {
@@ -328,6 +352,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
     if (!item) return
     commit({ ...layout, items: items.filter(l => l.id !== selected) })
     select(undefined)
+    showPanel(items.length > 1 ? "stack" : "library")
     stage.current?.focus({ preventScroll: true })
   }
   function reorder(to: number, duplicate = false) {
@@ -367,14 +392,14 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
   function close() {
     requestClose(onClose)
   }
-  function requestClose(proceed: () => void) {
+  function requestClose(proceed: () => void, switching = false) {
     if (saving || confirmClose) return
     if (drag.current) {
       cancelDrag()
       return
     }
     const old = initial.current
-    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose(() => proceed)
+    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose({ proceed, switching })
     else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
@@ -487,7 +512,21 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
           <Modal.Header className="icon-head">
             <div>
               <Modal.Heading>{t("图标设计器")}</Modal.Heading>
-              <span><PanelBottom size={14} />{channel} · {d.title}</span>
+              {targets ? <div className="icon-design-target">
+                <span>{t("设计对象")}</span>
+                <Select aria-label={t("设计对象")} value={targets.value} isDisabled={saving}
+                  onChange={id => {
+                    if (typeof id === "string" && id !== targets.value) requestClose(() => targets.select(id), true)
+                  }}>
+                  <Select.Trigger><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+                  <Select.Popover><ListBox>
+                    {targets.choices.map(({id, label}) =>
+                      <ListBox.Item key={id} id={id} textValue={label}>
+                        <span className="truncate" title={label}>{label}</span><ListBox.ItemIndicator />
+                      </ListBox.Item>)}
+                  </ListBox></Select.Popover>
+                </Select>
+              </div> : <span><PanelBottom size={14} />{channel}{!channelTitle && " · " + d.title}</span>}
             </div>
             <div className="icon-tools" onKeyDown={shortcut}>
               <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
@@ -505,15 +544,20 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                 </Dropdown.Popover>
               </Dropdown>
               <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}>{t("取消设计")}</Button>
-              <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
+              <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={() => void save()}>
                 <Check size={15} />{t(deferred ? "应用到详情" : "保存设计")}
               </Button>
             </div>
           </Modal.Header>
           {(error || problem) && <div role="alert" className="icon-save-error">{error || problem}</div>}
           <Modal.Body className="icon-body">
-            <div className="icon-workspace" inert={saving} onKeyDown={keys} onPointerMove={e => move(e, false)}
+            <div className="icon-workspace" data-panel={panel} inert={saving} onKeyDown={keys} onPointerMove={e => move(e, false)}
               onPointerUp={e => move(e, true)} onLostPointerCapture={cancelDrag} onPointerCancel={cancelDrag}>
+              <div className="icon-panels" role="group" aria-label={t("编辑工具")}>
+                {panels.map(([id, label]) => <Button key={id} size="sm"
+                  variant={panel === id ? "secondary" : "ghost"} aria-pressed={panel === id}
+                  onPress={() => showPanel(id)}>{t(label)}</Button>)}
+              </div>
               <section className="icon-library">
                 <h3>{t("添加元素")}</h3>
                 <p>{full ? t("最多添加 24 个图层。") : t("拖入画布，或点击添加")}</p>
@@ -537,6 +581,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                     onPress={() => {
                       commit({ ...layout, items: [] })
                       select(undefined)
+                      showPanel("library")
                       // The clear button becomes disabled on this render.
                       // Keep Escape and undo routed to the designer.
                       stage.current?.focus({ preventScroll: true })
@@ -555,7 +600,7 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
               </section>
               <section className="icon-space">
                 <div className="icon-space-tools">
-                  <span>{t("画布")} · {width} × {height}</span>
+                  <span><span className="icon-size-prefix">{t("画布")} · </span>{width} × {height}</span>
                   <div className="icon-tools">
                     <Tool label={t("缩小画布预览")} icon={ZoomOut} disabled={zoom === 1} onPress={() => setZoom(zoom / 2)} />
                     <span className="icon-zoom">{zoom}×</span>
@@ -587,12 +632,12 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
                   <span>{t("原尺寸")}</span>
                   <span>{dock ? width + " × " + height : "16 × 16"}</span>
                 </div>
-                <div className="icon-real" data-light={light}>
+                <div className="icon-real" data-light={light} title={t("原尺寸")}>
                   <div style={{ width: dock ? width : 16, height: dock ? height : 16 }}>{render}</div>
                 </div>
                 <Scale label={t("示例电量")} value={percent} min={0} max={100} set={setPercent} />
               </section>
-              <section className="icon-properties">
+              <section className="icon-properties" ref={inspector}>
                 {dock && <>
                   <h3>{t("画布尺寸")}</h3>
                   <div className="icon-measures">
@@ -625,16 +670,21 @@ export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose,
             <AlertDialog.Container>
               <AlertDialog.Dialog className="max-w-md">
                 <AlertDialog.Header>
-                  <AlertDialog.Heading>{t("放弃未保存的图标设计？")}</AlertDialog.Heading>
+                  <AlertDialog.Heading>{t(confirmClose?.switching ? "切换前保存这份设计？" : "放弃未保存的图标设计？")}</AlertDialog.Heading>
                 </AlertDialog.Header>
                 <AlertDialog.Body>
                   <p className="text-sm leading-6 text-muted [overflow-wrap:anywhere]">
-                    {d.title} · {channel}
+                    {targets?.choices.find(row => row.id === targets.value)?.label ??
+                      (channelTitle ?? d.title + " · " + channel)}
                   </p>
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button slot="close" variant="tertiary">{t("继续编辑")}</Button>
-                  <Button variant="danger" onPress={() => confirmClose?.()}>{t("放弃修改")}</Button>
+                  <Button variant="danger" onPress={() => confirmClose?.proceed()}>{t("放弃修改")}</Button>
+                  {confirmClose?.switching && <Button isDisabled={!!problem || saving} onPress={() => {
+                    setConfirmClose(undefined)
+                    void save(confirmClose.proceed)
+                  }}>{t("保存并切换")}</Button>}
                 </AlertDialog.Footer>
               </AlertDialog.Dialog>
             </AlertDialog.Container>

@@ -165,7 +165,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       dock ? { dock_style: "battery" as const } : { tray_style: "battery" as const }
     builtIn(dock ? { ...face, dock_color: next } : { ...face, tray_color: next })
   }
-  const iconSize = dock ? { compact: 16, normal: 20, large: 24 }[size] : 21
+  const iconSize = dock ? { compact: 20, normal: 26, large: 31 }[size] : 32
   const reset = () => builtIn(dock ?
     { dock_layout: null, dock_icon: null, dock_style: null, dock_color: null, dock_size: null, dock_label: null } :
     { tray_layout: null, tray_icon: null, tray_style: null, tray_color: null })
@@ -192,7 +192,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
         </div>
       </div>)}
     </div> : <div className="channel-preview" data-size={dock ? size : "normal"}>
-      <span className="display-caption">{t("预览")} · 76%</span>
+      <span className="display-caption">{dock ? t("预览") : t("托盘预览")}</span>
       <div>{image ? <CustomIcon image={image} size={iconSize} /> : preview(style, iconSize)}
         {dock && label === "name" && <span className="truncate">{d.title}</span>}
         {dock && label !== "icon" && <b>76%</b>}
@@ -206,7 +206,6 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
         onSave={async (next, artwork) => {
           const changes = dock ? { dock_layout: next, dock_image: artwork } : { tray_layout: next, tray_image: artwork }
           await (props.applyDesign ?? patch)(changes)
-          edit(false)
         }} />}
     {!active && <p className="display-caption">{t(dock ? "当前未显示在任务栏。" : "当前未显示在系统托盘。")}</p>}
     {active && !dock && settings.tray_mode !== "device" && <p className="display-caption">

@@ -38,6 +38,7 @@ struct Slot {
 
 pub(crate) struct TrayState {
     list_height: i32,
+    auto_show: bool,
     badges: BTreeMap<String, PopupSize>,
     pub(super) pin_preference: bool,
     slots: Vec<Slot>,
@@ -440,10 +441,11 @@ impl Slot {
 
 impl TrayState {
     /// Show the actual slot set, including inherited layouts and individual
-    /// overrides. The settings panel only needs a small sample of large fleets.
-    pub(crate) fn samples(self, light: bool) -> Vec<(Option<String>, Vec<u8>)> {
+    /// overrides. Rasterize only the requested page of larger fleets.
+    pub(crate) fn samples(self, light: bool, offset: usize) -> Vec<(Option<String>, Vec<u8>)> {
         self.slots
             .into_iter()
+            .skip(offset)
             .take(8)
             .map(|mut slot| {
                 slot.light = light;
@@ -512,6 +514,9 @@ impl TrayState {
             });
         }
         Self {
+            auto_show: s.tray_mode == "device"
+                && s.tray_auto_show
+                && slots.iter().any(|slot| slot.key.is_some()),
             slots,
             badges,
             list_height,
@@ -575,6 +580,8 @@ impl TrayState {
     }
 
     pub(super) fn sync(mut self, app: &AppHandle) {
+        let auto_show = self.auto_show;
+        let mut changed = false;
         BADGES.set(std::mem::take(&mut self.badges));
         // Avoid holding any RefCell borrow while interacting with Explorer.
         let mut previous = ICONS.take();
@@ -584,6 +591,7 @@ impl TrayState {
         for (id, mut slot) in self.assign(primary) {
             slot.light = light;
             let old = previous.remove(&id);
+            changed |= old.as_ref().is_none_or(|s| s.key != slot.key);
             if old.as_ref() != Some(&slot)
                 && let Err(error) = slot.install(app, &id, old.as_ref())
             {
@@ -599,7 +607,9 @@ impl TrayState {
         for id in previous.keys().filter(|id| id.as_str() != ID) {
             app.remove_tray_by_id(id.as_str());
         }
+        changed |= !previous.is_empty();
         ICONS.set(current);
+        super::visibility::sync(app, auto_show, changed);
     }
 }
 
@@ -853,7 +863,7 @@ mod tests {
         assert_eq!(group.layout.items[0].kind, "shape");
         assert_eq!(group.icon, DeviceIcon::Keyboard);
         assert_eq!(group.pct, Some(18));
-        let sample = TrayState::from_monitor(&m).samples(false);
+        let sample = TrayState::from_monitor(&m).samples(false, 0);
         assert_eq!(sample.len(), 1);
         assert_eq!(sample[0].0, None);
         assert_eq!(sample[0].1, combined[ID].raster(32).rgba());
@@ -886,8 +896,14 @@ mod tests {
             keyboard.face,
             Face::Device(_, _, DeviceIcon::Speaker)
         ));
-        let samples = TrayState::from_monitor(&m).samples(true);
+        let samples = TrayState::from_monitor(&m).samples(true, 0);
         assert_eq!(samples.len(), 3);
+        assert_eq!(TrayState::from_monitor(&m).samples(true, 2), samples[2..]);
+        assert!(
+            TrayState::from_monitor(&m)
+                .samples(true, usize::MAX)
+                .is_empty()
+        );
         assert!(
             samples
                 .iter()
