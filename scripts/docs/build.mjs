@@ -151,9 +151,8 @@ for (const item of pages) {
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
       .replace(badgeBlock, "")
-      // The localized credits already link to the original contributions.
-      // Keep the generated GitHub avatars out of the offline-friendly site.
-      .replace(/<!-- ALL-CONTRIBUTORS-LIST:START -->[\s\S]*?<!-- ALL-CONTRIBUTORS-LIST:END -->/g, "")
+      // The full contributor list stays linked on Pages without loading remote avatars.
+      .replace(/<!-- ALL-CONTRIBUTORS-BADGE:START -->[\s\S]*?<!-- ALL-CONTRIBUTORS-BADGE:END -->/g, "")
       .replace(shareBlock, () => shares)
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")

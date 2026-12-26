@@ -5,13 +5,14 @@
   "repoHost": "https://github.com",
   "files": [
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "CONTRIBUTORS.md"
   ],
-  "imageSize": 72,
+  "imageSize": 60,
   "commit": false,
-  "contributorsPerLine": 6,
+  "contributorsPerLine": 8,
   "linkToUsage": false,
-  "badgeTemplate": "  <a href=\"#contributors\"><img src=\"https://img.shields.io/badge/All_Contributors-<%= contributors.length %>-e67e22?style=flat\" alt=\"All Contributors\"></a>",
+  "badgeTemplate": "<p align=\"center\">\n<% const perRow = 8, maxRows = 100; contributors.slice(-perRow * maxRows).forEach((c, i) => { if (i > 0 && i % perRow === 0) { %>  <br />\n<% } %>  <a href=\"https://github.com/<%= c.login %>\" title=\"<%= c.login %> · <%= c.contributions.map(t => ({code:'💻',bug:'🐛',ideas:'🤔'}[t.type || t] || (t.type || t))).join(' ') %>\"><img src=\"<%= c.avatar_url %>\" width=\"56\" height=\"56\" alt=\"@<%= c.login %>\" /></a>\n<% }) %></p>",
   "types": {
     "ideas": {
       "symbol": "🤔",
@@ -26,7 +27,10 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/3404985?v=4",
       "profile": "https://github.com/wadezyj",
       "contributions": [
-        "code"
+        {
+          "type": "code",
+          "url": "https://github.com/BigTiger12688/BatteryHub/commit/96d81c2f299dab79068618af298b6cb574827c0f"
+        }
       ]
     },
     {
@@ -35,8 +39,14 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/7272911?v=4",
       "profile": "https://github.com/tjsky",
       "contributions": [
-        "bug",
-        "ideas"
+        {
+          "type": "bug",
+          "url": "https://github.com/BigTiger12688/BatteryHub/issues/6"
+        },
+        {
+          "type": "ideas",
+          "url": "https://github.com/BigTiger12688/BatteryHub/pull/8"
+        }
       ]
     }
   ]
