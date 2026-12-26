@@ -142,12 +142,39 @@
 .tray-swatches button:is(:focus-visible,[aria-pressed=true]) { outline: 2px solid var(--accent); outline-offset: 2px }
 .tray-swatches input { background: conic-gradient(#e36e8d, #ffd364, #56bf87, #54acfc, #a47bea, #e36e8d) }
 .tray-swatches input::-webkit-color-swatch-wrapper { opacity: 0 }
-.meter-sample { padding: 18px 6px; display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; border-radius: 10px; background: var(--surface-secondary); font-size: 13px }
-.meter-sample[data-size=compact] { font-size: 12px }
-.meter-sample[data-size=large] { font-size: 16px }
-.meter-sample > div { display: flex; align-items: center; flex-wrap: wrap; gap: .42em; padding: .46em .85em;
-  background: var(--surface); border-radius: 9px; border: 1px solid var(--border); font-weight: 600; font-variant-numeric: tabular-nums }
-.meter-sample svg { color: var(--accent) }
+.personal-panel:is(.taskbar-defaults, .taskbar-devices) { gap: 8px; padding-block: 14px }
+.taskbar-default-controls, .taskbar-device-tools {
+  display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between;
+}
+.taskbar-default-controls .display-field { justify-content: flex-end; gap: 12px; flex-wrap: wrap }
+.taskbar-toggle.switch { font-weight: 600; font-size: 14px }
+.taskbar-device-tools .search-field { width: min(220px, 100%); min-width: 0 }
+.taskbar-device-tools .search-field__group { height: 32px; min-width: 0; font-size: 13px }
+.taskbar-device-tools .search-field__input { width: 0; min-width: 0; font-size: 13px }
+.taskbar-device { grid-template-columns: auto minmax(0, 1fr) minmax(192px, 44%) auto; padding-block: 6px }
+.taskbar-device:last-child { padding-bottom: 6px }
+.taskbar-design.button {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px;
+  width: 100%; min-width: 0; height: auto; padding: 4px 8px 4px 4px; font-size: 12px;
+}
+.taskbar-design > span:last-child { display: flex; gap: 6px; align-items: center }
+.taskbar-preview {
+  display: grid; place-items: center; min-height: 46px; min-width: 0; border-radius: 8px;
+  background: #192332; color: white; padding: 4px; overflow: hidden;
+}
+.taskbar-preview[data-light=true] { background: #e9edf3; color: #1a2332 }
+.taskbar-preview > * { grid-area: 1 / 1 }
+.taskbar-preview canvas { max-width: 100%; height: auto; min-width: 0 }
+@container tray-areas (max-width: 570px) {
+  .taskbar-default-controls .display-field { flex: 1 0 100%; justify-content: space-between }
+  .taskbar-device { grid-template-columns: auto minmax(0,1fr) auto; gap: 8px }
+  .taskbar-device > div { grid-column: 2 / -1 }
+  .taskbar-design { grid-column: 1 / 3 }
+}
+@container tray-areas (max-width: 390px) {
+  .taskbar-design.button { gap: 6px; padding-right: 4px }
+  .taskbar-design > span:last-child svg { display: none }
+}
 .personal-panel.display-panel {
   gap: 8px;
   grid-column: 1 / -1;

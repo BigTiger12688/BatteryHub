@@ -262,6 +262,17 @@ export const followSharedTray = {
 export function hasTrayDesign(p: Preference) {
   return !!(p.tray_style || p.tray_color || p.tray_icon || p.tray_image || p.tray_layout)
 }
+
+// Restoring the appearance must not move the device to a different screen,
+// change how it is attached, or touch its tray and hover designs.
+export const defaultDockAppearance = {
+  dock_layout: null, dock_image: null, dock_icon: null, dock_style: null,
+  dock_color: null, dock_size: null, dock_label: null,
+} satisfies Partial<Preference>
+
+export function hasDockDesign(p: Preference) {
+  return !!(p.dock_layout || p.dock_image || p.dock_icon || p.dock_style || p.dock_color || p.dock_size || p.dock_label)
+}
 export type UpdateResult = {
   state?: "unpublished" | "current" | "available" | "installed" | "error"
   checked?: number

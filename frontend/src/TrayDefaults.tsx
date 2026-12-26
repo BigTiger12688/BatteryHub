@@ -4,14 +4,14 @@ import { Battery, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, 
 import { deviceIcon } from "./Devices"
 import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
 import { ConfirmAction } from "./Feedback"
-import { IconPreview, type IconLayout } from "./IconLayout"
+import { IconPreview } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
 import { Meter, previewMeters, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
-import { sameDesignData } from "./StudioLayers"
+import { common, deviceId, template, useSavedDesigns, type Design } from "./useIconDesigns"
 import { localizeMessage, t } from "./i18n"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
+import { call, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
 import { iconReading } from "./reading"
 import { useDarkMode } from "./useAppTheme"
 
@@ -22,8 +22,6 @@ type Props = {
 }
 type Face = Settings["tray_style"]
 const sampleCount = 8
-const common = "default"
-const deviceId = (d: Device) => "device:" + d.key
 type Preview = { source: string | null; icons: [string | null, number[]][]; visibility?: string }
 const examples = ["mouse", "keyboard", "microphone", "headset", "gamepad"]
 
@@ -113,45 +111,8 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   </>
 }
 
-function template(single: boolean, layout: IconLayout | null, image: string | null): Partial<Settings> {
-  return single ? { single_tray_layout: layout, single_tray_image: image }
-    : { device_tray_layout: layout, device_tray_image: image }
-}
-
-type Design = { layout: IconLayout | null; image: string | null }
-
-// Save-and-switch can reopen the same device (or inherit a just-saved
-// template) before WebView2 receives the new snapshot. Keep only the
-// affected fields until their matching snapshot arrives.
-function useSavedDesigns(snap: Snapshot) {
-  const [pending, setPending] = useState(new Map<string, Design>())
-  const single = snap.settings.tray_mode !== "device"
-  useEffect(() => {
-    if (!pending.size) return
-    const next = new Map(pending)
-    for (const [id, design] of pending) {
-      const s = snap.settings
-      const pref = id === common ? null : snap.devices.find(d => deviceId(d) === id)?.pref
-      const layout = pref ? pref.tray_layout : single ? s.single_tray_layout : s.device_tray_layout
-      const image = pref ? pref.tray_image : single ? s.single_tray_image : s.device_tray_image
-      if (pref === undefined || (pref && !design.layout ? !hasTrayDesign(pref)
-        : (image ?? null) === design.image && sameDesignData(layout ?? null, design.layout))) next.delete(id)
-    }
-    if (next.size !== pending.size) setPending(current => current === pending ? next : current)
-  }, [snap, pending, single])
-  const draft = pending.get(common)
-  const settings = draft ? { ...snap.settings, ...template(single, draft.layout, draft.image) } : snap.settings
-  const devices = pending.size ? snap.devices.map(d => {
-    const design = pending.get(deviceId(d))
-    if (!design) return d
-    const patch = design.layout ? { tray_layout: design.layout, tray_image: design.image } : followSharedTray
-    return { ...d, pref: { ...d.pref, ...patch } }
-  }) : snap.devices
-  return { devices, settings, remember: (id: string, design: Design) => setPending(old => new Map(old).set(id, design)) }
-}
-
 function Profile({ snap, change, save }: Props) {
-  const { devices, settings, remember } = useSavedDesigns(snap)
+  const { devices, settings, remember, saveDevice } = useSavedDesigns(snap, false)
   const [s, stage] = usePendingAppearance(settings)
   const [error, fail] = useState("")
   async function choose(patch: Partial<Settings>) {
@@ -195,12 +156,8 @@ function Profile({ snap, change, save }: Props) {
     if (device) edit({ id, device })
   }
   async function write(id: string, design: Design) {
-    const { layout, image } = design
-    if (id === common) await save(template(single, layout, image))
-    else {
-      const patch = layout ? { tray_layout: layout, tray_image: image } : followSharedTray
-      await call("device", { key: id.slice("device:".length), patch })
-    }
+    if (id !== common) return saveDevice(id, design)
+    await save(template(single, design))
     remember(id, design)
   }
   const choices = [
@@ -326,6 +283,7 @@ function Profile({ snap, change, save }: Props) {
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
     </div>
     {editing && live && <IconStudio key={editing.id} d={custom ? live : shared(live)}
+      sources={individual ? available.filter(d => d.key !== live.key).map(d => hasTrayDesign(d.pref) ? d : shared(d)) : undefined}
       targets={single ? undefined : { value: editing.id, choices, select: open,
         follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}
       channelTitle={individual ? t("系统托盘图标") : heading} settings={s} dock={false} deferred={false}

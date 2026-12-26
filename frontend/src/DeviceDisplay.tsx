@@ -12,7 +12,10 @@ import { meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter, previewMeters, type MeterImage } from "./Levels"
-import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Preference, type Settings } from "./model"
+import {
+  call, defaultDockAppearance, followSharedTray, hasDockDesign, hasTrayDesign, iconsVisible,
+  type Device, type Preference, type Settings,
+} from "./model"
 import { IconPicker } from "./ProfileEditor"
 import { deviceIcon } from "./Devices"
 import { useDarkMode } from "./useAppTheme"
@@ -139,8 +142,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const location = p.display_location ?? "default"
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
     : location !== "taskbar"
-  const custom = image || (dock ? p.dock_color || p.dock_style || p.dock_icon || p.dock_size || p.dock_label
-    : p.tray_color || p.tray_style || p.tray_icon)
+  const custom = dock ? hasDockDesign(p) : hasTrayDesign(p)
   const samples = useSamples(kind, color, dark, !layout || inherited)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
@@ -166,9 +168,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     builtIn(dock ? { ...face, dock_color: next } : { ...face, tray_color: next })
   }
   const iconSize = dock ? { compact: 20, normal: 26, large: 31 }[size] : 32
-  const reset = () => builtIn(dock ?
-    { dock_layout: null, dock_icon: null, dock_style: null, dock_color: null, dock_size: null, dock_label: null } :
-    followSharedTray)
+  const reset = () => patch(dock ? defaultDockAppearance : followSharedTray)
   const resetLabel = <><RotateCcw size={14} />{t("恢复默认外观")}</>
   const openLabel = t(dock ? "设计任务栏图标" : "设计托盘图标")
   return <section className="channel-design" data-icon-channel={dock ? "taskbar" : "tray"} aria-label={title}>

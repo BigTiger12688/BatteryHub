@@ -4,7 +4,7 @@ use super::{
     Meter, Severity,
     canvas::Composition,
     composition::{reading, single_line},
-    icons::{Face, symbol},
+    icons::{self, Face, symbol},
 };
 use batteryhub::{
     Device,
@@ -183,6 +183,28 @@ impl Badge {
         }
     }
 
+    /// A native size preview for settings. The first two little-endian u16s
+    /// give physical width and height. WebView2 expects straight RGBA, unlike
+    /// the premultiplied BGRA sent to the actual taskbar window.
+    pub(crate) fn preview(&self, dpi: u32, light: bool, floating: bool) -> Vec<u8> {
+        let (width, height) = self.size(dpi.clamp(96, 768), 384);
+        let pixels = self.render(width, height, light, false, floating);
+        let mut data = Vec::with_capacity(4 + pixels.len());
+        data.extend_from_slice(&(width as u16).to_le_bytes());
+        data.extend_from_slice(&(height as u16).to_le_bytes());
+        for pixel in pixels.chunks_exact(4) {
+            let a = u32::from(pixel[3]);
+            let straight = |c: u8| ((u32::from(c) * 255 + a / 2) / a.max(1)).min(255) as u8;
+            data.extend_from_slice(&[
+                straight(pixel[2]),
+                straight(pixel[1]),
+                straight(pixel[0]),
+                pixel[3],
+            ]);
+        }
+        data
+    }
+
     /// Top-down premultiplied BGRA, ready for UpdateLayeredWindow / AC_SRC_ALPHA.
     pub(crate) fn render(
         &self,
@@ -261,10 +283,7 @@ impl Badge {
                 (false, _, _) => muted,
                 (_, true, Severity::Normal) => [25, 33, 45],
                 (_, false, Severity::Normal) => [248, 250, 255],
-                (_, true, Severity::Low) => [137, 69, 0],
-                (_, false, Severity::Low) => [255, 209, 101],
-                (_, true, _) => [173, 26, 48],
-                (_, false, _) => [255, 135, 151],
+                (_, _, level) => icons::alert_text(level, if light { [244; 3] } else { [32; 3] }),
             };
             let value_x = if self.name.is_empty() {
                 0
@@ -591,6 +610,39 @@ pub(crate) fn example_layout(
 mod tests {
     use super::*;
     use batteryhub::DeviceIcon;
+
+    #[test]
+    fn previews_match_the_rendered_device_badge_at_each_scale() {
+        let d = mouse(28);
+        let mut s = Settings::default();
+        for custom in [false, true] {
+            if custom {
+                s.edit(&d.key).dock_layout = Some(example_layout(128, 34, "shape"));
+            }
+            let badge = Badge::new(&d, &s);
+            for (dpi, light, floating) in [
+                (96, true, true),
+                (120, false, false),
+                (144, true, false),
+                (192, false, true),
+                (288, true, true),
+            ] {
+                let preview = badge.preview(dpi, light, floating);
+                let (w, h) = badge.size(dpi, 384);
+                assert_eq!(i32::from(u16::from_le_bytes([preview[0], preview[1]])), w);
+                assert_eq!(i32::from(u16::from_le_bytes([preview[2], preview[3]])), h);
+                assert_eq!(preview.len(), 4 + (w * h * 4) as usize);
+                let actual = badge.render(w, h, light, false, floating);
+                for (rgba, bgra) in preview[4..].chunks_exact(4).zip(actual.chunks_exact(4)) {
+                    assert_eq!(rgba[3], bgra[3]);
+                    for i in 0..3 {
+                        let premul = (u32::from(rgba[i]) * u32::from(rgba[3]) + 127) / 255;
+                        assert!(premul.abs_diff(u32::from(bgra[2 - i])) <= 1);
+                    }
+                }
+            }
+        }
+    }
 
     fn mouse(percent: i32) -> Device {
         Device {

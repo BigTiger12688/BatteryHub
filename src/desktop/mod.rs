@@ -671,6 +671,31 @@ async fn preview_tray_slots(
     })
 }
 
+// Show every device's actual taskbar appearance, even when it currently
+// lives only in the notification area. Rendering never changes placement.
+#[tauri::command]
+async fn preview_taskbar_icon(
+    state: State<'_, Runtime>,
+    key: String,
+    light: bool,
+    dpi: u32,
+    floating: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let badge = {
+        let monitor = state.guard();
+        let device = monitor
+            .devices
+            .iter()
+            .find(|d| d.key == key)
+            .ok_or_else(|| "未找到设备".to_string())?;
+        crate::shell_tray::dock::Badge::from_monitor(device, &monitor)
+    };
+    let pixels = tauri::async_runtime::spawn_blocking(move || badge.preview(dpi, light, floating))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
+}
+
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 enum IconReading {
@@ -1371,6 +1396,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         assistant,
         preview_meters,
         preview_tray_slots,
+        preview_taskbar_icon,
         preview_icon_layout,
         desk_bar::taskbars,
         window_lifecycle::window_ready,

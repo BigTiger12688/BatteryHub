@@ -66,20 +66,25 @@ struct Canvas {
 }
 
 impl Canvas {
+    fn backing(&self, area: Region) -> Rgb {
+        // Sample before compositing this layer. A translucent backing
+        // also admits the taskbar behind the icon.
+        let idx = 4 * ((area.y + area.h / 2) * self.width + area.x + area.w / 2);
+        let p = &self.pixels[idx..idx + 4];
+        let taskbar = if self.light { [244; 3] } else { [32; 3] };
+        mix(taskbar, [p[0], p[1], p[2]], f32::from(p[3]) / 255.)
+    }
+
     fn ink(&self, layer: &IconLayer, area: Region, severity: Severity) -> Rgb {
         let warning = icons::warning_ink(severity).filter(|_| layer.warning);
+        if warning.is_some() && matches!(layer.kind.as_str(), "reading" | "name" | "text") {
+            return icons::alert_text(severity, self.backing(area));
+        }
         let ink = warning.unwrap_or_else(|| icons::accent(&layer.color));
         match layer.tone.as_deref() {
             Some("adaptive") => icons::visible_ink(ink, self.light),
             Some("foreground") if warning.is_none() => icons::foreground(self.light),
-            Some("contrast") if warning.is_none() => {
-                // Sample before compositing this layer. A translucent backing
-                // also admits the taskbar behind the icon.
-                let idx = 4 * ((area.y + area.h / 2) * self.width + area.x + area.w / 2);
-                let p = &self.pixels[idx..idx + 4];
-                let taskbar = if self.light { [244; 3] } else { [32; 3] };
-                icons::contrast(mix(taskbar, [p[0], p[1], p[2]], f32::from(p[3]) / 255.))
-            }
+            Some("contrast") if warning.is_none() => icons::contrast(self.backing(area)),
             _ => ink,
         }
     }

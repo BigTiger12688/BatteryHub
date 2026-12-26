@@ -9,6 +9,18 @@ export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
 export const maxItems = 24
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
 export const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
+export function iconColor(d: Device, settings: Settings, dock: boolean) {
+  return dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
+}
+
+// A design carries no device ID or data. Dynamic icon, name, charge and
+// history layers will be evaluated against the destination device.
+export function readIconDesign(d: Device, settings: Settings, dock: boolean) {
+  const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
+  const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
+  return { layout: saved ?? starter(d, settings, dock, iconColor(d, settings, dock), image), image }
+}
+
 export function fit(frame: Frame, item: IconLayer): IconLayer {
   const w = clamp(item.w, 1, frame.width), h = clamp(item.h, 1, frame.height)
   return { ...item, w, h, x: clamp(item.x, 0, frame.width - w), y: clamp(item.y, 0, frame.height - h) }

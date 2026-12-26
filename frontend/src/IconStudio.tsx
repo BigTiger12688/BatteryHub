@@ -1,5 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
-import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Dropdown, Header, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
   ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Maximize, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
@@ -8,8 +8,8 @@ import {
 import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
 import { iconReading } from "./reading"
 import {
-  clamp, denseGauge, fit, fitToCanvas, fonts, fresh, maxItems, meterFaces, nextId, rotatePresetBar, starter,
-  symbolFaces, words, type Frame,
+  clamp, denseGauge, fit, fitToCanvas, fonts, fresh, iconColor, maxItems, meterFaces, nextId,
+  readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
 } from "./IconPresets"
 import { ImageImport } from "./IconImage"
 import { ConfirmAction } from "./Feedback"
@@ -28,6 +28,7 @@ import "./IconStudio.css"
 type Props = {
   d: Device
   channelTitle?: string
+  sources?: Device[]
   targets?: {
     value: string
     choices: { id: string; label: string }[]
@@ -225,15 +226,11 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
   </div>
 }
 
-export function IconStudio({ d, dock, channelTitle, targets, settings, deferred, onClose, onSave }: Props) {
-  const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
+export function IconStudio({ d, dock, channelTitle, targets, sources, settings, deferred, onClose, onSave }: Props) {
+  const color = iconColor(d, settings, dock)
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
-  const [draft, setDraft] = useState<Draft>(() => {
-    const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
-    const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
-    return { layout: saved ?? starter(d, settings, dock, color, image), image }
-  })
+  const [draft, setDraft] = useState<Draft>(() => readIconDesign(d, settings, dock))
   const [selected, selectLayer] = useState<string>()
   const [panel, showPanel] = useState<typeof panels[number][0]>("library")
   const inspector = useRef<HTMLElement>(null)
@@ -363,6 +360,16 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
     select(undefined)
     showPanel("stack")
     setZoom(1)
+  }
+  function copyFrom(key: string) {
+    const source = sources?.find(s => s.key === key)
+    if (!source || source.key === d.key) return
+    const design = readIconDesign(source, settings, dock)
+    if (sameDesignData(design, draft)) return
+    commit(structuredClone(design.layout), "", design.image)
+    select(undefined)
+    setZoom(1)
+    showPanel("stack")
   }
   function resize(frame: Frame) {
     commit({ ...layout, ...frame, items: items.map(l => fit(frame, l)) })
@@ -545,11 +552,13 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
                       </ListBox.Item>)}
                   </ListBox></Select.Popover>
                 </Select>
-                {targets.follow && <ConfirmAction title={t("恢复跟随通用样式？")} accept={t("恢复跟随")}
-                    description={d.title + " · " + t("将清除此设备的独立托盘图标及未保存的修改。任务栏和卡片保持不变。")}
+                {targets.follow && <ConfirmAction title={t(dock ? "恢复任务栏默认外观？" : "恢复跟随通用样式？")}
+                    accept={t(dock ? "恢复默认外观" : "恢复跟随")} description={d.title + " · " + t(dock
+                      ? "将恢复此设备的任务栏图标和默认大小，放弃未保存的修改。位置、托盘和卡片保持不变。"
+                      : "将清除此设备的独立托盘图标及未保存的修改。任务栏和卡片保持不变。")}
                     disabled={saving} onConfirm={() => { if (targets.follow) void persist(targets.follow) }}>
                   <Button size="sm" variant="ghost" className="icon-follow" isDisabled={saving}>
-                    <RotateCcw size={13} />{t("恢复跟随")}
+                    <RotateCcw size={13} />{t(dock ? "恢复默认外观" : "恢复跟随")}
                   </Button>
                 </ConfirmAction>}
               </div> : <span><PanelBottom size={14} />{channel}{!channelTitle && " · " + d.title}</span>}
@@ -599,6 +608,25 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
                 </div>
                 <ShapeShelf disabled={full} start={(e, shape) => start(e, { add: "shape", shape })}
                   insert={shape => insert(add("shape", undefined, undefined, shape))} />
+                {!!sources?.length && <Dropdown>
+                  <Button className="icon-copy-from" size="sm" variant="secondary" isDisabled={saving}>
+                    <Copy size={14} aria-hidden />{t("从设备复制")}<ChevronDown size={14} aria-hidden />
+                  </Button>
+                  <Dropdown.Popover className="tray-device-menu">
+                    <Dropdown.Menu aria-label={t("从设备复制")} onAction={id => copyFrom(String(id))}>
+                      <Dropdown.Section>
+                        <Header>{t("复制到当前画布，保存后生效。")}</Header>
+                        {sources.map(source => {
+                          const saved = dock ? source.pref.dock_layout : source.pref.tray_layout
+                          return <Dropdown.Item key={source.key} id={source.key} textValue={source.title}>
+                            <Label className="min-w-0 truncate" title={source.title}>{source.title}</Label>
+                            {saved && <span className="text-xs text-muted shrink-0">{t("图层")} · {saved.items.length}</span>}
+                          </Dropdown.Item>
+                        })}
+                      </Dropdown.Section>
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown>}
               </section>
               <section className="icon-stack">
                 <div className="icon-stack-head">

@@ -75,17 +75,45 @@ pub(super) fn contrast(rgb: Rgb) -> Rgb {
     if luminance(rgb) >= 0.19 { DARK } else { LIGHT }
 }
 
+// A low-battery yellow meant for a solid shape is hard to read as small
+// text on a light taskbar. Use the same alert inks for native and editable
+// text, then account for a colored or translucent layer under the reading.
+pub(super) fn alert_text(severity: Severity, background: Rgb) -> Rgb {
+    let paper = luminance(background) + 0.05;
+    let light = paper >= 0.229;
+    let ink = match (severity, light) {
+        (Severity::Normal, _) => return foreground(light),
+        (Severity::Low, true) => [137, 69, 0],
+        (Severity::Low, false) => [255, 209, 101],
+        (Severity::Critical, true) => [169, 48, 0],
+        (Severity::Critical, false) => [255, 166, 107],
+        (Severity::Emergency, true) => [173, 26, 48],
+        (Severity::Emergency, false) => [255, 135, 151],
+    };
+    tune(ink, light, |c| {
+        let text = luminance(c) + 0.05;
+        if light {
+            paper / text >= 4.5
+        } else {
+            text / paper >= 4.5
+        }
+    })
+}
+
 // The thin track and symbol need contrast with both the taskbar and the
 // unfilled rail. Compare linear-light luminance: an arithmetic brightness
 // cap leaves saturated green and cyan almost invisible on a pale taskbar.
 pub(super) fn visible_ink(ink: Rgb, light: bool) -> Rgb {
-    let legible = |c| {
+    tune(ink, light, |c| {
         if light {
             luminance(c) <= 0.22
         } else {
             luminance(c) >= 0.23
         }
-    };
+    })
+}
+
+fn tune(ink: Rgb, light: bool, legible: impl Fn(Rgb) -> bool) -> Rgb {
     if legible(ink) {
         return ink;
     }
@@ -505,6 +533,23 @@ mod tests {
         for stage in [Severity::Low, Severity::Critical, Severity::Emergency] {
             let ink = warning_ink(stage).unwrap();
             assert_eq!(visible_ink(ink, false), ink);
+        }
+    }
+
+    #[test]
+    fn small_alert_digits_keep_text_contrast_over_custom_plates() {
+        for level in [Severity::Low, Severity::Critical, Severity::Emergency] {
+            for r in (0..=255).step_by(17) {
+                for g in (0..=255).step_by(17) {
+                    for b in (0..=255).step_by(17) {
+                        let backing = [r, g, b];
+                        let ink = alert_text(level, backing);
+                        let x = luminance(ink) + 0.05;
+                        let y = luminance(backing) + 0.05;
+                        assert!(x.max(y) / x.min(y) >= 4.5, "{ink:?} on {backing:?}");
+                    }
+                }
+            }
         }
     }
 

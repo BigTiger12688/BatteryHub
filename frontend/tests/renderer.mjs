@@ -37,6 +37,7 @@ function installMock() {
   window.setDeviceState = (i, state) => { Object.assign(devices[i], state); window.fire("changed") }
   window.previewRequests = []
   window.canvasRequests = []
+  window.badgeRequests = []
   window.__TAURI_INTERNALS__ = {
     metadata: {currentWindow:{label:"main"},currentWebview:{label:"main"}},
     transformCallback: cb => callbacks.push(cb)-1,
@@ -74,6 +75,18 @@ function installMock() {
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
         return {source:source?.key??null,icons:slots.map(key=>[key,new Array(64*64*4).fill(128)])}
+      }
+      if (cmd==="preview_taskbar_icon") {
+        window.badgeRequests.push(args)
+        const device=devices.find(d=>d.key===args.key)
+        const layout=device.pref.dock_layout
+        const width=Math.round((layout?.width ?? 81)*args.dpi/96)
+        const height=Math.round((layout?.height ?? 34)*args.dpi/96)
+        const bytes=new Uint8Array(4 + width*height*4).fill(device.percent)
+        const header=new DataView(bytes.buffer)
+        header.setUint16(0,width,true)
+        header.setUint16(2,height,true)
+        return bytes.buffer
       }
       if (cmd==="preview_icon_layout") {
         const s = args.sample
@@ -504,6 +517,12 @@ async function checkTrayModes(page) {
   await page.getByRole("menuitem",{name:/^Test 17 跟随通用/}).click()
   await target.filter({hasText:"Test 17"}).waitFor()
   assert.deepEqual(await layers(),["icon","bar"])
+  await press("从设备复制",icon)
+  await page.getByRole("menuitem",{name:/^Test 16 图层/}).click()
+  assert.deepEqual(await layers(),["icon","bar","ring"])
+  await press("撤销",icon)
+  assert.deepEqual(await layers(),["icon","bar"])
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k17.tray_layout),null)
   await press("取消设计",icon)
   await icon.waitFor({state:"detached"})
   await page.evaluate(()=>{window.resume();window.resume=undefined})
@@ -548,6 +567,90 @@ async function checkTrayModes(page) {
   await active("数字")
   await focus("自动显示最低电量")
   assert.equal((await prefs()).tray_focus,null)
+}
+
+async function checkTaskbarDesigner(page) {
+  const icon = page.locator(".icon-studio")
+  const btn = (name, area=icon) => area.getByRole("button",{name,exact:true})
+  const pref = key => page.evaluate(key=>window.devicePrefs[key],key)
+  const open = n => btn("设计任务栏图标 · Test "+n,page).click()
+  const target = icon.getByRole("button",{name:/设计对象$/})
+  const switchTo = async n => {
+    await target.click()
+    await page.getByRole("option",{name:"任务栏图标 · Test "+n,exact:true}).click()
+  }
+  const marks = () => icon.locator(".icon-hit").evaluateAll(els=>els.map(el=>el.dataset.layerKind))
+  const row = n => page.locator('[data-taskbar-design="k'+n+'"]')
+  await row(0).scrollIntoViewIfNeeded()
+  await page.waitForFunction(()=>document.querySelector('[data-taskbar-design="k0"] canvas')?.width===Math.round(81*devicePixelRatio))
+  assert(!(await page.evaluate(()=>window.badgeRequests.some(s=>s.key==="k17"))),"off-screen previews stay lazy")
+  const first = await pref("k0"), a = await pref("k16"), b = await pref("k17")
+  const search=page.locator(".taskbar-device-tools").getByRole("searchbox")
+  await search.fill("test 16")
+  await row(0).waitFor({state:"detached"})
+  assert.equal(await page.locator("[data-taskbar-design]").count(),1)
+  await open(16)
+  await target.filter({hasText:"Test 16"}).waitFor()
+  assert.deepEqual(await marks(),["icon","reading"])
+  await btn("清空画布").click()
+  await icon.locator("[data-add=text]").click()
+  await icon.getByLabel("文字内容",{exact:true}).fill("A16")
+  await page.evaluate(()=>{
+    window.resume=undefined
+    window.blockNext=true
+    window.fire("changed")
+  })
+  await page.waitForFunction(()=>!!window.resume)
+  await switchTo(17)
+  await btn("保存并切换",page.getByRole("alertdialog")).click()
+  await target.filter({hasText:"Test 17"}).waitFor()
+  assert.deepEqual(await marks(),["icon","reading"])
+  await btn("从设备复制").click()
+  await page.getByRole("menuitem",{name:/^Test 16 图层/}).click()
+  assert.deepEqual(await marks(),["text"])
+  assert.deepEqual(await pref("k17"),b)
+  await btn("撤销").click()
+  assert.deepEqual(await marks(),["icon","reading"])
+  await btn("重做").click()
+  await icon.locator("[data-layer-kind=text]").click()
+  const field=icon.getByLabel("文字内容",{exact:true})
+  assert.equal(await field.inputValue(),"A16")
+  await field.fill("B17")
+  await page.evaluate(()=>window.rejectDesign=true)
+  await btn("保存设计").click()
+  await icon.getByText(/Save failed/).waitFor()
+  assert.deepEqual(await pref("k17"),b)
+  await page.evaluate(()=>window.rejectDesign=false)
+  await btn("保存设计").click()
+  await icon.waitFor({state:"detached"})
+  const searchControl=page.locator(".taskbar-device-tools .search-field__group")
+  assert(await searchControl.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await searchControl.getByRole("button").click()
+  assert.equal(await search.inputValue(),"")
+  await open(17)
+  await icon.locator("[data-layer-kind=text]").waitFor()
+  assert.equal((await pref("k16")).dock_layout.items[0].text,"A16")
+  assert.equal((await pref("k17")).dock_layout.items[0].text,"B17")
+  assert.deepEqual((await pref("k16")).tray_layout,a.tray_layout)
+  await page.evaluate(()=>{window.resume();window.resume=undefined})
+  await btn("恢复默认外观").click()
+  await btn("取消",page.getByRole("alertdialog")).click()
+  assert.equal((await pref("k17")).dock_layout.items[0].text,"B17")
+  await btn("恢复默认外观").click()
+  await btn("恢复默认外观",page.getByRole("alertdialog")).click()
+  await icon.waitFor({state:"detached"})
+  const reset=await pref("k17")
+  for(const k of ["dock_layout","dock_icon","dock_style","dock_image","dock_color","dock_label","dock_size"]) assert.equal(reset[k],null)
+  for(const k of ["display_location","tray_layout","show_offline_icons","dock_position","dock_floating"]) assert.deepEqual(reset[k],b[k])
+  assert.deepEqual(await pref("k0"),first)
+  const original=page.viewportSize()
+  for(const width of [480,720,1120]) {
+    await page.setViewportSize({width,height:620})
+    await row(16).scrollIntoViewIfNeeded()
+    assert(await row(16).evaluate(node=>[node,node.parentNode,node.closest(".taskbar-devices")]
+      .every(el=>el.scrollWidth<=el.clientWidth+1)), "taskbar design row fits at "+width)
+  }
+  await page.setViewportSize(original)
 }
 
 async function checkZoomedIcon(page, studio) {
@@ -1225,6 +1328,7 @@ async function personalization(page) {
   await showSleeping.click()
   await page.waitForFunction(()=>window.preferences.show_sleeping_icons===true)
   await tab("任务栏与屏幕")
+  await checkTaskbarDesigner(page)
   await button("Test 1 · 位置与大小").click()
   await selected(device,"位置与大小")
   assert.equal(await device.locator(".channel-design:visible").count(),0)
