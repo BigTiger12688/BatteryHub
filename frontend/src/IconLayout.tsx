@@ -33,30 +33,34 @@ export type IconLayer = {
 }
 export type IconLayout = { version: 1; width: number; height: number; items: IconLayer[] }
 
+export type PreviewReading = "sample" | "device" | "offline" | "unknown"
 type PreviewProps = {
   d: Device
   dock: boolean
   layout: IconLayout
   image?: string | null
   percent: number
+  reading?: PreviewReading
   light?: boolean
 }
 
 // Use exactly the same glyphs, Windows fonts, alpha and battery colors as
 // the installed icon. Keep only the latest pending drag frame per canvas.
-export function IconPreview({ d, dock, layout, image, percent, light = false }: PreviewProps) {
+export function IconPreview({ d, dock, layout, image, percent, reading = "sample", light = false }: PreviewProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const repaint = useRef<() => void>(() => {})
   const [failed, fail] = useState(false)
   const kind = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const name = d.pref.alias?.trim() || d.name || d.title
-  const request = { key: d.key, kind, name, dock, layout, percent, light,
+  const request = { key: d.key, kind, name, dock, layout, percent, light, reading,
     image: layout.items.some(item => item.kind === "image") ? image : null }
+  const live = reading === "device" ? d : undefined
   const latest = useRef(request)
   useLayoutEffect(() => {
     latest.current = request
     repaint.current()
-  }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt])
+  }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt, reading,
+    live?.connected, live?.live, live?.holding, live?.level, live?.percent, live?.charging, live?.full, live?.hardwareLow])
 
   useLayoutEffect(() => {
     const canvas = ref.current!

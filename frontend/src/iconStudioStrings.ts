@@ -47,6 +47,8 @@ export const iconStudioStrings: Record<string, string> = {
   "请选择一个有效的字体名称。": "Enter a font family name.",
   "原尺寸": "Actual size",
   "示例电量": "Sample charge",
+  "设备读数": "Device reading",
+  "预览状态": "Preview state",
   "浅色背景": "Light background",
   "深色背景": "Dark background",
   "设备图案": "Device symbol",

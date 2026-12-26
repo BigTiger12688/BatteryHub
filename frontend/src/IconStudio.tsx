@@ -5,7 +5,8 @@ import {
   ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
   RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react"
-import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
+import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
+import { iconReading } from "./reading"
 import { clamp, fit, fonts, fresh, maxItems, meterFaces, nextId, starter, symbolFaces, words, type Frame } from "./IconPresets"
 import { ImageImport } from "./IconImage"
 import { ConfirmAction } from "./Feedback"
@@ -52,6 +53,7 @@ const tones = [
   ["foreground", "跟随任务栏文字"], ["contrast", "与下层颜色对比"],
 ] as const
 const panels = [["library", "元素"], ["stack", "图层"], ["properties", "属性"]] as const
+const readings = { sample: "示例电量", device: "设备读数", unknown: "暂无读数", offline: "未连接" } as const
 
 function bounds(layout: IconLayout, item: IconLayer) {
   return {
@@ -239,6 +241,7 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
   const [confirmClose, setConfirmClose] = useState<{ proceed: () => void; switching: boolean }>()
   const saveButton = useRef<HTMLButtonElement>(null)
   const [percent, setPercent] = useState(76)
+  const [reading, setReading] = useState<PreviewReading>("sample")
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState("")
   const [light, setLight] = useState(false)
@@ -510,7 +513,7 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
       }
     }
   }
-  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} light={light} />
+  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} reading={reading} light={light} />
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
@@ -649,7 +652,28 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
                 <div className="icon-real" data-light={light} title={t("原尺寸")}>
                   <div style={{ width: dock ? width : 16, height: dock ? height : 16 }}>{render}</div>
                 </div>
-                <Scale label={t("示例电量")} value={percent} min={0} max={100} set={setPercent} />
+                <div className="icon-reading-control">
+                  <Dropdown>
+                    <Button variant="ghost" size="sm" aria-label={t("预览状态") + " · " + t(readings[reading])}>
+                      {t(readings[reading])}<ChevronDown size={13} />
+                    </Button>
+                    <Dropdown.Popover>
+                      <Dropdown.Menu aria-label={t("预览状态")} onAction={id => setReading(id as PreviewReading)}>
+                        {(Object.keys(readings) as PreviewReading[]).filter(id => id !== "device" || d.key).map(id =>
+                          <Dropdown.Item key={id} id={id} textValue={t(readings[id])}>
+                            <Label>{t(readings[id])}</Label>{id === reading && <Check size={14} aria-hidden />}
+                          </Dropdown.Item>)}
+                      </Dropdown.Menu>
+                    </Dropdown.Popover>
+                  </Dropdown>
+                  {reading === "sample" ?
+                    <Slider aria-label={t("示例电量")} value={percent} minValue={0} maxValue={100}
+                      onChange={n => typeof n === "number" && setPercent(n)}>
+                      <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                    </Slider> : <span className="truncate" title={d.title}>{d.title}</span>}
+                  <span>{reading === "sample" ? percent + "%" : reading === "device" ? iconReading(d) :
+                    reading === "offline" ? "×" : "—"}</span>
+                </div>
               </section>
               <section className="icon-properties" ref={inspector}>
                 {dock && <>

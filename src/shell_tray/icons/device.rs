@@ -119,7 +119,7 @@ pub(super) fn image(
     light: bool,
 ) -> Image<'static> {
     let main = if meter.pct.is_none() {
-        [135, 146, 161]
+        super::IDLE_SYMBOL
     } else {
         super::foreground(light)
     };

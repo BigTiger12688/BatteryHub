@@ -32,6 +32,43 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
 }
 
 impl Composition {
+    pub(crate) fn draft(
+        layout: Arc<IconLayout>,
+        image: Option<Arc<str>>,
+        icon: DeviceIcon,
+        name: &str,
+    ) -> Self {
+        Self {
+            layout,
+            image,
+            icon,
+            name: single_line(name),
+            reading: "—".into(),
+            available: false,
+            pct: None,
+            severity: Severity::Normal,
+            charts: Default::default(),
+        }
+    }
+
+    pub(crate) fn use_device(&mut self, d: &Device, s: &Settings) {
+        self.available = d.live() || d.holding();
+        self.reading = reading(d, s);
+        // A named level can be a current, meaningful reading but its sort
+        // weight is never a measurable percentage for bars or numbers.
+        self.pct = (self.available && d.level.is_empty()).then_some(d.percent as u8);
+        self.severity = if self.available {
+            Severity::measured(
+                &d.level,
+                d.percent,
+                s.display_levels(&d.key),
+                hardware_warning(d),
+            )
+        } else {
+            Severity::Normal
+        };
+    }
+
     pub(crate) fn load_charts(&mut self, m: &batteryhub::monitor::Monitor, key: &str) {
         self.charts.clear();
         for chart in self
@@ -97,30 +134,13 @@ impl Composition {
         } else {
             None
         };
-        let current = d.live() || d.holding();
-        Some(Self {
-            layout: layout.clone(),
-            charts: Default::default(),
-            image,
-            icon: icon
-                .or_else(|| s.devices.get(&d.key).and_then(|p| p.display_icon))
-                .or(d.icon)
-                .unwrap_or_else(|| symbol(&d.kind)),
-            name: single_line(s.name(d)),
-            reading: reading(d, s),
-            // Named battery levels have a sorting weight, never a percentage.
-            pct: (current && d.level.is_empty()).then_some(d.percent as u8),
-            severity: if current {
-                Severity::measured(
-                    &d.level,
-                    d.percent,
-                    s.display_levels(&d.key),
-                    hardware_warning(d),
-                )
-            } else {
-                Severity::Normal
-            },
-        })
+        let icon = icon
+            .or_else(|| s.devices.get(&d.key).and_then(|p| p.display_icon))
+            .or(d.icon)
+            .unwrap_or_else(|| symbol(&d.kind));
+        let mut composition = Self::draft(layout.clone(), image, icon, s.name(d));
+        composition.use_device(d, s);
+        Some(composition)
     }
 }
 
@@ -172,6 +192,7 @@ mod tests {
             for dock in [false, true] {
                 let c = Composition::from_device(d, &s, dock).unwrap();
                 assert_eq!(c.reading, text);
+                assert_eq!(c.available, !matches!(text, "×" | "—"));
                 assert_eq!(c.pct, pct);
                 assert_eq!(c.severity, severity);
             }

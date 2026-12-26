@@ -20,6 +20,8 @@ pub(crate) fn symbol(kind: &str) -> DeviceIcon {
 }
 
 pub(super) const NATIVE_SIDE: usize = 64;
+pub(super) const IDLE_SYMBOL: Rgb = [135, 146, 161];
+pub(super) const IDLE_ACCENT: Rgb = [148, 163, 184];
 type Rgb = [u8; 3];
 const DARK: Rgb = [15, 21, 32];
 const LIGHT: Rgb = [252, 253, 255];
@@ -112,7 +114,7 @@ impl Face {
     ) -> Self {
         let ink = warning_ink(meter.severity).unwrap_or_else(|| {
             if meter.pct.is_none() {
-                [148, 163, 184]
+                IDLE_ACCENT
             } else {
                 accent(color)
             }

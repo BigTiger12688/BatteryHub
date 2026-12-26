@@ -11,7 +11,7 @@ import { sampleDevice } from "./StudioSample"
 import { localizeMessage, t } from "./i18n"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
-import { formatReading } from "./reading"
+import { iconReading } from "./reading"
 import { useDarkMode } from "./useAppTheme"
 
 type Props = {
@@ -216,8 +216,7 @@ function Profile({ snap, change, save }: Props) {
   if (editing && !choices.some(c => c.id === editing.id)) {
     choices.push({ id: editing.id, label: t("仅此设备") + " · " + editing.device.title })
   }
-  const describe = (d?: Device) => d ? d.title + " · " +
-    (d.holding && !d.level ? "≈" : "") + formatReading(d) : t("暂无实时读数")
+  const describe = (d?: Device) => d ? d.title + " · " + iconReading(d) : t("暂无实时读数")
   const heading = t(single ? "合并图标" : "通用样式")
   useEffect(() => {
     let disposed = false

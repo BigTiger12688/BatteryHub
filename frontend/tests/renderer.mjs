@@ -339,6 +339,23 @@ async function checkTrayModes(page) {
   await tray.locator("[data-device-icon=k17]").click()
   const target = icon.getByRole("button", { name: /设计对象$/ })
   await target.filter({hasText:"仅此设备 · Test 17"}).waitFor()
+  const previewState = async (name, mode) => {
+    await icon.getByRole("button",{name:/^预览状态 · /}).click()
+    await page.getByRole("menuitem",{name,exact:true}).click()
+    await page.waitForFunction(reading=>window.canvasRequests.some(s=>s.key==="k17" && s.reading===reading), mode)
+  }
+  await previewState("未连接","offline")
+  await previewState("暂无读数","unknown")
+  await previewState("设备读数","device")
+  await icon.locator(".icon-reading-control").getByText("66%",{exact:true}).waitFor()
+  await page.evaluate(()=>window.setDeviceState(17,{connected:false,live:false}))
+  await icon.locator(".icon-reading-control").getByText("未连接",{exact:true}).waitFor()
+  await page.evaluate(()=>window.setDeviceState(17,{connected:true,live:true}))
+  await previewState("示例电量","sample")
+  await icon.getByRole("slider",{name:"示例电量",exact:true}).press("Home")
+  await page.waitForFunction(()=>window.canvasRequests.some(s=>s.key==="k17" && s.reading==="sample" && s.percent===0))
+  assert(!await page.evaluate(()=>window.devicePrefs.k17.tray_layout))
+  assert(await icon.getByRole("button",{name:"撤销",exact:true}).isDisabled())
   await icon.locator("[data-add=text]").click()
   await icon.getByLabel("文字内容",{exact:true}).fill("B17")
   const switchTo = async label => {

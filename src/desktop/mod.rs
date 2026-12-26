@@ -671,6 +671,16 @@ async fn preview_tray_slots(
     })
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum IconReading {
+    #[default]
+    Sample,
+    Device,
+    Offline,
+    Unknown,
+}
+
 #[derive(serde::Deserialize)]
 struct IconSample {
     key: String,
@@ -679,6 +689,8 @@ struct IconSample {
     dock: bool,
     #[serde(default)]
     light: bool,
+    #[serde(default)]
+    reading: IconReading,
     percent: u8,
     layout: std::sync::Arc<batteryhub::monitor::IconLayout>,
     image: Option<std::sync::Arc<str>>,
@@ -704,26 +716,33 @@ async fn preview_icon_layout(
     {
         return Err("无效的设备设置".into());
     }
-    let mut composition = crate::shell_tray::canvas::Composition {
-        layout: sample.layout,
-        image: sample.image,
-        icon: crate::shell_tray::device_symbol(&sample.kind),
-        name: sample
-            .name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(96)
-            .collect(),
-        reading: format!("{}%", sample.percent),
-        pct: Some(sample.percent),
-        severity: batteryhub::alerts::Severity::Normal,
-        charts: Default::default(),
-    };
+    let mut composition = crate::shell_tray::canvas::Composition::draft(
+        sample.layout,
+        sample.image,
+        crate::shell_tray::device_symbol(&sample.kind),
+        &sample.name,
+    );
     {
         let m = state.guard();
-        let levels = m.settings.display_levels(&sample.key);
-        composition.severity = batteryhub::alerts::Severity::at(i32::from(sample.percent), levels);
-        if m.devices.iter().any(|d| d.key == sample.key) {
+        let device = m.devices.iter().find(|d| d.key == sample.key);
+        match sample.reading {
+            IconReading::Sample => {
+                let levels = m.settings.display_levels(&sample.key);
+                composition.available = true;
+                composition.pct = Some(sample.percent);
+                composition.reading = format!("{}%", sample.percent);
+                composition.severity =
+                    batteryhub::alerts::Severity::at(i32::from(sample.percent), levels);
+            }
+            IconReading::Device => {
+                if let Some(d) = device {
+                    composition.use_device(d, &m.settings);
+                }
+            }
+            IconReading::Offline => composition.reading = "×".into(),
+            IconReading::Unknown => {}
+        }
+        if device.is_some() {
             composition.load_charts(&m, &sample.key);
         }
     }

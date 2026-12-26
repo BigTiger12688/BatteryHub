@@ -20,6 +20,7 @@ pub(crate) struct Composition {
     pub icon: DeviceIcon,
     pub name: String,
     pub reading: String,
+    pub available: bool,
     pub pct: Option<u8>,
     pub severity: Severity,
     pub charts: std::collections::BTreeMap<u16, Vec<batteryhub::history::ChartPoint>>,
@@ -190,7 +191,13 @@ impl Composition {
 
     fn layer(&self, canvas: &mut Canvas, item: &IconLayer, area: Region, scale: f32) {
         let kind = item.kind.as_str();
-        let ink = canvas.ink(item, area, self.severity);
+        let ink = match (self.available, kind, item.tone.as_deref()) {
+            (false, "icon", Some("foreground")) => icons::IDLE_SYMBOL,
+            (false, "icon", Some("adaptive")) => {
+                icons::visible_ink(icons::IDLE_ACCENT, canvas.light)
+            }
+            _ => canvas.ink(item, area, self.severity),
+        };
         let track = |light| {
             if item.track_auto == Some(true) {
                 icons::rail(light)
@@ -294,7 +301,38 @@ impl Composition {
                 let track = track(canvas.light);
                 let (cx, cy) = (area.w as f32 * 0.5, area.h as f32 * 0.5);
                 let radius = (f32::from(item.radius) * scale).min(cx.min(cy));
-                let end = progress * area.w as f32;
+                let signals = item.track_auto == Some(true) && kind == "bar";
+                let end = if signals && progress > 0. {
+                    (progress * area.w as f32).max((area.w as f32 / 14.).max(1.))
+                } else {
+                    progress * area.w as f32
+                };
+                // Keep the native device rail's three dots for missing
+                // readings and its single warning dot for a measured zero.
+                // A wide battery interior gets a dash or a vertical stroke.
+                if signals && self.pct.unwrap_or_default() == 0 {
+                    let empty = self.pct.is_none();
+                    let tint = if empty && !self.available {
+                        icons::IDLE_SYMBOL
+                    } else {
+                        ink
+                    };
+                    let rail = cx >= 3. * cy;
+                    let r = if rail { cy * 0.88 } else { cx.min(cy) * 0.20 };
+                    let r = r.max(0.72);
+                    canvas.paint(area, item.opacity, |x, y| {
+                        let x = (x as f32 + 0.5 - cx).abs();
+                        let y = (y as f32 + 0.5 - cy).abs();
+                        let distance = match (rail, empty) {
+                            (true, true) => x.min((x - cx * 4. / 7.).abs()).hypot(y),
+                            (true, false) => x.hypot(y),
+                            (false, true) => (x - 0.35 * cx).max(0.).hypot(y),
+                            (false, false) => x.hypot((y - 0.74 * cy).max(0.)),
+                        };
+                        pixel(tint, r + 0.5 - distance)
+                    });
+                    return;
+                }
                 canvas.paint(area, item.opacity, |x, y| {
                     let dx = (x as f32 + 0.5 - cx).abs() - cx + radius;
                     let dy = (y as f32 + 0.5 - cy).abs() - cy + radius;
@@ -315,11 +353,19 @@ impl Composition {
                 let track = track(canvas.light);
                 let radius = area.w as f32 * 0.5;
                 let inner = radius - size;
+                let signals = item.track_auto == Some(true);
                 let (sin, cos) = (progress * TAU).sin_cos();
                 canvas.paint(area, item.opacity, |x, y| {
                     let dx = x as f32 + 0.5 - radius;
                     let dy = y as f32 + 0.5 - radius;
                     let distance = dx.hypot(dy);
+                    if signals && self.pct.is_none() && inner > 1. && distance < inner {
+                        let r = (inner * 0.18).max(0.65);
+                        let dash = (dx.abs() - inner * 0.43).max(0.).hypot(dy);
+                        if dash < r + 0.5 {
+                            return pixel(icons::IDLE_SYMBOL, r + 0.5 - dash);
+                        }
+                    }
                     let outer = radius + 0.5 - distance;
                     let coverage = if inner > 0. {
                         outer.min(distance - inner + 0.5)
@@ -329,7 +375,10 @@ impl Composition {
                     // Clockwise from twelve o'clock. Two signed half-planes
                     // give antialiased ends without a per-pixel angle lookup.
                     let end = -cos * dx - sin * dy;
-                    let t = if progress == 0. {
+                    let t = if signals && self.pct == Some(0) {
+                        let half = size.min(radius) * 0.5;
+                        half + 0.5 - dx.hypot(dy + radius - half)
+                    } else if progress == 0. {
                         0.
                     } else if progress == 1. {
                         1.
@@ -367,6 +416,7 @@ mod tests {
             icon: DeviceIcon::Mouse,
             name: "Desk".into(),
             reading: "25%".into(),
+            available: true,
             pct: Some(25),
             severity: Severity::Normal,
             charts: Default::default(),
@@ -643,6 +693,38 @@ mod tests {
                         "{kind} gap at {side}"
                     );
                     assert!(pixels[gap..].chunks_exact(4).any(|px| px[3] > 127));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_samples_differ_from_zero_and_keep_literal_artwork() {
+        for tone in ["foreground", "adaptive"] {
+            let mut c = sample("icon");
+            first(&mut c).tone = Some(tone.into());
+            let normal = c.render(64, 64);
+            c.pct = None;
+            assert_eq!(normal, c.render(64, 64), "online named level");
+            c.available = false;
+            assert_ne!(normal, c.render(64, 64));
+            first(&mut c).tone = None;
+            let literal = c.render(64, 64);
+            c.available = true;
+            assert_eq!(literal, c.render(64, 64));
+        }
+        for (kind, height) in [("bar", 8), ("bar", 40), ("ring", 64)] {
+            let mut c = sample(kind);
+            first(&mut c).track_auto = Some(true);
+            first(&mut c).h = height;
+            for side in [16, 20, 24, 32, 48, 64] {
+                let mut results = std::collections::HashSet::new();
+                for pct in [None, Some(0), Some(1), Some(100)] {
+                    c.pct = pct;
+                    c.available = pct.is_some();
+                    let px = c.render(side, side);
+                    assert!(px.chunks_exact(4).any(|p| p[3] > 0));
+                    assert!(results.insert(px), "{kind} {height} {side} {pct:?}");
                 }
             }
         }
