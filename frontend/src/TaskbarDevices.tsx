@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { Button, Card, SearchField } from "@heroui/react"
+import { Button, Card } from "@heroui/react"
+import { deviceMatcher } from "./deviceMatcher"
+import { DeviceSearch } from "./DeviceSearch"
 import { ChevronRight, Monitor, PencilRuler } from "lucide-react"
 import { t } from "./i18n"
 import { call, hasDockDesign, type Device, type Settings, type Snapshot } from "./model"
@@ -87,9 +89,8 @@ export function TaskbarDevices({ snap, names, open }: {
   const dark = useDarkMode(settings.dark)
   const available = devices.filter(d => !d.pref.hidden)
   const [query, search] = useState("")
-  const term = query.trim().toLowerCase()
-  const shown = term ? available.filter(d =>
-    [names.get(d.key), d.name, d.via, d.kind].join(" ").toLowerCase().includes(term)) : available
+  const matches = deviceMatcher(query, t)
+  const shown = available.filter(d => matches(d, names.get(d.key)))
   const [editing, edit] = useState<Device>()
   const live = editing && (available.find(d => d.key === editing.key) ?? editing)
   const choices = available.map(d => ({ id: deviceId(d), label: t("任务栏图标") + " · " + names.get(d.key) }))
@@ -101,13 +102,7 @@ export function TaskbarDevices({ snap, names, open }: {
       <Card.Title className="settings-title flex items-center gap-2">
         <Monitor size={17} aria-hidden />{t("设备外观与位置")}
       </Card.Title>
-      {(available.length > 4 || query) && <SearchField aria-label={t("搜索设备")} value={query} onChange={search}>
-        <SearchField.Group>
-          <SearchField.SearchIcon />
-          <SearchField.Input placeholder={t("搜索设备")} />
-          <SearchField.ClearButton />
-        </SearchField.Group>
-      </SearchField>}
+      {(available.length > 4 || query) && <DeviceSearch value={query} onChange={search} />}
     </div>
     <p className="display-caption">{shown.length
       ? t("点击预览设计任务栏图标。保存只修改这台设备的外观，显示位置保持不变。") : t("未找到设备")}</p>

@@ -18,6 +18,7 @@ import { action, iconsVisible, type Device, type Snapshot } from "./model"
 import { t, dateLocale } from "./i18n"
 import { deviceLevels, warningLabel } from "./thresholds"
 import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
+import { deviceMatcher } from "./deviceMatcher"
 import { fontStyle, needsFontInfo } from "./StudioFonts"
 import { useStudioFonts } from "./useStudioFonts"
 import type { Levels } from "./model"
@@ -493,13 +494,13 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
   const [filter, setFilter] = useState("all")
   const layouts = useMemo(() => readLayouts(settings.card_layouts), [settings.card_layouts])
   const counts: Record<string, number> = { all: 0, online: 0, sleep: 0, offline: 0, hidden: 0 }
-  const search = query.trim().toLowerCase()
+  const matches = deviceMatcher(query, t)
   const shown = devices.filter(d => {
     const state = d.pref.hidden ? "hidden" : phase(d)
     counts[state]++
     if (!d.pref.hidden) counts.all++
     if (filter === "all" ? d.pref.hidden : filter !== state) return false
-    return !search || [d.title, d.name, d.via, d.kind].join(" ").toLowerCase().includes(search)
+    return matches(d)
   })
   const tabs = [
     ["all", t("全部")],

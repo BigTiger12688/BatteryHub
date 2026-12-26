@@ -1,4 +1,5 @@
 export const displayStrings: Record<string, string> = {
+  "蓝牙": "Bluetooth",
   "托盘分区": "Tray sections",
   "托盘与任务栏": "Tray and taskbar",
   "托盘图标": "Tray icons",

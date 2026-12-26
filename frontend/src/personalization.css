@@ -76,6 +76,9 @@
 .tray-actions { display: flex; flex-wrap: wrap; gap: 8px }
 .tray-actions .button.tray-design { flex: 1 1 130px; min-width: 0; padding-inline: 8px }
 .tray-device-menu { width: min(360px, 86vw); max-height: min(380px, 70dvh); overflow-y: auto }
+.tray-device-picker { display: flex; flex-direction: column; overflow: hidden }
+.tray-device-picker .search-field { width: 100%; padding: 6px; flex: none }
+.tray-device-picker [role=menu] { min-height: 0; max-height: min(328px, 70dvh - 52px); overflow-y: auto }
 .tray-logic .tray-design { width: 100%; white-space: normal; height: auto; min-height: 36px; padding-block: 7px }
 .tray-source {
   display: grid;

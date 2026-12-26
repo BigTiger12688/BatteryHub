@@ -11,6 +11,8 @@ import { TaskbarDevices } from "./TaskbarDevices"
 import { call, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon } from "./Devices"
 import { designNames } from "./designNames"
+import { deviceMatcher } from "./deviceMatcher"
+import { DeviceSearch } from "./DeviceSearch"
 import { formatReading, lowReading } from "./reading"
 import { deviceLevels } from "./thresholds"
 import "./personalization.css"
@@ -39,6 +41,7 @@ function Setting({ label, hint, value, set }: {
 export type TrayView = {
   section: "icons" | "taskbar" | "devices" | "rules"
   focus?: DeviceFocus
+  query?: string
 }
 
 const areas = [
@@ -88,7 +91,10 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
   const s = snap.settings
   const visible = snap.devices.filter(d => !d.pref.hidden)
   const names = designNames(snap.devices)
-  const open = (focus?: DeviceFocus) => navigate({section:"devices", focus})
+  const query = view.query ?? ""
+  const matches = deviceMatcher(query, t)
+  const shown = visible.filter(d => matches(d, names.get(d.key)))
+  const open = (focus?: DeviceFocus) => navigate({section:"devices", focus, query})
   return <Tabs className="tray-sections" selectedKey={view.section}
       onSelectionChange={key => {
         const section = areas.find(([id]) => id === key)?.[0]
@@ -133,10 +139,14 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
     </Tabs.Panel>
     <Tabs.Panel id="devices" className="tray-section">
       <Card className="personal-panel display-panel">
-        <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
+        <div className="taskbar-device-tools">
+          <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
+          {(visible.length > 4 || query) && <DeviceSearch value={query}
+            onChange={query => navigate({ section: "devices", query })} />}
+        </div>
         <p className="display-caption">{t("显示位置、外观与悬停卡片仅影响对应设备。跟随全局时使用默认位置。")}</p>
-        {visible.length ? <div className="device-placements">
-          {visible.map(d => <DeviceRow key={d.key} d={d} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
+        {shown.length ? <div className="device-placements">
+          {shown.map(d => <DeviceRow key={d.key} d={d} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
             focused={d.key === view.focus?.key ? view.focus : undefined} expand={open} />)}
         </div> : <p className="display-caption">{t("未找到设备")}</p>}
       </Card>

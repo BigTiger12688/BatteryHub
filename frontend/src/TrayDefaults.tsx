@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
-import { Button, Card, Dropdown, Label, ListBox, Select, Switch } from "@heroui/react"
+import { Autocomplete, Button, Card, Dropdown, Label, ListBox, Select, Switch } from "@heroui/react"
+import { deviceMatcher } from "./deviceMatcher"
+import { DeviceSearch } from "./DeviceSearch"
 import { Battery, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, PencilRuler, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
 import { deviceIcon } from "./Devices"
 import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
@@ -138,6 +140,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const image = single ? s.single_tray_image : s.device_tray_image
   const tray = devices.filter(d => iconsVisible(d, s) && d.pref.display_location !== "taskbar")
   const selectable = devices.filter(d => !d.pref.hidden)
+  const targets = new Map(selectable.map(d => [deviceId(d), d]))
   const available = selectable.filter(d => d.pref.display_location !== "taskbar")
   const inactive = (d: Device) => d.pref.display_location === "taskbar" ? t("仅任务栏")
     : !iconsVisible(d, s) ? t("图标已隐藏") : ""
@@ -245,17 +248,24 @@ function Profile({ snap, names: labels, change, save }: Props) {
           <Button className="tray-design" isDisabled={!selectable.length}>
             {t("选择设备设计")}<ChevronDown size={15} />
           </Button>
-          <Dropdown.Popover className="tray-device-menu">
-            <Dropdown.Menu aria-label={t("选择设备设计")} onAction={id => open(String(id))}>
-              {selectable.map(d => {
-                const Icon = deviceIcon(d)
-                return <Dropdown.Item key={d.key} id={deviceId(d)} textValue={targetName(d)}>
-                  <Icon size={16} className="shrink-0" aria-hidden />
-                  <Label className="min-w-0 truncate" title={targetName(d)}>{labels.get(d.key)}</Label>
-                  <span className="text-xs text-muted shrink-0">{inactive(d) || t(hasTrayDesign(d.pref) ? "独立设计" : "跟随通用")}</span>
-                </Dropdown.Item>
-              })}
-            </Dropdown.Menu>
+          <Dropdown.Popover className="tray-device-menu tray-device-picker">
+            <Autocomplete.Filter filter={(_, query, node) => {
+              const d = targets.get(String(node.key))
+              return !!d && deviceMatcher(query, t)(d, targetName(d))
+            }}>
+              <DeviceSearch autoFocus />
+              <Dropdown.Menu aria-label={t("选择设备设计")} onAction={id => open(String(id))}
+                renderEmptyState={() => <p className="display-caption p-3">{t("未找到设备")}</p>}>
+                {selectable.map(d => {
+                  const Icon = deviceIcon(d)
+                  return <Dropdown.Item key={d.key} id={deviceId(d)} textValue={targetName(d)}>
+                    <Icon size={16} className="shrink-0" aria-hidden />
+                    <Label className="min-w-0 truncate" title={targetName(d)}>{labels.get(d.key)}</Label>
+                    <span className="ms-auto text-xs text-muted shrink-0">{inactive(d) || t(hasTrayDesign(d.pref) ? "独立设计" : "跟随通用")}</span>
+                  </Dropdown.Item>
+                })}
+              </Dropdown.Menu>
+            </Autocomplete.Filter>
           </Dropdown.Popover>
         </Dropdown>}
         <Button className="tray-design" variant="secondary" onPress={() => open(common)}>
