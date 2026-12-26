@@ -1,0 +1,127 @@
+/* Animate visual children, never the window's title bar, drop target,
+   resize grips, coordinate system or USB capture workspace. */
+.symbol-stack { display: inline-grid; flex: none; position: relative }
+.charge-delta {
+  position: absolute;
+  inset-inline-end: -7px;
+  bottom: -5px;
+  min-width: 30px;
+  border: 2px solid var(--surface);
+  padding: 1px 5px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-radius: 999px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+.charge-delta[data-direction="down"] { background: var(--surface-tertiary); color: var(--foreground) }
+.critical .charge-delta[data-direction="down"] { color: var(--warning-ink) }
+.motion-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px }
+.motion-options .mode-buttons { flex-wrap: wrap; height: auto; max-width: 100% }
+.motion-options .mode-buttons .button { min-width: 0; height: 30px; font-size: 12px; padding: 4px 10px }
+.motion-options .motion-example { flex: none; margin-inline-start: auto; display: flex; align-items: center; gap: 9px }
+.motion-example .charge-track { width: 68px; --meter: var(--accent); overflow: hidden }
+.motion-example output { font-size: 13px; font-variant-numeric: tabular-nums; width: 4ch; text-align: end }
+.motion-options + p { margin-top: -12px }
+@keyframes bh-enter {
+  from { opacity: .4; translate: 0 4px }
+  to { opacity: 1; translate: 0 0 }
+}
+@keyframes bh-emerge { from { opacity: .55 } to { opacity: 1 } }
+@keyframes bh-chosen {
+  0% { scale: .92; opacity: .6 }
+  65% { scale: 1.035; opacity: 1 }
+  100% { scale: 1 }
+}
+@keyframes bh-trace { from { stroke-dasharray: 1 80; stroke-dashoffset: 1 } to { stroke-dasharray: 80 80; stroke-dashoffset: 0 } }
+@keyframes bh-shine {
+  0% { translate: -120% 0 }
+  42%,100% { translate: 420% 0 }
+}
+@keyframes bh-energize {
+  0%, 55%, 100% { opacity: 1 }
+  22% { opacity: .52 }
+}
+@keyframes bh-saved {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 30%, transparent) }
+  100% { box-shadow: 0 0 0 7px transparent }
+}
+@keyframes bh-select {
+  from { outline-color: transparent; outline-offset: 4px }
+  to { outline-offset: 0 }
+}
+html[data-motion=full][data-palette] {
+  --bh-ease: cubic-bezier(.22,.72,.28,1);
+  --bh-pop: cubic-bezier(.18,.86,.32,1.16);
+}
+html[data-motion=full][data-palette] :is(.shell,.sidebar,.page-body .card,.panel,.tile-inner .device-symbol) {
+  transition: background-color .2s ease-out, color .18s ease-out, box-shadow .18s ease-out;
+}
+html[data-motion=full][data-palette] .settings-page:not([hidden]),
+html[data-motion=full][data-palette] :is(.channel-design,.display-device > div[id],.tray-defaults,.tray-device-picker,.icon-properties > .icon-inspect) {
+  animation: bh-enter .19s var(--bh-ease) backwards;
+}
+html[data-motion=full][data-palette] .devices > :is(.tile,.studio-tile) {
+  animation: bh-enter .24s var(--bh-ease) backwards;
+}
+html[data-motion=full][data-palette] .devices > :nth-child(2) { animation-delay: .025s }
+html[data-motion=full][data-palette] .devices > :nth-child(3) { animation-delay: .05s }
+html[data-motion=full][data-palette] .devices > :nth-child(n+4):nth-child(-n+9) { animation-delay: .075s }
+html[data-motion=full][data-palette] :is(.states button,.open-detail,.tile-inner .device-symbol,.peek .device-symbol,.theme-swatches .radio__content,.mode-buttons .button,.rule-chips .button,.tray-device-face,.icon-materials button,.studio-tools button,.bh-context button,.channel-faces button,.tray-swatches button,.sidebar nav button > svg) {
+  transition: translate .18s var(--bh-ease), scale .14s var(--bh-ease), color .16s,
+    background-color .16s, box-shadow .18s, border-color .15s, opacity .16s;
+}
+html[data-motion=full][data-palette] :is(.states button,.rule-chips .button,.mode-buttons .button,.channel-faces button,.tray-swatches button,.sidebar nav button):active {
+  scale: .97;
+}
+html[data-motion=full][data-palette] :is(.theme-swatches .radio[data-hovered] .radio__content,.studio-tools button:hover,.icon-materials button:hover) {
+  translate: 0 -2px;
+}
+html[data-motion=full][data-palette] .tile:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent),
+    0 4px 16px -10px color-mix(in srgb, var(--foreground) 24%, transparent);
+}
+html[data-motion=full][data-palette] .tile:hover .open-detail { translate: 3px 0 }
+html[data-motion=full][data-palette] :is(.tile-inner:hover,.peek:hover) .device-symbol { translate: 0 -2px }
+html[data-motion=full][data-palette] .sidebar nav button:hover > svg { scale: 1.1 }
+html[data-motion=full][data-palette] .theme-swatches [data-selected] .radio__control,
+html[data-motion=full][data-palette] .rule-chips [aria-pressed=true],
+html[data-motion=full][data-palette] .sidebar nav [aria-current] > svg { animation: bh-chosen .25s var(--bh-ease) }
+html[data-motion=full][data-palette] :is(.sidebar .active,.studio-tile,.readout strong,.charge-track > span,.state,.gauge-fill) {
+  transition: color .2s, fill .2s, stroke .2s, background-color .2s, filter .16s;
+}
+html[data-motion=full][data-palette] .charging .charge-track > span { position: relative; overflow: hidden }
+html[data-motion=full][data-palette] .charging .charge-track > span::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 35%;
+  background: linear-gradient(90deg,transparent,#ffffff82,transparent);
+  animation: bh-shine 3.8s var(--bh-ease) infinite;
+}
+html[data-motion=full][data-palette] .charging :is(.state svg,.cells .text-success) { animation: bh-energize 3.8s ease infinite }
+html[data-motion=full][data-palette] .studio-toolbar .button[data-saved] { animation: bh-saved .5s ease-out }
+html[data-motion=full][data-palette] .studio-toolbar .button[data-saved] svg path { animation: bh-trace .65s var(--bh-ease) }
+html[data-motion=full][data-palette] :is(.studio-selection,.icon-selection) { animation: bh-select .16s ease-out }
+html[data-motion=full][data-palette] :is(.icon-stack-items button,.studio-art .studio-content,.panel .peek,.panel .studio-face,.history-chart) {
+  animation: bh-emerge .21s ease-out;
+}
+html[data-motion=full][data-palette] .panel:not(.studio-popup) { animation: bh-emerge .14s ease-out }
+html[data-motion=full][data-pixel] :is(.devices .tile,.sidebar nav [aria-current] > svg,.theme-swatches [data-selected] .radio__control) {
+  animation-timing-function: steps(4,end);
+}
+html:is([data-motion=off],[data-motion=reduced]) *,
+html:is([data-motion=off],[data-motion=reduced]) *::before,
+html:is([data-motion=off],[data-motion=reduced]) *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html[data-motion=reduced] :is(.button,.tile,.radio__content,.sidebar nav button) {
+  transition: color .08s, background-color .08s !important;
+}
+html[data-motion=reduced] .ba-desktop { transform: none }
+html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { animation-play-state: paused !important }

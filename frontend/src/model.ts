@@ -65,6 +65,7 @@ export type Settings = {
   dark: boolean | null
   theme_dark: string
   theme_light: string
+  motion?: import("./motionPolicy").MotionPreference
   card_layouts?: string
   tray_mode: "single" | "device"
   show_offline_icons: boolean

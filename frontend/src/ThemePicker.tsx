@@ -1,11 +1,13 @@
 import { Button, Card, Radio, RadioGroup } from "@heroui/react"
-import { Blocks, Check, Monitor, Moon, Palette, Sun } from "lucide-react"
-import type { CSSProperties } from "react"
+import { Blocks, Check, Monitor, Moon, Palette, Sun, Activity, Play } from "lucide-react"
+import { useState, type CSSProperties } from "react"
 import { t } from "./i18n"
 import type { Settings, Snapshot } from "./model"
 import { palettePatch, palettes, selectedPalette } from "./palettes"
 import { useDarkMode } from "./useAppTheme"
 import { PixelMark } from "./PixelMark"
+import { useCharge } from "./useMotion"
+import { sampleDevice } from "./StudioSample"
 import "./theme-picker.css"
 
 const modes = [
@@ -39,6 +41,36 @@ export function AppearanceMode({ snap, change }: Props) {
   )
 }
 
+const motionChoices = [["auto", "跟随系统"], ["full", "完整"], ["reduced", "减弱"], ["off", "关闭"]] as const
+
+function MotionOptions({ snap, change }: Props) {
+  const [high, toggle] = useState(true)
+  const charge = useCharge({ ...sampleDevice(), percent: high ? 78 : 43 })
+  const selected = snap.settings.motion ?? "auto"
+  return <>
+    <div className="motion-options">
+      <span className="flex items-center gap-2 text-sm font-medium">
+        <Activity size={16} aria-hidden className="text-accent" />{t("界面动效")}
+      </span>
+      <div className="mode-buttons" role="group" aria-label={t("界面动效")}>
+        {motionChoices.map(([motion, label]) =>
+          <Button key={motion} size="sm" variant="ghost" aria-pressed={selected === motion}
+            onPress={() => change({ motion })}>{t(label)}</Button>)}
+      </div>
+      <div className="motion-example">
+        <span className="charge-track" aria-hidden><span style={{ width: charge + "%" }} /></span>
+        <output aria-hidden>{Math.round(charge)}%</output>
+        <Button size="sm" variant="secondary" onPress={() => toggle(!high)}>
+          <Play size={13} />{t("模拟电量变化")}
+        </Button>
+      </div>
+    </div>
+    <p className="text-xs leading-5 text-muted">{snap.gameActive && selected !== "off" ?
+      t("游戏中已减弱动效，退出游戏后恢复选择。") :
+      t("减弱时只保留短暂的颜色和明暗变化。游戏中自动减弱，关闭后始终静止。")}</p>
+  </>
+}
+
 export function ThemePicker({ snap, change }: Props) {
   const { settings } = snap
   const dark = useDarkMode(settings.dark)
@@ -69,6 +101,7 @@ export function ThemePicker({ snap, change }: Props) {
         </Card.Title>
         <AppearanceMode snap={snap} change={change} />
       </div>
+      <MotionOptions snap={snap} change={change} />
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"
         value={active.id} onChange={id => change(palettePatch(id, dark))}>
         <div className="w-full min-w-0">

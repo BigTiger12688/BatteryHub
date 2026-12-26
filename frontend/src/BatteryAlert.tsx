@@ -4,6 +4,8 @@ import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X 
 import { call } from "./model"
 import type { PaletteSettings } from "./palettes"
 import { useAppTheme } from "./useAppTheme"
+import { useAppMotion } from "./useMotion"
+import type { MotionPreference } from "./motionPolicy"
 import "./styles.css"
 import "./battery-alert.css"
 
@@ -25,6 +27,7 @@ type CardData = {
   preview?: string
 }
 type AlertData = CardData & PaletteSettings & {
+  motion?: MotionPreference
   id: number
   dismiss: string
   locale: string
@@ -88,6 +91,7 @@ function signal(name: string, id = 0, height = 0) {
 
 function DesktopCard({ data }: { data: AlertData }) {
   useAppTheme(data)
+  const mode = useAppMotion(data.motion)
   const container = useRef<HTMLDivElement>(null)
   const [visible, show] = useState(false)
   const [paused, pause] = useState(false)
@@ -96,7 +100,7 @@ function DesktopCard({ data }: { data: AlertData }) {
     if (finished.current) return
     finished.current = true
     show(false)
-    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 135
+    const duration = mode === "full" ? 135 : 0
     setTimeout(() => void signal(open ? "open" : "close", data.id), duration)
   }
   useLayoutEffect(() => {

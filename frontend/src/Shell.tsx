@@ -5,6 +5,7 @@ import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
+import { MotionContext, useAppMotion } from "./useMotion"
 import { selectedPalette } from "./palettes"
 import { PixelScene } from "./PixelMark"
 import "./pixel-theme.css"
@@ -258,10 +259,8 @@ function App() {
       if (!document.hidden && timer === undefined) timer = window.setTimeout(update, 80)
     }
     function visibility() {
-      document.documentElement.toggleAttribute("data-hidden", document.hidden)
       void update()
     }
-    document.documentElement.toggleAttribute("data-hidden", document.hidden)
     const shortcut = (e: KeyboardEvent) => {
       if (e.key === "F5") {
         e.preventDefault()
@@ -298,6 +297,7 @@ function App() {
     }
   }, [])
   const dark = useAppTheme(snap?.settings, page === "capture")
+  const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
   useEffect(() => {
     if (notice && snap) {
       const timer = setTimeout(() => tell(""), 4800)
@@ -323,6 +323,8 @@ function App() {
   const chosen = snap.devices.find((d) => d.key === inspect)
   return (
     <NavigationContext value={navigation}>
+    <MotionContext value={mode}>
+    <MotionConfig reducedMotion={mode === "full" ? "never" : "always"}>
     <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
@@ -340,7 +342,7 @@ function App() {
             >
               {id === page && (
                 <motion.span
-                  layoutId={"active-" + snap.locale}
+                  layoutId={mode === "full" ? "active-" + snap.locale : undefined}
                   className="active"
                   transition={{ type: "spring", stiffness: 430, damping: 38 }}
                 />
@@ -398,9 +400,10 @@ function App() {
           )}
           <motion.div
             key={page + snap.locale}
-            initial={{ opacity: 0, y: 5 }}
+            className="page-body"
+            initial={mode === "off" ? false : { opacity: mode === "full" ? .4 : .84, y: mode === "full" ? 7 : 0 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: mode === "off" ? 0 : mode === "full" ? .22 : .09, ease: "easeOut" }}
           >
             {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
               updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
@@ -447,6 +450,8 @@ function App() {
       )}
       {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
+    </MotionConfig>
+    </MotionContext>
     </NavigationContext>
   )
 }

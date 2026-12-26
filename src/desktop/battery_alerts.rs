@@ -71,6 +71,7 @@ impl Notice {
             "stage":stage, "name":name, "title":title, "percent":percent,
             "reading":reading, "locale":locale, "dark":settings.dark,
             "theme_dark":settings.theme_dark, "theme_light":settings.theme_light,
+            "motion":settings.motion,
             "dismiss":translate(locale, "关闭", "Dismiss"),
         });
         Self {

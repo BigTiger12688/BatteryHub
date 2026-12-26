@@ -5,8 +5,8 @@ import { StudioHistory } from "./StudioHistory"
 import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, displayDesign, position, readLayouts, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
-import { motion } from "motion/react"
-import { memo, useMemo, useState, type CSSProperties } from "react"
+import { useCharge, useDeviceEffects } from "./useMotion"
+import { memo, useMemo, useRef, useState, type CSSProperties } from "react"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
@@ -117,6 +117,9 @@ export function lastReadingTime(d: Device) {
 }
 
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
+  const charge = useCharge(d)
+  const gauge = useRef<HTMLSpanElement>(null)
+  useDeviceEffects(gauge, d, !!d.hardwareLow)
   const known = d.percent >= 0 && d.percent <= 100
   const value = known ? formatReading(d) : ""
   // Keep the gauge during the bounded sleep transition only.
@@ -143,18 +146,17 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
     return <span className="last-reading"><strong>{value}</strong></span>
   const useText = d.level && d.level !== d.percent + "%"
   return (
-    <span className={"gauge" + (useText ? " approximate" : "")} title={lastReadingTime(d)} aria-label={show ? value : undefined}>
+    <span ref={gauge} className={"gauge" + (useText ? " approximate" : "")} title={lastReadingTime(d)} aria-label={show ? value : undefined}>
       <svg viewBox="0 0 80 80" aria-hidden>
         <circle className="gauge-track" cx="40" cy="40" r="35" />
-        {d.percent > 0 && (
-          <motion.circle
+        {!d.level && charge > 0 && (
+          <circle
             className="gauge-fill"
             cx="40"
             cy="40"
             r="35"
-            initial={false}
-            animate={{ pathLength: d.percent / 100 }}
-            transition={{ duration: 0.34 }}
+            pathLength={100}
+            strokeDasharray={charge + " 100"}
           />
         )}
       </svg>
@@ -176,6 +178,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
   )
 }
 function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
+  const charge = useCharge(d)
   const pending = d.pendingReading && d.percent >= 0 && d.percent <= 100
   if (!pending && !d.live && !d.holding) {
     const last = d.percent >= 0 && d.percent <= 100
@@ -193,7 +196,7 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
     <span className="current" title={lastReadingTime(d)}>
       <span className="readout">
         <span className="runtime-reading">
-          <strong className={approximate ? "label-value" : undefined}>
+          <strong className={approximate ? "label-value" : undefined} aria-label={formatReading(d)}>
             {approximate ? (
               formatReading(d)
             ) : (
@@ -215,13 +218,9 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
           <span>{(d.millivolts / 1000).toFixed(2)} V</span>
         ) : null}
       </span>
-      {!stateLabel(d.level) && (
+      {!d.level && (
         <span className="charge-track" aria-hidden>
-          <motion.span
-            initial={false}
-            animate={{ width: d.percent + "%" }}
-            transition={{ duration: 0.3 }}
-          />
+          <span style={{ width: charge + "%" }} />
         </span>
       )}
     </span>
@@ -235,6 +234,7 @@ type FaceProps = {
   settings: Snapshot["settings"]
   updated?: number
   popup?: { polling: boolean }
+  editing?: boolean
 }
 
 const hoverActions: Partial<Record<Layer["kind"], [LucideIcon | null, string]>> = {
@@ -311,15 +311,18 @@ function cellSummary(d: Device, percent: boolean) {
 
 // The editor preview and live surfaces share the same data formatting
 // and geometry. Drag handles live outside this clipped drawing.
-export function CardFace({ d, design, target, settings, updated, popup }: FaceProps) {
+export function CardFace({ d, design, target, settings, updated, popup, editing }: FaceProps) {
   const limits = deviceLevels(d, settings)
+  const face = useRef<HTMLSpanElement>(null)
+  const charge = useCharge(d, !editing && design.items.some(i => i.kind === "bar" || i.kind === "ring"))
+  useDeviceEffects(face, d, color(d, limits[0]) === "critical", !editing)
   const { faces } = useStudioFonts(design.items.some(item => needsFontInfo(item.font)))
   const known = d.percent >= 0 && d.percent <= 100
   const current = d.live && !d.holding && !d.pendingReading && d.cachedAt == null
   const recent = current || (d.holding && !d.pendingReading)
   const reading = !known ? status(d, limits, true) :
     current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
-  const fill = recent && known && !d.level ? d.percent : undefined
+  const fill = recent && known && !d.level ? charge : undefined
   const background = design.background || (target === "overview" || design.width ? "var(--surface)" : "var(--surface-secondary)")
   const unit = (n: number) => n * 100 / (design.width ?? width[target]) + "cqw"
   const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
@@ -381,7 +384,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
     }
   }
   return (
-    <span className={"studio-face " + color(d, limits[0])} style={{
+    <span ref={face} className={"studio-face " + color(d, limits[0])} style={{
       background: design.gradient ? `linear-gradient(120deg, ${background}, ${design.gradient})` : background,
       borderRadius: outline ? 0 : unit(design.radius), clipPath: outline ? "polygon(" + outline + ")" : undefined,
       color: design.ink || "var(--foreground)",
@@ -410,7 +413,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
           label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
-          <span key={i} className="studio-content" data-kind={item.kind} data-empty-layer={empty || undefined} style={{
+          <span key={i + "-" + item.kind} className="studio-content" data-kind={item.kind} data-empty-layer={empty || undefined} style={{
             ...style, color: item.color || design.ink || tone,
           }}>
             {label && item.showLabel !== false && typeof output === "string" ? (
@@ -448,13 +451,18 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
   open: (key: string) => void
 }) {
   const limits = deviceLevels(d, settings)
+  const tile = useRef<HTMLButtonElement>(null)
+  useDeviceEffects(tile, d, color(d, limits[0]) === "critical", !design)
   if (design) return <CustomTile d={d} design={design} target="overview" settings={settings} updated={updated} open={open} />
   const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
-      <button className="tile-inner" data-device-key={d.key} onClick={() => open(d.key)}>
+      <button ref={tile} className="tile-inner" data-device-key={d.key} onClick={() => open(d.key)}>
         <span className="device-head">
-          <SymbolIcon d={d} />
+          <span className="symbol-stack">
+            <SymbolIcon d={d} />
+            <span className="charge-delta" aria-hidden />
+          </span>
           <span className="title-copy">
             <strong title={d.title}>{d.title}</strong>
             <span className="device-meta">

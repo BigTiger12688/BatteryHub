@@ -672,7 +672,8 @@ export function CardStudio({ snap, session, entry }: {
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
             <RotateCcw size={14} />{scope == null ? t("恢复内置") : t("恢复跟随")}
           </Button>
-          <Button ref={applyButton} size="sm" isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
+          <Button ref={applyButton} size="sm" data-saved={!changed && base ? "" : undefined}
+            isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
             <Check size={15} />{starter ? t("使用模板") :
               changed ? t("应用设计") : t("已应用")}
           </Button>
@@ -778,7 +779,7 @@ export function CardStudio({ snap, session, entry }: {
           <div className="studio-stage" onPointerDown={() => select(-1)}>
             <div className="studio-art" ref={stage} tabIndex={0} aria-label={title}
               style={{ aspectRatio: w + "/" + design.height, maxWidth: w * 1.35 }}>
-              <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} />
+              <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} editing />
               {design.items.map((item, i) => (
                 <button type="button" key={i} className="studio-hit" style={position(item, target, design.height, design.width)}
                   data-layer-kind={item.kind} aria-label={name(item.kind, target) + " " + (i + 1)} aria-pressed={i === index}

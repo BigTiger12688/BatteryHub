@@ -948,6 +948,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
+        || !matches!(s.motion.as_str(), "auto" | "full" | "reduced" | "off")
         || s.card_layouts.len() > 2 * 1024 * 1024
         || (patch.get("card_layouts").is_some()
             && !s.card_layouts.is_empty()

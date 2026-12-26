@@ -269,7 +269,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                   " " +
                   readings.map((s) => (s.point ? s.name + percent(s.point.percent) : "")).join(" ")
             }
-            className="cursor-crosshair rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            className="history-chart cursor-crosshair rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus"
             onPointerMove={(event) => {
               const pos = event.clientX - event.currentTarget.getBoundingClientRect().left
               setCursor(times[nearest(times, t0 + ((pos - left) / (right - left)) * (t1 - t0))])

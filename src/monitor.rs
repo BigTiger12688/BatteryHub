@@ -194,6 +194,7 @@ pub struct Settings {
     pub dark: Option<bool>,
     pub theme_dark: String,
     pub theme_light: String,
+    pub motion: String,
     pub card_layouts: String,
     pub tray_mode: String,
     /// Request visibility for our own Explorer tray group in device mode.
@@ -257,6 +258,7 @@ impl Default for Settings {
             dark: None,
             theme_dark: "onyx".into(),
             theme_light: "snow".into(),
+            motion: "auto".into(),
             card_layouts: String::new(),
             tray_mode: "single".into(),
             tray_auto_show: true,
@@ -407,6 +409,9 @@ impl Settings {
         }
         if !icon_layout::color(&s.tray_color) {
             s.tray_color = defaults.tray_color.clone();
+        }
+        if !matches!(s.motion.as_str(), "auto" | "full" | "reduced" | "off") {
+            s.motion = defaults.motion.clone();
         }
         let migrate = s.tray_mode == "device"
             || s.tray_style != defaults.tray_style

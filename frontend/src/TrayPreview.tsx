@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { useAppTheme } from "./useAppTheme"
-import { MotionConfig } from "motion/react"
+import { MotionContext, useAppMotion } from "./useMotion"
 import { listen } from "@tauri-apps/api/event"
 import { Hover } from "./Devices"
 import { prepare } from "./i18n"
@@ -108,5 +108,6 @@ function usePopupSnapshot(page: "hover") {
 
 export function TrayPreview() {
   const snap = usePopupSnapshot("hover")
-  return snap ? <MotionConfig reducedMotion="user"><Hover snap={snap} /></MotionConfig> : null
+  const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
+  return snap ? <MotionContext value={mode}><Hover snap={snap} /></MotionContext> : null
 }
