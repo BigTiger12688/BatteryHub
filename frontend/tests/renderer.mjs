@@ -92,6 +92,10 @@ function installMock() {
       if (cmd==="snapshot") {
         const hoverKey = window.hoverKey
         window.snapshots.push(args)
+        if (window.rejectNextSnapshot) {
+          window.rejectNextSnapshot = false
+          throw new Error("Temporary snapshot error")
+        }
         if (window.blockNext) {
           window.blockNext=false
           await new Promise(resolve=>{ window.resume=resolve })
@@ -844,6 +848,48 @@ async function personalization(page) {
   await page.locator(".tile-inner").first().waitFor()
 }
 
+async function checkHoverUpdates(page) {
+  // Deliver more changes before the first reading resolves, then hold the
+  // second one. The first must become visible while still on that icon.
+  await page.evaluate(() => {
+    window.preferences.pinned=false
+    window.resume=undefined
+    window.blockNext=true
+    window.fire("hover-target",window.hoverKey="k5")
+  })
+  await page.waitForFunction(()=>!!window.resume)
+  await page.evaluate(()=>{
+    const resume=window.resume
+    window.resume=undefined
+    window.blockNext=true
+    for(let i=0;i<12;i++) {
+      window.fire("changed")
+      window.fire("hover-target","k5")
+    }
+    resume()
+  })
+  await page.waitForFunction(()=>!!window.resume)
+  await page.locator('[data-hover-key="k5"]').waitFor()
+  // Hide and reopen on a new icon. An older response and a rejected first
+  // request for the new target must not strand an empty or stale window.
+  const count=await page.evaluate(()=>{
+    window.hide(true)
+    window.fire("hover-target",window.hoverKey="k6")
+    window.fire("changed")
+    window.resume()
+    return window.snapshots.length
+  })
+  await page.locator("[data-hover-key]").waitFor({state:"detached"})
+  await page.waitForTimeout(140)
+  assert.equal(await page.evaluate(()=>window.snapshots.length),count)
+  await page.evaluate(()=>{
+    window.rejectNextSnapshot=true
+    window.hide(false)
+  })
+  await page.locator('[data-hover-key="k6"]').waitFor()
+  assert.equal(await page.evaluate(()=>window.snapshots.length),count+2)
+}
+
 async function measure(folder, alert, check, previewScale=0) {
   const page = await browser.newPage(previewScale
     ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
@@ -1028,6 +1074,7 @@ async function measure(folder, alert, check, previewScale=0) {
     })
     await page.getByText("Test 3",{exact:true}).waitFor()
     assert.equal(await page.locator(".peek").count(),17)
+    await checkHoverUpdates(page)
     assert.deepEqual(errors,[])
     await page.close()
     return
