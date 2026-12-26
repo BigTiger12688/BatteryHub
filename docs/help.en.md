@@ -47,6 +47,17 @@ Right-click a Dashboard card, or focus it and press Shift + F10, then choose **D
 
 Select a covered layer from the layer list. Choose **Move to free space** when available. If **Move below and grow** appears, the number shows how much height will be added. Press Ctrl + Z to undo and Ctrl + Y to redo.
 
+### Add artwork, dividers and timers to a card
+
+In the card designer, drag a layer from **Decorations** onto the card. Select the layer to move or resize it, then press Ctrl + S to apply the design.
+
+- **Image** accepts PNG, JPEG and WebP. Use **Animated GIF** for GIFs and **SVG image** for vector artwork. Choose a local file when the file picker opens. Images and GIFs can be up to 8 MB each, and SVG files up to 1 MB. If an import fails, try a lower resolution or export a static SVG without scripts, animation or external links.
+- **Image fit** controls how artwork fills the layer. **Fit entire image** preserves the whole picture and may leave margins. **Crop to fill** trims the edges to fill the frame. **Stretch** matches the frame and may change the proportions.
+- **Divider** supports solid, dashed and dotted lines. Turn on **Vertical line** to separate two columns.
+- **Clock** uses system time and can show seconds or use a 12-hour clock. **Countdown** and **Hourglass** use a fixed **End time**. For example, start at 5:30 PM and set the end time to 6 PM. Reopen the card at 5:45 PM and it has 15 minutes left. Select **Restart timer** to begin a fresh 30-minute countdown. These timers are independent of battery life estimates.
+
+Use **Copy from…** to reuse a layout and its artwork for another device on this computer. BatteryHub stores artwork locally in the `card-media` folder under its app data directory. Layouts contain only references to those files. If an image is missing, use **Change image** to select it again. Animations respect the reduced motion setting.
+
 ### Position the readings for two microphones or earbuds separately
 
 1. Select a device that reports multiple batteries. Select the **Cells** layer in the card designer, or drag one onto the canvas.
@@ -64,7 +75,7 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 ### Themes and motion
 
-**Settings → Themes** remembers your light and dark choices separately. Each includes 25 palettes, five with pixel art. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
+**Snow** is the default theme. Open **Settings → Themes** and select a theme to switch immediately. There are 25 light and 25 dark themes, with five pixel art themes in each group. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
 
 ## Alert sounds and game mode
 

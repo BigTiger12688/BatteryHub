@@ -7,8 +7,11 @@ import {
   BatteryFull, BellRing, Mouse, MousePointer2, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
   AppWindow, ChevronsDownUp, Heading, MoveDiagonal2, Pin, RefreshCw, Settings2, SquareMousePointer,
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
+  Clock3, Timer, Hourglass, Image as ImageIcon, Images, PenTool, Minus,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { TimeTools } from "./StudioTime"
+import { chooseMedia, mediaMessage, MediaTools } from "./StudioMedia"
 import { CellTools } from "./StudioCellTools"
 import { cellName } from "./reading"
 import { PixelContext } from "./PixelMark"
@@ -34,7 +37,7 @@ import {
   type CardSession, type Draft, type History, type Revision,
 } from "./CardStudioSession"
 import {
-  builtInCard, cardOnly, cardSpot, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
+  builtInCard, cardOnly, cardSpot, clamp, decorations, isMedia, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
   hoverTemplate, kinds, layer, layerLimit, layoutByteLimit, popupBounds, position, readLayouts, resizePopup,
   separateLayer, width, writeLayouts,
   type Design, type Kind, type Layer, type Point, type Target,
@@ -47,6 +50,8 @@ const names: Record<Kind, [LucideIcon, string]> = {
   bar: [BatteryMedium, "电量条"], ring: [CircleGauge, "电量环"],
   cells: [BatteryCharging, "分电池"], runtime: [Gauge, "续航"],
   health: [HeartPulse, "健康度"], voltage: [Zap, "电压"],
+  image: [ImageIcon, "图片"], gif: [Images, "GIF 动图"], svg: [PenTool, "SVG 矢量图"],
+  clock: [Clock3, "时钟"], countdown: [Timer, "倒计时"], hourglass: [Hourglass, "沙漏"], divider: [Minus, "分割线"],
   history: [ChartArea, "历史电量图"], historyStats: [ArrowLeftRight, "历史统计"],
   batteryInfo: [BatteryFull, "电池信息"], lowAlert: [BellRing, "低电提醒"],
   updated: [Clock, "更新时间"], text: [Type, "文字"], shape: [Square, "图形"],
@@ -61,7 +66,7 @@ const titles: Record<Target, [LucideIcon, string]> = {
 }
 const name = (kind: Kind, target: Target) => target === "hover" && kind === "connection"
   ? t("连接方式") : t(names[kind][1])
-const materials = kinds.filter(k => !hoverControls.includes(k))
+const materials = kinds.filter(k => !hoverControls.includes(k) && !decorations.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
 const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
 
@@ -147,7 +152,8 @@ function PopupDimensions({ design, scale, setScale, update }: {
   </div>
 }
 
-function Inspector({ design, separated, index, target, update, select, scale, setScale, source }: {
+function Inspector({ design, separated, index, target, update, select, scale, setScale, source, replaceMedia }: {
+  replaceMedia: () => void
   source: Source
   separated?: Design
   design: Design; index: number; target: Target
@@ -170,7 +176,7 @@ function Inspector({ design, separated, index, target, update, select, scale, se
     update({ ...design, items })
     select(to)
   }
-  const typography = item && !["icon", "bar", "ring", "shape", "history"].includes(item.kind)
+  const typography = item && !isMedia(item.kind) && !["icon", "bar", "ring", "shape", "history", "hourglass", "divider"].includes(item.kind)
   const layerTitle = (layer: Layer, i: number) => (i + 1) + " · " +
     (layer.kind === "shape" ? shapeLabel(layer.geometry?.type) : layer.text || name(layer.kind, target)) +
     (layer.cell ? " · " + cellName(layer.cell,source.d.kind) : "")
@@ -247,6 +253,9 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             ? t("移至底部并增高") + " +" + (separated.height - design.height)
             : t("移至空位")}
         </Button>}
+        {isMedia(item.kind) && <MediaTools item={item} patch={edit} replace={replaceMedia} />}
+        {decorations.includes(item.kind) && !isMedia(item.kind) &&
+          <TimeTools key={index+"-"+item.kind} item={item} patch={edit} />}
         {item.kind === "text" && <Input aria-label={t("文字内容")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
         {item.kind === "cells" && <CellTools item={item} d={source.d} edit={edit}
@@ -308,14 +317,14 @@ function Inspector({ design, separated, index, target, update, select, scale, se
           <Range title={t("轨道不透明度")} min={0} max={100} value={item.trackOpacity ?? 16}
             set={trackOpacity => edit({ trackOpacity }, "trackOpacity")} />
         </>}
-        {item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
+        {!isMedia(item.kind) && item.kind !== "hourglass" && item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
           <Range title={hoverControls.includes(item.kind) ? t("图标与字号") : typography ? t("字号") :
-          item.kind === "ring" ? t("环宽") : t("圆角")}
-          min={typography ? 8 : item.kind === "ring" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
+          item.kind === "divider" ? t("线宽") : item.kind === "ring" ? t("环宽") : t("圆角")}
+          min={typography ? 8 : item.kind === "ring" || item.kind === "divider" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
           value={item.size} set={size => edit(typography ? { size, h: Math.max(item.h, size * 1.2) } : { size })} />}
         <Range title={t("不透明度")} min={5} max={100} value={item.opacity}
           set={opacity => edit({ opacity })} />
-        <Paint title={t("颜色")} value={item.color} set={color => edit({ color })} />
+        {!isMedia(item.kind) && <Paint title={t("颜色")} value={item.color} set={color => edit({ color })} />}
       </>}
     </aside>
   )
@@ -342,6 +351,9 @@ export function CardStudio({ snap, session, entry }: {
   const [drafts, setDrafts] = useState(() => session.resume()?.drafts ?? new Map<string, Draft>())
   const [scope, setScope] = useState<string | null>(() => entry?.key ?? session.resume()?.scope ?? null)
   const [tooLarge, setTooLarge] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [mediaError, setMediaError] = useState("")
+  const pendingMedia = useRef(false)
   const [index, select] = useState(() => entry ? -1 : session.resume()?.index ?? -1)
   const [chosen, choose] = useState(() => entry ? -1 : session.resume()?.variant ?? -1)
   const [preview, setPreview] = useState<Design>()
@@ -553,6 +565,10 @@ export function CardStudio({ snap, session, entry }: {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
       : layer(kind, 0, 0, { text: kind === "text" ? t("自定义文字") : "" })
+    if (kind==="countdown" || kind==="hourglass") {
+      item.started = Math.floor(Date.now()/1000)*1000
+      item.deadline = item.started+3600000
+    }
     if (shape) {
       item.geometry = changeShape(shape)
       item.opacity = 100
@@ -576,7 +592,35 @@ export function CardStudio({ snap, session, entry }: {
     }
     return { ...base, items: [...base.items, placed] }
   }
+  async function pick(next:Design, at:number, adding:boolean, reveal=false) {
+    const item=next.items[at]
+    if (!item || !isMedia(item.kind) || pendingMedia.current) return
+    pendingMedia.current=true
+    setPicking(true)
+    setMediaError("")
+    try {
+      const asset=await chooseMedia(item.kind)
+      if (!asset) return
+      const items=next.items.slice()
+      const replacement={...item,media:asset.media}
+      if (adding) {
+        // Contain the asset inside the drop target without stretching it.
+        const scale=Math.min(item.w/asset.width,item.h/asset.height)
+        const w=Math.max(8,Math.round(asset.width*scale)), h=Math.max(4,Math.round(asset.height*scale))
+        Object.assign(replacement,{w,h,x:item.x+(item.w-w)/2,y:item.y+(item.h-h)/2})
+      }
+      items[at]=fit(replacement,target,next.height,next.width)
+      if (adding) insert({...next,items},reveal)
+      else update({...next,items})
+    } catch (e) { setMediaError(mediaMessage(e)) }
+    finally { pendingMedia.current=false;setPicking(false) }
+  }
   function insert(next: Design, reveal = true) {
+    const added=next.items.at(-1)
+    if (added && isMedia(added.kind) && !added.media) {
+      void pick(next,next.items.length-1,true,reveal)
+      return
+    }
     update(next)
     select(next.items.length - 1)
     stage.current?.focus({ preventScroll: true })
@@ -711,7 +755,7 @@ export function CardStudio({ snap, session, entry }: {
     </button>
   }
   return (
-    <Card className="card-studio" data-retain={changed ? "" : undefined} onKeyDown={keys} onPointerMove={e => move(e, false)}
+    <Card className="card-studio" inert={picking || undefined} aria-busy={picking} data-retain={changed ? "" : undefined} onKeyDown={keys} onPointerMove={e => move(e, false)}
       onPointerUp={e => move(e, true)} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div className="studio-toolbar">
         <div className="studio-line studio-targets" role="group" aria-label={t("设计位置")}>
@@ -880,6 +924,12 @@ export function CardStudio({ snap, session, entry }: {
           {target === "hover" && <div className="studio-tools studio-actions" data-hover-fields="true">
             {hoverControls.map(material)}
           </div>}
+          <section className="studio-decorations" aria-label={t("装饰元素")}>
+            <h3>{t("装饰元素")}</h3>
+            <div className="studio-tools">{decorations.map(material)}</div>
+            <p className="studio-hint">{t("图片和动图最大 8 MB，SVG 最大 1 MB。")}</p>
+            {mediaError && <p role="alert" className="text-danger">{mediaError}</p>}
+          </section>
           <ShapeShelf disabled={atLimit} start={(e, shape) => start(e, { add: "shape", shape })}
             insert={shape => insert(add(design, "shape", undefined, undefined, shape))} />
           <p className="studio-hint">
@@ -894,7 +944,7 @@ export function CardStudio({ snap, session, entry }: {
           </p>
         </div>
         <Inspector key={JSON.stringify([scope, target])} design={design} index={index} target={target}
-          separated={separated}
+          separated={separated} replaceMedia={()=>void pick(design,index,false)}
           source={{ d, record: snap.settings.record, updated: snap.updated }}
           update={update} select={i => {
             select(i)

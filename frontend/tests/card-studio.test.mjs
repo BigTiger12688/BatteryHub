@@ -11,6 +11,31 @@ import {
   cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, ringLabels, separateLayer,
 } from "../src/CardStudioLayout.ts"
 
+test("decorations persist in each target without embedding paths or restarting a timer", () => {
+  const started=1786105050000, deadline=started+450000
+  const items=[
+    layer("image",6,0,{media:{id:"a".repeat(64),mime:"image/png"},mediaFit:"cover"}),
+    layer("gif",6,0,{media:{id:"b".repeat(64),mime:"image/gif"}}),
+    layer("svg",6,0,{media:{id:"c".repeat(64),mime:"image/svg+xml"},mediaFit:"fill"}),
+    layer("clock",4,0,{seconds:true,twelve:true}),
+    layer("divider",0,0,{lineStyle:"dotted",vertical:true,size:4}),
+    layer("countdown",4,0,{started,deadline}),
+    layer("hourglass",4,0,{started,deadline}),
+  ]
+  const config={overview:{...template("overview"),items},tray:{...template("tray"),items},
+    byDevice:{k1:{overview:{...template("overview"),items}}}}
+  const saved=readLayouts(writeLayouts(config))
+  for(const design of [saved.overview,saved.tray,saved.byDevice.k1.overview])
+    assert.deepEqual(design.items,items)
+  const rejected=[
+    layer("svg",0,0,{media:{id:"../private.svg",mime:"image/svg+xml"}}),
+    layer("gif",0,0,{media:{id:"b".repeat(64),mime:"image/svg+xml"}}),
+    layer("image",0,0,{media:{id:"a".repeat(64),mime:"image/png",path:"local-file"}}),
+  ]
+  const clean=readLayouts(writeLayouts({overview:{...template("overview"),items:rejected}}))
+  assert.deepEqual(clean.overview.items.map(x=>x.media),[undefined,undefined,items[0].media])
+})
+
 test("a reading inside a ring owns its centre, even in saved and moved layouts", () => {
   for (const design of [template("tray"), hoverTemplate()]) {
     const ring=design.items.find(l=>l.kind==="ring")

@@ -258,7 +258,7 @@ impl Default for Settings {
             system_notifications: false,
             full: true,
             record: true,
-            dark: None,
+            dark: Some(false),
             theme_dark: "onyx".into(),
             theme_light: "snow".into(),
             motion: "auto".into(),

@@ -210,6 +210,10 @@
 .studio-selection [data-corner$="e"] { left: 100%; }
 .studio-selection [data-corner^="s"] { top: 100%; }
 .studio-selection [data-corner="ne"], .studio-selection [data-corner="sw"] { cursor: nesw-resize; }
+.studio-decorations { margin-top: 14px; border-top: 1px solid var(--separator); padding-top: 12px }
+.studio-decorations h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px }
+.studio-decorations .studio-tools { grid-template-columns: repeat(auto-fit,minmax(min(100%,64px),1fr)) }
+.studio-decorations p { margin: 8px 0 0; font-size: 12px }
 .studio-tools {
   display: grid;
   gap: 6px;

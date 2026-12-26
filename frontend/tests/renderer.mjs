@@ -81,6 +81,21 @@ function installMock() {
         if (args.id && window.delaySound) await new Promise(resolve => window.completeSound = resolve)
         return 420
       }
+      if (cmd==="pick_card_media") {
+        if (window.cancelMedia) return null
+        const id = {image:"a",gif:"b",svg:"c"}[args.kind].repeat(64)
+        return {id,mime:{image:"image/png",gif:"image/gif",svg:"image/svg+xml"}[args.kind]}
+      }
+      if (cmd==="card_media_bytes") {
+        window.assetReads=(window.assetReads??0)+1
+        if (args.id==="c".repeat(64)) return new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#079"/></svg>'
+        ).buffer
+        const b64 = args.id==="b".repeat(64)
+          ? "R0lGODlhAQABAIAAAAAAAP///yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw=="
+          : document.createElement("canvas").toDataURL().split(",")[1]
+        return Uint8Array.from(atob(b64),c=>c.charCodeAt(0)).buffer
+      }
       if (cmd==="pick_sound") {
         window.pickedCount=(window.pickedCount??0)+1
         if (window.failedPicker) throw "sound_picker"
@@ -2035,6 +2050,7 @@ async function personalization(page) {
   await conditionalDesigns(page, tab)
   await checkMotion(page, tab)
   await tab("主题")
+  assert.equal(await page.locator("footer button").count(),0)
   assert.equal(await page.getByRole("radio").count(), 50)
   assert.equal(await page.getByRole("group",{name:"外观模式"}).count(),0)
   await page.emulateMedia({colorScheme:"light"})
@@ -2588,6 +2604,49 @@ async function checkHoverUpdates(page) {
   assert.equal(await page.evaluate(()=>window.snapshots.length),count+2)
 }
 
+async function checkDecorations(page) {
+  await page.reload()
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(()=>window.fire("route","settings"))
+  await page.getByRole("tab",{name:"卡片设计",exact:true}).click()
+  const studio=page.locator(".card-studio"), art=studio.locator(".studio-art")
+  const press=name=>studio.getByRole("button",{name,exact:true}).click()
+  const add=kind=>studio.locator("[data-add="+kind+"]").click()
+  await press("清空画布")
+  await page.evaluate(()=>{window.cancelMedia=true})
+  await add("image")
+  await studio.locator(".studio-art").waitFor()
+  assert.equal(await art.locator("[data-kind]").count(),0)
+  await page.evaluate(()=>{window.cancelMedia=false})
+  const kinds=["image","svg","gif","divider","clock","countdown","hourglass"]
+  for(const kind of kinds){
+    await add(kind)
+    const node=art.locator("[data-kind="+kind+"]")
+    await node.waitFor()
+    if (["image","svg","gif"].includes(kind)) await node.locator("img").evaluate(img=>img.decode())
+  }
+  await press("应用设计")
+  await studio.getByRole("button",{name:"已应用",exact:true}).waitFor()
+  const saved=await page.evaluate(()=>window.preferences.card_layouts)
+  assert.deepEqual(JSON.parse(saved).overview.items.map(i=>i.kind),kinds)
+  assert(!saved.includes("blob:") && !saved.includes("data:"))
+  // A new window has an empty image cache and must resolve the saved IDs.
+  await page.reload()
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(layout=>{window.preferences.card_layouts=layout;window.fire("changed")},saved)
+  const tile=page.locator(".studio-tile").first()
+  await tile.locator("img").nth(2).waitFor()
+  assert.deepEqual(await tile.locator("[data-kind]").evaluateAll(nodes=>nodes.map(n=>n.dataset.kind)),kinds)
+  await tile.locator("img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())))
+  assert.equal(await page.evaluate(()=>window.assetReads),3)
+  const clock=tile.locator("[data-kind=countdown]")
+  const before=await clock.innerText()
+  await page.evaluate(()=>window.fire("changed"))
+  await page.waitForFunction(prev=>document.querySelector(".studio-tile [data-kind=countdown]")?.innerText!==prev,before)
+  assert.match(await clock.innerText(),/^\d\d:\d\d:\d\d$/)
+  assert.equal(await page.evaluate(()=>window.assetReads),3)
+}
+
 async function measure(folder, alert, check, previewScale=0) {
   const page = await browser.newPage(previewScale
     ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
@@ -2947,6 +3006,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       await checkStudioHelp(page)
+      await checkDecorations(page)
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
     }
   }

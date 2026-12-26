@@ -13,8 +13,6 @@ import {
   Database,
   Gamepad2,
   Usb,
-  Moon,
-  Sun,
   Lightbulb,
   ChartNoAxesCombined,
   LayoutGrid,
@@ -120,14 +118,6 @@ function Tool({
   )
 }
 
-function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings>) => Promise<void> }) {
-  const label = dark ? t("切换浅色模式") : t("切换深色模式")
-  return (
-    <Tool label={label} press={() => void save({ dark: !dark })}>
-      {dark ? <Sun size={18} /> : <Moon size={18} />}
-    </Tool>
-  )
-}
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [navigation] = useState(() => new NativeNavigation())
@@ -356,7 +346,6 @@ function App() {
         {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
-          {page !== "capture" && <ThemeButton dark={dark} save={save} />}
         </footer>
       </aside>
       <div className="titlebar">

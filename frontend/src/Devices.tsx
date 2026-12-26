@@ -23,6 +23,8 @@ import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
 import { deviceMatcher } from "./deviceMatcher"
 import { fontStyle, needsFontInfo } from "./StudioFonts"
 import { useStudioFonts } from "./useStudioFonts"
+import { StudioMedia } from "./StudioMedia"
+import { StudioTime } from "./StudioTime"
 import type { Levels } from "./model"
 
 const glyphs: Record<DeviceSymbol, LucideIcon> = {
@@ -375,6 +377,13 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         return (!current ? "↺ " : "") +
           (compact ? date.toLocaleTimeString(dateLocale()) : date.toLocaleString(dateLocale()))
       }
+      case "image":
+      case "gif":
+      case "svg": return <StudioMedia item={item} editing={editing} />
+      case "clock":
+      case "countdown":
+      case "hourglass":
+      case "divider": return <StudioTime item={item} />
       case "text": return item.text
       case "history":
       case "historyStats": return <StudioHistory chart={item.chart ?? baseChart}
@@ -426,7 +435,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         const label = target === "hover" && detailLabel(item.kind)
         const tone = item.kind === "status" || (item.kind === "reading" && (recent ? d.hardwareLow || lowReading(d, limits[0]) : !clocks.has(item))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
-          label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
+          label || ["name", "text", "reading", "clock", "countdown", "hourglass"].includes(item.kind) ? undefined : "var(--muted)"
         return (
           <span key={i + "-" + item.kind} className="studio-content" data-kind={item.kind} data-empty-layer={empty || undefined} style={{
             ...style, color: item.color || design.ink || tone,

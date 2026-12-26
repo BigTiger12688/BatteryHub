@@ -2,6 +2,7 @@
 //! cached monitor readings. Opening a display never triggers a hardware query.
 mod alert_placement;
 mod battery_alerts;
+mod card_media;
 mod desk_bar;
 mod display;
 mod fonts;
@@ -1675,6 +1676,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::taskbars,
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,
+        card_media::pick_card_media,
+        card_media::card_media_bytes,
         sounds::sound_library,
         sounds::pick_sound,
         sounds::import_sound,
@@ -1687,6 +1690,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     ];
     desktop_builder()
         .manage(rt)
+        .manage(card_media::Store::new(demo))
         .manage(sounds::Sounds::new(demo))
         .manage(desk_bar::Bar::default())
         .manage(window_lifecycle::Main::default())
@@ -1918,6 +1922,21 @@ mod personalization_tests {
         assert!(main.devices.is_empty());
         assert_eq!(view_preference(&settings, key, false), before[1]);
         assert_eq!(before, json!([settings, settings.pref(key)]));
+    }
+
+    #[test]
+    fn first_run_uses_snow_and_preserves_explicit_theme_preferences() {
+        for settings in [
+            Settings::default(),
+            serde_json::from_value(json!({})).unwrap(),
+        ] {
+            assert_eq!(settings.dark, Some(false));
+            assert_eq!(settings.theme_light, "snow");
+        }
+        let system: Settings =
+            serde_json::from_value(json!({"dark":null,"theme_dark":"ship"})).unwrap();
+        assert_eq!(system.dark, None);
+        assert_eq!(system.theme_dark, "ship");
     }
 
     #[test]

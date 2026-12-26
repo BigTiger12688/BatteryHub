@@ -14,16 +14,35 @@ export const kinds = [
   "icon", "name", "status", "connection", "reading", "bar", "ring",
   "cells", "runtime", "health", "voltage", "batteryInfo", "lowAlert", "updated", "text", "shape",
   "history", "historyStats",
+  "image", "gif", "svg", "divider", "clock", "countdown", "hourglass",
   "hoverTitle", "refresh", "pin", "settings", "inspect", "open",
 ] as const
 export type Kind = typeof kinds[number]
 export const hoverControls: readonly Kind[] = ["hoverTitle", "refresh", "pin", "settings", "inspect", "open"]
 export type Target = "overview" | "tray" | "hover"
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
+export const mediaKinds = ["image","gif","svg"] as const
+export type MediaKind = typeof mediaKinds[number]
+export const isMedia = (kind: Kind): kind is MediaKind => kind === "image" || kind === "gif" || kind === "svg"
+export const decorations: readonly Kind[] = [...mediaKinds, "divider", "clock", "countdown", "hourglass"]
+export type CardMedia = { id:string; mime:string }
+export function validMedia(kind:Kind, value:unknown): value is CardMedia {
+  if (!object(value) || typeof value.id !== "string" || !/^[a-f0-9]{64}$/.test(value.id)) return false
+  if (kind === "image") return ["image/png","image/jpeg","image/webp"].some(m=>value.mime===m)
+  return kind === "svg" ? value.mime==="image/svg+xml" : kind === "gif" && value.mime==="image/gif"
+}
 export type Layer = {
   kind: Kind
   // Match the component's stable name, never its array position. A missing
   // left earbud must not turn a left-only layer into a right-ear reading.
+  media?: CardMedia
+  mediaFit?: "contain" | "cover" | "fill"
+  lineStyle?: "solid" | "dashed" | "dotted"
+  vertical?: boolean
+  seconds?: boolean
+  twelve?: boolean
+  started?: number
+  deadline?: number
   cell?: string
   cellView?: "name" | "value" | "state"
   icon?: string
@@ -77,6 +96,8 @@ const sizes: Record<Kind, [number, number, number]> = {
   health: [134, 22, 12], voltage: [74, 22, 13], updated: [88, 22, 12],
   batteryInfo: [220, 22, 12], lowAlert: [148, 22, 12],
   text: [108, 24, 15], shape: [80, 36, 12],
+  image: [84,60,0], gif: [64,64,0], svg: [52,52,0], divider: [154,8,1],
+  clock: [110,26,18], countdown: [132,26,17], hourglass: [32,42,14],
   history: [196, 62, 12], historyStats: [158, 22, 12],
   hoverTitle: [172, 32, 14], refresh: [32, 32, 15], pin: [32, 32, 15],
   settings: [88, 32, 13], inspect: [128, 32, 13], open: [124, 32, 13],
@@ -113,6 +134,9 @@ export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = 
     kind, x, y, w, h, size, bold: kind === "name" || kind === "reading",
     align: hoverControls.includes(kind) && kind !== "hoverTitle" ? "center" : "left",
     color: "", opacity: kind === "shape" ? 25 : 100, text: "",
+    ...(kind === "divider" && {lineStyle:"solid" as const,vertical:false}),
+    ...(kind === "clock" && {seconds:false,twelve:false}),
+    ...(isMedia(kind) && {mediaFit:"contain" as const}),
     ...(kind === "history" || kind === "historyStats" ? { chart: baseChart } : {}),
     ...(kind === "ring" || kind === "bar" ? { gauge: baseGauge } : {}),
     ...(kind === "refresh" || kind === "pin" ? { showLabel: false } : {}),
@@ -389,6 +413,29 @@ function color(value: unknown) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : ""
 }
 
+function decoration(kind:Kind, value:Record<string,unknown>): Partial<Layer> {
+  if(isMedia(kind)){
+    const asset=value.media
+    return {
+      ...(validMedia(kind,asset) && {media:{id:asset.id,mime:asset.mime}}),
+      mediaFit:value.mediaFit==="cover" || value.mediaFit==="fill" ? value.mediaFit : "contain",
+    }
+  }
+  if(kind==="divider") return {
+    lineStyle:value.lineStyle==="dotted" || value.lineStyle==="dashed" ? value.lineStyle : "solid",
+    vertical:value.vertical===true,
+  }
+  if(kind==="clock") return {seconds:value.seconds===true,twelve:value.twelve===true}
+  if(kind==="countdown" || kind==="hourglass") {
+    const stamp = (v:unknown) => typeof v==="number" && Number.isSafeInteger(v) && v>=0 && v<=253402300799999
+    return {
+      ...(stamp(value.started) && {started:value.started as number}),
+      ...(stamp(value.deadline) && {deadline:value.deadline as number}),
+    }
+  }
+  return {}
+}
+
 function parseDesign(input: unknown, target: Target, allowRules = true): Design | undefined {
   if (!object(input) || !Array.isArray(input.items)) return
   const popup = target === "hover" && typeof input.width === "number" && Number.isFinite(input.width)
@@ -404,7 +451,7 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
     const icon = item.kind === "icon" && deviceSymbol(value.icon)
     const font = fontName(value.font)
     items.push(fit({
-      ...item, w: number(value.w, item.w), h: number(value.h, item.h),
+      ...item, ...decoration(item.kind,value), w: number(value.w, item.w), h: number(value.h, item.h),
       ...(item.kind === "cells" && cellKey(value.cell) && { cell:value.cell }),
       ...(item.kind === "cells" && (value.cellView === "name" || value.cellView === "value" ||
         value.cellView === "state") && { cellView:value.cellView }),
@@ -419,7 +466,7 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
         ...(value.trackOpacity != null && { trackOpacity: clamp(number(value.trackOpacity, 16), 0, 100) }),
       }),
       ...(item.kind === "historyStats" && chartMetrics.some(m => m === value.metric) ? { metric: value.metric as ChartMetric } : {}),
-      size: clamp(number(value.size, item.size), 0, 64),
+      size: clamp(number(value.size, item.size), item.kind==="divider"?1:0, 64),
       align: value.align === "center" || value.align === "right" ? value.align : "left",
       bold: value.bold === true, color: color(value.color),
       opacity: clamp(number(value.opacity, 100), 5, 100),
