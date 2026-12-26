@@ -567,6 +567,57 @@ async function personalization(page) {
   const hit = kind => art.locator('[data-layer-kind="'+kind+'"]')
   const layers = ["connection","batteryInfo","lowAlert","updated"]
   for (const kind of layers) assert.equal(await hit(kind).count(),1)
+  const controls = ["hoverTitle","refresh","pin","settings","inspect"]
+  for (const kind of controls) assert.equal(await hit(kind).count(),1)
+  const axis = n => studio.locator('.studio-axis input[type=number]').nth(n)
+  const dims = async () => Promise.all([0,1].map(async i=>Number(await axis(i).inputValue())))
+  const initial = await dims()
+  assert.deepEqual(initial,[344,288])
+  await click(studio,"只保留卡片")
+  assert.deepEqual(await dims(),[326,176])
+  assert.equal(await art.locator(".studio-control").count(),0)
+  for(const kind of layers) assert.equal(await hit(kind).count(),1)
+  await click(studio,"撤销")
+  assert.deepEqual(await dims(),initial)
+  await click(studio,"重做")
+  for(const [i,value] of [448,222].entries()) {
+    await axis(i).fill(String(value))
+    await axis(i).press("Enter")
+  }
+  assert.deepEqual(await dims(),[448,222])
+  const grip = studio.locator(".studio-resize")
+  await grip.scrollIntoViewIfNeeded()
+  const start = await grip.boundingBox()
+  await page.mouse.move(start.x+9,start.y+9)
+  await page.mouse.down()
+  await page.mouse.move(start.x-28,start.y-22,{steps:5})
+  await page.mouse.up()
+  const changed = await dims()
+  assert(changed[0]<448 && changed[1]<222,changed)
+  await click(studio,"撤销")
+  assert.deepEqual(await dims(),[448,222])
+  const surface = await art.boundingBox()
+  await studio.locator('[data-add=open]').dragTo(art,{targetPosition:{x:surface.width*.68,y:surface.height*.83}})
+  await hit("open").waitFor()
+  await click(studio.locator(".studio-control-mode"),"文字")
+  await studio.getByLabel("自定义标题").fill("My BatteryHub")
+  await click(studio,"应用设计")
+  await button("已应用").waitFor()
+  const popup = await page.evaluate(()=>JSON.parse(window.preferences.card_layouts).byDevice.k1.hover)
+  assert.deepEqual([popup.width,popup.height,popup.items.at(-1).kind,popup.items.at(-1).showIcon,popup.items.at(-1).text],
+    [448,222,"open",false,"My BatteryHub"])
+  assert(popup.items.at(-1).x > 190)
+  await tab("托盘")
+  await click(row("k1"),"悬停设计")
+  await hit("open").waitFor()
+  assert.deepEqual(await dims(),[448,222])
+  await hit("open").click()
+  await page.keyboard.press("Delete")
+  assert.equal(await art.locator(".studio-control").count(),0)
+  for (const width of [480,875,1120]) {
+    await page.setViewportSize({width,height:width===480?360:758})
+    assert(await page.locator(".workspace").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"popup editor at "+width)
+  }
   // Replace the complete card. All four fields can be dragged onto a blank
   // surface in any order, and the ordinary card controls apply to each one.
   await click(studio,"清空画布")
@@ -602,6 +653,8 @@ async function personalization(page) {
   await button("已应用").waitFor()
   const result=await page.evaluate(()=>JSON.parse(window.preferences.card_layouts))
   const items=result.byDevice.k1.hover.items
+  assert.deepEqual([result.byDevice.k1.hover.width,result.byDevice.k1.hover.height],[448,222])
+  assert.deepEqual([result.byDevice.k2.hover.width,result.byDevice.k2.hover.height],initial)
   assert.deepEqual(items.map(l=>l.kind),["updated","batteryInfo","connection"])
   assert(items[0].y < items[1].y && items[1].y < items[2].y)
   assert.deepEqual([items[2].font,items[2].bold,items[2].color,items[2].align,items[2].w,items[2].showLabel],
@@ -744,6 +797,51 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.deepEqual(style,[88,6,"Consolas","15px","600","rgb(171, 205, 255)"])
     await page.evaluate(()=>{window.preferences.low_alerts=false;window.fire("changed")})
     await focused.getByText("已关闭").waitFor()
+    await page.setViewportSize({width:512,height:132})
+    await page.evaluate(()=>{
+      const data=JSON.parse(window.preferences.card_layouts)
+      data.byDevice.k2.hover={width:512,height:132,radius:0,items:[
+        {kind:"text",x:403,y:106,w:109,h:26,text:"Edge",size:16},
+        {kind:"hoverTitle",x:8,y:8,w:180,h:32,text:"Custom title"},
+        ...["refresh","pin","settings","inspect","open"].map((kind,i)=>({
+          kind,x:8+100*i,y:56,w:88,h:34,text:"Go "+i,showLabel:i!==1,showIcon:i!==2,
+        })),
+      ]}
+      window.preferences.card_layouts=JSON.stringify(data)
+      window.fire("changed")
+    })
+    const full = page.locator(".studio-popup")
+    const edge = full.locator('[data-kind=text]')
+    await edge.waitFor()
+    assert.deepEqual(await focused.boundingBox(),{x:0,y:0,width:512,height:132})
+    assert.equal(await page.locator(".panel header,.panel footer").count(),0)
+    assert.equal(await full.locator('[data-kind=hoverTitle][data-tauri-drag-region]').count(),1)
+    assert.deepEqual(await edge.boundingBox(),{x:403,y:106,width:109,height:26})
+    assert.equal(await full.locator("[data-kind=settings] svg").count(),0)
+    assert.equal(await full.locator("[data-kind=pin]").innerText(),"")
+    const actions = await page.evaluate(()=>window.actions.length)
+    for(const k of ["refresh","pin","settings","inspect","open"]) {
+      await full.locator('button[data-kind="'+k+'"]').click()
+    }
+    assert.deepEqual(await page.evaluate(n=>window.actions.slice(n).map(a=>a.name),actions),
+      ["refresh","pin","settings","inspect","open"])
+    assert.deepEqual(await page.evaluate(()=>window.actions.at(-2).data),{key:"k2"})
+    await page.setViewportSize({width:256,height:66})
+    assert.deepEqual(await focused.boundingBox(),{x:0,y:0,width:256,height:66})
+    assert.equal(await edge.evaluate(el=>getComputedStyle(el).fontSize),"8px")
+    await page.evaluate(()=>{
+      const data=JSON.parse(window.preferences.card_layouts)
+      data.byDevice.k2.hover={width:192,height:52,items:[{kind:"name",x:0,y:0,w:192,h:52}]}
+      window.preferences.card_layouts=JSON.stringify(data)
+      window.fire("changed")
+    })
+    await page.setViewportSize({width:192,height:52})
+    await full.getByText("Test 2",{exact:true}).waitFor()
+    assert.equal(await full.locator("header,footer,.studio-control").count(),0)
+    assert.deepEqual(await full.locator(".studio-face").boundingBox(),{x:0,y:0,width:192,height:52})
+    await full.click()
+    assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),{name:"inspect",data:{key:"k2"}})
+    await page.setViewportSize({width:344,height:235})
     await page.evaluate(()=>window.fire("hover-target",window.hoverKey="k1"))
     await page.locator('[data-hover-key="k1"]').getByText("Shared detail").waitFor()
     assert.equal((await customized.boundingBox()).height,123)

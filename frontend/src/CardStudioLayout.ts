@@ -5,8 +5,10 @@
 export const kinds = [
   "icon", "name", "status", "connection", "reading", "bar", "ring",
   "cells", "runtime", "health", "voltage", "batteryInfo", "lowAlert", "updated", "text", "shape",
+  "hoverTitle", "refresh", "pin", "settings", "inspect", "open",
 ] as const
 export type Kind = typeof kinds[number]
+export const hoverControls: readonly Kind[] = ["hoverTitle", "refresh", "pin", "settings", "inspect", "open"]
 export type Target = "overview" | "tray" | "hover"
 export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas", "Georgia", "Verdana"] as const
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
@@ -25,8 +27,12 @@ export type Layer = {
   text: string
   font?: string
   showLabel?: boolean
+  showIcon?: boolean
 }
 export type Design = {
+  // A hover design with a width describes the entire popup, edge to edge.
+  // Previously only the inner 326px card was stored.
+  width?: number
   height: number
   radius: number
   outline?: Point[]
@@ -40,8 +46,9 @@ export type Layouts = Pair & { byDevice?: Record<string, Pair> }
 export const layoutByteLimit = 2 * 1024 * 1024
 export const width = { overview: 360, tray: 326, hover: 326 }
 export const heights = { overview: [88, 280], tray: [48, 220], hover: [48, 420] } as const
+export const popupBounds = { width: [64, 1280], height: [32, 960] } as const
 export const maxLayers = 32
-export const layerLimit = (target: Target) => target === "hover" ? 40 : maxLayers
+export const layerLimit = (target: Target) => target === "hover" ? 48 : maxLayers
 const sizes: Record<Kind, [number, number, number]> = {
   icon: [36, 36, 16], name: [166, 24, 16], status: [100, 20, 13],
   connection: [96, 20, 13], reading: [88, 38, 28], bar: [180, 8, 4],
@@ -49,6 +56,8 @@ const sizes: Record<Kind, [number, number, number]> = {
   health: [134, 22, 12], voltage: [74, 22, 13], updated: [88, 22, 12],
   batteryInfo: [220, 22, 12], lowAlert: [148, 22, 12],
   text: [108, 24, 15], shape: [80, 36, 12],
+  hoverTitle: [172, 32, 14], refresh: [32, 32, 15], pin: [32, 32, 15],
+  settings: [88, 32, 13], inspect: [128, 32, 13], open: [124, 32, 13],
 }
 export const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, Math.round(value)))
@@ -57,16 +66,19 @@ export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = 
   const [w, h, size] = sizes[kind]
   return {
     kind, x, y, w, h, size, bold: kind === "name" || kind === "reading",
-    align: "left", color: "", opacity: kind === "shape" ? 25 : 100, text: "", ...patch,
+    align: hoverControls.includes(kind) && kind !== "hoverTitle" ? "center" : "left",
+    color: "", opacity: kind === "shape" ? 25 : 100, text: "",
+    ...(kind === "refresh" || kind === "pin" ? { showLabel: false } : {}),
+    ...patch,
   }
 }
 
-export function fit(item: Layer, target: Target, height: number): Layer {
-  const w = clamp(item.w, 8, width[target])
+export function fit(item: Layer, target: Target, height: number, canvasWidth = width[target]): Layer {
+  const w = clamp(item.w, 8, canvasWidth)
   const h = clamp(item.h, 4, height)
   return {
     ...item, w, h,
-    x: clamp(item.x, 0, width[target] - w),
+    x: clamp(item.x, 0, canvasWidth - w),
     y: clamp(item.y, 0, height - h),
   }
 }
@@ -131,6 +143,51 @@ export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
   return { ...base, height: base.height + 108, items }
 }
 
+// Only expand a legacy layout in the editor. Merely visiting it or editing
+// another device must not save a new design or change any inheritance.
+export function editablePopup(body: Design): Design {
+  if (body.width != null) return body
+  const height = body.height + 112
+  return {
+    ...body, width: 344, height,
+    items: [
+      ...body.items.map(l => ({ ...l, x: l.x + 9, y: l.y + 57 })),
+      layer("hoverTitle", 16, 10, { w: 234, bold: true }),
+      layer("refresh", 264, 10),
+      layer("pin", 300, 10),
+      layer("settings", 8, height - 42),
+      layer("inspect", 202, height - 42, { w: 134 }),
+    ],
+  }
+}
+
+export function cardOnly(design: Design): Design {
+  const items = design.items.filter(l => !hoverControls.includes(l.kind))
+  // Undo the original insets only while the card still fits its old box.
+  // Never crop custom artwork or discard an explicitly chosen new width.
+  if (design.width === 344 && design.height >= 160 &&
+      items.every(l => l.x >= 9 && l.x + l.w <= 335 && l.y >= 57 && l.y + l.h <= design.height - 55)) {
+    return { ...design, width: 326, height: design.height - 112,
+      items: items.map(l => ({ ...l, x: l.x - 9, y: l.y - 57 })) }
+  }
+  return { ...design, items }
+}
+
+export function resizePopup(base: Design, w: number, h: number, scale: boolean): Design {
+  const nextWidth = clamp(w, ...popupBounds.width)
+  const height = clamp(h, ...popupBounds.height)
+  const sx = nextWidth / (base.width ?? width.hover), sy = height / base.height
+  // Scale type by the square root of the area change. Entering width and
+  // height separately should give the same result as dragging one corner,
+  // apart from rounding. The ring's stroke is already relative to its SVG.
+  const sizeFactor = Math.sqrt(sx * sy)
+  const items = base.items.map(l => fit(scale ? {
+    ...l, x: l.x * sx, y: l.y * sy, w: l.w * sx, h: l.h * sy,
+    size: l.kind === "ring" ? l.size : clamp(l.size * sizeFactor, l.size ? 1 : 0, 64),
+  } : l, "hover", height, nextWidth))
+  return { ...base, width: nextWidth, height, items }
+}
+
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
@@ -147,11 +204,15 @@ function color(value: unknown) {
 
 function parseDesign(input: unknown, target: Target): Design | undefined {
   if (!object(input) || !Array.isArray(input.items)) return
-  const [min, max] = heights[target]
+  const popup = target === "hover" && typeof input.width === "number" && Number.isFinite(input.width)
+  const canvasWidth = popup ? clamp(Number(input.width), ...popupBounds.width) : width[target]
+  const [min, max] = popup ? popupBounds.height : heights[target]
   const height = clamp(number(input.height, min), min, max)
   const items: Layer[] = []
   for (const value of input.items.slice(0, layerLimit(target))) {
     if (!object(value) || !kinds.includes(value.kind as Kind)) continue
+    const control = hoverControls.includes(value.kind as Kind)
+    if (control && !popup) continue
     const item = layer(value.kind as Kind, number(value.x, 0), number(value.y, 0))
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
@@ -162,10 +223,13 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
       text: typeof value.text === "string" ? value.text.slice(0, 96) : "",
       ...(fonts.some(font => value.font === font) ? { font: value.font as string } : {}),
       ...(typeof value.showLabel === "boolean" ? { showLabel: value.showLabel } : {}),
-    }, target, height))
+      ...(control && typeof value.showIcon === "boolean" ? { showIcon: value.showIcon } : {}),
+      ...(control && value.showIcon === false && { showLabel: true }),
+    }, target, height, canvasWidth))
   }
   if (input.items.length && !items.length) return
   const d: Design = {
+    ...(popup && { width: canvasWidth }),
     background: color(input.background), gradient: color(input.gradient), ink: color(input.ink),
     height, radius: clamp(number(input.radius, 12), 0, 140), items,
   }
@@ -233,9 +297,9 @@ export function writeLayouts({ overview, tray, hover, byDevice }: Layouts) {
   return JSON.stringify({ version: 1, overview, tray, hover, byDevice: pairs.length ? Object.fromEntries(pairs) : undefined })
 }
 
-export function position(item: Layer, target: Target, height: number) {
+export function position(item: Layer, target: Target, height: number, canvasWidth = width[target]) {
   return {
-    left: item.x / width[target] * 100 + "%", top: item.y / height * 100 + "%",
-    width: item.w / width[target] * 100 + "%", height: item.h / height * 100 + "%",
+    left: item.x / canvasWidth * 100 + "%", top: item.y / height * 100 + "%",
+    width: item.w / canvasWidth * 100 + "%", height: item.h / height * 100 + "%",
   }
 }

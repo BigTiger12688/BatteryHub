@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
+  cardOnly, editablePopup, hoverControls, resizePopup,
 } from "../src/CardStudioLayout.ts"
 
 test("overview and tray have independent templates and reversible built-in defaults", () => {
@@ -135,6 +136,51 @@ test("hover starts with editable live fields, including for existing compact tra
   assert.deepEqual(inherited.items.map(l => l.kind), ["connection", "updated", "batteryInfo", "lowAlert"])
   assert.equal(inherited.items[0].showLabel, false)
   assert.equal(inherited.items[1].showLabel, false)
+})
+
+test("legacy single-device cards become editable without changing other saved designs", () => {
+  const old = hoverTemplate()
+  const saved = writeLayouts({hover:old})
+  const expanded = editablePopup(old)
+  assert.deepEqual([expanded.width,expanded.height],[344,288])
+  assert.deepEqual(expanded.items.slice(-5).map(l=>l.kind),["hoverTitle","refresh","pin","settings","inspect"])
+  assert.equal(editablePopup(expanded), expanded)
+  assert.equal(writeLayouts({hover:old}),saved)
+  const plain = cardOnly(expanded)
+  assert.deepEqual(plain,{ ...old, width:326 })
+  const mic = {...expanded,items:[layer("open",130,3,{text:"Launch",showIcon:false,showLabel:true})]}
+  const roundTrip = readLayouts(writeLayouts({hover:old,byDevice:{mouse:{hover:plain},mic:{hover:mic}}}))
+  assert.deepEqual(resolveHover(roundTrip,"mic"),mic)
+  assert.deepEqual(resolveHover(roundTrip,"mouse"),plain)
+  assert.deepEqual(resolveHover(roundTrip,"keyboard"),old)
+  assert.deepEqual(cardOnly({...expanded,items:[...expanded.items,layer("icon",0,0)]}).width,344)
+})
+
+test("edge-to-edge popups honor custom dimensions and bound every layer including action buttons", () => {
+  const base = editablePopup(hoverTemplate())
+  const double = resizePopup(base,688,576,true)
+  const steps = resizePopup(resizePopup(base,688,288,true),688,576,true)
+  const exact = resizePopup(base,688,576,false)
+  assert.deepEqual(exact.items,base.items)
+  for(const [i,item] of base.items.entries()){
+    assert.deepEqual(position(double.items[i],"hover",576,688),position(item,"hover",288,344))
+    assert(Math.abs(steps.items[i].size-double.items[i].size)<=1)
+    assert.equal(double.items[i].size,item.kind==="ring" ? item.size : item.size*2)
+  }
+  const wide = layer("refresh",1060,781,{w:100,h:36,showLabel:true,text:"Read"})
+  const src = {width:1450,height:2100,items:[wide,...hoverControls.map(kind=>layer(kind,12,13))]}
+  const layouts = readLayouts(writeLayouts({hover:src,overview:src,tray:src}))
+  assert.deepEqual([layouts.hover.width,layouts.hover.height],[1280,960])
+  assert.equal(layouts.overview,undefined)
+  assert.equal(layouts.tray,undefined)
+  assert.deepEqual(layouts.hover.items[0],wide)
+  const tiny = resizePopup(layouts.hover,1,1,false)
+  assert.deepEqual([tiny.width,tiny.height],[64,32])
+  assert(tiny.items.every(l=>l.x>=0 && l.x+l.w<=64 && l.y>=0 && l.y+l.h<=32))
+  const blank = readLayouts(writeLayouts({hover:{width:200.6,items:[]}})).hover
+  assert.deepEqual([blank.width,blank.height,blank.items],[201,32,[]])
+  const bad = readLayouts(writeLayouts({hover:{width:"auto",height:999,items:[]}})).hover
+  assert.deepEqual([bad.width,bad.height],[undefined,420])
 })
 
 test("independent hover drafts round trip, including empty designs, fonts and hidden labels", () => {

@@ -2,8 +2,8 @@
 //! icons by identity, never by battery level, connection state or list order.
 use super::icons::{Face, NATIVE_SIDE, symbol};
 use super::{
-    AppHandle, ID, Image, Manager, Meter, RefCell, Severity, TrayIconBuilder, TrayItems,
-    canvas::Composition, on_tray, wide,
+    AppHandle, ID, Image, Manager, Meter, PopupSize, PopupSize::Framed, RefCell, Severity,
+    TrayIconBuilder, TrayItems, canvas::Composition, on_tray, wide,
 };
 use batteryhub::{
     Device, DeviceIcon,
@@ -33,20 +33,19 @@ struct Slot {
     tooltip: String,
     face: Face,
     light: bool,
-    // Logical height of the list or a single device's hover canvas.
-    hover_height: i32,
+    hover_size: PopupSize,
 }
 
 pub(crate) struct TrayState {
     list_height: i32,
-    badges: BTreeMap<String, i32>,
+    badges: BTreeMap<String, PopupSize>,
     pub(super) pin_preference: bool,
     slots: Vec<Slot>,
 }
 
 thread_local! {
     static ICONS: RefCell<BTreeMap<String, Slot>> = const { RefCell::new(BTreeMap::new()) };
-    static BADGES: RefCell<BTreeMap<String, i32>> = const { RefCell::new(BTreeMap::new()) };
+    static BADGES: RefCell<BTreeMap<String, PopupSize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 // The snapshot command can run on a different thread from the icon event.
@@ -93,18 +92,18 @@ pub(super) enum Source<'a> {
     Taskbar(&'a str),
 }
 
-pub(super) fn focus(source: Source<'_>) -> Option<(i32, bool)> {
-    let (target, height) = match source {
+pub(super) fn focus(source: Source<'_>) -> Option<(PopupSize, bool)> {
+    let (target, size) = match source {
         Source::Tray(id) => ICONS.with_borrow(|icons| {
             let slot = icons.get(id)?;
             Some((
                 slot.key.clone().map_or(Target::Group, Target::Tray),
-                slot.hover_height,
+                slot.hover_size,
             ))
         })?,
         Source::Taskbar(key) => {
-            let height = BADGES.with_borrow(|badges| badges.get(key).copied())?;
-            (Target::Taskbar(key.into()), height)
+            let size = BADGES.with_borrow(|badges| badges.get(key).copied())?;
+            (Target::Taskbar(key.into()), size)
         }
     };
     let mut active = TARGET.lock().unwrap_or_else(|e| e.into_inner());
@@ -112,12 +111,12 @@ pub(super) fn focus(source: Source<'_>) -> Option<(i32, bool)> {
     if changed {
         *active = Some(target);
     }
-    Some((height, changed))
+    Some((size, changed))
 }
 
 pub(super) const DEFAULT_ROW: i32 = 62;
 const WRAPPER_PADDING: i32 = 8;
-const DEFAULT_HOVER: i32 = 176 + WRAPPER_PADDING;
+const DEFAULT_HOVER: PopupSize = Framed(176 + WRAPPER_PADDING);
 const DETAIL_HEIGHT: i32 = 108;
 const PAGE_ROWS: usize = 7;
 
@@ -137,21 +136,21 @@ struct Layouts<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct Heights {
+struct LayoutSizes {
     tray: Option<i32>,
-    hover: Option<i32>,
+    hover: Option<PopupSize>,
 }
 
-impl Heights {
+impl LayoutSizes {
     fn row(self) -> i32 {
         self.tray.unwrap_or(DEFAULT_ROW)
     }
 
-    fn detail(self) -> i32 {
+    fn detail(self) -> PopupSize {
         // Resolve hover overrides before adapting a legacy tray card. The
         // built-in list row is shorter than the default single-device canvas.
         self.hover
-            .or_else(|| self.tray.map(|row| row + DETAIL_HEIGHT))
+            .or_else(|| self.tray.map(|row| Framed(row + DETAIL_HEIGHT)))
             .unwrap_or(DEFAULT_HOVER)
     }
 }
@@ -168,13 +167,15 @@ impl<'a> Layouts<'a> {
         Self::default()
     }
 
-    fn heights(&self) -> Heights {
+    fn sizes(&self) -> LayoutSizes {
         #[derive(Deserialize)]
         struct Tray {
             height: f64,
         }
         #[derive(Deserialize)]
         struct Hover<'raw> {
+            #[serde(borrow)]
+            width: Option<&'raw RawValue>,
             #[serde(borrow)]
             height: Option<&'raw RawValue>,
             #[serde(borrow)]
@@ -190,25 +191,36 @@ impl<'a> Layouts<'a> {
             // An empty array is an intentional blank canvas.
             .filter(|card| card.items.get().starts_with('['))
             .map(|card| {
-                let h = card
-                    .height
-                    .and_then(|n| serde_json::from_str::<f64>(n.get()).ok())
-                    .unwrap_or(48.);
-                (h.round() as i32).clamp(48, 420) + WRAPPER_PADDING
+                let number = |value: Option<&RawValue>| {
+                    value
+                        .and_then(|n| serde_json::from_str::<f64>(n.get()).ok())
+                        .filter(|n| n.is_finite())
+                        .map(|n| n.round() as i32)
+                };
+                let height = number(card.height);
+                // Only an explicit numeric width opts into the full canvas.
+                // Old designs continue to reserve the list frame and padding.
+                match number(card.width) {
+                    Some(width) => PopupSize::Canvas {
+                        width: width.clamp(64, 1280),
+                        height: height.unwrap_or(32).clamp(32, 960),
+                    },
+                    None => Framed(height.unwrap_or(48).clamp(48, 420) + WRAPPER_PADDING),
+                }
             });
-        Heights { tray, hover }
+        LayoutSizes { tray, hover }
     }
 
-    fn for_device(&self, key: &str, global: Heights) -> Heights {
+    fn for_device(&self, key: &str, global: LayoutSizes) -> LayoutSizes {
         let Some(local) = self
             .by_device
             .get(key)
             .and_then(|raw| serde_json::from_str::<Layouts>(raw.get()).ok())
-            .map(|pair| pair.heights())
+            .map(|pair| pair.sizes())
         else {
             return global;
         };
-        Heights {
+        LayoutSizes {
             tray: local.tray.or(global.tray),
             hover: local.hover.or(global.hover),
         }
@@ -268,7 +280,7 @@ impl Slot {
                 .map(|image| (image, meter)),
             tooltip,
             light: false,
-            hover_height: DEFAULT_HOVER,
+            hover_size: DEFAULT_HOVER,
             face: Face::new(
                 meter,
                 style,
@@ -295,7 +307,7 @@ impl Slot {
             artwork: None,
             tooltip: String::new(),
             light: false,
-            hover_height: list_height,
+            hover_size: Framed(list_height),
             face: Face::new(
                 meter,
                 &s.tray_style,
@@ -361,13 +373,13 @@ impl TrayState {
     pub(crate) fn from_monitor(m: &Monitor) -> Self {
         let s = &m.settings;
         let layouts = Layouts::read(&s.card_layouts);
-        let global = layouts.heights();
+        let global = layouts.sizes();
         let mut slots = Vec::new();
         let mut badges = BTreeMap::new();
         let mut shared = false;
         let mut rows = 0;
         let mut list_height = 0;
-        // Taskbar-only devices need a detail height but never consume a row
+        // Taskbar-only devices need a detail size but never consume a row
         // in the group or pinned list.
         for d in m.visible() {
             let in_tray = s.in_tray(d);
@@ -375,9 +387,9 @@ impl TrayState {
             if !in_tray && !on_taskbar {
                 continue;
             }
-            let heights = layouts.for_device(&d.key, global);
+            let sizes = layouts.for_device(&d.key, global);
             if on_taskbar {
-                badges.insert(d.key.clone(), heights.detail());
+                badges.insert(d.key.clone(), sizes.detail());
             }
             if !in_tray {
                 continue;
@@ -385,12 +397,12 @@ impl TrayState {
             let grouped = s.shares_tray_icon(d);
             shared |= grouped;
             if rows < PAGE_ROWS {
-                list_height += heights.row();
+                list_height += sizes.row();
                 rows += 1;
             }
             if !grouped {
                 let mut slot = Slot::device(d, s);
-                slot.hover_height = heights.detail();
+                slot.hover_size = sizes.detail();
                 slots.push(slot);
             }
         }
@@ -406,7 +418,7 @@ impl TrayState {
                 artwork: None,
                 tooltip: String::new(),
                 light: false,
-                hover_height: DEFAULT_ROW,
+                hover_size: Framed(DEFAULT_ROW),
                 face: Face::Classic(Meter {
                     pct: None,
                     severity: Severity::Normal,
@@ -421,38 +433,38 @@ impl TrayState {
         }
     }
 
-    fn height_for(&self, target: &Target) -> Option<i32> {
+    fn size_for(&self, target: &Target) -> Option<PopupSize> {
         match target {
             Target::Group => self
                 .slots
                 .iter()
                 .any(|s| s.key.is_none())
-                .then_some(self.list_height),
+                .then_some(Framed(self.list_height)),
             Target::Tray(key) => self
                 .slots
                 .iter()
                 .find(|s| s.key.as_ref() == Some(key))
-                .map(|s| s.hover_height),
+                .map(|s| s.hover_size),
             Target::Taskbar(key) => self.badges.get(key).copied(),
         }
     }
 
     // An active device may disappear, change destination or rejoin the
     // aggregate. Cancel its visit rather than showing an unrelated device.
-    pub(super) fn preview_height(&self, enabled: bool) -> (i32, bool) {
+    pub(super) fn preview_size(&self, enabled: bool) -> (PopupSize, bool) {
         let mut active = TARGET.lock().unwrap_or_else(|e| e.into_inner());
         if enabled
             && !self.pin_preference
             && let Some(target) = active.as_ref()
         {
-            if let Some(height) = self.height_for(target) {
-                return (height, false);
+            if let Some(size) = self.size_for(target) {
+                return (size, false);
             }
             *active = None;
-            return (self.list_height, true);
+            return (Framed(self.list_height), true);
         }
         *active = None;
-        (self.list_height, false)
+        (Framed(self.list_height), false)
     }
 
     fn assign(mut self, previous: Option<&str>) -> impl Iterator<Item = (String, Slot)> + use<> {
@@ -766,10 +778,10 @@ mod tests {
         assert_eq!(split.len(), 2);
         assert_eq!(split[ID].key.as_deref(), Some("demo:headset"));
         assert!(split.contains_key(&format!("{ID}:demo:keyboard")));
-        assert_eq!(split[ID].hover_height, DEFAULT_HOVER);
+        assert_eq!(split[ID].hover_size, DEFAULT_HOVER);
         assert_eq!(
-            split[&format!("{ID}:demo:keyboard")].hover_height,
-            95 + DETAIL_HEIGHT
+            split[&format!("{ID}:demo:keyboard")].hover_size,
+            Framed(95 + DETAIL_HEIGHT)
         );
         m.settings.tray_mode = "device".into();
         assert_eq!(slots(&m, Some("demo:mouse")), split);
@@ -790,7 +802,7 @@ mod tests {
             assert_eq!(remaining.len(), 1);
             let entry = &remaining[ID];
             assert_eq!(entry.key, None);
-            assert_eq!(entry.hover_height, DEFAULT_ROW);
+            assert_eq!(entry.hover_size, Framed(DEFAULT_ROW));
             assert_eq!(
                 entry.face,
                 Face::Classic(Meter {
@@ -831,8 +843,8 @@ mod tests {
         m.settings.show_offline_icons = false;
         let filtered = TrayState::from_monitor(&m);
         assert_eq!(filtered.list_height, DEFAULT_ROW);
-        assert_eq!(filtered.height_for(&Target::Tray(offline.into())), None);
-        assert_eq!(filtered.height_for(&Target::Taskbar(offline.into())), None);
+        assert_eq!(filtered.size_for(&Target::Tray(offline.into())), None);
+        assert_eq!(filtered.size_for(&Target::Taskbar(offline.into())), None);
         let remaining = slots(&m, Some(offline));
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[ID].key.as_deref(), Some(sleeping));
@@ -856,7 +868,7 @@ mod tests {
         let restored = TrayState::from_monitor(&m);
         assert_eq!(restored.slots[0].key.as_deref(), Some(offline));
         assert_eq!(restored.list_height, 108);
-        assert_eq!(restored.badges[offline], 108 + DETAIL_HEIGHT);
+        assert_eq!(restored.badges[offline], Framed(108 + DETAIL_HEIGHT));
         m.settings.edit(offline).show_offline_icons = None;
         m.devices[0].connected = true;
         m.devices[1].asleep = false;
@@ -881,12 +893,12 @@ mod tests {
         assert_eq!(focus(Source::Taskbar(key)), Some((DEFAULT_HOVER, true)));
         m.devices[2].asleep = true;
         let filtered = TrayState::from_monitor(&m);
-        assert_eq!(filtered.preview_height(true), (3 * DEFAULT_ROW, true));
+        assert_eq!(filtered.preview_size(true), (Framed(3 * DEFAULT_ROW), true));
         assert_eq!(hover_target(), None);
         assert_eq!(m.tray_meter().0, Some(58));
         assert_eq!(filtered.slots.len(), 1);
         assert_eq!(filtered.slots[0].key, None);
-        assert_eq!(filtered.slots[0].hover_height, 3 * DEFAULT_ROW);
+        assert_eq!(filtered.slots[0].hover_size, Framed(3 * DEFAULT_ROW));
         assert!(!filtered.badges.contains_key(key));
         m.devices[2].asleep = false;
         let awake = TrayState::from_monitor(&m);
@@ -972,35 +984,35 @@ mod tests {
         let id = format!("{ID}:{key}");
         clear_focus();
         assert_eq!(device_key(ID), None);
-        assert_eq!(focus(Source::Tray(ID)), Some((list_height, true)));
+        assert_eq!(focus(Source::Tray(ID)), Some((Framed(list_height), true)));
         assert_eq!(hover_target(), None);
         assert_eq!(device_key(&id).as_deref(), Some(key));
-        assert_eq!(focus(Source::Tray(&id)), Some((184, true)));
-        assert_eq!(focus(Source::Tray(&id)), Some((184, false)));
+        assert_eq!(focus(Source::Tray(&id)), Some((Framed(184), true)));
+        assert_eq!(focus(Source::Tray(&id)), Some((Framed(184), false)));
         assert_eq!(hover_target().as_deref(), Some(key));
-        assert_eq!(focus(Source::Taskbar(key)), Some((184, true)));
+        assert_eq!(focus(Source::Taskbar(key)), Some((Framed(184), true)));
         assert!(over_badge(Some(key)));
         assert_eq!(
             focus(Source::Taskbar(dock_only)),
-            Some((165 + DETAIL_HEIGHT, true))
+            Some((Framed(165 + DETAIL_HEIGHT), true))
         );
         assert!(!over_badge(Some(key)));
         assert_eq!(hover_target().as_deref(), Some(dock_only));
-        assert_eq!(state.preview_height(true), (273, false));
-        assert_eq!(state.preview_height(false), (list_height, false));
+        assert_eq!(state.preview_size(true), (Framed(273), false));
+        assert_eq!(state.preview_size(false), (Framed(list_height), false));
         assert_eq!(hover_target(), None);
         focus(Source::Taskbar(dock_only));
         m.settings.pinned = true;
         assert_eq!(
-            TrayState::from_monitor(&m).preview_height(true),
-            (list_height, false)
+            TrayState::from_monitor(&m).preview_size(true),
+            (Framed(list_height), false)
         );
         assert_eq!(hover_target(), None);
         m.settings.pinned = false;
         focus(Source::Tray(&id));
         m.settings.edit(key).display_location = DisplayLocation::Default;
         let grouped = TrayState::from_monitor(&m);
-        assert_eq!(grouped.preview_height(true), (list_height, true));
+        assert_eq!(grouped.preview_size(true), (Framed(list_height), true));
         assert_eq!(hover_target(), None);
         assert_eq!(focus(Source::Taskbar("unknown")), None);
         ICONS.take();
@@ -1009,7 +1021,7 @@ mod tests {
 
     #[test]
     fn custom_tray_layout_is_bounded_and_independent_of_overview() {
-        let row_height = |raw: &str| Layouts::read(raw).heights().row();
+        let row_height = |raw: &str| Layouts::read(raw).sizes().row();
         assert_eq!(row_height(""), 62);
         assert_eq!(row_height("broken"), 62);
         assert_eq!(row_height(r#"{"version":1,"overview":{"height":204}}"#), 62);
@@ -1021,20 +1033,20 @@ mod tests {
 
     #[test]
     fn hover_canvas_is_bounded_and_an_empty_layer_list_remains_a_design() {
-        let height = |raw: &str| Layouts::read(raw).heights().detail();
-        assert_eq!(height(""), 184);
-        assert_eq!(height("not JSON"), 184);
+        let size = |raw: &str| Layouts::read(raw).sizes().detail();
+        assert_eq!(size(""), Framed(184));
+        assert_eq!(size("not JSON"), Framed(184));
         assert_eq!(
-            height(r#"{"version":2,"hover":{"height":96,"items":[]}}"#),
-            184
+            size(r#"{"version":2,"hover":{"height":96,"items":[]}}"#),
+            Framed(184)
         );
         assert_eq!(
-            height(r#"{"version":1,"tray":{"height":68,"items":[]}}"#),
-            184
+            size(r#"{"version":1,"tray":{"height":68,"items":[]}}"#),
+            Framed(184)
         );
         assert_eq!(
-            height(r#"{"version":1,"tray":{"height":54,"items":[]}}"#),
-            170
+            size(r#"{"version":1,"tray":{"height":54,"items":[]}}"#),
+            Framed(170)
         );
         for (design, expected) in [
             (json!({"height": 247.5,"items":[]}), 256),
@@ -1051,9 +1063,112 @@ mod tests {
                 "hover": design
             })
             .to_string();
-            assert_eq!(height(&raw), expected, "{raw}");
-            assert_eq!(Layouts::read(&raw).heights().row(), 86);
+            assert_eq!(size(&raw), Framed(expected), "{raw}");
+            assert_eq!(Layouts::read(&raw).sizes().row(), 86);
         }
+    }
+
+    #[test]
+    fn only_finite_widths_with_a_layer_array_opt_into_a_full_window() {
+        let resolve = |design: serde_json::Value| {
+            let raw = json!({"version":1, "hover":design}).to_string();
+            Layouts::read(&raw).sizes().detail()
+        };
+        for (design, width, height) in [
+            (json!({"width":315.5,"height":120.3,"items":[]}), 316, 120),
+            (
+                json!({"width":1280,"height":960,"items":[{"kind":"name"}]}),
+                1280,
+                960,
+            ),
+            (json!({"width":2000,"height":10000,"items":[]}), 1280, 960),
+            (json!({"width":-5,"height":0,"items":[]}), 64, 32),
+            (json!({"width":340,"items":[]}), 340, 32),
+            (json!({"width":64,"height":"65","items":[]}), 64, 32),
+        ] {
+            assert_eq!(resolve(design), PopupSize::Canvas { width, height });
+        }
+        for width in [
+            json!(null),
+            json!(false),
+            json!("600"),
+            json!({}),
+            json!([]),
+        ] {
+            assert_eq!(
+                resolve(json!({"width":width,"height":101,"items":[]})),
+                Framed(109)
+            );
+        }
+        assert_eq!(resolve(json!({"width":800,"height":90})), DEFAULT_HOVER);
+        assert_eq!(resolve(json!({"width":800,"items":{}})), DEFAULT_HOVER);
+    }
+
+    #[test]
+    fn independent_canvas_follows_tray_and_floating_badges_but_pin_restores_the_list() {
+        let _guard = TARGET_TEST.lock().unwrap();
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        let key = "demo:keyboard";
+        let mouse = "demo:mouse";
+        m.settings.edit(key).display_location = DisplayLocation::Both;
+        m.settings.edit(mouse).display_location = DisplayLocation::Taskbar;
+        m.settings.edit(mouse).dock_floating = true;
+        let mut raw = json!({
+            "version":1,
+            "hover":{"width":680, "height":128, "items":[]},
+            "byDevice":{"demo:keyboard":{"hover":{"width":240, "height":112, "items":[]}}}
+        });
+        m.settings.card_layouts = raw.to_string();
+        let state = TrayState::from_monitor(&m);
+        let list = Framed(3 * DEFAULT_ROW);
+        let shared = PopupSize::Canvas {
+            width: 680,
+            height: 128,
+        };
+        let own = PopupSize::Canvas {
+            width: 240,
+            height: 112,
+        };
+        BADGES.set(state.badges);
+        ICONS.set(slots(&m, None));
+        clear_focus();
+        assert_eq!(focus(Source::Tray(ID)), Some((list, true)));
+        assert_eq!(focus(Source::Taskbar(mouse)), Some((shared, true)));
+        assert_eq!(
+            focus(Source::Tray(&format!("{ID}:{key}"))),
+            Some((own, true))
+        );
+        assert_eq!(focus(Source::Taskbar(key)), Some((own, true)));
+        raw["byDevice"][key]["hover"]["width"] = json!(540);
+        m.settings.card_layouts = raw.to_string();
+        let next = TrayState::from_monitor(&m);
+        let resized = PopupSize::Canvas {
+            width: 540,
+            height: 112,
+        };
+        assert_eq!(next.preview_size(true), (resized, false));
+        assert_eq!(next.size_for(&Target::Tray(key.into())), Some(resized));
+        raw["byDevice"][key]["hover"] = json!({"height":94,"items":[]});
+        m.settings.card_layouts = raw.to_string();
+        assert_eq!(
+            TrayState::from_monitor(&m).preview_size(true),
+            (Framed(102), false)
+        );
+        raw["byDevice"][key]["hover"] = json!(null);
+        m.settings.card_layouts = raw.to_string();
+        assert_eq!(
+            TrayState::from_monitor(&m).preview_size(true),
+            (shared, false)
+        );
+        m.settings.pinned = true;
+        assert_eq!(
+            TrayState::from_monitor(&m).preview_size(true),
+            (list, false)
+        );
+        assert_eq!(hover_target(), None);
+        BADGES.take();
+        ICONS.take();
     }
 
     #[test]
@@ -1081,25 +1196,31 @@ mod tests {
         m.settings.card_layouts = raw.to_string();
         let state = TrayState::from_monitor(&m);
         let list = 2 * 80 + 113;
-        assert_eq!(state.height_for(&Target::Group), Some(list));
-        assert_eq!(state.height_for(&Target::Tray(keyboard.into())), Some(388));
+        assert_eq!(state.size_for(&Target::Group), Some(Framed(list)));
         assert_eq!(
-            state.height_for(&Target::Taskbar(keyboard.into())),
-            Some(388)
+            state.size_for(&Target::Tray(keyboard.into())),
+            Some(Framed(388))
         );
-        assert_eq!(state.height_for(&Target::Taskbar(mouse.into())), Some(292));
+        assert_eq!(
+            state.size_for(&Target::Taskbar(keyboard.into())),
+            Some(Framed(388))
+        );
+        assert_eq!(
+            state.size_for(&Target::Taskbar(mouse.into())),
+            Some(Framed(292))
+        );
         BADGES.set(state.badges.clone());
         clear_focus();
-        assert_eq!(focus(Source::Taskbar(mouse)), Some((292, true)));
-        assert_eq!(focus(Source::Taskbar(keyboard)), Some((388, true)));
+        assert_eq!(focus(Source::Taskbar(mouse)), Some((Framed(292), true)));
+        assert_eq!(focus(Source::Taskbar(keyboard)), Some((Framed(388), true)));
         let mut check = |layouts: &serde_json::Value, expected| {
             m.settings.card_layouts = layouts.to_string();
             let next = TrayState::from_monitor(&m);
-            assert_eq!(next.preview_height(true), (expected, false));
+            assert_eq!(next.preview_size(true), (Framed(expected), false));
             assert_eq!(hover_target().as_deref(), Some(keyboard));
             assert_eq!(
-                next.height_for(&Target::Tray(keyboard.into())),
-                Some(expected)
+                next.size_for(&Target::Tray(keyboard.into())),
+                Some(Framed(expected))
             );
         };
         raw["byDevice"][keyboard]["hover"] = json!({"height": 91, "items":[]});
@@ -1144,11 +1265,11 @@ mod tests {
         let state = TrayState::from_monitor(&m);
         assert_eq!(state.slots.len(), 4);
         assert_eq!(state.list_height, 109 + 3 * 78);
-        assert_eq!(state.slots[0].hover_height, 109 + DETAIL_HEIGHT);
+        assert_eq!(state.slots[0].hover_size, Framed(109 + DETAIL_HEIGHT));
         assert!(
             state.slots[1..]
                 .iter()
-                .all(|s| s.hover_height == 78 + DETAIL_HEIGHT)
+                .all(|s| s.hover_size == Framed(78 + DETAIL_HEIGHT))
         );
         m.devices.clear();
         assert_eq!(TrayState::from_monitor(&m).list_height, DEFAULT_ROW);
@@ -1177,48 +1298,48 @@ mod tests {
         let head = 5 * DEFAULT_ROW + 56;
         let state = TrayState::from_monitor(&m);
         assert_eq!(state.list_height, head + 108);
-        assert_eq!(state.height_for(&Target::Tray("row0".into())), None);
+        assert_eq!(state.size_for(&Target::Tray("row0".into())), None);
         assert_eq!(
-            state.height_for(&Target::Tray("row8".into())),
-            Some(228 + DETAIL_HEIGHT)
+            state.size_for(&Target::Tray("row8".into())),
+            Some(Framed(228 + DETAIL_HEIGHT))
         );
         assert_eq!(
-            state.height_for(&Target::Tray("row9".into())),
+            state.size_for(&Target::Tray("row9".into())),
             Some(DEFAULT_HOVER)
         );
         // Rebinding the primary icon must not change the snapshot order.
         let assigned: BTreeMap<_, _> = state.assign(Some("row8")).collect();
-        assert_eq!(assigned[ID].hover_height, 228 + DETAIL_HEIGHT);
-        assert_eq!(assigned[&format!("{ID}:row1")].hover_height, DEFAULT_HOVER);
+        assert_eq!(assigned[ID].hover_size, Framed(228 + DETAIL_HEIGHT));
+        assert_eq!(assigned[&format!("{ID}:row1")].hover_size, DEFAULT_HOVER);
         m.settings.pinned = true;
         assert_eq!(TrayState::from_monitor(&m).list_height, head + 108);
         m.settings.pinned = false;
         m.settings.edit("row7").display_location = DisplayLocation::Taskbar;
         let filtered = TrayState::from_monitor(&m);
         assert_eq!(filtered.list_height, head + 228);
-        assert_eq!(filtered.height_for(&Target::Tray("row7".into())), None);
+        assert_eq!(filtered.size_for(&Target::Tray("row7".into())), None);
         assert_eq!(
-            filtered.height_for(&Target::Taskbar("row7".into())),
-            Some(108 + DETAIL_HEIGHT)
+            filtered.size_for(&Target::Taskbar("row7".into())),
+            Some(Framed(108 + DETAIL_HEIGHT))
         );
         m.settings.edit("row7").display_location = DisplayLocation::Both;
         m.settings.tray_mode = "single".into();
         assert_eq!(
-            TrayState::from_monitor(&m).height_for(&Target::Group),
-            Some(head + 108)
+            TrayState::from_monitor(&m).size_for(&Target::Group),
+            Some(Framed(head + 108))
         );
         m.settings.edit("row8").tray_style = Some("glyph".into());
         let mixed = slots(&m, Some("row8"));
         assert_eq!(mixed.len(), 3);
         assert_eq!(mixed[ID].key, None);
-        assert_eq!(mixed[ID].hover_height, head + 108);
+        assert_eq!(mixed[ID].hover_size, Framed(head + 108));
         assert_eq!(
-            mixed[&format!("{ID}:row7")].hover_height,
-            108 + DETAIL_HEIGHT
+            mixed[&format!("{ID}:row7")].hover_size,
+            Framed(108 + DETAIL_HEIGHT)
         );
         assert_eq!(
-            mixed[&format!("{ID}:row8")].hover_height,
-            228 + DETAIL_HEIGHT
+            mixed[&format!("{ID}:row8")].hover_size,
+            Framed(228 + DETAIL_HEIGHT)
         );
     }
 }

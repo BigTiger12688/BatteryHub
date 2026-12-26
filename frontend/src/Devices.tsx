@@ -2,12 +2,12 @@ import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { motion } from "motion/react"
-import { memo, useMemo, useState } from "react"
+import { memo, useMemo, useState, type CSSProperties } from "react"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
-  Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
-  Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, Tablet, Moon, Mouse, Radio,
+  AppWindow, Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
+  Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, Tablet, Moon, Mouse, Radio, SquareMousePointer,
   Pin, PinOff, RefreshCw, Settings2, Search, Smartphone, Speaker, Unplug, Usb, WifiOff, Zap, type LucideIcon,
 } from "lucide-react"
 import { action, iconsVisible, type Device, type Snapshot } from "./model"
@@ -225,6 +225,53 @@ type FaceProps = {
   target: Target
   settings: Snapshot["settings"]
   updated?: number
+  popup?: { polling: boolean }
+}
+
+const hoverActions: Partial<Record<Layer["kind"], [LucideIcon | null, string]>> = {
+  hoverTitle: [null, "设备详情"],
+  refresh: [RefreshCw, "刷新"],
+  pin: [Pin, "固定浮窗"],
+  settings: [Settings2, "设置"],
+  inspect: [SquareMousePointer, "查看设备详情"],
+  open: [AppWindow, "打开主界面"],
+}
+
+function PopupLayer({ item, control, style, deviceKey, popup }: {
+  item: Layer
+  control: [LucideIcon | null, string]
+  style: CSSProperties
+  deviceKey: string
+  popup: FaceProps["popup"]
+}) {
+  const [Glyph, fallback] = control
+  const title = item.kind === "hoverTitle"
+  const text = item.text.trim() || t(fallback)
+  const showText = item.showLabel !== false
+  const content = (
+    <span className="studio-control-inner" style={{ justifyContent: item.align }}>
+      {item.showIcon !== false && (Glyph
+        ? <Glyph aria-hidden className={item.kind === "refresh" && popup?.polling ? "animate-spin" : undefined} />
+        : <img src="./batteryhub.svg" alt="" draggable={false} />)}
+      {showText && <span>{text}</span>}
+    </span>
+  )
+  const props = { className: "studio-content studio-control", "data-kind": item.kind, style }
+  // The designer owns its own hit targets. The caption is a drag region
+  // only in the live, single-device popup.
+  if (!popup || title) return (
+    <span {...props} data-tauri-drag-region={popup && title ? true : undefined}
+      role={popup && title ? "heading" : undefined} aria-level={popup && title ? 1 : undefined}
+      aria-label={popup && title ? text : undefined}>
+      {content}
+    </span>
+  )
+  return (
+    <Button {...props} variant="ghost" isIconOnly={!showText} aria-label={text}
+      onPress={() => void (item.kind === "inspect" ? action("inspect", { key: deviceKey }) : action(item.kind))}>
+      {content}
+    </Button>
+  )
 }
 
 function detailLabel(kind: Layer["kind"]) {
@@ -250,8 +297,8 @@ function cellSummary(d: Device, percent: boolean) {
 }
 
 // The editor preview and live surfaces share the same data formatting
-// and geometry. Drag handles live outside this clipped, read-only drawing.
-export function CardFace({ d, design, target, settings, updated }: FaceProps) {
+// and geometry. Drag handles live outside this clipped drawing.
+export function CardFace({ d, design, target, settings, updated, popup }: FaceProps) {
   const limits = deviceLevels(d, settings)
   const known = d.percent >= 0 && d.percent <= 100
   const current = d.live && !d.holding && !d.pendingReading && d.cachedAt == null
@@ -260,8 +307,8 @@ export function CardFace({ d, design, target, settings, updated }: FaceProps) {
     current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
   const fill = recent && known && !stateLabel(d.level) ? d.percent : undefined
   const Icon = deviceIcon(d)
-  const background = design.background || (target === "overview" ? "var(--surface)" : "var(--surface-secondary)")
-  const unit = (n: number) => n * 100 / width[target] + "cqw"
+  const background = design.background || (target === "overview" || design.width ? "var(--surface)" : "var(--surface-secondary)")
+  const unit = (n: number) => n * 100 / (design.width ?? width[target]) + "cqw"
   const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
   const health = d.health != null && t("电池健康度") + " " + d.health + "%"
   const voltage = current && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V"
@@ -330,7 +377,20 @@ export function CardFace({ d, design, target, settings, updated }: FaceProps) {
       borderRadius: outline ? 0 : unit(design.radius), clipPath: outline ? "polygon(" + outline + ")" : undefined,
       color: design.ink || "var(--foreground)",
     }}>
+      {popup && (
+        <button type="button" className="studio-inspect-area" aria-label={d.title} aria-description={t("查看设备详情")}
+          onClick={() => void action("inspect", { key: d.key })} />
+      )}
       {design.items.map((item, i) => {
+        const control = target === "hover" && hoverActions[item.kind]
+        const style: CSSProperties = {
+          ...position(item, target, design.height, design.width), opacity: item.opacity / 100,
+          fontSize: unit(item.kind === "reading" && !current ? Math.min(item.size, item.w / 4.5) : item.size),
+          fontFamily: item.font || undefined, fontWeight: item.bold ? 600 : 400, textAlign: item.align,
+        }
+        if (control) return <PopupLayer key={i} item={item} control={control} deviceKey={d.key} popup={popup}
+          style={{ ...style, color: item.color || design.ink || (item.kind === "inspect" || item.kind === "open"
+            ? "var(--accent-ink)" : "var(--foreground)") }} />
         const output = value(item) || "—"
         // Keep an empty estimate selectable in the editor. On the actual
         // popup it would just be a stray dash between status and level.
@@ -341,10 +401,7 @@ export function CardFace({ d, design, target, settings, updated }: FaceProps) {
           label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
           <span key={i} className="studio-content" data-kind={item.kind} data-empty-estimate={emptyEstimate || undefined} style={{
-            ...position(item, target, design.height), opacity: item.opacity / 100,
-            fontSize: unit(item.kind === "reading" && !current ? Math.min(item.size, item.w / 4.5) : item.size),
-            color: item.color || design.ink || tone,
-            fontFamily: item.font || undefined, fontWeight: item.bold ? 600 : 400, textAlign: item.align,
+            ...style, color: item.color || design.ink || tone,
           }}>
             {label && item.showLabel !== false && typeof output === "string" ? (
               <span className="studio-detail" title={label + " · " + output}>
@@ -506,6 +563,24 @@ export function Hover({ snap }: { snap: Snapshot }) {
   const list = snap.devices
     .filter(d => iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
     .map(d => ({ d, design: focused ? resolveHover(layouts, d.key, snap.settings) : resolveDesign(layouts, "tray", d.key) }))
+  const first = list[0]
+  if (focused && first?.design?.width) {
+    const { d, design } = first
+    const { width: w, height } = first.design
+    // Coordinates and type are relative to this single fitted box. A small
+    // work area can constrain either dimension, including across DPI changes.
+    return (
+      <section className="panel studio-popup" aria-label={d.title}>
+        <div className="studio-list" data-hover-key={d.key}
+          style={{ width: `min(100%, ${w}px, ${100 * w / height}vh)` }}>
+          <div className="studio-tile" data-device-key={d.key} style={{ aspectRatio: w + "/" + height }}>
+            <CardFace d={d} target="hover" settings={snap.settings} design={design}
+              updated={snap.updated} popup={{ polling: !!snap.polling }} />
+          </div>
+        </div>
+      </section>
+    )
+  }
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>

@@ -943,7 +943,7 @@ export function SettingsPage({
   function designHover(key: string) {
     setHoverDevice(key)
     setTab("cards")
-    requestAnimationFrame(() => document.querySelector(".settings-tabs")?.scrollIntoView({ block: "start" }))
+    requestAnimationFrame(() => document.querySelector(".settings-tabs")?.closest(".workspace")?.scrollTo(0, 0))
   }
   const [error, setError] = useState("")
   const [status, setStatus] = useState("")

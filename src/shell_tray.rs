@@ -267,20 +267,56 @@ fn display(point: POINT) -> Option<(Bounds, u32)> {
     Some((monitor.rcWork.into(), x.clamp(48, 768)))
 }
 
+// All sizes are logical pixels. Lists and old detail cards keep their
+// header, footer and borders. A custom canvas owns the entire window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupSize {
+    Framed(i32),
+    Canvas { width: i32, height: i32 },
+}
+
+impl PopupSize {
+    fn logical(self) -> (i32, i32) {
+        match self {
+            Self::Framed(content) => (344, 104 + content),
+            Self::Canvas { width, height } => (width, height),
+        }
+    }
+
+    fn fit(self, dpi: u32, max_width: i32, max_height: i32) -> (i32, i32) {
+        let (w, h) = self.logical();
+        match self {
+            Self::Framed(_) => {
+                // Round up the total only once so fractional DPI never clips
+                // the last row. Long lists scroll inside the available space.
+                let width = (w * dpi as i32 + 48) / 96;
+                let height = (h * dpi as i32 + 95) / 96;
+                (width.min(max_width), height.min(max_height))
+            }
+            Self::Canvas { .. } => {
+                // Keep the design proportions when the work area is smaller.
+                let scale = (f64::from(dpi) / 96.)
+                    .min(f64::from(max_width) / f64::from(w))
+                    .min(f64::from(max_height) / f64::from(h));
+                let px = |n| (f64::from(n) * scale).round().max(1.) as i32;
+                (px(w), px(h))
+            }
+        }
+    }
+}
+
 fn placement(
     anchor: Bounds,
     work: Bounds,
     dpi: u32,
-    list_height: i32,
+    size: PopupSize,
     keep: Option<Bounds>,
 ) -> Bounds {
-    let px = |n: i32| (n * dpi as i32 + 48) / 96;
-    let gap = px(8);
-    let width = px(344).min((work.right - work.left - 2 * gap).max(1));
-    // Sum the CSS heights before scaling. Round up once so fractional DPI
-    // never clips the last row. The header, footer and borders total 104.
-    let height = (((104 + list_height) * dpi as i32 + 95) / 96)
-        .min((work.bottom - work.top - 2 * gap).max(1));
+    let available_w = (work.right - work.left).max(1);
+    let available_h = (work.bottom - work.top).max(1);
+    // The gap separates the window from its anchor and monitor edges.
+    let gap = ((8 * dpi as i32 + 48) / 96).min((available_w.min(available_h) - 1) / 2);
+    let (width, height) = size.fit(dpi, available_w - 2 * gap, available_h - 2 * gap);
     let c = anchor.center();
     let (x, y) = if let Some(old) = keep {
         (old.left, old.top)
@@ -365,7 +401,7 @@ impl Popup {
 struct Panel {
     popup: Popup,
     pin_preference: bool,
-    list_height: i32,
+    size: PopupSize,
     enabled: bool,
     pinned: bool,
     suspended_pin: Option<Bounds>,
@@ -421,7 +457,7 @@ thread_local! {
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
         popup: Popup::Ready,
         pin_preference: false,
-        list_height: slots::DEFAULT_ROW,
+        size: PopupSize::Framed(slots::DEFAULT_ROW),
         enabled: true,
         pinned: false,
         suspended_pin: None,
@@ -594,7 +630,7 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         return;
     };
     let anchor = overflow::placement_anchor(anchor);
-    let r = placement(anchor, work, dpi, panel.list_height, old);
+    let r = placement(anchor, work, dpi, panel.size, old);
     // SWP_NOACTIVATE is important for a preview: focus stays with the user's
     // current application, but the preview remains scrollable and clickable.
     unsafe {
@@ -650,8 +686,8 @@ fn hover(app: &AppHandle) -> Option<HWND> {
     Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
 }
 
-// A pinned panel can cross monitors without a new tray event. Correct only
-// its size after WM_DPICHANGED. Re-anchoring during a drag fights Windows.
+// Let WM_DPICHANGED settle before rechecking the current target. A pinned
+// panel follows the user's drag, so only its size can be corrected here.
 fn watch_scale(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
     window.on_window_event(move |event| {
@@ -664,29 +700,51 @@ fn watch_scale(window: &tauri::WebviewWindow) {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
                 let panel = PANEL.get();
-                if panel.pinned
-                    && let Some(hwnd) = hover(&handle)
-                    && unsafe { IsWindowVisible(hwnd) } != 0
-                    && let Some(old) = window_bounds(hwnd)
-                    && let Some((work, dpi)) = display(old.center())
+                let Some(hwnd) = hover(&handle) else { return };
+                if panel.popup.blocks(panel.pinned) || unsafe { IsWindowVisible(hwnd) } == 0 {
+                    return;
+                }
+                let Some(old) = window_bounds(hwnd) else {
+                    return;
+                };
+                let anchor = if panel.pinned {
+                    old
+                } else {
+                    panel.anchor.unwrap_or(old)
+                };
+                let Some((work, dpi)) = display(anchor.center()) else {
+                    return;
+                };
+                let r = placement(
+                    overflow::placement_anchor(anchor),
+                    work,
+                    dpi,
+                    panel.size,
+                    panel.pinned.then_some(old),
+                );
+                let width = r.right - r.left;
+                let height = r.bottom - r.top;
+                if r == old
+                    || (panel.pinned
+                        && (width, height) == (old.right - old.left, old.bottom - old.top))
                 {
-                    let r = placement(old, work, dpi, panel.list_height, Some(old));
-                    let width = r.right - r.left;
-                    let height = r.bottom - r.top;
-                    if (width, height) != (old.right - old.left, old.bottom - old.top) {
-                        // SAFETY: the visible preview HWND belongs to this UI thread.
-                        unsafe {
-                            SetWindowPos(
-                                hwnd,
-                                std::ptr::null_mut(),
-                                0,
-                                0,
-                                width,
-                                height,
-                                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-                            );
-                        }
-                    }
+                    return;
+                }
+                let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                if panel.pinned {
+                    flags |= SWP_NOMOVE;
+                }
+                // SAFETY: the visible preview HWND belongs to this UI thread.
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        r.left,
+                        r.top,
+                        width,
+                        height,
+                        flags,
+                    );
                 }
             });
         });
@@ -698,10 +756,11 @@ fn create_hover(app: &AppHandle) {
         return;
     }
     let title = TRAY_LANGUAGE.with_borrow(|locale| hover_title(locale));
+    let (width, height) = PANEL.get().size.logical();
     let result =
         WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
             .title(title)
-            .inner_size(344., 166.)
+            .inner_size(f64::from(width), f64::from(height))
             .resizable(false)
             .decorations(false)
             .transparent(true)
@@ -843,11 +902,11 @@ fn preview_at(app: &AppHandle, rect: Bounds, source: slots::Source<'_>) {
     if !panel.may_preview(rect, point) {
         return;
     }
-    let Some((height, switched)) = slots::focus(source) else {
+    let Some((size, switched)) = slots::focus(source) else {
         return;
     };
-    let changed = switched || panel.anchor != Some(rect) || panel.list_height != height;
-    panel.list_height = height;
+    let changed = switched || panel.anchor != Some(rect) || panel.size != size;
+    panel.size = size;
     if switched {
         panel.cancel_preview();
     }
@@ -1087,9 +1146,7 @@ fn visibility(old: Panel, next: Panel, visible: bool) -> Visibility {
     // pointer over the tray will open a fresh preview at the tray position.
     if visible && !next.pinned && (old.pinned || !next.enabled) {
         Visibility::Hide
-    } else if next.pinned && (!visible || !old.pinned)
-        || visible && next.list_height != old.list_height
-    {
+    } else if next.pinned && (!visible || !old.pinned) || visible && next.size != old.size {
         Visibility::Show
     } else {
         Visibility::Keep
@@ -1156,9 +1213,9 @@ pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool,
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        let (height, lost_target) = state.preview_height(show_hover && !pinned);
+        let (size, lost_target) = state.preview_size(show_hover && !pinned);
         overflow::sync(app, show_hover && !pinned);
-        panel.list_height = height;
+        panel.size = size;
         panel.pin_preference = state.pin_preference;
         if !panel.pin_preference {
             panel.suspended_pin = None;
@@ -1270,6 +1327,7 @@ mod native_test;
 
 #[cfg(test)]
 mod tests {
+    use super::PopupSize::{Canvas, Framed};
     use super::*;
 
     fn bounds(left: i32, top: i32, right: i32, bottom: i32) -> Bounds {
@@ -1399,7 +1457,7 @@ mod tests {
     fn negative_monitor_origin_and_dpi() {
         let icon = bounds(-40, 1030, -16, 1054);
         let area = bounds(-1920, 0, 0, 1024);
-        let list = placement(icon, area, 144, 7 * 62, None);
+        let list = placement(icon, area, 144, Framed(7 * 62), None);
         assert_eq!(list.right, -12);
         assert_eq!(list.right - list.left, 516);
         assert_eq!(list.bottom - list.top, 807);
@@ -1414,7 +1472,7 @@ mod tests {
             ..PANEL.get()
         };
         let next = Panel {
-            list_height: 2 * 108,
+            size: Framed(2 * 108),
             ..old
         };
         assert_eq!(visibility(old, next, true), Visibility::Show);
@@ -1422,13 +1480,80 @@ mod tests {
         let anchor = bounds(-122, -35, -96, -8);
         for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
             let px = |n| (n * dpi as i32 + 48) / 96;
-            let rect = placement(anchor, work, dpi, next.list_height, None);
+            let rect = placement(anchor, work, dpi, next.size, None);
             assert_eq!(rect.right - rect.left, px(344));
             assert_eq!(rect.bottom - rect.top, px(320));
-            let tall = placement(anchor, work, dpi, 7 * 228, Some(rect));
+            let tall = placement(anchor, work, dpi, Framed(7 * 228), Some(rect));
             assert!(tall.left >= work.left && tall.right <= work.right);
             assert!(tall.top >= work.top && tall.bottom <= work.bottom);
         }
+    }
+
+    #[test]
+    fn canvas_uses_the_entire_popup_and_reflows_on_width_only_edits() {
+        let work = bounds(-3840, -2160, 0, -60);
+        let anchor = bounds(-227, -58, -195, -26);
+        let old = Panel {
+            size: Canvas {
+                width: 64,
+                height: 32,
+            },
+            ..PANEL.get()
+        };
+        let next = Panel {
+            size: Canvas {
+                width: 377,
+                height: 32,
+            },
+            ..old
+        };
+        assert_eq!(visibility(old, next, false), Visibility::Keep);
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        assert_eq!(visibility(next, next, true), Visibility::Keep);
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let px = |n| (n * dpi as i32 + 48) / 96;
+            for size in [old.size, next.size] {
+                let r = placement(anchor, work, dpi, size, None);
+                let (w, h) = size.logical();
+                assert_eq!((r.right - r.left, r.bottom - r.top), (px(w), px(h)));
+                assert!(r.left >= work.left && r.right <= work.right);
+                assert!(r.top >= work.top && r.bottom <= work.bottom);
+            }
+        }
+        // Even a design the exact same outer size as a framed detail
+        // changes presentation and must signal the active preview.
+        let framed = Panel {
+            size: Framed(184),
+            ..old
+        };
+        let canvas = Panel {
+            size: Canvas {
+                width: 344,
+                height: 288,
+            },
+            ..old
+        };
+        assert_eq!(framed.size.logical(), canvas.size.logical());
+        assert_eq!(visibility(framed, canvas, true), Visibility::Show);
+    }
+
+    #[test]
+    fn large_canvas_fits_both_axes_without_distorting_its_aspect_ratio() {
+        let size = Canvas {
+            width: 1280,
+            height: 960,
+        };
+        let monitor = bounds(-960, -1440, 0, 0);
+        let vertical = bounds(-998, -895, -966, -863);
+        let r = placement(vertical, monitor, 192, size, None);
+        assert_eq!((r.left, r.right), (-944, -16));
+        assert_eq!(r.bottom - r.top, 696);
+        let work = bounds(0, 48, 1920, 832);
+        let top = bounds(1000, 8, 1032, 40);
+        let r = placement(top, work, 192, size, None);
+        assert_eq!((r.top, r.bottom), (64, 816));
+        assert_eq!(r.right - r.left, 1003);
+        assert_eq!(size.fit(96, 1500, 1100), (1280, 960));
     }
 
     #[test]
@@ -1436,24 +1561,24 @@ mod tests {
         let anchor = bounds(-420, -35, -392, -7);
         let work = bounds(-2560, -1440, 0, -44);
         let old = Panel {
-            list_height: 62 + 56 + 109,
+            size: Framed(62 + 56 + 109),
             ..PANEL.get()
         };
         let next = Panel {
-            list_height: 62 + 56 + 109 + 62,
+            size: Framed(62 + 56 + 109 + 62),
             ..old
         };
         assert_eq!(visibility(old, next, false), Visibility::Keep);
         assert_eq!(visibility(old, next, true), Visibility::Show);
-        let first = placement(anchor, work, 120, old.list_height, None);
-        let resized = placement(anchor, work, 120, next.list_height, None);
+        let first = placement(anchor, work, 120, old.size, None);
+        let resized = placement(anchor, work, 120, next.size, None);
         assert_eq!(first.bottom, resized.bottom);
         assert_eq!(resized.bottom - resized.top, 492); // ceil(393 * 1.25)
         let dragged = bounds(-1810, -1230, -1380, -816);
-        let pinned = placement(anchor, work, 168, next.list_height, Some(dragged));
+        let pinned = placement(anchor, work, 168, next.size, Some(dragged));
         assert_eq!((pinned.left, pinned.top), (dragged.left, dragged.top));
         assert_eq!(pinned.bottom - pinned.top, 688); // ceil(393 * 1.75)
-        let capped = placement(anchor, work, 192, 7 * 228, Some(dragged));
+        let capped = placement(anchor, work, 192, Framed(7 * 228), Some(dragged));
         assert_eq!(
             (capped.top, capped.bottom),
             (work.top + 16, work.bottom - 16)
@@ -1467,15 +1592,15 @@ mod tests {
             bounds(1850, 10, 1880, 40),
             area,
             96,
-            slots::DEFAULT_ROW,
+            Framed(slots::DEFAULT_ROW),
             None,
         );
         assert_eq!(list, bounds(1568, 58, 1912, 224));
         let area = bounds(54, 0, 1024, 768);
-        let list = placement(bounds(10, 510, 42, 542), area, 96, 2 * 62, None);
+        let list = placement(bounds(10, 510, 42, 542), area, 96, Framed(2 * 62), None);
         assert_eq!(list.left, 62);
         let old = bounds(134, 160, 478, 388);
-        let resized = placement(list, area, 96, 3 * 62, Some(old));
+        let resized = placement(list, area, 96, Framed(3 * 62), Some(old));
         assert_eq!(resized, bounds(134, 160, 478, 450));
     }
 
@@ -1489,7 +1614,7 @@ mod tests {
         assert!(!panel.begin_preview(icon, almost));
         assert!(!panel.preview_due(Some(icon.center()), almost));
         let next = Panel {
-            list_height: 5 * 62,
+            size: Framed(5 * 62),
             ..panel
         };
         assert_eq!(visibility(panel, next, false), Visibility::Keep);
@@ -1623,7 +1748,7 @@ mod tests {
                 let next = Panel {
                     popup,
                     pinned,
-                    list_height: 6 * 62,
+                    size: Framed(6 * 62),
                     ..old
                 };
                 assert!(!next.may_preview(anchor, Some(anchor.center())));
