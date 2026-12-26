@@ -8,6 +8,7 @@ import {
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { ImageImport } from "./IconImage"
 import { saveShortcut, useDesignDrag } from "./useDesignDrag"
+import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
 import { localizeMessage, t } from "./i18n"
 import type { Device, Settings } from "./model"
@@ -218,7 +219,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
   })
   const [selected, select] = useState<string>()
   const initial = useRef(draft)
-  const [confirmClose, setConfirmClose] = useState(false)
+  const [confirmClose, setConfirmClose] = useState<() => void>()
   const saveButton = useRef<HTMLButtonElement>(null)
   const [percent, setPercent] = useState(76)
   const [saving, setSaving] = useState(false)
@@ -333,15 +334,22 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     select(next.items.at(-1)?.id)
     stage.current?.focus({ preventScroll: true })
   }
+  useNavigationGuard((to, next) => {
+    if (deferred && to === "device:" + d.key) return
+    requestClose(() => { onClose(); next() })
+  })
   function close() {
-    if (saving) return
+    requestClose(onClose)
+  }
+  function requestClose(proceed: () => void) {
+    if (saving || confirmClose) return
     if (drag.current) {
       cancelDrag()
       return
     }
     const old = initial.current
-    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose(true)
-    else onClose()
+    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose(() => proceed)
+    else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
     if (!begin(e, { x: e.clientX, y: e.clientY, ...changes })) return
@@ -387,7 +395,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     } else setPreview(next)
   }
   function shortcut(e: KeyboardEvent) {
-    return saveShortcut(e, saveButton, !!drag.current || saving || confirmClose)
+    return saveShortcut(e, saveButton, !!drag.current || saving || !!confirmClose)
   }
   function keys(e: KeyboardEvent) {
     if (shortcut(e)) return
@@ -421,7 +429,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
   }
   const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} />
   return <Modal>
-    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || confirmClose}
+    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
       <Modal.Container placement="center" size="cover" scroll="inside" className="icon-studio-container">
         <Modal.Dialog className="icon-studio">
@@ -547,7 +555,8 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
               {ghost && <div className="icon-ghost" style={{ left: ghost.x, top: ghost.y }}>{nameOf(ghost.kind)}</div>}
             </div>
           </Modal.Body>
-          <AlertDialog.Backdrop isOpen={confirmClose} onOpenChange={setConfirmClose} isKeyboardDismissDisabled={false}>
+          <AlertDialog.Backdrop isOpen={!!confirmClose} onOpenChange={open => { if (!open) setConfirmClose(undefined) }}
+            isKeyboardDismissDisabled={false}>
             <AlertDialog.Container>
               <AlertDialog.Dialog className="max-w-md">
                 <AlertDialog.Header>
@@ -560,7 +569,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button slot="close" variant="tertiary">{t("继续编辑")}</Button>
-                  <Button slot="close" variant="danger" onPress={onClose}>{t("放弃修改")}</Button>
+                  <Button variant="danger" onPress={() => confirmClose?.()}>{t("放弃修改")}</Button>
                 </AlertDialog.Footer>
               </AlertDialog.Dialog>
             </AlertDialog.Container>

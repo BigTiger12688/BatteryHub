@@ -42,6 +42,7 @@ import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
 import { SettingsPage } from "./Settings"
 import { useCardSession } from "./CardStudioSession"
+import { NativeNavigation, NavigationContext } from "./NativeNavigation"
 import { Analysis } from "./Analysis"
 
 // Keep the animated page mounted when opening editors and dialogs. Suspending
@@ -126,6 +127,7 @@ function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings
 }
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
+  const [navigation] = useState(() => new NativeNavigation())
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
   const [taskbarTarget, setTaskbarTarget] = useState<{ key: string }>()
@@ -268,7 +270,7 @@ function App() {
       listen("changed", changed),
       listen<string>("route", (e) => {
         routed = true
-        route(e.payload)
+        navigation.request(e.payload, route)
       }, { target: "main" }),
       listen<string>("notice", (e) => tell(e.payload)),
     ]
@@ -316,6 +318,7 @@ function App() {
   const studied = snap.devices.find(d => d.key === study)
   const chosen = snap.devices.find((d) => d.key === inspect)
   return (
+    <NavigationContext value={navigation}>
     <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
@@ -438,6 +441,7 @@ function App() {
       )}
       {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
+    </NavigationContext>
   )
 }
 

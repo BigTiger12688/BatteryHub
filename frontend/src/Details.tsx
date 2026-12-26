@@ -8,6 +8,7 @@ import { DeviceAppearance, Placement } from "./DeviceDisplay"
 import { IconPicker } from "./ProfileEditor"
 import { AlertDialog, Button, Input, Modal, Switch } from "@heroui/react"
 import { saveShortcut } from "./useDesignDrag"
+import { useNavigationGuard } from "./NativeNavigation"
 import { Activity, ChartSpline, Check, ChevronDown, ChevronRight, MicOff, PencilRuler, Trash2, Usb, Zap } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t, localizeMessage } from "./i18n"
@@ -46,6 +47,11 @@ export function Details({
   const saveButton = useRef<HTMLButtonElement>(null)
   const dirty = Object.keys(edits).length > 0
   const iconDirty = "tray_layout" in edits || "dock_layout" in edits
+  useNavigationGuard((to, next) => {
+    if (to === "device:" + d.key) return
+    if (showStudy && dirty) study(false)
+    leave(next)
+  })
   if(showStudy) return <Analysis d={d} back={()=>study(false)} close={() => { study(false); leave(close) }}
     record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
   function patch(p: Partial<Preference>) {

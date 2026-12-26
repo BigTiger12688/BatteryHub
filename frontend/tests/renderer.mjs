@@ -398,6 +398,36 @@ async function iconCanvas(page, device, pref) {
   await device.locator('[data-icon-channel="tray"] .channel-faces').waitFor()
   assert.equal((await pref()).tray_layout,null)
   assert.deepEqual((await pref()).dock_layout,{...dock,width:138})
+
+  // A navigation request from a different tray icon bypasses modal focus.
+  // Give each open editor a chance to keep its own changes, inside out.
+  const request = to => page.evaluate(to => window.fire("route",to),to)
+  await click(device,"设计任务栏图标")
+  await add("ring").click()
+  await request("device:k2")
+  await click(confirm,"继续编辑")
+  await confirm.waitFor({state:"detached"})
+  assert(await layer("ring").count())
+  await request("device:k2")
+  await click(confirm,"放弃修改")
+  await dialog.getByRole("heading",{name:"Test 2",exact:true}).waitFor()
+  await alias.fill("retained draft")
+  await click(dialog,"独立图标设计")
+  await click(dialog,"设计托盘图标")
+  await add("bar").click()
+  await request("taskbar:k1")
+  await click(confirm,"放弃修改")
+  await closed()
+  await confirm.getByText("要保存对这台设备的修改吗？").waitFor()
+  await click(confirm,"继续编辑")
+  await confirm.waitFor({state:"detached"})
+  assert.equal(await alias.inputValue(),"retained draft")
+  await request("taskbar:k1")
+  await click(confirm,"放弃修改")
+  await dialog.waitFor({state:"detached"})
+  await device.locator(".device-appearance").waitFor()
+  assert.equal((await pref("k2")).alias,"")
+  assert.deepEqual((await pref()).dock_layout,{...dock,width:138})
 }
 
 async function checkCardDrafts(page) {
