@@ -110,7 +110,7 @@ function writeBadgePage(lang, markdown, shares) {
     const badges = [...row.matchAll(/<a href="([^"]+)"[^>]*><img [^>]*alt="([^"]+)"><\/a>/g)]
     if (!badges.length) throw Error("Missing project badges in " + lang)
     const links = badges.map(([, href, label]) => {
-      const url = new URL(href, repo + "/blob/main/")
+      const url = new URL(href, href.startsWith("#") ? base + lang + "/" : repo + "/blob/main/")
       if (url.protocol !== "https:") throw Error("Invalid badge link: " + href)
       if (href === repo + "/tree/download-stats") label = zh ? "下载统计" : "Download stats"
       return `<a href="${url.href}" target="_blank" rel="noopener noreferrer">${label}</a>`
@@ -151,6 +151,9 @@ for (const item of pages) {
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
       .replace(badgeBlock, "")
+      // The localized credits already link to the original contributions.
+      // Keep the generated GitHub avatars out of the offline-friendly site.
+      .replace(/<!-- ALL-CONTRIBUTORS-LIST:START -->[\s\S]*?<!-- ALL-CONTRIBUTORS-LIST:END -->/g, "")
       .replace(shareBlock, () => shares)
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")

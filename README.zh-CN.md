@@ -19,6 +19,9 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/stargazers" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="许可 · GPL-3.0-or-later"></a>
   <a href="https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=zh-CN" target="_blank" rel="noopener noreferrer" title="使用微信、支付宝或 Ko-fi 给 BatteryHub 捐赠"><img src="https://img.shields.io/badge/%E7%BB%99%20BatteryHub%20%E6%8D%90%E8%B5%A0-be185d?style=flat&amp;logo=githubsponsors&amp;logoColor=white" alt="给 BatteryHub 捐赠"></a>
+<!-- ALL-CONTRIBUTORS-BADGE:START -->
+  <a href="#contributors"><img src="https://img.shields.io/badge/All_Contributors-2-e67e22?style=flat" alt="All Contributors"></a>
+<!-- ALL-CONTRIBUTORS-BADGE:END -->
 </p>
 <!-- github-badges:end -->
 
@@ -388,6 +391,32 @@
 </p>
 
 <!-- github-badges:end -->
+
+<a id="contributors"></a>
+
+## 🙌 社区贡献者
+
+感谢每一位帮助改进 BatteryHub 的朋友。我们用 [All Contributors](https://allcontributors.org/) 记录大家的贡献。
+
+- 💻 **wadezyj** 定位了迈从 G7 被误过滤的原因，并提供了用于回归测试的查询指令和两组实测回包。[查看 #4](https://github.com/BigTiger12688/BatteryHub/issues/4)
+- 🐛 🤔 **tjsky** 用动图展示了鼠标经过托盘图标时浮窗误弹的问题，并建议延迟显示。现在悬停 250 毫秒才会弹出。[查看 #6](https://github.com/BigTiger12688/BatteryHub/issues/6) · [查看实现 #8](https://github.com/BigTiger12688/BatteryHub/pull/8)
+
+<!-- ALL-CONTRIBUTORS-LIST:START -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/wadezyj"><img src="https://avatars.githubusercontent.com/u/3404985?v=4&size=72" width="72px" height="72px" alt="wadezyj"/><br /><sub><b>wadezyj</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/commits?author=wadezyj" title="Code">💻</a></td>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/tjsky"><img src="https://avatars.githubusercontent.com/u/7272911?v=4&size=72" width="72px" height="72px" alt="tjsky"/><br /><sub><b>tjsky</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues?q=author%3Atjsky" title="Bug reports">🐛</a> <a href="https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue+author%3Atjsky" title="Ideas & Planning">🤔</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
 
 ## 📄 许可
 

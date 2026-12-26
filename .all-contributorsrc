@@ -1,0 +1,43 @@
+{
+  "projectName": "BatteryHub",
+  "projectOwner": "BigTiger12688",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": [
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "imageSize": 72,
+  "commit": false,
+  "contributorsPerLine": 6,
+  "linkToUsage": false,
+  "badgeTemplate": "  <a href=\"#contributors\"><img src=\"https://img.shields.io/badge/All_Contributors-<%= contributors.length %>-e67e22?style=flat\" alt=\"All Contributors\"></a>",
+  "types": {
+    "ideas": {
+      "symbol": "🤔",
+      "description": "Ideas & Planning",
+      "link": "https://github.com/<%= options.projectOwner %>/<%= options.projectName %>/issues?q=is%3Aissue+author%3A<%= contributor.login %>"
+    }
+  },
+  "contributors": [
+    {
+      "login": "wadezyj",
+      "name": "wadezyj",
+      "avatar_url": "https://avatars.githubusercontent.com/u/3404985?v=4",
+      "profile": "https://github.com/wadezyj",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "tjsky",
+      "name": "tjsky",
+      "avatar_url": "https://avatars.githubusercontent.com/u/7272911?v=4",
+      "profile": "https://github.com/tjsky",
+      "contributions": [
+        "bug",
+        "ideas"
+      ]
+    }
+  ]
+}

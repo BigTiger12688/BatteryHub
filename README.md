@@ -19,6 +19,9 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/stargazers" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="license · GPL-3.0-or-later"></a>
   <a href="https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=en" target="_blank" rel="noopener noreferrer" title="Donate to BatteryHub with Ko-fi, WeChat or Alipay"><img src="https://img.shields.io/badge/Donate%20to%20BatteryHub-be185d?style=flat&amp;logo=githubsponsors&amp;logoColor=white" alt="Donate to BatteryHub"></a>
+<!-- ALL-CONTRIBUTORS-BADGE:START -->
+  <a href="#contributors"><img src="https://img.shields.io/badge/All_Contributors-2-e67e22?style=flat" alt="All Contributors"></a>
+<!-- ALL-CONTRIBUTORS-BADGE:END -->
 </p>
 <!-- github-badges:end -->
 
@@ -388,6 +391,32 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
 </p>
 
 <!-- github-badges:end -->
+
+<a id="contributors"></a>
+
+## 🙌 Community contributors
+
+We use [All Contributors](https://allcontributors.org/) to recognize the people who help improve BatteryHub.
+
+- 💻 **wadezyj** traced a missing MCHOSE G7 to a product name filter and supplied the query and two device replies used in our regression test. [Issue #4](https://github.com/BigTiger12688/BatteryHub/issues/4)
+- 🐛 🤔 **tjsky** showed how the battery panel opened when the pointer crossed the tray icon and suggested a short delay. The panel now opens after a 250 ms hover. [Issue #6](https://github.com/BigTiger12688/BatteryHub/issues/6) · [PR #8](https://github.com/BigTiger12688/BatteryHub/pull/8)
+
+<!-- ALL-CONTRIBUTORS-LIST:START -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/wadezyj"><img src="https://avatars.githubusercontent.com/u/3404985?v=4&size=72" width="72px" height="72px" alt="wadezyj"/><br /><sub><b>wadezyj</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/commits?author=wadezyj" title="Code">💻</a></td>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/tjsky"><img src="https://avatars.githubusercontent.com/u/7272911?v=4&size=72" width="72px" height="72px" alt="tjsky"/><br /><sub><b>tjsky</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues?q=author%3Atjsky" title="Bug reports">🐛</a> <a href="https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue+author%3Atjsky" title="Ideas & Planning">🤔</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
 
 ## 📄 License
 
