@@ -1,4 +1,4 @@
-import { baseChart, baseGauge, chartMetrics, parseChart, parseGauge, parseGeometry,
+import { baseChart, baseGauge, chartMetrics, openSpot, parseChart, parseGauge, parseGeometry,
   type ChartMetric, type ChartStyle, type GaugeStyle, type Geometry, type Point } from "./StudioLayers.ts"
 import { deviceSymbol } from "./deviceSymbols.ts"
 import { fontName } from "./StudioFonts.ts"
@@ -97,6 +97,73 @@ export function fit(item: Layer, target: Target, height: number, canvasWidth = w
     x: clamp(item.x, 0, canvasWidth - w),
     y: clamp(item.y, 0, height - h),
   }
+}
+
+// Match the CSS polygon's nonzero winding rule. Even when all four corners
+// are inside, a concave notch can run through the middle of a chart.
+function insidePolygon(points: Point[], x: number, y: number, w: number, h: number) {
+  const cx = x + w / 2, cy = y + h / 2
+  let winding = 0
+  let [a, b] = points[points.length - 1]
+  for (const [u, v] of points) {
+    const dx = u - a, dy = v - b
+    const cross = dx * (cy - b) - dy * (cx - a)
+    if (b <= cy && v > cy && cross > 0) winding++
+    if (b > cy && v <= cy && cross < 0) winding--
+    // Test the box axes and edge normal. Touching the border is fine.
+    if (Math.min(a, u) < x + w && Math.max(a, u) > x &&
+        Math.min(b, v) < y + h && Math.max(b, v) > y &&
+        2 * Math.abs(cross) < Math.abs(dx) * h + Math.abs(dy) * w) return false
+    a = u
+    b = v
+  }
+  return winding !== 0
+}
+
+export function cardSpot(design: Design, target: Target, item: Layer, others = design.items) {
+  const w = design.width ?? width[target], h = design.height
+  const points = design.outline?.map<Point>(([x, y]) => [x * w / 100, y * h / 100])
+  const r = Math.min(design.radius, w / 2, h / 2)
+  function inside(x: number, y: number) {
+    if (points) return insidePolygon(points, x, y, item.w, item.h)
+    const dx = Math.max(0, r - x, x + item.w - (w - r))
+    const dy = Math.max(0, r - y, y + item.h - (h - r))
+    return dx * dx + dy * dy <= r * r
+  }
+  return openSpot(item, w, h, others, 4, points || r ? inside : undefined)
+}
+
+// Offer a single undoable move for a covered field. Never enlarge a popup
+// or move existing artwork just because a layer was added or dragged.
+export function separateLayer(design: Design, target: Target, index: number, reserveCells: boolean) {
+  const item = design.items[index]
+  if (!item || item.kind === "shape") return
+  const others = design.items.filter((l, i) => i !== index && l.kind !== "shape" &&
+    (reserveCells || l.kind !== "cells") && l.opacity)
+  const collision = others.some(l => {
+    // The default popup intentionally centres a reading inside the ring.
+    if ((l.kind === "reading" && item.kind === "ring") || (l.kind === "ring" && item.kind === "reading")) return false
+    return item.x < l.x + l.w && item.x + item.w > l.x && item.y < l.y + l.h && item.y + item.h > l.y
+  })
+  if (!collision) return
+  const w = design.width ?? width[target]
+  let height = design.height
+  let next = cardSpot(design, target, item, others)
+  if (!next) {
+    if (design.outline) return
+    const limit = target === "hover" && design.width != null ? popupBounds.height[1] : heights[target][1]
+    const y = Math.max(...others.map(l => l.y + l.h)) + 8
+    if (y + item.h > limit) return
+    height = Math.min(limit, Math.max(height, y + item.h + 12))
+    // Growing a pill also changes its effective corner radius. Don't offer
+    // a bottom row that would clip the newly moved layer.
+    const bottom = { ...item, x: Math.round((w - item.w) / 2), y }
+    next = cardSpot({ ...design, height }, target, bottom, others)
+    if (!next || next.y < y - 8) return
+  }
+  const items = design.items.slice()
+  items[index] = next
+  return { ...design, height, items }
 }
 
 export function template(target: Target): Design {

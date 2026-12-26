@@ -1144,6 +1144,9 @@ async function checkLayerCapture(page, studio, art) {
   await press("撤销")
   // An intentional drop at the same centre must still overlap the first layer.
   await text.dragTo(art)
+  await press("移至空位")
+  assert.equal(await studio.getByRole("button",{name:"移至空位"}).count(),0)
+  await press("撤销")
   await studio.locator(".studio-layers button").click()
   await page.getByRole("option").last().click()
   await art.scrollIntoViewIfNeeded()
@@ -1229,6 +1232,17 @@ async function checkDirectCards(page) {
     assert(ring.y>=el.y+el.height-0.1 || ring.y+ring.height<=el.y+0.1 ||
       ring.x>=el.x+el.width-0.1 || ring.x+ring.width<=el.x+0.1,"ring should avoid "+kind)
   }
+  await btn("撤销").click()
+  await studio.locator("[data-add=history]").click()
+  const h=async()=>(await art.boundingBox()).height
+  const originalHeight=await h()
+  await btn("移至底部并增高 +61").click()
+  assert(await h()>originalHeight)
+  const chart=await art.locator("[data-layer-kind=history]").boundingBox()
+  const bar=await art.locator("[data-layer-kind=bar]").boundingBox()
+  assert(chart.y>bar.y+bar.height)
+  await btn("撤销").click()
+  assert.equal(await h(),originalHeight)
   await btn("撤销").click()
   await add.click()
   await content.fill("From 1")

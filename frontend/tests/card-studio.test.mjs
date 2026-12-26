@@ -8,7 +8,7 @@ import {
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
   hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
-  cardOnly, editablePopup, hoverControls, resizePopup,
+  cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, separateLayer,
 } from "../src/CardStudioLayout.ts"
 
 test("click insertion avoids neighbours without moving or shrinking existing artwork", () => {
@@ -25,6 +25,50 @@ test("click insertion avoids neighbours without moving or shrinking existing art
   assert.deepEqual(openSpot(bar,64,64,[symbol],2),{...bar,y:54})
   assert.deepEqual(openSpot(bar,64,60,[symbol],2),{...bar,y:52},"edge-to-edge fit")
   assert.equal(openSpot(bar,64,59,[symbol],2),undefined,"crowded canvas")
+})
+
+test("automatic placement stays inside rounded edges, bevels and concave notches", () => {
+  const base={...template("overview"),width:100,height:100,items:[]}
+  const item=layer("bar",25,25,{w:50,h:16})
+  const notch=[[0,0],[45,0],[45,50],[55,50],[55,0],[100,0],[100,100],[0,100]]
+  for (const outline of [notch,notch.slice().reverse()]) {
+    const placed=cardSpot({...base,outline},"hover",item)
+    assert(placed.y>=50,"a cut through the middle must count even when all corners are visible")
+  }
+  const cut=[[12,0],[88,0],[100,12],[100,88],[88,100],[12,100],[0,88],[0,12]]
+  const source={...base,outline:cut,items:[item,{...item}]}
+  const moved=separateLayer(source,"hover",1,true)
+  assert.equal(moved.height,base.height)
+  assert(moved.items[1].y+16<=item.y || moved.items[1].y>=item.y+16)
+  const round=cardSpot({...base,radius:50},"hover",{...item,x:0,y:0,w:28,h:28})
+  assert(round && Math.hypot(50-round.x,50-round.y)<=50)
+  assert.equal(cardSpot({...base,outline:cut},"hover",{...item,x:0,y:0,w:100,h:100}),undefined)
+})
+
+test("make room for a covered chart in one step, respecting the popup bounds and intentional overlays", () => {
+  for (const target of ["overview","tray","hover"]) {
+    const card=target==="hover"?editablePopup(template(target)):template(target)
+    const chart=layer("history",65,5)
+    const source={...card,items:[...card.items,chart]}
+    const next=separateLayer(source,target,card.items.length,true)
+    assert(next.height>source.height)
+    assert.equal(next.width,source.width)
+    assert.deepEqual(next.items.slice(0,-1),card.items)
+    assert(next.items.at(-1).y>=Math.max(...card.items.map(i=>i.y+i.h)))
+    assert.equal(separateLayer(next,target,card.items.length,true),undefined)
+    assert.equal(separateLayer({...source,outline:[[0,0],[60,4],[50,100]]},target,card.items.length,true),undefined)
+    assert.equal(chart.y,5)
+  }
+  const tray=template("tray")
+  assert.equal(separateLayer(tray,"tray",4,true),undefined)
+  const text=layer("text",126,66)
+  const room=separateLayer({...template("overview"),items:[text,{...text}]},"overview",1,true)
+  assert.equal(room.height,156)
+  assert.notEqual(room.items[1].y,text.y)
+  const full={...tray,width:100,height:960,items:[layer("text",0,0,{w:100,h:960}),layer("icon",8,68)]}
+  assert.equal(separateLayer(full,"hover",1,true),undefined)
+  const pill={...tray,radius:140,items:[layer("name",10,13),layer("history",0,0,{w:326})]}
+  assert.equal(separateLayer(pill,"tray",1,true),undefined,"growing a pill must not clip the chart")
 })
 
 test("portable fonts survive reload even on another machine and never become a CSS expression", () => {

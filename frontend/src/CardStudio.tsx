@@ -17,7 +17,7 @@ import { GaugeTools } from "./GaugeTools"
 import { StudioFontPicker } from "./StudioFontPicker"
 import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, gaugeBounds, openSpot, type Shape } from "./StudioLayers"
+import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
@@ -27,9 +27,9 @@ import {
   type CardSession, type Draft, type History, type Revision,
 } from "./CardStudioSession"
 import {
-  cardOnly, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
+  cardOnly, cardSpot, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
   hoverTemplate, kinds, layer, layerLimit, layoutByteLimit, popupBounds, position, readLayouts, resizePopup,
-  template, width, writeLayouts,
+  separateLayer, template, width, writeLayouts,
   type Design, type Kind, type Layer, type Point, type Target,
 } from "./CardStudioLayout"
 import "./CardStudio.css"
@@ -141,8 +141,9 @@ function PopupDimensions({ design, scale, setScale, update }: {
   </div>
 }
 
-function Inspector({ design, index, target, update, select, scale, setScale, source }: {
+function Inspector({ design, separated, index, target, update, select, scale, setScale, source }: {
   source: Source
+  separated?: Design
   design: Design; index: number; target: Target
   update: (design: Design, merge?: string) => void
   select: (index: number) => void
@@ -227,6 +228,14 @@ function Inspector({ design, index, target, update, select, scale, setScale, sou
             select(-1)
           }} />
         </div>
+        {separated && <Button size="sm" variant="secondary" onPress={() => {
+          update(separated)
+          select(index)
+        }}>
+          {separated.height > design.height
+            ? tr("移至底部并增高", "Move below and grow") + " +" + (separated.height - design.height)
+            : tr("移至空位", "Move to free space")}
+        </Button>}
         {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
         {item.kind === "cells" && !hasCellReadings(source.d) && <p className="text-xs text-muted leading-5">
@@ -353,6 +362,8 @@ export function CardStudio({ snap, session, entry }: {
     layer.x < selected.x + selected.w && layer.x + layer.w > selected.x &&
     layer.y < selected.y + selected.h && layer.y + layer.h > selected.y)
   const w = design.width ?? width[target]
+  const reserveCells = scope == null || d.key !== scope || !d.live || !!d.batteries?.length
+  const separated = useMemo(() => separateLayer(source, target, index, reserveCells), [source, target, index, reserveCells])
   const savedPair = scope == null ? saved : devicePair(saved, scope)
   const dirty = (key: Target) => !equal(savedPair?.[key], edits[key].now)
   const modified = useMemo(() => {
@@ -463,12 +474,11 @@ export function CardStudio({ snap, session, entry }: {
     const fitted = fit(item, target, base.height, base.width)
     let placed = fitted
     if (x == null && y == null) {
-      const spot = openSpot(fitted, w, base.height, base.items, 4)
+      const spot = cardSpot(base, target, fitted)
       // Reserve the cells slot on shared layouts and for devices with
       // multiple batteries, including when their readings are stale.
-      const skipCells = scope != null && d.key === scope && !d.batteries?.length
-      placed = spot ?? (skipCells
-        ? openSpot(fitted, w, base.height, base.items.filter(l => l.kind !== "cells"), 4)
+      placed = spot ?? (!reserveCells
+        ? cardSpot(base, target, fitted, base.items.filter(l => l.kind !== "cells"))
         : undefined) ?? fitted
     }
     return { ...base, items: [...base.items, placed] }
@@ -799,6 +809,7 @@ export function CardStudio({ snap, session, entry }: {
           </p>
         </div>
         <Inspector key={JSON.stringify([scope, target])} design={design} index={index} target={target}
+          separated={separated}
           source={{ d, record: snap.settings.record, updated: snap.updated }}
           update={update} select={i => {
             select(i)
