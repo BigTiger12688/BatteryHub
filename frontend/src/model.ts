@@ -33,7 +33,10 @@ export type Preference = {
 }
 export type GameOverlay = {
   enabled: boolean
-  mode: "always" | "low" | "shortcut"
+  edge: boolean
+  edge_length: number
+  edge_thickness: number
+  mode: "always" | "shortcut"
   style: "compact" | "name" | "dock"
   vertical: boolean
   light: boolean
@@ -77,7 +80,7 @@ export type Settings = {
   dock_size: "compact" | "normal" | "large"
   dock_position: { monitor: string; x: number; y: number } | null
   game_mode: "off" | "auto" | "on"
-  game_emergency: boolean
+  game_performance?: "normal" | "balanced" | "quiet"
   game_hide: boolean
   game_overlay?: Partial<GameOverlay>
   hover: boolean
@@ -303,7 +306,7 @@ export type Snapshot = {
   hoverKey?: string | null
   gameActive?: boolean
   gameOverlay?: {
-    visible: boolean; preview: boolean; editing: boolean; suppressed: boolean
+    visible: boolean; preview: boolean; editing: boolean; suppressed: boolean; edge: boolean
     hotkey: boolean; conflict: boolean; display: number | null; fallback: boolean
     shown: number; total: number; failed: boolean
   }

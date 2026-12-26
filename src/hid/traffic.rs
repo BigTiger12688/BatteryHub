@@ -65,12 +65,20 @@ struct Stats {
     until: Option<Instant>,
     last_attempt: Option<Instant>,
     urgent: bool,
+    game_defer_ms: u32,
     recent: bool,
     skipped: bool,
     observed: bool,
     bluetooth: bool,
 }
 impl Stats {
+    fn defer_ms(&self, mode: Interaction, policy: PowerPolicy) -> u32 {
+        match mode {
+            Interaction::Passive => 0,
+            Interaction::Gentle => policy.max_deferral_ms,
+            Interaction::Normal => self.game_defer_ms.min(policy.max_deferral_ms),
+        }
+    }
     fn can_delay(&self, now: Instant, manual: Option<Instant>) -> bool {
         !self.urgent
             && !manual.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
@@ -213,9 +221,16 @@ pub(super) fn adaptive_limit(key: &str, policy: PowerPolicy) -> Option<Duration>
         limit.min(policy.idle_interval_sec.into()).min(15),
     ))
 }
-pub(crate) fn priority(key: &str, urgent: bool, recent: bool, policy: PowerPolicy) {
+pub(crate) fn priority(
+    key: &str,
+    urgent: bool,
+    recent: bool,
+    policy: PowerPolicy,
+    game_defer_ms: u32,
+) {
     if let Some(m) = state().stats.get_mut(key) {
         m.urgent = urgent;
+        m.game_defer_ms = game_defer_ms;
         m.recent = recent;
         m.policy = policy;
         if urgent || policy.backoff_sec == 0 {
@@ -381,8 +396,8 @@ impl Batch {
                 {
                     return (Admission::Hold, 0);
                 }
-                if !self.remote && !self.supplement && mode == Interaction::Gentle && m.recent {
-                    wait = self.policy.max_deferral_ms;
+                if !self.remote && !self.supplement && m.recent {
+                    wait = m.defer_ms(mode, self.policy);
                 }
             }
         }
@@ -688,16 +703,12 @@ pub(super) fn supplemental_gap(key: &str, policy: PowerPolicy) -> Duration {
         policy.interaction,
         st.prefs.get(key).copied().unwrap_or_default(),
     );
-    if mode == Interaction::Gentle
-        && st
-            .stats
-            .get(key)
-            .is_some_and(|m| m.can_delay(Instant::now(), st.manual))
-    {
-        Duration::from_millis(policy.max_deferral_ms.into())
-    } else {
-        Duration::ZERO
-    }
+    st.stats
+        .get(key)
+        .filter(|m| m.can_delay(Instant::now(), st.manual))
+        .map_or(Duration::ZERO, |m| {
+            Duration::from_millis(m.defer_ms(mode, policy).into())
+        })
 }
 pub(super) fn supplement(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
     let mut b = Batch::new(pair, String::new(), Some(key), policy);
@@ -972,6 +983,27 @@ mod tests {
         assert_eq!(m.bad, 0);
         assert!(m.until.is_none());
     }
+    #[test]
+    fn game_deferral_never_overrides_passive_mode_manual_refresh_or_a_smaller_cap() {
+        let mut meter = Stats {
+            game_defer_ms: 600,
+            ..Default::default()
+        };
+        let mut policy = PowerPolicy::default();
+        assert_eq!(meter.defer_ms(Interaction::Normal, policy), 600);
+        assert_eq!(meter.defer_ms(Interaction::Passive, policy), 0);
+        assert_eq!(
+            meter.defer_ms(Interaction::Gentle, policy),
+            policy.max_deferral_ms
+        );
+        policy.max_deferral_ms = 150;
+        assert_eq!(meter.defer_ms(Interaction::Normal, policy), 150);
+        let now = Instant::now();
+        assert!(!meter.can_delay(now, Some(now)));
+        meter.urgent = true;
+        assert!(!meter.can_delay(now, None));
+    }
+
     #[test]
     fn shared_frame_preserves_active_siblings_and_stops_for_a_paused_receiver() {
         let keys = [

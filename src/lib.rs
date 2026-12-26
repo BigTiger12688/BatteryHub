@@ -26,7 +26,8 @@ pub struct Component {
 }
 
 impl Component {
-    pub(crate) fn reporting(&self) -> bool {
+    /// A live cell reading, safe for both alert and display decisions.
+    pub fn reporting(&self) -> bool {
         self.online
             && (0..=100).contains(&self.percent)
             && !matches!(

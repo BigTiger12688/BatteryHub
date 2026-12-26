@@ -20,11 +20,12 @@ import "./game-overlay.css"
 
 const defaults: GameOverlay = {
   enabled: false, mode: "always", style: "compact", vertical: false, light: false, opacity: 92,
+  edge: true, edge_length: 72, edge_thickness: 4,
   scale: 100, monitor: "", x: 9850, y: 200, devices: null, shortcut: null, seconds: 6,
 }
 type Patch = (p: Partial<GameOverlay>) => void
 type Pane = { c: GameOverlay; patch: Patch }
-type Action = "preview" | "place" | "cancel" | "retry"
+type Action = "preview" | "place" | "cancel" | "retry" | "signal"
 
 function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit }: {
   label: string; min: number; max: number; value: number; step?: number; unit?: string
@@ -72,11 +73,10 @@ function Behaviour({ c, patch, status, action }: Pane & {
     <div className="game-field">
       <strong>{t("显示时机")}</strong>
       <Options label={t("显示时机")} value={c.mode}
-        choices={[["always","常驻"],["low","仅低电"],["shortcut","按键查看"]]}
+        choices={[["always","常驻"],["shortcut","按键查看"]]}
         select={mode => patch({ mode, ...(mode === "shortcut" && !c.shortcut ? { shortcut: defaultKey } : {}) })} />
       <p>{t(c.mode === "always" ? "持续显示所选设备。设置快捷键后，按一次隐藏，再按一次恢复。"
-        : c.mode === "low" ? "只在低电时显示对应设备。可按快捷键临时查看全部所选设备。"
-        : "按下快捷键临时显示所选设备，再按一次提前收起。")}</p>
+        : "轻按短暂查看，再按一次收起。长按 0.35 秒后松开也可收起。")}</p>
       {timed && !!c.shortcut && <SliderControl label={t("停留时间")} min={2} max={30}
         value={c.seconds} unit={" " + t("秒")} onCommit={seconds => patch({ seconds })} />}
     </div>
@@ -188,6 +188,7 @@ function Devices({ c, patch, devices }: Pane & { devices: Device[] }) {
 function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
   if (s?.failed) return t("无法创建浮窗，请重试。")
+  if (s?.edge && s.visible) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + s.display
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
   if (s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
   if (s?.visible) {
@@ -199,7 +200,6 @@ function statusText(snap: Snapshot, c: GameOverlay, count: number) {
     ? "等待全屏应用，仍可试显和定位。" : "游戏模式已关闭，仍可试显和定位。")
   if (s?.suppressed) return t("已临时隐藏，再按快捷键恢复。")
   if (s?.conflict && c.mode === "shortcut") return t("快捷键不可用，请换一组或重试。")
-  if (c.mode === "low") return t("没有低电设备，浮窗已收起。")
   if (c.mode === "shortcut") return t("按键查看") + " · " + c.shortcut
   return t("等待显示")
 }
@@ -226,7 +226,8 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   const tabs = [
     ["timing", Keyboard, "显示与快捷键"], ["style", SlidersHorizontal, "位置和外观"], ["devices", CircleDot, "浮窗设备"],
   ] as const
-  return <Card className="personal-panel game-overlay">
+  return <>
+  <Card className="personal-panel game-overlay">
     <div className="game-inline">
       <Card.Title className="settings-title flex items-center gap-2">
         <Scan size={17} aria-hidden />{t("游戏电量浮窗")}
@@ -272,6 +273,37 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
     </Tabs>
     <p className="game-foot">{t("平时鼠标可穿透。建议使用窗口化或无边框全屏，独占全屏可能遮住浮窗。")}</p>
   </Card>
+  <Card className="personal-panel game-session game-edge">
+    <div className="game-inline">
+      <Card.Title className="settings-title flex items-center gap-2">
+        <BatteryCharging size={17} aria-hidden />{t("低电指示条")}
+      </Card.Title>
+      <Switch aria-label={t("低电指示条")} isSelected={c.edge} onChange={edge => patch({edge})}>
+        <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+      </Switch>
+    </div>
+    <p className="text-muted">{t("不打开电量浮窗也能提醒。只在游戏中低电时亮起，沿用上面的设备、位置、方向和不透明度。")}</p>
+    <div className="game-inline">
+      <div className="game-legend">
+        {["电量偏低","电量极低","即将耗尽"].map((label,i) => <span key={label}>
+          <i aria-hidden>{Array.from({length:i+1},(_,j) => <b key={j} />)}</i>{t(label)}
+        </span>)}
+      </div>
+      <Button size="sm" variant="secondary" isDisabled={status?.editing}
+        onPress={() => action(status?.preview && status?.edge ? "cancel" : "signal")}>
+        <Eye size={15} aria-hidden />{t(status?.preview && status?.edge ? "结束试显" : "试显指示条")}
+      </Button>
+    </div>
+    <div className="game-fields">
+      <SliderControl label={t("指示条长度")} value={c.edge_length} min={24} max={240} step={2} unit=" px"
+        onCommit={edge_length => patch({edge_length})} />
+      <SliderControl label={t("指示条粗细")} value={c.edge_thickness} min={2} max={12} unit=" px"
+        onCommit={edge_thickness => patch({edge_thickness})} />
+    </div>
+    <p className="game-foot">{t(snap.settings.low_alerts === false ? "低电量通知已关闭，指示条不会自动亮起。"
+      : "按最紧急的设备显示，静音设备除外。查看电量时会暂时替换指示条。")}</p>
+  </Card>
+  </>
 }
 
 function Duration({ seconds, active }: { seconds: number; active: boolean }) {

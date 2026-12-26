@@ -1013,6 +1013,7 @@ export function SettingsPage({
       "levels",
       t("低电提醒"),
       <LevelSettings
+        quiet={!!snap.gameActive}
         settings={snap.settings}
         change={change}
         name={snap.devices.find((d) => !d.pref.hidden && d.live)?.title ?? t("无线键盘")}

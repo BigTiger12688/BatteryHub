@@ -174,6 +174,9 @@ impl Notice {
 }
 
 pub(super) fn preview(app: &AppHandle, data: &Value) -> Result<(), String> {
+    if quiet(app) {
+        return Ok(());
+    }
     let stage = match data["stage"].as_str() {
         Some("low") => Alert::Low,
         Some("critical") => Alert::Critical,
@@ -263,15 +266,9 @@ enum Signal {
     Finished(bool),
 }
 
-fn muted(notice: &Notice, emergency: bool) -> bool {
-    !(notice.preview || emergency && notice.event == Alert::Emergency)
-}
-
 impl Pending {
-    fn suppress(&mut self, emergency: bool) -> Option<Notice> {
-        if matches!(self.phase, Phase::Finished | Phase::Suppressed)
-            || !muted(&self.notice, emergency)
-        {
+    fn suppress(&mut self) -> Option<Notice> {
+        if matches!(self.phase, Phase::Finished | Phase::Suppressed) {
             return None;
         }
         self.phase = Phase::Suppressed;
@@ -301,44 +298,44 @@ impl Pending {
     }
 }
 
-fn game_policy(app: &AppHandle) -> Option<bool> {
-    let rt = app.state::<Runtime>();
-    if !rt.game_active.load(Ordering::Acquire) {
-        return None;
+// The foreground can become full screen between two watcher ticks. Check
+// again on the delivery path, before creating a window or native notification.
+fn quiet(app: &AppHandle) -> bool {
+    let Some(rt) = app.try_state::<Runtime>() else {
+        return false;
+    };
+    if rt.game_active.load(Ordering::Acquire) {
+        return true;
     }
-    let m = rt.guard();
-    rt.game_active
-        .load(Ordering::Acquire)
-        .then_some(m.settings.game_emergency)
+    let auto = rt.guard().settings.game_mode == "auto";
+    if auto && super::game::refresh(app) {
+        super::present(app);
+    }
+    rt.game_active.load(Ordering::Acquire)
 }
 
-fn suppress_pending(app: &AppHandle, emergency: bool) {
+fn suppress_pending(app: &AppHandle) {
     let display = app.state::<Display>();
     let interrupted = display
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_mut()
-        .and_then(|pending| pending.suppress(emergency));
+        .and_then(Pending::suppress);
     if let Some(notice) = interrupted {
         let _ = defer(app, notice);
     }
 }
 
 pub(super) fn suspend(app: &AppHandle) {
-    let Some(emergency) = game_policy(app) else {
+    if !app.state::<Runtime>().game_active.load(Ordering::Acquire) {
         return;
-    };
-    suppress_pending(app, emergency);
-    // Cards queued before the transition shouldn't all play after a short
-    // game. Leave explicit previews and permitted emergencies in place.
+    }
+    suppress_pending(app);
+    crate::shell_tray::dismiss_notification(app);
+    // Dismiss samples and revalidate real warnings once the game ends.
     let queue = app.state::<Queue>();
-    let waiting: Vec<_> = queue
-        .waiting
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .extract_if(.., |n| muted(n, emergency))
-        .collect();
+    let waiting = std::mem::take(&mut *queue.waiting.lock().unwrap_or_else(|e| e.into_inner()));
     for notice in waiting {
         let _ = defer(app, notice);
     }
@@ -346,13 +343,15 @@ pub(super) fn suspend(app: &AppHandle) {
 
 fn defer(app: &AppHandle, notice: Notice) -> Option<Notice> {
     let rt = app.state::<Runtime>();
-    if notice.preview || !rt.game_active.load(Ordering::Acquire) {
+    if !quiet(app) {
         return Some(notice);
     }
-    let pass = rt.guard().settings.game_emergency;
+    if notice.preview {
+        return None;
+    }
     let queue = app.state::<Queue>();
     let mut held = queue.deferred.lock().unwrap_or_else(|e| e.into_inner());
-    if !rt.game_active.load(Ordering::Acquire) || !muted(&notice, pass) {
+    if !rt.game_active.load(Ordering::Acquire) {
         return Some(notice);
     }
     // One entry per device component. Never overflow into a native balloon.
@@ -442,8 +441,8 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             drop(guard);
             // A synchronous window call may re-enter an event handler. Check
             // permission on both sides and never hold Display across Win32.
-            if let Some(pass) = game_policy(window.app_handle()) {
-                suppress_pending(window.app_handle(), pass);
+            if quiet(window.app_handle()) {
+                suppress_pending(window.app_handle());
             }
             let presenting = display
                 .0
@@ -456,8 +455,8 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             }
             let shown =
                 (90..=300).contains(&height) && alert_placement::show(&window, WIDTH, height);
-            if let Some(pass) = game_policy(window.app_handle()) {
-                suppress_pending(window.app_handle(), pass);
+            if quiet(window.app_handle()) {
+                suppress_pending(window.app_handle());
             }
             let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(current) = guard.as_mut().filter(|p| p.id == id) {
@@ -527,7 +526,7 @@ fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
         return false;
     } else if !shown {
         notice.native(app);
-    } else if open && !notice.preview {
+    } else if open && !notice.preview && !quiet(app) {
         reveal(app, &format!("device:{}", notice.key));
     }
     shown
@@ -620,9 +619,9 @@ mod tests {
     fn entering_game_interrupts_loading_presenting_and_visible_cards_once() {
         for phase in [Phase::Loading, Phase::Presenting, Phase::Visible] {
             let (mut p, rx) = pending_card(Alert::Low, phase);
-            assert_eq!(p.suppress(true).unwrap().event, Alert::Low);
+            assert_eq!(p.suppress().unwrap().event, Alert::Low);
             assert_eq!(p.phase, Phase::Suppressed);
-            assert!(p.suppress(false).is_none());
+            assert!(p.suppress().is_none());
             // A late WebView reply may neither trigger a native fallback nor
             // open the device page after the game has begun.
             p.presented(true);
@@ -634,24 +633,16 @@ mod tests {
     }
 
     #[test]
-    fn permission_changes_preserve_emergencies_and_explicit_previews() {
-        let (mut p, rx) = pending_card(Alert::Emergency, Phase::Presenting);
-        assert!(p.suppress(true).is_none());
-        p.presented(true);
-        assert_eq!(rx.try_recv().unwrap(), Signal::Shown);
-        assert!(p.suppress(true).is_none());
-        assert!(p.suppress(false).is_some());
-        assert_eq!(rx.try_recv().unwrap(), Signal::Suppressed);
-
-        let (mut p, rx) = pending_card(Alert::Critical, Phase::Presenting);
-        p.notice.preview = true;
-        assert!(p.suppress(false).is_none());
-        p.presented(true);
-        p.finish(false);
-        p.finish(true);
-        assert_eq!(rx.try_recv().unwrap(), Signal::Shown);
-        assert_eq!(rx.try_recv().unwrap(), Signal::Finished(false));
-        assert!(rx.try_recv().is_err());
+    fn game_mode_silences_both_emergencies_and_samples() {
+        for preview in [false, true] {
+            let (mut p, rx) = pending_card(Alert::Emergency, Phase::Presenting);
+            p.notice.preview = preview;
+            assert_eq!(p.suppress().unwrap().preview, preview);
+            p.presented(true);
+            p.finish(true);
+            assert_eq!(rx.try_recv().unwrap(), Signal::Suppressed);
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     #[test]
@@ -702,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn game_mode_allows_explicit_tests_and_optional_emergencies_only() {
+    fn game_mode_interrupts_every_kind_of_notification() {
         for event in [
             Alert::Low,
             Alert::Critical,
@@ -712,11 +703,9 @@ mod tests {
             Alert::LikelyFull,
             Alert::ChargeLimit,
         ] {
-            let mut n = Notice::new("en", &Settings::default(), &Device::default(), event);
-            assert!(muted(&n, false));
-            assert_eq!(muted(&n, true), event != Alert::Emergency);
-            n.preview = true;
-            assert!(!muted(&n, false));
+            let (mut p, rx) = pending_card(event, Phase::Visible);
+            assert_eq!(p.suppress().unwrap().event, event);
+            assert_eq!(rx.try_recv().unwrap(), Signal::Suppressed);
         }
     }
 

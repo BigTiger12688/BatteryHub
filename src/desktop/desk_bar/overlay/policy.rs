@@ -46,6 +46,16 @@ impl Hotkey {
             })
     }
 
+    pub fn key_down(&self) -> bool {
+        self.bound
+            && self.requested.is_some_and(|(_, code)| {
+                // SAFETY: virtual key of the user-configured shortcut.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(code as i32)
+                        < 0
+                }
+            })
+    }
     pub fn bound(&self) -> bool {
         self.bound
     }
@@ -71,6 +81,7 @@ impl Drop for Hotkey {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Action {
     Preview,
+    TestEdge,
     Place,
     Cancel,
     Retry,
@@ -80,6 +91,8 @@ pub(super) enum Action {
 pub(super) struct Policy {
     manual: Option<(bool, Instant)>,
     peek: Option<Instant>,
+    sample_edge: bool,
+    held: bool,
     pub suppressed: bool,
 }
 
@@ -87,7 +100,7 @@ pub(super) struct Policy {
 pub(super) enum Content {
     Hide,
     All,
-    Low,
+    Edge,
 }
 
 impl Policy {
@@ -103,13 +116,15 @@ impl Policy {
         if c.mode == "always" {
             self.suppressed = !self.suppressed;
         } else if self.peek.take().is_none() {
+            self.held = false;
             self.peek = Some(now + Duration::from_secs(c.seconds.into()));
         }
     }
 
     pub fn request(&mut self, action: Action, now: Instant) {
         match action {
-            Action::Preview | Action::Place => {
+            Action::Preview | Action::Place | Action::TestEdge => {
+                self.sample_edge = action == Action::TestEdge;
                 let editing = action == Action::Place;
                 self.manual = Some((
                     editing,
@@ -144,6 +159,34 @@ impl Policy {
             })
     }
 
+    // A tap peeks for the configured time. A deliberate hold can be released
+    // early. Only check the registered key while the peek is visible.
+    pub fn poll_release(
+        &mut self,
+        now: Instant,
+        c: &GameOverlay,
+        down: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(end) = self.peek else {
+            return false;
+        };
+        let start = end - Duration::from_secs(c.seconds.into());
+        if now.saturating_duration_since(start) < Duration::from_millis(350) {
+            return false;
+        }
+        if down() {
+            self.held = true;
+        } else if self.held {
+            self.peek = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn peeking(&self) -> bool {
+        self.peek.is_some()
+    }
+
     pub fn editing(&self) -> bool {
         self.manual.is_some_and(|(edit, _)| edit)
     }
@@ -152,19 +195,19 @@ impl Policy {
     }
     pub fn content(&self, c: &GameOverlay, active: bool) -> Content {
         if self.testing() {
-            return Content::All;
+            return if self.sample_edge {
+                Content::Edge
+            } else {
+                Content::All
+            };
         }
-        if !active || !c.enabled || self.suppressed {
+        if !active {
             return Content::Hide;
         }
-        if self.peek.is_some() {
+        if c.enabled && !self.suppressed && (c.mode == "always" || self.peek.is_some()) {
             return Content::All;
         }
-        match c.mode.as_str() {
-            "always" => Content::All,
-            "low" => Content::Low,
-            _ => Content::Hide,
-        }
+        if c.edge { Content::Edge } else { Content::Hide }
     }
 }
 
@@ -177,6 +220,7 @@ mod tests {
         let now = Instant::now();
         let mut c = GameOverlay {
             enabled: true,
+            edge: false,
             ..Default::default()
         };
         p.key(&c, now);
@@ -188,8 +232,9 @@ mod tests {
         assert_eq!(p.content(&c, true), Content::Hide);
         p.reset_key();
         assert_eq!(p.content(&c, true), Content::All);
-        for (mode, baseline) in [("low", Content::Low), ("shortcut", Content::Hide)] {
-            c.mode = mode.into();
+        for (edge, baseline) in [(true, Content::Edge), (false, Content::Hide)] {
+            c.mode = "shortcut".into();
+            c.edge = edge;
             assert_eq!(p.content(&c, true), baseline);
             p.key(&c, now);
             assert_eq!(p.content(&c, true), Content::All);
@@ -200,6 +245,23 @@ mod tests {
             p.key(&c, now);
             assert_eq!(p.content(&c, true), baseline);
         }
+    }
+
+    #[test]
+    fn edge_is_independent_and_taps_and_holds_have_different_lifetimes() {
+        let mut p = Policy::default();
+        let mut c = GameOverlay::default();
+        let now = Instant::now();
+        assert_eq!(p.content(&c, false), Content::Hide);
+        assert_eq!(p.content(&c, true), Content::Edge);
+        c.mode = "shortcut".into();
+        c.enabled = true;
+        p.key(&c, now);
+        assert!(!p.poll_release(now + Duration::from_millis(400), &c, || false));
+        assert!(p.peeking());
+        assert!(!p.poll_release(now + Duration::from_millis(450), &c, || true));
+        assert!(p.poll_release(now + Duration::from_millis(500), &c, || false));
+        assert_eq!(p.content(&c, true), Content::Edge);
     }
 
     #[test]

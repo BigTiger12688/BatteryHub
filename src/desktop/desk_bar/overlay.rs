@@ -30,6 +30,7 @@ struct Status {
     visible: bool,
     preview: bool,
     editing: bool,
+    edge: bool,
     suppressed: bool,
     hotkey: bool,
     conflict: bool,
@@ -51,6 +52,7 @@ impl Shared {
         let action = match s {
             "preview" => Action::Preview,
             "place" => Action::Place,
+            "signal" => Action::TestEdge,
             "cancel" => Action::Cancel,
             "retry" => Action::Retry,
             _ => return Err("invalid overlay action".into()),
@@ -69,7 +71,11 @@ impl Shared {
             return true;
         }
         let rt = app.state::<Runtime>();
-        rt.game_active.load(Ordering::Acquire) && rt.guard().settings.game_overlay.enabled
+        if !rt.game_active.load(Ordering::Acquire) {
+            return false;
+        }
+        let m = rt.guard();
+        m.settings.game_overlay.enabled || m.settings.game_overlay.edge
     }
 
     pub fn status(&self) -> serde_json::Value {
@@ -86,24 +92,48 @@ impl Shared {
     }
 }
 
-pub(super) fn badges(m: &Monitor, low: bool) -> Vec<Badge> {
+pub(super) fn badges(m: &Monitor) -> Vec<Badge> {
     m.visible()
-        .filter(|d| {
-            d.live()
-                && m.settings.game_overlay.includes(&d.key)
-                && (!low
-                    || hardware_warning(d)
-                    || (!d.charging
-                        && d.level != "Charging"
-                        && d.reported_full() != Some(true)
-                        && Severity::reading(
-                            &d.level,
-                            d.percent,
-                            m.settings.display_levels(&d.key),
-                        ) != Severity::Normal))
-        })
+        .filter(|d| d.live() && m.settings.game_overlay.includes(&d.key))
         .map(|d| Badge::game(d, m))
         .collect()
+}
+
+fn warnings(m: &Monitor) -> impl Iterator<Item = Severity> + '_ {
+    let s = &m.settings;
+    m.visible()
+        .filter(|d| {
+            s.low_alerts
+                && d.live()
+                && s.game_overlay.includes(&d.key)
+                && s.devices
+                    .get(&d.key)
+                    .is_none_or(|p| p.levels != Some([0; 3]))
+        })
+        .map(|d| {
+            let limits = s.display_levels(&d.key);
+            let mut severity =
+                if d.charging || d.level == "Charging" || d.reported_full() == Some(true) {
+                    Severity::Normal
+                } else {
+                    Severity::reading(&d.level, d.percent, limits)
+                };
+            if hardware_warning(d) {
+                severity = severity.max(Severity::Low);
+            }
+            for b in &d.batteries {
+                if b.reporting() && !b.charging && !b.full && b.level != "Charging" {
+                    severity = severity.max(Severity::measured(
+                        &b.level,
+                        b.percent,
+                        limits,
+                        b.low_signal,
+                    ));
+                }
+            }
+            severity
+        })
+        .filter(|level| *level != Severity::Normal)
 }
 
 pub(super) fn preview(config: GameOverlay, badges: Vec<Badge>, dpi: u32, width: u32) -> Vec<u8> {
@@ -167,13 +197,18 @@ mod tests {
         m.devices[5].cached_at = Some(100);
         m.devices[6].percent = 1;
         m.settings.edit("6").hidden = true;
-        assert_eq!(badges(&m, false).len(), 5);
-        assert_eq!(badges(&m, true).len(), 3);
+        assert_eq!(badges(&m).len(), 5);
+        assert_eq!(warnings(&m).count(), 3);
         m.settings.game_overlay.devices = Some(vec!["1".into(), "7".into()]);
-        assert_eq!(badges(&m, false).len(), 2);
-        assert_eq!(badges(&m, true).len(), 1);
+        assert_eq!(badges(&m).len(), 2);
+        assert_eq!(warnings(&m).count(), 1);
+        m.settings.edit("1").levels = Some([0; 3]);
+        assert_eq!(warnings(&m).count(), 0);
+        m.settings.edit("1").levels = None;
+        m.settings.low_alerts = false;
+        assert_eq!(warnings(&m).count(), 0);
         m.settings.game_overlay.devices = Some(vec![]);
-        assert!(badges(&m, false).is_empty());
+        assert!(badges(&m).is_empty());
     }
 
     #[test]
@@ -251,6 +286,7 @@ pub(super) struct Overlay {
     screens: Vec<Screen>,
     display: usize,
     tiles: Vec<Badge>,
+    signal: Severity,
     drag: Option<Drag>,
     changed: bool,
     next: Option<Instant>,
@@ -401,7 +437,12 @@ impl Overlay {
             return false;
         };
         let editing = self.policy.editing();
-        let Some(frame) = Frame::build(&self.config, &self.tiles, s.dpi, s.area, editing) else {
+        let frame = if self.signal != Severity::Normal {
+            Frame::signal(&self.config, s.dpi, s.area, self.signal)
+        } else {
+            Frame::build(&self.config, &self.tiles, s.dpi, s.area, editing)
+        };
+        let Some(frame) = frame else {
             return false;
         };
         let rect = layout::place(s.area, frame.size, self.config.x, self.config.y);
@@ -447,6 +488,9 @@ impl Overlay {
             self.scanned = None;
             self.changed = true;
         }
+        self.changed |= self
+            .policy
+            .poll_release(now, &self.config, || self.hotkey.key_down());
         if self.policy.expire(now) {
             self.drag = None;
             self.changed = true;
@@ -463,43 +507,63 @@ impl Overlay {
             }
             self.cancel();
         }
-        if !self.initialized || notified || self.changed || self.next.is_some_and(|t| now >= t) {
-            self.changed = false;
-            self.initialized = true;
-            let rt = app.state::<Runtime>();
-            let m = rt.guard();
-            let c = &m.settings.game_overlay;
-            let active = rt.game_active.load(Ordering::Acquire) && c.enabled;
-            if !active || self.config.mode != c.mode || self.config.shortcut != c.shortcut {
-                self.policy.reset_key();
+        let refresh = !self.initialized || notified || self.changed;
+        if refresh || self.next.is_some_and(|t| now >= t) {
+            // A foreground move does not require reloading charts, designs or
+            // device readings. Only monitor events or an explicit action do.
+            if refresh {
+                self.changed = false;
+                self.initialized = true;
+                let rt = app.state::<Runtime>();
+                let m = rt.guard();
+                let c = &m.settings.game_overlay;
+                let active = rt.game_active.load(Ordering::Acquire);
+                if !active
+                    || !c.enabled
+                    || self.config.mode != c.mode
+                    || self.config.shortcut != c.shortcut
+                {
+                    self.policy.reset_key();
+                }
+                if self.config.enabled && !c.enabled && command.is_none() {
+                    self.policy.request(Action::Cancel, now);
+                }
+                let changed_display = self.config.monitor != c.monitor;
+                self.config = c.clone();
+                let content = self.policy.content(c, active);
+                self.tiles = if content == Content::All {
+                    badges(&m)
+                } else {
+                    vec![]
+                };
+                self.signal = if content == Content::Edge {
+                    if self.policy.testing() {
+                        Severity::Critical
+                    } else {
+                        warnings(&m).max().unwrap_or_default()
+                    }
+                } else {
+                    Severity::Normal
+                };
+                drop(m);
+                if changed_display {
+                    self.window = None;
+                }
+                self.hotkey.update(
+                    (active && self.config.enabled).then_some(&self.config),
+                    command == Some(Action::Retry),
+                );
             }
-            if self.config.enabled && !c.enabled && command.is_none() {
-                self.policy.request(Action::Cancel, now);
-            }
-            let changed_display = self.config.monitor != c.monitor;
-            self.config = c.clone();
-            let content = self.policy.content(c, active);
-            self.tiles = if content != Content::Hide {
-                badges(&m, content == Content::Low)
-            } else {
-                vec![]
-            };
-            drop(m);
-            if changed_display {
-                self.window = None;
-            }
-            self.hotkey.update(
-                active.then_some(&self.config),
-                command == Some(Action::Retry),
-            );
+            let show = !self.tiles.is_empty() || self.signal != Severity::Normal;
             let mut status = Status {
+                edge: self.signal != Severity::Normal,
                 hotkey: self.hotkey.bound(),
                 conflict: self.hotkey.conflict(),
                 suppressed: self.policy.suppressed,
                 total: self.tiles.len(),
                 ..Default::default()
             };
-            if !self.tiles.is_empty() {
+            if show {
                 status.failed = !self.paint(&mut status, now);
             }
             if !status.visible {
@@ -510,14 +574,14 @@ impl Overlay {
             }
             status.preview = self.policy.testing();
             status.editing = self.policy.editing();
-            self.next = (!self.tiles.is_empty()).then_some(now + Duration::from_secs(1));
+            self.next = show.then_some(now + Duration::from_secs(1));
             shared.publish(app, status);
         }
         let delay = self.next.map_or(u32::MAX, |t| {
             t.saturating_duration_since(now).as_millis().max(1) as u32
         });
         let delay = delay.min(self.policy.deadline_ms(now));
-        if self.policy.editing() {
+        if self.policy.editing() || self.policy.peeking() {
             delay.min(40)
         } else {
             delay

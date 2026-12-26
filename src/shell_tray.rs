@@ -1287,12 +1287,27 @@ fn wide<const N: usize>(text: &str) -> [u16; N] {
 /// NIM_MODIFY never registers a second icon. The Tauri tray handle is public,
 /// while the numeric shell ID isn't. Verify each candidate against that HWND.
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
+    if !crate::desktop::game_quiet(app) {
+        balloon(app, title, body);
+    }
+}
+
+pub(crate) fn dismiss_notification(app: &AppHandle) {
+    balloon(app, "", "");
+}
+
+fn balloon(app: &AppHandle, title: &str, body: &str) {
     let Some(tray) = app.tray_by_id(ID) else {
         return;
     };
     let title = wide(title);
     let body = wide(body);
+    let handle = app.clone();
     let _ = tray.with_inner_tray_icon(move |icon| {
+        // The main-thread callback may run after switching to a game.
+        if body[0] != 0 && crate::desktop::game_quiet(&handle) {
+            return;
+        }
         let hwnd = icon.window_handle();
         // A closed overflow area may not provide any rectangle. In that case
         // tray-icon 0.27 assigns the permanent first Windows icon ID 1.

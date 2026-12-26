@@ -72,6 +72,12 @@
 .game-results strong[data-change="1"] { color: var(--success) }
 .game-results strong[data-change="0"],.game-charged { color: var(--muted) }
 .game-foot { border-top: 1px solid var(--separator); padding-top: 12px }
+.game-legend, .game-legend span, .game-legend i { display: flex; align-items: center; gap: 8px }
+.game-legend { flex-wrap: wrap; gap: 16px; font-size: 13px }
+.game-legend i { background: #171c25; padding: 6px 7px; border-radius: 4px; width: 64px; gap: 3px }
+.game-legend b { display: block; height: 4px; flex: 1; background: #ffd935 }
+.game-legend span:nth-child(2) b { background: #ff8c2d }
+.game-legend span:nth-child(3) b { background: #ff4c5b }
 .game-devices { max-height: 340px; overflow: auto }
 @container game (max-width: 660px) {
   .game-fields { grid-template-columns: minmax(0,1fr); gap: 18px }

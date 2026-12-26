@@ -176,16 +176,13 @@ pub(super) fn refresh(app: &AppHandle) -> bool {
         }
         record(&rt, &m, enabled);
     }
+    rt.reschedule();
     if enabled {
-        recheck_alerts(app);
+        battery_alerts::suspend(app);
     } else {
         battery_alerts::resume(app);
     }
     true
-}
-
-pub(super) fn recheck_alerts(app: &AppHandle) {
-    battery_alerts::suspend(app);
 }
 
 // Only auto mode needs a watcher. Superseded workers exit without retaining

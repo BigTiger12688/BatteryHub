@@ -44,9 +44,10 @@ type EditorProps = {
   settings: Settings
   kind?: string
   compact?: boolean
+  quiet?: boolean
 }
 
-export function LevelEditor({ levels, onChange, deviceName, settings, kind, compact = false }: EditorProps) {
+export function LevelEditor({ levels, onChange, deviceName, settings, kind, compact = false, quiet = false }: EditorProps) {
   const dark = useDarkMode(settings.dark)
   const [images, setImages] = useState<MeterImage[][]>()
   const [failed, setFailed] = useState(false)
@@ -174,6 +175,7 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
               variant="ghost"
               isIconOnly
               aria-label={t("试发通知")}
+              isDisabled={quiet}
               onPress={() => void action("previewAlert", { stage: example.stage, percent: example.percent })}
             >
               <Monitor size={16} />
@@ -182,6 +184,7 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
           </Tooltip>
         </div>
       )}
+      {quiet && <p className="level-note">{t("游戏中不会弹出通知，试发功能已暂停。")}</p>}
       <BatteryCard data={example} />
     </div>
   )
@@ -226,14 +229,16 @@ export function LevelSettings({
   settings,
   name,
   change,
+  quiet,
 }: {
+  quiet?: boolean
   settings: Settings
   name: string
   change: (patch: Partial<Settings>) => void
 }) {
   return (
     <>
-      <LevelEditor settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
+      <LevelEditor quiet={quiet} settings={settings} levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
       <Card className="alert-toggle">
         <div>
           <Card.Title>{t("低电量通知")}</Card.Title>

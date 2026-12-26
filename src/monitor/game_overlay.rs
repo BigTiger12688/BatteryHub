@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct GameOverlay {
     pub enabled: bool,
+    pub edge: bool,
+    pub edge_length: u16,
+    pub edge_thickness: u16,
     pub mode: String,
     pub style: String,
     pub vertical: bool,
@@ -27,6 +30,9 @@ impl Default for GameOverlay {
     fn default() -> Self {
         Self {
             enabled: false,
+            edge: true,
+            edge_length: 72,
+            edge_thickness: 4,
             mode: "always".into(),
             style: "compact".into(),
             vertical: false,
@@ -45,7 +51,9 @@ impl Default for GameOverlay {
 
 impl GameOverlay {
     pub fn valid(&self) -> bool {
-        matches!(self.mode.as_str(), "always" | "low" | "shortcut")
+        matches!(self.mode.as_str(), "always" | "shortcut")
+            && (24..=240).contains(&self.edge_length)
+            && (2..=12).contains(&self.edge_thickness)
             && matches!(self.style.as_str(), "compact" | "name" | "dock")
             && (20..=100).contains(&self.opacity)
             && (60..=200).contains(&self.scale)

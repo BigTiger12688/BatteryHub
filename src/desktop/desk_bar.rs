@@ -185,7 +185,7 @@ pub(super) async fn preview_game_overlay(
 ) -> Result<tauri::ipc::Response, String> {
     let (config, badges) = {
         let m = state.guard();
-        (m.settings.game_overlay.clone(), overlay::badges(&m, false))
+        (m.settings.game_overlay.clone(), overlay::badges(&m))
     };
     let bytes =
         tauri::async_runtime::spawn_blocking(move || overlay::preview(config, badges, dpi, width))

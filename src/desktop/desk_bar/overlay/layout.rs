@@ -1,5 +1,5 @@
 use super::{Badge, Bounds};
-use batteryhub::monitor::GameOverlay;
+use batteryhub::{alerts::Severity, monitor::GameOverlay};
 use windows_sys::Win32::Foundation::POINT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -8,6 +8,7 @@ pub(super) struct Frame {
     tiles: Vec<(Bounds, Badge)>,
     light: bool,
     editing: bool,
+    signal: Option<Severity>,
 }
 
 // Large device lists wrap at the output boundary, never across displays.
@@ -76,6 +77,26 @@ impl Frame {
             tiles,
             light: config.light,
             editing,
+            signal: None,
+        })
+    }
+
+    pub fn signal(config: &GameOverlay, dpi: u32, area: Bounds, level: Severity) -> Option<Self> {
+        if level == Severity::Normal || area.w < 1 || area.h < 1 {
+            return None;
+        }
+        let px = |n: u16| ((u32::from(n) * dpi.clamp(48, 768) + 48) / 96) as i32;
+        let (a, b) = (
+            px(config.edge_length).max(12),
+            px(config.edge_thickness).max(2),
+        );
+        let (w, h) = if config.vertical { (b, a) } else { (a, b) };
+        Some(Self {
+            size: (w.min(area.w), h.min(area.h)),
+            tiles: vec![],
+            light: false,
+            editing: false,
+            signal: Some(level),
         })
     }
 
@@ -86,6 +107,31 @@ impl Frame {
     pub fn draw(&self) -> Vec<u8> {
         let (w, h) = self.size;
         let mut pixels = vec![0u8; (w * h * 4) as usize];
+        if let Some(level) = self.signal {
+            // BGRA. Segments also convey urgency when colours are hard to tell
+            // apart. No animation loop, permanent glow or full-screen tint.
+            let (segments, ink) = match level {
+                Severity::Emergency => (3, [91, 76, 255, 255]),
+                Severity::Critical => (2, [45, 140, 255, 255]),
+                _ => (1, [53, 217, 255, 255]),
+            };
+            let (length, thickness) = (w.max(h), w.min(h));
+            let border = i32::from(thickness >= 4);
+            let gap = (thickness / 2).clamp(1, 5);
+            for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+                let (x, y) = (i as i32 % w, i as i32 / w);
+                let (l, t) = if w >= h { (x, y) } else { (y, x) };
+                if (1..segments).any(|j| (l - j * length / segments).abs() < gap) {
+                    continue;
+                }
+                if t < border || t >= thickness - border || l < border || l >= length - border {
+                    p.copy_from_slice(&[18, 14, 12, 184]);
+                } else {
+                    p.copy_from_slice(&ink);
+                }
+            }
+            return pixels;
+        }
         if self.editing {
             for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
                 let (x, y) = (i as i32 % w, i as i32 / w);
@@ -175,6 +221,35 @@ mod tests {
             drop_at(LEFT, (200, 34), (0., 0.), POINT { x: 800, y: -2000 }),
             (10000, 0)
         );
+    }
+
+    #[test]
+    fn signal_uses_one_two_or_three_segments_without_creating_text_or_controls() {
+        for vertical in [true, false] {
+            let config = GameOverlay {
+                vertical,
+                ..Default::default()
+            };
+            assert!(Frame::signal(&config, 96, LEFT, Severity::Normal).is_none());
+            for (level, segments) in [
+                (Severity::Low, 1),
+                (Severity::Critical, 2),
+                (Severity::Emergency, 3),
+            ] {
+                let f = Frame::signal(&config, 144, LEFT, level).unwrap();
+                assert!(f.tiles.is_empty() && !f.editing);
+                let mut samples = vec![false];
+                let image = f.draw();
+                for i in 0..108 {
+                    let idx = if vertical { i * 6 + 3 } else { 3 * 108 + i };
+                    samples.push(image[idx * 4 + 3] > 0);
+                }
+                assert_eq!(
+                    samples.windows(2).filter(|p| !p[0] && p[1]).count(),
+                    segments
+                );
+            }
+        }
     }
 
     #[test]

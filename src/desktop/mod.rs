@@ -46,6 +46,8 @@ struct Runtime {
     game_active: AtomicBool,
     game_session: Mutex<game::Session>,
     game_epoch: AtomicU64,
+    budget_revision: AtomicU64,
+    pollers: Mutex<Vec<thread::Thread>>,
     idle: Mutex<batteryhub::idle::Watcher>,
     launch_history: bool,
 }
@@ -58,6 +60,21 @@ impl Runtime {
     }
     fn request(&self) {
         self.refresh.fetch_add(1, Ordering::Relaxed);
+        self.wake_pollers();
+    }
+    fn wake_pollers(&self) {
+        for worker in self
+            .pollers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            worker.unpark();
+        }
+    }
+    fn reschedule(&self) {
+        self.budget_revision.fetch_add(1, Ordering::Release);
+        self.wake_pollers();
     }
 }
 fn language(settings: &Settings) -> String {
@@ -67,6 +84,10 @@ fn language(settings: &Settings) -> String {
         .and_then(|tag| batteryhub::localize::supported(tag, batteryhub::localize::languages()))
         .map(str::to_owned)
         .unwrap_or_else(batteryhub::localize::system)
+}
+pub(crate) fn game_quiet(app: &AppHandle) -> bool {
+    app.try_state::<Runtime>()
+        .is_some_and(|rt| rt.game_active.load(Ordering::Acquire))
 }
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
@@ -79,7 +100,7 @@ fn present(app: &AppHandle) {
         (
             crate::shell_tray::TrayState::from_monitor(&m),
             m.settings.pinned && !hidden,
-            m.settings.hover && !hidden,
+            m.settings.hover && !rt.game_active.load(Ordering::Acquire),
             language(&m.settings),
         )
     };
@@ -99,6 +120,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             batteryhub::hid::invalidate_inventory();
             batteryhub::hid::traffic::manual_refresh();
             state.manual.fetch_add(1, Ordering::Relaxed);
+            state.wake_pollers();
             let _ = app.emit("changed", ());
         }
         "pin" => {
@@ -163,6 +185,11 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
 fn poller(app: AppHandle, feed: Feed) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
+        rt.pollers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(thread::current());
+        let mut budget_revision = 0;
         let mut next = Instant::now();
         let mut normal_deadline = next;
         let mut standard_anchor = None;
@@ -182,17 +209,27 @@ fn poller(app: AppHandle, feed: Feed) {
         });
         while !rt.stopped.load(Ordering::Acquire) {
             let now = Instant::now();
-            if now >= check_budget {
+            let current_revision = rt.budget_revision.load(Ordering::Acquire);
+            let reschedule = budget_revision != current_revision;
+            if reschedule || now >= check_budget {
+                budget_revision = current_revision;
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
-                budget.update(now, &rt.guard(), feed);
+                let active = rt.game_active.load(Ordering::Acquire);
+                budget.update_game(now, &rt.guard(), feed, active);
                 if let Some((last, base)) = standard_anchor {
-                    // A stream can go silent while Windows remains idle.
-                    // Shorten the existing deadline, never push it forward.
-                    inventory_due = inventory_due.min(last + budget.delay(feed, base));
-                    next = next.min(inventory_due);
+                    // Only a game-policy change may lengthen a regular scan.
+                    // Keep earlier connection checks, hotplug and manual requests.
+                    let due = last + budget.delay(feed, base);
+                    if reschedule && next == inventory_due && active {
+                        inventory_due = due;
+                        next = due;
+                    } else {
+                        inventory_due = inventory_due.min(due);
+                        next = next.min(inventory_due);
+                    }
                 }
-                if was && !budget.conserving {
+                if (was && !budget.conserving) || (reschedule && !active) {
                     // A passive charging notification restores normal cadence,
                     // but is not itself a reason to wake other peripherals.
                     next = next.min(normal_deadline)
@@ -247,7 +284,20 @@ fn poller(app: AppHandle, feed: Feed) {
                         handle_readings(&app, feed, rows, true);
                     }
                 }
-                thread::sleep(Duration::from_millis(200));
+                // Keep passive input, wake and link notifications responsive.
+                // Less frequent scheduled checks can be interrupted immediately
+                // when the user refreshes or the game policy changes.
+                let wait = if feed != Feed::Standard
+                    && budget.conserving
+                    && rt.game_active.load(Ordering::Acquire)
+                {
+                    600
+                } else {
+                    200
+                };
+                thread::park_timeout(
+                    Duration::from_millis(wait).min(next.saturating_duration_since(Instant::now())),
+                );
                 continue;
             }
             let triggers = batteryhub::hid::Refresh::since(
@@ -311,7 +361,12 @@ fn poller(app: AppHandle, feed: Feed) {
             // which device is next. A newly charging device must not wait
             // for a previously scheduled long idle deadline.
             let m = rt.guard();
-            budget.update(Instant::now(), &m, feed);
+            budget.update_game(
+                Instant::now(),
+                &m,
+                feed,
+                rt.game_active.load(Ordering::Acquire),
+            );
             let plan = if feed == Feed::Standard {
                 Default::default()
             } else {
@@ -910,8 +965,8 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
         game::refresh(&app);
         game::watch(app.clone());
     }
-    if patch.get("game_emergency").is_some() {
-        game::recheck_alerts(&app);
+    if patch.get("game_performance").is_some() {
+        state.reschedule();
     }
     present(&app);
     error.map_or(Ok(()), Err)
@@ -1403,6 +1458,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         game_active: AtomicBool::new(false),
         game_session: Mutex::default(),
         game_epoch: AtomicU64::new(0),
+        budget_revision: AtomicU64::new(0),
+        pollers: Mutex::default(),
         idle: Mutex::default(),
         launch_history,
     };

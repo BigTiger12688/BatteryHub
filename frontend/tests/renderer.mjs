@@ -90,7 +90,7 @@ function installMock() {
         return {source:source?.key??null,icons:slots.map(key=>[key,new Array(64*64*4).fill(128)])}
       }
       if (cmd==="game_overlay_action") {
-        const preview=["preview","place"].includes(args.action)
+        const preview=["preview","place","signal"].includes(args.action)
         window.hud={preview,editing:args.action==="place",visible:preview,display:2}
         window.fire("changed")
         return
@@ -1751,6 +1751,8 @@ async function personalization(page) {
   await button("结束试显").waitFor()
   await button("拖动定位").click()
   await button("取消定位").click()
+  await button("试显指示条").click()
+  await game.getByRole("button",{name:"结束试显"}).click()
   await tab("位置和外观")
   await button("左下角").click()
   await button("带名称").click()

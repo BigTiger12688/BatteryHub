@@ -178,12 +178,21 @@ export function GameSettings({ snap, change, save }: Props & { save: (p: Partial
         choices={[["off", "不开启"], ["auto", "全屏自动"], ["on", "始终开启"]]}
         select={game_mode => change({ game_mode })} />
       <p className="text-muted">{t("全屏自动会跟随前台应用进入和退出，播放全屏视频也会触发。")}</p>
-      <Setting label={t("保留即将耗尽提醒")} hint={t("遵循每台设备的最低提醒阈值和静音设置。")}
-        value={s.game_emergency ?? true} set={game_emergency => change({game_emergency})} />
+      <div className="game-field">
+        <strong>{t("后台查询策略")}</strong>
+        <Options label={t("后台查询策略")} value={s.game_performance ?? "balanced"}
+          choices={[["normal","原有频率"],["balanced","平衡"],["quiet","低干扰"]]}
+          select={game_performance => change({game_performance})} />
+        <p>{t(s.game_performance === "normal" ? "游戏时沿用平时的查询频率。"
+          : s.adaptive_poll === false ? "自适应轮询已关闭，当前沿用原有频率。"
+          : s.game_performance === "quiet" ? "稳定设备主动查询至少间隔 30 秒，常规扫描至少间隔 120 秒。"
+          : "稳定设备主动查询至少间隔 15 秒，常规扫描至少间隔 90 秒。")}</p>
+        {s.game_performance !== "normal" && s.adaptive_poll !== false && <p>{t("输入繁忙时短暂推迟查询。低电、充电、连接确认和手动刷新优先。")}</p>}
+      </div>
       <Setting label={t("收起桌面浮窗和任务栏图标")} hint={t("游戏电量浮窗单独控制。退出游戏模式后恢复桌面布局。")}
         value={s.game_hide ?? true} set={game_hide => change({game_hide})} />
       <div className="game-note"><ShieldCheck size={16} aria-hidden />
-        <p>{t("监测继续，普通提醒和自动更新检查暂缓。退出后仅补发仍然有效且最紧急的一条提醒。")}</p>
+        <p>{t("游戏中暂停所有通知弹窗、悬停详情和自动更新检查。退出后只补发仍然有效且最紧急的一条提醒。")}</p>
       </div>
     </Card>
     <Card className="personal-panel">
