@@ -48,6 +48,10 @@ function installMock() {
       }
       if (cmd==="window_release") window.releases.push(args)
       if (cmd==="window_ready") window.ready=true
+      if (cmd==="window_in_foreground") {
+        window.foregroundChecks = (window.foregroundChecks || 0) + 1
+        return !!window.nativeForeground
+      }
       if (cmd==="profiles") return []
       if (cmd==="device") {
         if (window.rejectRestore && args.patch.tray_layout === null) throw new Error("Restore failed")
@@ -1198,10 +1202,18 @@ async function checkDirectCards(page) {
     window.dispatchEvent(new Event("focus"))
   })
   await menu.focus()
-  await page.waitForTimeout(130)
+  await page.waitForTimeout(100)
+  assert(await menu.isVisible())
+  await page.evaluate(()=>{
+    window.nativeForeground=true
+    window.foregroundChecks=0
+    window.dispatchEvent(new Event("blur"))
+  })
+  await page.waitForFunction(()=>window.foregroundChecks>=2)
   assert(await menu.isVisible())
   await page.keyboard.press("Escape")
   await menu.waitFor({state:"detached"})
+  await page.evaluate(()=>window.nativeForeground=false)
   await tile(1).press("Shift+F10")
   await menu.waitFor()
   await page.evaluate(()=>window.dispatchEvent(new Event("blur")))

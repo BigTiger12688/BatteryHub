@@ -263,15 +263,24 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     const outside = (e: Event) => {
       if (!box.contains(e.target as Node)) close()
     }
-    // WebView2 can briefly blur the whole window when accessibility focus
-    // moves to a menu item. Let that handoff finish before dismissing it.
+    // WebView2 can stay blurred after an accessibility focus handoff.
+    // Only check native activation while this menu is open and blurred.
     let blurTimer: number | undefined
+    let focusChange = 0
     function refocus() {
+      focusChange++
       window.clearTimeout(blurTimer)
     }
     function blur() {
       refocus()
-      blurTimer = window.setTimeout(close, 90)
+      const change = focusChange
+      const verify = async () => {
+        const foreground = await call<boolean>("window_in_foreground").catch(() => false)
+        if (change !== focusChange) return
+        if (!foreground) close()
+        else blurTimer = window.setTimeout(verify, 250)
+      }
+      blurTimer = window.setTimeout(verify, 40)
     }
     function visibility() {
       if (document.hidden) close()

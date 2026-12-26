@@ -75,6 +75,17 @@ pub(super) fn window_ready(window: WebviewWindow) -> Option<String> {
     None
 }
 
+// Accessibility focus can move out of WebView2 without leaving the native
+// window. Only report whether the caller itself is still in front.
+#[tauri::command]
+pub(super) fn window_in_foreground(window: WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|handle| {
+        // SAFETY: GetForegroundWindow takes no arguments. We compare handles
+        // without dereferencing them or changing the foreground window.
+        unsafe { GetForegroundWindow() == handle.0 }
+    })
+}
+
 // React opts in only for a restorable read-only page. Never close a
 // minimized, maximized or newly reactivated window due to a stale timeout.
 #[tauri::command]

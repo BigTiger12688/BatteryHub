@@ -1402,6 +1402,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         fonts::installed_fonts,
         desk_bar::taskbars,
         window_lifecycle::window_ready,
+        window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
         battery_alerts::alert_event
     ];
