@@ -325,6 +325,45 @@ mod tests {
     }
 
     #[test]
+    fn device_rail_stays_separate_at_common_display_scales() {
+        for side in [16, 20, 24, 28, 32, 40, 48, 64] {
+            for pct in [None, Some(0), Some(1), Some(62), Some(100)] {
+                for kind in [
+                    "mouse",
+                    "keyboard",
+                    "microphone",
+                    "headset",
+                    "gamepad",
+                    "phone",
+                    "speaker",
+                    "laptop",
+                    "tablet",
+                    "battery",
+                ] {
+                    let image = Face::new(
+                        Meter::from_level(pct, DEFAULT_LEVELS),
+                        "device",
+                        "#58a6ff",
+                        false,
+                        Some(symbol(kind)),
+                    )
+                    .on_light(false)
+                    .image(side);
+                    let rows: Vec<_> = image
+                        .rgba()
+                        .chunks_exact(side * 4)
+                        .map(|row| row.chunks_exact(4).any(|p| p[3] != 0))
+                        .collect();
+                    let gap = (side * 12 / 16)..(side * 14 / 16);
+                    assert!(rows[..gap.start].iter().any(|&v| v));
+                    assert!(rows[gap.end..].iter().any(|&v| v));
+                    assert!(rows[gap].iter().all(|&v| !v), "{kind} {side}px at {pct:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_device_meter_tracks_charge_without_distorting_the_symbol() {
         let mut last = 0;
         let mut body = Vec::new();

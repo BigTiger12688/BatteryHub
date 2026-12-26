@@ -26,10 +26,13 @@ type PanelProps = {
 }
 type Face = Settings["tray_style"]
 export const iconColors = ["#22c55e", "#34d4cf", "#58a6ff", "#9470ff", "#f472b6", "#ffb74d", "#f7f7f7"]
-const faces = [
-  ["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"],
-  ["number", "数字"], ["device", "设备图标"], ["glyph", "彩色线稿"],
-] as const
+export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
+export const symbolFaces = [["device", "图标＋电量条"], ["glyph", "仅彩色图标"]] as const
+const faces = [...meterFaces, ...symbolFaces]
+export const faceHint = (face: Face) => t(face === "device"
+  ? "彩色条越长，剩余电量越多。低电时电量条变色。"
+  : face === "glyph" ? "不显示电量条。低电时图标变色，悬停可查看电量。"
+  : "低电量时自动改用黄、橙、红三档警示色。")
 const destinations = [
   ["tray", "仅系统托盘"], ["taskbar", "仅任务栏"], ["both", "两处显示"], ["default", "跟随全局"],
 ] as const
@@ -130,12 +133,13 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const color = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
   const size = p.dock_size ?? settings.dock_size ?? "normal"
   const label = p.dock_label ?? "value"
+  const colorTitle = t(style === "device" && !image && !inherited ? "电量条颜色" : "图标颜色")
   const location = p.display_location ?? "default"
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
     : location !== "taskbar"
   const custom = image || (dock ? p.dock_color || p.dock_style || p.dock_icon || p.dock_size || p.dock_label
     : p.tray_color || p.tray_style || p.tray_icon)
-  const samples = useSamples(kind, color, dark, !layout)
+  const samples = useSamples(kind, color, dark, !layout || inherited)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
   const SectionIcon = dock ? PanelBottom : Battery
@@ -211,22 +215,23 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       change={value => patch(dock ? { dock_image: value } : { tray_image: value })} />
     <div className="channel-faces" role="group" aria-label={t("图标样式")}>
       {faces.map(([face, name]) => <button key={face} type="button" disabled={disabled}
+        title={face === "device" || face === "glyph" ? faceHint(face) : undefined}
         aria-pressed={!inherited && !image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
-        {preview(face, 23)}<span>{t(name)}</span>
+        {preview(face, 26)}<span>{t(name)}</span>
       </button>)}
     </div>
     <div>
       <IconPicker value={image ? "image" : icon ?? undefined} kind={base} change={pickIcon} disabled={!!disabled} />
       {!image && style !== "device" && style !== "glyph" && <p className="display-caption mt-2">
-        {t("选择图案时，不支持图案的样式会切换到彩色线稿。")}
+        {t("选择设备图案后，将自动切换到“仅彩色图标”。")}
       </p>}
     </div>
     <div>
       <div className="display-field">
-        <span>{t("图标颜色")}</span>
+        <span>{colorTitle}</span>
         <span className="font-mono text-xs text-muted">{color.toUpperCase()}</span>
       </div>
-      <div className="tray-swatches mt-1" role="group" aria-label={t("图标颜色")}>
+      <div className="tray-swatches mt-1" role="group" aria-label={colorTitle}>
         {iconColors.map(c => <button key={c} type="button" disabled={disabled} aria-label={c}
           aria-pressed={!image && style !== "classic" && color.toLowerCase() === c}
           style={{ background: c }} onClick={() => paint(c)}>
@@ -235,7 +240,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
         <input type="color" disabled={disabled} value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
           onChange={e => paint(e.target.value)} />
       </div>
-      <p className="display-caption mt-1">{t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
+      <p className="display-caption mt-1">{!image && !inherited && (style === "device" || style === "glyph")
+        ? faceHint(style) : t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
     </div>
     </>}
   </section>

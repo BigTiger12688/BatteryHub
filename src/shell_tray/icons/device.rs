@@ -105,32 +105,44 @@ pub(super) fn image(
     } else {
         [91, 102, 118]
     };
-    let fill = 13. * f32::from(meter.pct.unwrap_or_default()) / 100.;
+    // Leave rows 12 and 13 completely clear on a 16px taskbar. A one-pixel
+    // gap gets blended away when Explorer reduces the 32px source bitmap.
+    let height = match kind {
+        DeviceIcon::Keyboard
+        | DeviceIcon::Gamepad
+        | DeviceIcon::Laptop
+        | DeviceIcon::Tablet
+        | DeviceIcon::Battery => 0.97,
+        DeviceIcon::Headset | DeviceIcon::Microphone => 0.94,
+        DeviceIcon::Phone | DeviceIcon::Speaker => 0.95,
+        _ => 0.92,
+    };
+    const RAIL: f32 = 12.;
+    const MID: f32 = 14.94;
+    let fill = RAIL * f32::from(meter.pct.unwrap_or_default()) / 100.;
     rasterize(side, |x, y| {
         let y = y + 8.;
-        if y < 13. {
-            return mark(kind, x, y).then_some(main);
+        if y < 12. {
+            let x = if kind == DeviceIcon::Phone {
+                x / 1.06
+            } else {
+                x
+            };
+            return mark(kind, x, y / height).then_some(main);
         }
         if meter.pct.is_none() {
             let dot = x.abs();
-            return (circle(x, y - 14.55, 0.92) || circle(dot - 4.5, y - 14.55, 0.92))
-                .then_some(main);
+            return (circle(x, y - MID, 0.88) || circle(dot - 4., y - MID, 0.88)).then_some(main);
         }
         if meter.pct == Some(0) {
-            return (circle(x, y - 14.55, 1.12)).then_some(ink);
+            return circle(x, y - MID, 0.94).then_some(ink);
         }
-        if fill > 0.
-            && rounded(
-                x + 6.5 - fill * 0.5,
-                y - 14.55,
-                (fill * 0.5).max(0.9),
-                0.97,
-                0.92,
-            )
-        {
-            Some(ink)
+        // Clip both colours to one capsule. Even a 1% accent stays inside
+        // the track, leaving no notch at the join or tail at full charge.
+        rounded(x, y - MID, RAIL / 2., 0.88, 0.88).then_some(if x + RAIL / 2. < fill.max(1.) {
+            ink
         } else {
-            rounded(x, y - 14.55, 6.5, 0.97, 0.94).then_some(track)
-        }
+            track
+        })
     })
 }

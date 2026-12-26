@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button, Card, ListBox, Select } from "@heroui/react"
 import { Battery, Check, Layers, Mouse, PencilRuler, RotateCcw } from "lucide-react"
-import { Options, iconColors as colors } from "./DeviceDisplay"
+import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
 import { ConfirmAction } from "./Feedback"
 import { IconPreview, type IconLayout } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
@@ -19,8 +19,6 @@ type Props = {
 }
 type Face = Settings["tray_style"]
 type Preview = { source: string | null; icons: [string | null, number[]][] }
-const faces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
-const symbols = [["device", "设备图标"], ["glyph", "彩色线稿"]] as const
 const examples = ["mouse", "keyboard", "microphone", "headset", "gamepad"]
 
 function Source({ devices, focus, set }: {
@@ -93,6 +91,7 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
     return () => { canceled = true; clearTimeout(timer) }
   }, [color, dark, kind])
   const single = !!kind
+  const colorTitle = t(style === "device" ? "电量条颜色" : "图标颜色")
   return <>
     <div className="tray-faces" role="group" aria-label={t("图标样式")} data-single={single}>
       {faces.map(([face, name], i) => <button key={face} aria-pressed={style === face}
@@ -101,10 +100,10 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
         <span>{t(name)}</span>
       </button>)}
       {symbols.map(([face, label], row) => <button key={face} className={single ? undefined : "tray-device-face"}
-        aria-pressed={style === face} onClick={() => setStyle(face)}>
+        title={faceHint(face)} aria-pressed={style === face} onClick={() => setStyle(face)}>
         <span className="flex flex-wrap items-center justify-center gap-3" aria-hidden>
           {samples.length ? (kind ? [kind] : examples).map((name, i, list) =>
-            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={single ? 26 : 22} />
+            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={26} />
           ) : <Mouse size={24} />}
         </span>
         <span>{t(label)}</span>
@@ -112,10 +111,10 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
     </div>
     {style !== "classic" && <div className="tray-ink">
       <div className="display-field">
-        <span>{t("图标颜色")}</span>
+        <span>{colorTitle}</span>
         <code className="display-caption">{color.toUpperCase()}</code>
       </div>
-      <div className="tray-swatches" role="group" aria-label={t("图标颜色")}>
+      <div className="tray-swatches" role="group" aria-label={colorTitle}>
         {colors.map(c => <button key={c} aria-label={c} aria-pressed={color.toLowerCase() === c}
           style={{background: c}} onClick={() => paint(c, true)}>
           {color.toLowerCase() === c && <Check size={15} color="#14181b" strokeWidth={3} />}
@@ -123,8 +122,7 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
         <input type="color" value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
           onChange={e => paint(e.target.value)} onBlur={flush} />
       </div>
-      <p className="display-caption">{t(style === "device" ? single ? "显示电量来源的设备图案，底部短线表示电量。" : "每台设备按类型显示图标，底部短线表示电量。"
-        : style === "glyph" ? "仅显示设备轮廓，低电时变色。悬停查看电量。" : "低电量时自动改用黄、橙、红三档警示色。")}</p>
+      <p className="display-caption">{faceHint(style)}</p>
     </div>}
   </>
 }
