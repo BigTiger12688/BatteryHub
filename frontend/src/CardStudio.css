@@ -262,6 +262,8 @@
 .studio-inspector .studio-line {
   justify-content: space-between;
 }
+.studio-inspector .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px }
+.studio-inspector .rule-icons .button { height: 32px; padding: 0 }
 .studio-layers {
   flex: 1 0 108px;
   min-width: 0;

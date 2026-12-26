@@ -1,5 +1,6 @@
 import { baseChart, baseGauge, chartMetrics, parseChart, parseGauge, parseGeometry,
   type ChartMetric, type ChartStyle, type GaugeStyle, type Geometry, type Point } from "./StudioLayers.ts"
+import { deviceSymbol } from "./deviceSymbols.ts"
 export type { Point }
 
 /**
@@ -19,6 +20,8 @@ export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas", "Ge
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
 export type Layer = {
   kind: Kind
+  icon?: string
+  stroke?: number
   geometry?: Geometry
   chart?: ChartStyle
   gauge?: GaugeStyle
@@ -229,8 +232,11 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
     const control = hoverControls.includes(value.kind as Kind)
     if (control && !popup) continue
     const item = layer(value.kind as Kind, number(value.x, 0), number(value.y, 0))
+    const icon = item.kind === "icon" && deviceSymbol(value.icon)
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
+      ...(icon && { icon }),
+      ...(item.kind === "icon" && value.stroke != null && { stroke: clamp(number(value.stroke, 1.75)*4, 3, 16) / 4 }),
       ...(item.kind === "shape" && value.geometry ? { geometry: parseGeometry(value.geometry) } : {}),
       ...(item.chart && { chart: parseChart(value.chart) }),
       ...(item.gauge && {

@@ -138,7 +138,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       <p>{t("此图标中的图片图层共用一张图片。")}</p>
     </>}
     {type === "icon" && <>
-      <IconPicker kind={baseIcon} value={item.icon ?? undefined}
+      <IconPicker layer kind={baseIcon} value={item.icon ?? undefined}
         disabled={false} change={icon => update({ icon: icon ?? null })} />
       <div className="icon-fit" role="group" aria-label={t("图案比例")}>
         {([["square", "方形"], ["wide", "横向"], ["stretch", "拉伸"]] as const).map(([id, label]) => {

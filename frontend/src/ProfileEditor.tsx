@@ -3,6 +3,7 @@ import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { Battery, Laptop, Tablet, Pencil, SlidersHorizontal } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { deviceKinds } from "./PartsPicker"
+import { deviceSymbol } from "./deviceSymbols"
 import { type PowerPolicy, type Profile } from "./multiProfile"
 import { PowerEditor } from "./Energy"
 
@@ -22,17 +23,24 @@ export function RuleIcon({ profile }: { profile: Pick<Profile,"kind"|"icon"> }) 
   </span>
 }
 
-export function IconPicker({ value, kind, change, disabled }: {
-  value?: string; kind: string; change: (icon?: string) => void; disabled: boolean
+export function IconPicker({ value, kind, change, disabled, layer = false }: {
+  value?: string; kind: string; change: (icon?: string) => void; disabled: boolean; layer?: boolean
 }) {
-  const selected = value ?? (kind === "other" ? "battery" : kind)
+  const available = icons()
+  const fallback = deviceSymbol(kind) ?? "battery"
+  const Auto = available.find(([key]) => key === fallback)?.[2] ?? Battery
+  const selected = value ?? (layer ? undefined : fallback)
   return <fieldset className="min-w-0">
     <legend className="mb-2 text-sm font-medium">{t("设备图标")}</legend>
+    {layer && <Button size="sm" className="mb-1 w-full" variant={!value ? "primary" : "secondary"}
+      aria-pressed={!value} isDisabled={disabled} onPress={() => change(undefined)}>
+      <Auto size={16} aria-hidden />{t("跟随设备")}
+    </Button>}
     <div className="rule-icons">
-      {icons().map(([key, label, Icon]) => (
+      {available.map(([key, label, Icon]) => (
         <Button key={key} type="button" isIconOnly size="sm" variant={selected === key ? "primary" : "secondary"}
           aria-label={label} aria-pressed={selected === key} isDisabled={disabled}
-          onPress={() => change(key === kind || (key === "battery" && kind === "other") ? undefined : key)}>
+          onPress={() => change(!layer && key === fallback ? undefined : key)}>
           <span title={label}><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
         </Button>
       ))}

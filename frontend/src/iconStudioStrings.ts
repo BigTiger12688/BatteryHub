@@ -36,6 +36,8 @@ export const iconStudioStrings: Record<string, string> = {
   "适配画布": "Fit layer to canvas",
   "区分 0% 和无读数": "Mark zero and missing charge",
   "图案比例": "Icon fit",
+  "跟随设备": "Follow device",
+  "图标线宽": "Icon stroke",
   "方形": "Square",
   "横向": "Wide",
   "拉伸": "Stretch",

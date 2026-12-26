@@ -10,6 +10,31 @@ import {
   cardOnly, editablePopup, hoverControls, resizePopup,
 } from "../src/CardStudioLayout.ts"
 
+test("each symbol can be automatic or fixed with its own stroke, across card surfaces", () => {
+  const kinds = ["mouse","keyboard","microphone","headset","gamepad","speaker","tablet","phone","laptop","battery"]
+  const pair = {}
+  for (const surface of ["overview","tray","hover"]) {
+    const design = template(surface)
+    design.items=[...kinds.map((icon,i)=>layer("icon",1,0,{ icon,stroke:.75+i*.25 })),layer("icon",0,0)]
+    pair[surface]=design
+  }
+  const saved=readLayouts(writeLayouts({byDevice:{mouse:pair}}))
+  for (const surface of ["overview","tray","hover"]) {
+    assert.deepEqual(saved.byDevice.mouse[surface].items,pair[surface].items)
+    assert.equal(saved.byDevice.mouse[surface].items.at(-1).icon,undefined)
+  }
+  const items=readLayouts(JSON.stringify({version:1,overview:{items:[
+    {kind:"icon",icon:"toString",stroke:97},{kind:"icon",icon:"mic",stroke:-4},
+    {kind:"name",icon:"speaker",stroke:2},
+  ]}})).overview.items
+  assert.equal(items[0].icon,undefined)
+  assert.equal(items[0].stroke,4)
+  assert.equal(items[1].icon,"microphone")
+  assert.equal(items[1].stroke,.75)
+  assert.equal(items[2].icon,undefined)
+  assert.equal(items[2].stroke,undefined)
+})
+
 test("all shapes, outline styles and custom vertices survive each surface and per-device storage", () => {
   const designs = {}
   for (const target of ["overview", "tray", "hover"]) {

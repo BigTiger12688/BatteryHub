@@ -9,6 +9,7 @@ import {
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { IconPicker } from "./ProfileEditor"
 import { designNames } from "./designNames"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
@@ -66,11 +67,11 @@ function Tool({ title, icon: Icon, run, disabled, active, danger }: {
   </Button><Tooltip.Content>{title}</Tooltip.Content></Tooltip>
 }
 
-function Range({ title, value, min, max, set, done }: {
+function Range({ title, value, min, max, set, done, step = 1 }: {
   title: string; value: number; min: number; max: number; set: (value: number) => void
-  done?: () => void
+  done?: () => void; step?: number
 }) {
-  return <Slider className="studio-slider" value={value} minValue={min} maxValue={max}
+  return <Slider className="studio-slider" value={value} minValue={min} maxValue={max} step={step}
     onChange={n => typeof n === "number" && set(n)} onChangeEnd={done}>
     <Label>{title}</Label><Slider.Output />
     <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
@@ -227,6 +228,12 @@ function Inspector({ design, index, target, update, select, scale, setScale, sou
         </div>
         {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
+        {item.kind === "icon" && <>
+          <IconPicker layer value={item.icon} kind={source.d.pref.display_icon ?? source.d.icon ?? source.d.kind}
+            disabled={false} change={icon => edit({ icon })} />
+          <Range title={t("图标线宽")} value={item.stroke ?? 1.75} min={.75} max={4} step={.25}
+            set={stroke => edit({ stroke }, "stroke")} />
+        </>}
         {item.chart && <ChartTools value={item.chart} {...source}
           metric={item.metric} selectMetric={item.kind === "historyStats" ? metric => edit({ metric }) : undefined}
           change={(chart, merge) => edit({ chart }, merge)} />}

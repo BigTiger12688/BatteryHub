@@ -17,9 +17,10 @@ import {
 import { action, iconsVisible, type Device, type Snapshot } from "./model"
 import { t, dateLocale } from "./i18n"
 import { deviceLevels, warningLabel } from "./thresholds"
+import { deviceSymbol, type DeviceSymbol } from "./deviceSymbols"
 import type { Levels } from "./model"
 
-const glyphs: Record<string, LucideIcon> = {
+const glyphs: Record<DeviceSymbol, LucideIcon> = {
   mouse: Mouse,
   keyboard: Keyboard,
   headset: Headphones,
@@ -29,9 +30,10 @@ const glyphs: Record<string, LucideIcon> = {
   speaker: Speaker,
   laptop: Laptop,
   tablet: Tablet,
+  battery: Battery,
 }
-export function deviceIcon(d: Device) {
-  return glyphs[d.pref.display_icon ?? d.icon ?? d.kind] ?? Battery
+export function deviceIcon(d: Device, override?: string) {
+  return glyphs[deviceSymbol(override ?? d.pref.display_icon ?? d.icon ?? d.kind) ?? "battery"]
 }
 export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   const Icon = deviceIcon(d)
@@ -310,7 +312,6 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
   const reading = !known ? status(d, limits, true) :
     current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
   const fill = recent && known && !d.level ? d.percent : undefined
-  const Icon = deviceIcon(d)
   const background = design.background || (target === "overview" || design.width ? "var(--surface)" : "var(--surface-secondary)")
   const unit = (n: number) => n * 100 / (design.width ?? width[target]) + "cqw"
   const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
@@ -362,7 +363,10 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
       case "historyStats": return <StudioHistory chart={item.chart ?? baseChart}
         metric={item.kind === "historyStats" ? item.metric ?? "range" : undefined}
         d={d} updated={updated} record={settings.record} w={item.w} h={item.h} />
-      case "icon": return <Icon width="100%" height="100%" strokeWidth={1.75} aria-hidden />
+      case "icon": {
+        const Icon = deviceIcon(d, item.icon)
+        return <Icon width="100%" height="100%" strokeWidth={item.stroke ?? 1.75} aria-hidden />
+      }
       case "bar":
       case "ring": return <StudioGauge item={item} percent={fill} label={reading} />
       case "shape": return <StudioShape w={item.w} h={item.h} geometry={item.geometry} radius={item.size} />
