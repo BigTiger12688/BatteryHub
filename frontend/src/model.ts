@@ -4,6 +4,8 @@ import type { IconLayout } from "./IconLayout"
 
 export type Levels = [number, number, number]
 export type Preference = {
+  normal_sound?: string | null
+  game_sound?: string | null
   display_icon?: string | null
   display_location?: "default" | "tray" | "taskbar" | "both"
   show_offline_icons?: boolean | null
@@ -31,6 +33,7 @@ export type Preference = {
   charge_limit: number
   order: number
 }
+export type SoundProfile = { enabled: boolean; volume: number; tone: string; charge: boolean }
 export type GameOverlay = {
   enabled: boolean
   edge: boolean
@@ -83,6 +86,8 @@ export type Settings = {
   game_performance?: "normal" | "balanced" | "quiet"
   game_hide: boolean
   game_overlay?: Partial<GameOverlay>
+  normal_sound?: Partial<SoundProfile>
+  game_sound?: Partial<SoundProfile>
   hover: boolean
   pinned: boolean
   hover_percent: boolean

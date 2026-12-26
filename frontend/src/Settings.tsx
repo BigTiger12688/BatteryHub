@@ -7,6 +7,7 @@ import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { AppearanceMode, ThemePicker } from "./ThemePicker"
 import { TraySettings, GameSettings, type TrayView } from "./Personalization"
+import { SoundSettings } from "./SoundSettings"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -1009,6 +1010,7 @@ export function SettingsPage({
     ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
       snap={snap} session={cards} entry={cardEntry} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} save={save} />],
+    ["sounds", t("提示声音"), <SoundSettings snap={snap} save={save} />],
     [
       "levels",
       t("低电提醒"),

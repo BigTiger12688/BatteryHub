@@ -64,12 +64,23 @@ function installMock() {
         if (window.rejectInk && "device_tray_color" in args.patch) throw new Error("Color failed")
         if (window.rejectCards && "card_layouts" in args.patch) throw new Error("Card save failed")
         if (window.rejectDesign && (args.patch.single_tray_layout || args.patch.device_tray_layout)) throw new Error("Save failed")
-        const overlay=args.patch.game_overlay && {...window.preferences.game_overlay,...args.patch.game_overlay}
+        const merged=Object.fromEntries(["game_overlay","game_sound","normal_sound"].filter(k=>args.patch[k])
+          .map(k=>[k,{...window.preferences[k],...args.patch[k]}]))
         Object.assign(window.preferences,args.patch)
-        if (overlay) window.preferences.game_overlay=overlay
+        Object.assign(window.preferences,merged)
         window.fire("changed")
         return
       }
+      if (cmd==="sound_library") return {folder:null,entries:window.sounds??[]}
+      if (cmd==="audition_sound") { window.lastSound = args; return 420 }
+      if (cmd==="import_sound") {
+        const v=new DataView(args.buffer), n=v.getUint16(0,true), bytes=v.getUint32(2,true)
+        const name=new TextDecoder().decode(args.subarray(6,6+n))
+        const item={id:"local-"+"e".repeat(64),name,bytes,duration:(args.length-6-n-bytes)/48}
+        window.sounds=[item]
+        return item
+      }
+      if (cmd==="remove_sound") { window.sounds=[];return }
       if (cmd==="installed_fonts") {
         window.fontRequests = (window.fontRequests || 0) + 1
         return ["@vertical","url(a)","Arial","ARIAL","Calibri","霞鹜文楷",
@@ -1521,9 +1532,48 @@ async function checkDisplayMap(page,device,pref) {
   assert.equal((await pref()).dock_position,null)
 }
 
+async function alertSounds(page,tab,button) {
+  await tab("提示声音")
+  const input=page.locator(".sound-library input[type=file]")
+  const wav=Buffer.alloc(44+4800)
+  wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8)
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24)
+  wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34)
+  wav.write("data",36);wav.writeUInt32LE(4800,40)
+  for(let i=0;i<2400;i++) wav.writeInt16LE(Math.round(3800*Math.sin(i/5)*Math.exp(-i/480)),44+i*2)
+  const fname="无线键盘 · 温柔电子音.wav"
+  await input.setInputFiles({name:fname,mimeType:"audio/wav",buffer:wav})
+  await page.locator(".sound-import").waitFor()
+  const row=page.locator('[data-sound-device="k1"]')
+  const pickTone=async(index,name)=>{
+    await row.locator(".select__trigger").nth(index).click()
+    await page.getByRole("option",{name,exact:true}).click()
+  }
+  await pickTone(0,fname)
+  await pickTone(1,"静音")
+  await page.waitForFunction(()=>window.devicePrefs.k1.normal_sound?.startsWith("local-") && window.devicePrefs.k1.game_sound==="mute")
+  await page.locator(".sound-import button[disabled]").last().waitFor()
+  await page.locator(".sound-clip").first().click()
+  assert.deepEqual(await page.evaluate(()=>window.lastSound),{id:"drop",volume:35})
+  assert.equal(await page.evaluate(()=>window.sounds[0].duration),100)
+  await page.locator('.sound-profile[data-mode=game_sound] .switch__control').first().click()
+  await page.waitForFunction(()=>window.preferences.game_sound.enabled)
+  for(const w of [1100,840,620,480,418]){
+   await page.setViewportSize({width:w,height:765})
+   const overflow=await page.locator(".workspace").evaluate(w=>w.scrollWidth-w.clientWidth)
+   assert(overflow<=1,"sounds at "+w)
+  }
+  await pickTone(0,"水滴")
+  await page.locator(".sound-import button[aria-label*='从声音库删除']").click()
+  await button("删除").click()
+  await page.locator(".sound-import").waitFor({state:"detached"})
+  await page.setViewportSize({width:1120,height:758})
+}
+
 async function personalization(page) {
   const tab = name => page.getByRole("tab", {name, exact:true}).click()
   const button = name => page.getByRole("button", {name, exact:true})
+  await alertSounds(page,tab,button)
   await tab("主题")
   assert.equal(await page.getByRole("radio").count(), 50)
   const pixels = page.locator(".pixel-swatches")

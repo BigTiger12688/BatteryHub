@@ -31,8 +31,8 @@ use windows_sys::Win32::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
         Shell::{
-            NIF_INFO, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY, NOTIFYICONDATAW,
-            NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+            NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY,
+            NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
             GetCursorPos, GetWindowRect, HWND_TOPMOST, IsWindowVisible, KillTimer, SW_HIDE,
@@ -1288,15 +1288,21 @@ fn wide<const N: usize>(text: &str) -> [u16; N] {
 /// while the numeric shell ID isn't. Verify each candidate against that HWND.
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
     if !crate::desktop::game_quiet(app) {
-        balloon(app, title, body);
+        balloon(app, title, body, false);
+    }
+}
+
+pub(crate) fn battery_notification(app: &AppHandle, title: &str, body: &str) {
+    if !crate::desktop::game_quiet(app) {
+        balloon(app, title, body, true);
     }
 }
 
 pub(crate) fn dismiss_notification(app: &AppHandle) {
-    balloon(app, "", "");
+    balloon(app, "", "", true);
 }
 
-fn balloon(app: &AppHandle, title: &str, body: &str) {
+fn balloon(app: &AppHandle, title: &str, body: &str, silent: bool) {
     let Some(tray) = app.tray_by_id(ID) else {
         return;
     };
@@ -1331,7 +1337,9 @@ fn balloon(app: &AppHandle, title: &str, body: &str) {
             uFlags: NIF_INFO,
             szInfoTitle: title,
             szInfo: body,
-            dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+            dwInfoFlags: NIIF_INFO
+                | NIIF_RESPECT_QUIET_TIME
+                | if silent { NIIF_NOSOUND } else { 0 },
             ..Default::default()
         };
         unsafe {

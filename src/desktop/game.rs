@@ -177,6 +177,7 @@ pub(super) fn refresh(app: &AppHandle) -> bool {
         record(&rt, &m, enabled);
     }
     rt.reschedule();
+    app.state::<super::sounds::Sounds>().stop();
     if enabled {
         battery_alerts::suspend(app);
     } else {

@@ -12,6 +12,7 @@ mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod setup;
+mod sounds;
 mod sponsor;
 mod updates;
 #[cfg(not(feature = "ms-store"))]
@@ -178,6 +179,7 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
     if (feed == Feed::Standard && !partial) || changed {
         present(app)
     }
+    battery_alerts::play_new(app, &alerts);
     for notice in alerts {
         battery_alerts::submit(app, notice);
     }
@@ -893,7 +895,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
-        if k == "game_overlay" {
+        if matches!(k.as_str(), "game_overlay" | "game_sound" | "normal_sound") {
             // Merge individual controls so a delayed slider update cannot
             // reset another choice or a position just saved by native drag.
             for (field, value) in v.as_object().ok_or("无效的设置")? {
@@ -912,6 +914,8 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         || (!patch["device_tray_layout"].is_null() && s.device_tray_layout.is_none())
         || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
         || !s.game_overlay.valid()
+        || !s.normal_sound.valid()
+        || !s.game_sound.valid()
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
@@ -1481,6 +1485,10 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::taskbars,
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,
+        sounds::sound_library,
+        sounds::import_sound,
+        sounds::remove_sound,
+        sounds::audition_sound,
         window_lifecycle::window_ready,
         window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
@@ -1488,6 +1496,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     ];
     desktop_builder()
         .manage(rt)
+        .manage(sounds::Sounds::new(demo))
         .manage(desk_bar::Bar::default())
         .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {

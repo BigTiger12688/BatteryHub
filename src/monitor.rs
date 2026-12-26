@@ -6,6 +6,7 @@ use super::{
 };
 use chrono::Utc;
 mod game_overlay;
+pub mod sounds;
 pub use game_overlay::{GameOverlay, parse_shortcut};
 mod icon_layout;
 pub use icon_layout::{
@@ -69,6 +70,8 @@ pub enum DisplayLocation {
 #[serde(default)]
 pub struct Preference {
     pub alias: String,
+    pub normal_sound: Option<String>,
+    pub game_sound: Option<String>,
     /// Presentation only. Leave the hardware classification and driver intact.
     pub display_icon: Option<crate::DeviceIcon>,
     pub display_location: DisplayLocation,
@@ -124,7 +127,9 @@ impl Preference {
 
     pub fn valid_appearance(&self) -> bool {
         use icon_layout::color;
-        self.tray_image.as_deref().is_none_or(valid_icon_image)
+        self.normal_sound.as_deref().is_none_or(sounds::override_ok)
+            && self.game_sound.as_deref().is_none_or(sounds::override_ok)
+            && self.tray_image.as_deref().is_none_or(valid_icon_image)
             && self.dock_image.as_deref().is_none_or(valid_icon_image)
             && self.tray_layout.as_ref().is_none_or(|layout| {
                 layout.valid(false) && (!layout.needs_image() || self.tray_image.is_some())
@@ -216,6 +221,8 @@ pub struct Settings {
     pub game_performance: crate::idle::GamePerformance,
     pub game_hide: bool,
     pub game_overlay: GameOverlay,
+    pub normal_sound: sounds::SoundProfile,
+    pub game_sound: sounds::SoundProfile,
     pub hover: bool,
     pub pinned: bool,
     pub hover_percent: bool,
@@ -269,6 +276,8 @@ impl Default for Settings {
             game_performance: crate::idle::GamePerformance::default(),
             game_hide: true,
             game_overlay: GameOverlay::default(),
+            normal_sound: sounds::SoundProfile::default(),
+            game_sound: sounds::SoundProfile::game(),
             hover: true,
             pinned: false,
             hover_percent: true,
@@ -373,6 +382,20 @@ impl Settings {
 
     fn read_from(dir: &Path) -> io::Result<Self> {
         let mut s: Self = load(&dir.join("settings.json"))?;
+        if !s.normal_sound.valid() {
+            s.normal_sound = Default::default();
+        }
+        if !s.game_sound.valid() {
+            s.game_sound = sounds::SoundProfile::game();
+        }
+        for pref in s.devices.values_mut() {
+            if !pref.normal_sound.as_deref().is_none_or(sounds::override_ok) {
+                pref.normal_sound = None;
+            }
+            if !pref.game_sound.as_deref().is_none_or(sounds::override_ok) {
+                pref.game_sound = None;
+            }
+        }
         if !s.game_overlay.valid() {
             s.game_overlay = GameOverlay::default();
         }

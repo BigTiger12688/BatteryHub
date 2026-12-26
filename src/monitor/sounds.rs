@@ -1,0 +1,154 @@
+//! Only catalogue identifiers are saved. In particular the monitor never
+//! follows a path, filename or URL supplied by a settings file.
+use super::Settings;
+use crate::alerts::Alert;
+use serde::{Deserialize, Serialize};
+
+pub const BUILTIN_SOUNDS: [&str; 6] = ["drop", "glass", "wood", "pulse", "air", "click"];
+
+pub fn imported(id: &str) -> bool {
+    id.strip_prefix("local-").is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+pub fn valid(id: &str) -> bool {
+    BUILTIN_SOUNDS.contains(&id) || imported(id)
+}
+pub fn override_ok(id: &str) -> bool {
+    id == "mute" || valid(id)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundProfile {
+    pub enabled: bool,
+    pub volume: u8,
+    pub tone: String,
+    pub charge: bool,
+}
+
+impl Default for SoundProfile {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume: 35,
+            tone: "drop".into(),
+            charge: true,
+        }
+    }
+}
+
+impl SoundProfile {
+    pub fn game() -> Self {
+        Self {
+            enabled: false,
+            volume: 18,
+            tone: "wood".into(),
+            charge: false,
+        }
+    }
+    pub fn valid(&self) -> bool {
+        self.volume <= 100 && valid(&self.tone)
+    }
+    pub fn choose<'a>(
+        &'a self,
+        specific: Option<&'a str>,
+        event: Alert,
+        game: bool,
+    ) -> Option<(&'a str, u8)> {
+        if !self.enabled || self.volume == 0 {
+            return None;
+        }
+        match event {
+            Alert::Low | Alert::Critical | Alert::Emergency => {}
+            Alert::Today if !game => {}
+            Alert::Full | Alert::LikelyFull | Alert::ChargeLimit if !game && self.charge => {}
+            _ => return None,
+        }
+        let tone = specific.unwrap_or(&self.tone);
+        valid(tone).then_some((tone, self.volume))
+    }
+}
+impl Settings {
+    pub fn alert_sound(&self, key: &str, event: Alert, game: bool) -> Option<(&str, u8)> {
+        let device = self.devices.get(key);
+        let (profile, tone) = if game {
+            (
+                &self.game_sound,
+                device.and_then(|d| d.game_sound.as_deref()),
+            )
+        } else {
+            (
+                &self.normal_sound,
+                device.and_then(|d| d.normal_sound.as_deref()),
+            )
+        };
+        // Respect the existing alert preferences even on the sound path.
+        if device.is_some_and(|d| {
+            d.hidden
+                || (d.levels == Some([0; 3])
+                    && matches!(
+                        event,
+                        Alert::Low | Alert::Critical | Alert::Emergency | Alert::Today
+                    ))
+        }) {
+            return None;
+        }
+        if matches!(event, Alert::Low | Alert::Critical | Alert::Emergency) && !self.low_alerts {
+            return None;
+        }
+        profile.choose(tone, event, game)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mode_and_device_choices_are_independent_and_mutes_and_volume_take_priority() {
+        let mut s = Settings::default();
+        let key = "headset";
+        s.edit(key).normal_sound = Some("glass".into());
+        assert_eq!(s.alert_sound(key, Alert::Low, false), Some(("glass", 35)));
+        assert_eq!(s.alert_sound("kbd", Alert::Low, false), Some(("drop", 35)));
+        assert!(s.alert_sound(key, Alert::Emergency, true).is_none());
+        s.game_sound.enabled = true;
+        s.game_sound.volume = 17;
+        s.edit(key).game_sound = Some("pulse".into());
+        assert_eq!(
+            s.alert_sound(key, Alert::Emergency, true),
+            Some(("pulse", 17))
+        );
+        s.edit(key).normal_sound = Some("mute".into());
+        assert!(s.alert_sound(key, Alert::Critical, false).is_none());
+        assert!(s.alert_sound(key, Alert::Full, true).is_none());
+        assert!(s.alert_sound(key, Alert::Today, true).is_none());
+        s.edit(key).levels = Some([0; 3]);
+        assert!(s.alert_sound(key, Alert::Low, true).is_none());
+        s.normal_sound.volume = 0;
+        assert!(s.alert_sound("kbd", Alert::Full, false).is_none());
+        assert_eq!(
+            s.alert_sound("kbd", Alert::Critical, true),
+            Some(("wood", 17))
+        );
+        s.low_alerts = false;
+        assert!(s.alert_sound("kbd", Alert::Low, true).is_none());
+    }
+    #[test]
+    fn sound_references_are_ids_only() {
+        assert!(valid(&format!("local-{}", "a".repeat(64))));
+        for bad in [
+            "local-../file",
+            "file.wav",
+            "file:///x",
+            "https://example.com",
+            "mute",
+            "../glass",
+            "",
+        ] {
+            assert!(!valid(bad));
+        }
+    }
+}

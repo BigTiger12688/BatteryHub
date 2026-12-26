@@ -168,7 +168,7 @@ impl Notice {
         if !self.preview
             && let Some(notice) = defer(app, self)
         {
-            crate::shell_tray::notify(app, &notice.title, &notice.fallback);
+            crate::shell_tray::battery_notification(app, &notice.title, &notice.fallback);
         }
     }
 }
@@ -385,6 +385,22 @@ pub(super) fn resume(app: &AppHandle) {
     }
 }
 
+// Only new monitor events may make a sound. A deferred card shown after
+// the game, a retry, a native fallback and a sample must not replay it.
+pub(super) fn play_new(app: &AppHandle, notices: &[Notice]) {
+    if notices.is_empty() {
+        return;
+    }
+    let game = quiet(app);
+    super::sounds::on_alerts(
+        app,
+        notices
+            .iter()
+            .filter(|n| !n.preview)
+            .map(|n| (n.key.as_str(), n.event)),
+        game,
+    );
+}
 pub(super) fn submit(app: &AppHandle, notice: Notice) {
     let Some(notice) = defer(app, notice) else {
         return;

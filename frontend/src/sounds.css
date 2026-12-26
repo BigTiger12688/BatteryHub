@@ -1,0 +1,70 @@
+.sound-profile, .sound-devices, .sound-library {
+  gap: 12px; min-width: 0; container: sounds / inline-size;
+}
+.settings-page.sounds { align-items: stretch }
+.sound-profile .settings-title, .sound-devices .settings-title, .sound-library .settings-title,
+.sound-heading, .sound-name, .sound-assign, .sound-clip > span:first-child {
+  display: flex; gap: 8px; align-items: center;
+}
+.sound-heading { justify-content: space-between; flex-wrap: wrap; font-size: 13px }
+.sound-heading .search-field { max-width: 310px; flex: 1 1 140px; min-width: 0 }
+.sound-profile .slider { width: 100%; min-width: 0 }
+.sound-profile .slider__output, .sound-profile .label { font-size: 13px }
+.sound-heading > span { flex: 1 1 150px }
+.tone-choice { display: grid; gap: 6px; align-items: center; grid-template-columns: minmax(0,1fr) auto }
+.tone-choice .select, .tone-choice .select__trigger { min-width: 0; width: 100% }
+.tone-choice .select__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px }
+.sound-options .list-box-item { white-space: normal; overflow-wrap: anywhere }
+.sound-library, .sound-devices { grid-column: 1 / -1 }
+.sound-note, .sound-folder, .sound-head, .sound-cell > span { color: var(--muted); font-size: 13px }
+.sound-folder { user-select: text; overflow-wrap: anywhere; margin-top: -6px }
+.sound-folder span { color: var(--foreground) }
+.builtins { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px }
+.sound-clip.button {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; height: auto; padding: 10px 4px;
+  white-space: normal; font-size: 13px; width: 100%; line-height:1.25;
+  border: 1px solid var(--separator); background: var(--surface-secondary); overflow-wrap:anywhere;
+}
+.sound-clip.button[data-playing=true], .sound-assign .button[aria-pressed=true] {
+  color: var(--accent-ink); border-color: var(--accent-ink); background: var(--rail);
+}
+.sound-clip > span:first-child { color: var(--accent-ink); gap: 5px; width: min(86px,94%); justify-content: center }
+.sound-clip > span:first-child > svg:last-child { flex: none }
+.tone-wave { flex: 1; width: 0; height: 24px; fill: currentColor }
+@keyframes sound-sweep { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0) } }
+@media (prefers-reduced-motion:no-preference) {
+  .tone-sweep { animation: sound-sweep linear both }
+}
+@container (max-width: 580px) {
+  .settings-page.sounds:not([hidden]) { grid-template-columns: minmax(0,1fr) }
+}
+.sound-import { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items:center;
+  border-bottom: 1px solid var(--separator); gap: 10px; font-size: 13px; padding: 6px 0 12px }
+.sound-import strong { overflow-wrap: anywhere; font-weight: 550 }
+.sound-assign { flex-wrap: wrap; gap: 5px }
+.sound-assign .button { font-size: 12px; height: auto; padding: 7px 10px; white-space: normal }
+.sound-row {
+  display:grid; align-items: center; grid-template-columns: minmax(0,.9fr) repeat(2,minmax(0,1fr));
+  gap: 20px; min-width: 0; padding-block: 11px;
+}
+.sound-row + .sound-row { border-top: 1px solid var(--separator) }
+.sound-name { min-width: 0; overflow-wrap:anywhere; font-size: 13px }
+.sound-name svg { flex: none; color: var(--accent-ink) }
+.sound-cell { min-width:0 }
+.sound-cell > span { display:none }
+@container sounds (max-width: 710px) {
+  .sound-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+  .sound-name { grid-column: 1 / -1 }
+  .sound-head { display:none }
+  .sound-cell > span { display:block; margin-bottom: 4px }
+}
+@container sounds (max-width: 600px) {
+  .builtins { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .sound-import { grid-template-columns: auto minmax(0,1fr) auto }
+  .sound-import .sound-assign { grid-row: 2; grid-column: 1 / -1 }
+}
+@container sounds (max-width: 420px) {
+  .sound-row { grid-template-columns:minmax(0,1fr); gap:10px }
+  .sound-cell { display:grid; grid-template-columns: minmax(64px,27%) minmax(0,1fr); gap: 8px; align-items: center }
+  .sound-cell > span { margin:0 }
+}
