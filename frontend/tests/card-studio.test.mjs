@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts,
-  resolveDesign, template, width, writeLayouts,
+  hoverField, hoverTemplate, layerLimit, resolveDesign, resolveHover, template, width, writeLayouts,
 } from "../src/CardStudioLayout.ts"
 
 test("overview and tray have independent templates and reversible built-in defaults", () => {
@@ -19,7 +19,7 @@ test("overview and tray have independent templates and reversible built-in defau
 })
 
 test("every layer stays in its logical box and scales with any WebView DPR", () => {
-  for (const target of ["overview", "tray"]) {
+  for (const target of ["overview", "tray", "hover"]) {
     const design = template(target)
     for (const l of design.items) assert.deepEqual(fit(l, target, design.height), l)
     for (const kind of kinds) {
@@ -107,4 +107,58 @@ test("old version 1 layouts remain valid up to the UTF-8 byte limit", () => {
   const oversized = JSON.stringify({ version: 1, tray, extra: "汉".repeat(700000) })
   assert.ok(oversized.length < layoutByteLimit)
   assert.deepEqual(readLayouts(oversized), {})
+})
+
+test("hover starts with editable live fields, including for existing compact tray designs", () => {
+  const defaultDesign = resolveHover({}, "mouse")
+  assert.equal(defaultDesign.height, 176)
+  assert.deepEqual(defaultDesign.items.slice(-4).map(l => l.kind), ["connection", "batteryInfo", "lowAlert", "updated"])
+  const options = { record: true, hover_runtime: true, hover_percent: false }
+  const minimal = hoverTemplate(undefined, options)
+  assert.equal(minimal.items.some(l => l.kind === "reading"), false)
+  assert.equal(minimal.items.some(l => l.kind === "runtime"), true)
+  assert.equal(hoverTemplate(undefined, { ...options, record: false }).items.some(l => l.kind === "runtime"), false)
+  const tray = template("tray")
+  const custom = { ...tray, height: 220, items: Array.from({length: maxLayers}, () => layer("icon", 0, 5)) }
+  const original = { tray, byDevice: { mic: { tray: custom } } }
+  const hover = resolveHover(original, "mic")
+  assert.equal(hover.height, 328)
+  assert.equal(hover.items.length, maxLayers + 4)
+  assert.equal(resolveHover(original, "other").height, tray.height + 108)
+  hover.items[0].x = 66
+  hover.items.splice(-4, 4)
+  const restored = readLayouts(writeLayouts({tray, byDevice:{mic:{tray:custom, hover}}}))
+  assert.deepEqual(resolveHover(restored, "mic"), hover)
+  assert.deepEqual(resolveDesign(restored, "tray", "mic"), custom)
+  assert.equal(custom.items[0].x, 0)
+  const inherited = hoverTemplate({ ...tray, items: [layer("connection", 24, 12), layer("updated", 152, 12)] })
+  assert.deepEqual(inherited.items.map(l => l.kind), ["connection", "updated", "batteryInfo", "lowAlert"])
+  assert.equal(inherited.items[0].showLabel, false)
+  assert.equal(inherited.items[1].showLabel, false)
+})
+
+test("independent hover drafts round trip, including empty designs, fonts and hidden labels", () => {
+  const hover = { ...template("hover"), height: 72, items: [hoverField("connection")] }
+  const mic = { ...hover, items: [{ ...hoverField("batteryInfo"), showLabel: false, font: "Consolas" }] }
+  const keyboard = { ...hover, height: 49, items: [] }
+  const data = readLayouts(writeLayouts({hover, byDevice:{
+    mic: {hover:mic}, keyboard:{hover:keyboard}, mouse:{tray:template("tray")},
+    bad: {hover:{items: [{kind:"unknown"}]}},
+  }}))
+  assert.deepEqual(resolveHover(data, "mic"), mic)
+  assert.deepEqual(resolveHover(data, "keyboard"), keyboard)
+  assert.deepEqual(resolveHover(data, "bad"), hover)
+  assert.deepEqual(resolveHover(data, "mouse"), hover)
+  assert.equal(resolveDesign(data, "tray", "mic"), undefined)
+  assert.equal(resolveDesign(data, "overview", "mic"), undefined)
+  delete data.byDevice.mic.hover
+  assert.deepEqual(resolveHover(readLayouts(writeLayouts(data)), "mic"), hover)
+  assert.equal(writeLayouts({byDevice:{mic:{hover:undefined}}}), "")
+  const hostile = readLayouts(writeLayouts({hover:{
+    height:9999,items:Array(100).fill({kind:"updated",font:"url(a)",showLabel:"false"}),
+  }})).hover
+  assert.equal(hostile.height, 420)
+  assert.equal(hostile.items.length, layerLimit("hover"))
+  assert.equal(hostile.items[0].font, undefined)
+  assert.equal(hostile.items[0].showLabel, undefined)
 })

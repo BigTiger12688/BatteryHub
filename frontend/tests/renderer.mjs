@@ -31,9 +31,10 @@ function installMock() {
   const devices = Array.from({length: 18}, (_,i) => ({
     key: "k"+i, title: "Test "+i, name: "Test "+i, via:"HID", kind:"mouse", percent: 83-i,
     level:i===3?"Normal":undefined, live:i!==0 && i!==3, pendingReading:i===0 || i===3, charging:i===0, hardwareLow:i===0, connected:true,
-    cachedAt:1700000000, pref:{order:0, alias:"", charge_limit:0, query_mode:"normal"},
+    cachedAt:i===0 || i===3 ? 1700000000 : undefined, pref:{order:0, alias:"", charge_limit:0, query_mode:"normal"},
   }))
   window.devicePrefs = Object.fromEntries(devices.map(d => [d.key, d.pref]))
+  window.setDeviceState = (i, state) => { Object.assign(devices[i], state); window.fire("changed") }
   window.previewRequests = []
   window.canvasRequests = []
   window.__TAURI_INTERNALS__ = {
@@ -95,7 +96,7 @@ function installMock() {
           await new Promise(resolve=>{ window.resume=resolve })
         }
         const value = {
-          devices:structuredClone(devices), updated:window.snapshots.length, hoverKey,
+          devices:structuredClone(devices), updated:window.sampleTime ?? window.snapshots.length, hoverKey,
           settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView,
             tray_style:"classic", tray_mode:"single", tray_color:"#22c55e", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
@@ -360,6 +361,44 @@ async function personalization(page) {
   const channel = (area, id) => area.locator('[data-icon-channel="' + id + '"]')
   const tray = channel(device, "tray")
   const dock = channel(device, "taskbar")
+  const offline = row("k14")
+  const sleeping = row("k15")
+  const showOffline = page.locator('[data-global-icons="offline"]')
+  const showSleeping = page.locator('[data-global-icons="sleeping"]')
+  const hidden = r => r.getByText(/图标已隐藏/)
+  await page.evaluate(()=>{
+    window.setDeviceState(14,{connected:false,live:false,asleep:true})
+    window.setDeviceState(15,{asleep:true,live:false})
+  })
+  assert(await showOffline.locator("input").isChecked())
+  assert(await showSleeping.locator("input").isChecked())
+  await showOffline.click()
+  await hidden(offline).waitFor()
+  assert.equal(await hidden(sleeping).count(),0)
+  await showSleeping.click()
+  await hidden(sleeping).waitFor()
+  await click(offline,"独立图标设计")
+  const control=offline.locator('[data-icon-visibility="offline"]')
+  await selected(control,"跟随全局")
+  await click(control,"显示")
+  await hidden(offline).waitFor({state:"detached"})
+  assert.equal((await pref("k14")).show_offline_icons,true)
+  await click(control,"隐藏")
+  await hidden(offline).waitFor()
+  await showOffline.click()
+  await page.waitForFunction(()=>window.preferences.show_offline_icons===true)
+  await hidden(offline).waitFor()
+  await click(control,"跟随全局")
+  await hidden(offline).waitFor({state:"detached"})
+  assert.equal((await pref("k14")).show_offline_icons,null)
+  await click(offline,"独立图标设计")
+  await page.evaluate(()=>{
+    window.setDeviceState(14,{connected:true,live:true,asleep:false})
+    window.setDeviceState(15,{asleep:false,live:true})
+  })
+  await hidden(sleeping).waitFor({state:"detached"})
+  await showSleeping.click()
+  await page.waitForFunction(()=>window.preferences.show_sleeping_icons===true)
   await selected(device,"跟随全局")
   await click(device,"仅任务栏")
   await selected(device,"仅任务栏")
@@ -469,8 +508,8 @@ async function personalization(page) {
   await page.locator(".game-status[data-active=true]").waitFor()
   await button("全屏自动").click()
   await page.getByText("等待全屏",{exact:true}).waitFor()
-  for (const width of [620, 875, 1120]) {
-    await page.setViewportSize({width, height: width===620 ? 430 : 758})
+  for (const width of [480, 620, 875, 1120]) {
+    await page.setViewportSize({width, height: width===480 ? 360 : width===620 ? 430 : 758})
     for (const name of ["托盘","主题","游戏模式","卡片设计"]) {
       await tab(name)
       assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
@@ -519,6 +558,69 @@ async function personalization(page) {
   const reset=await page.evaluate(()=>JSON.parse(window.preferences.card_layouts))
   assert.equal(reset.byDevice.k1, undefined)
   assert.equal(reset.byDevice.k0.tray.items.at(-1).text,"Tray 0")
+  await tab("托盘")
+  await click(row("k1"),"悬停设计")
+  const studio = page.locator(".card-studio")
+  await selected(studio,"悬停详情")
+  await selected(studio,"指定设备")
+  await studio.locator(".studio-owner button").getByText("Test 1",{exact:true}).waitFor()
+  const hit = kind => art.locator('[data-layer-kind="'+kind+'"]')
+  const layers = ["connection","batteryInfo","lowAlert","updated"]
+  for (const kind of layers) assert.equal(await hit(kind).count(),1)
+  // Replace the complete card. All four fields can be dragged onto a blank
+  // surface in any order, and the ordinary card controls apply to each one.
+  await click(studio,"清空画布")
+  assert.equal(await art.locator(".studio-content").count(),0)
+  const box = await art.boundingBox()
+  for (const [i,kind] of [...layers].reverse().entries()) {
+    await studio.locator('[data-add="'+kind+'"]').dragTo(art,{targetPosition:{
+      x:box.width/2, y:box.height*(i+.5)/4,
+    }})
+    await hit(kind).waitFor()
+  }
+  const oldY = (await hit("connection").boundingBox()).y
+  await hit("connection").dragTo(art,{targetPosition:{x:box.width/2,y:box.height*.8}})
+  assert((await hit("connection").boundingBox()).y < oldY - 4)
+  await page.keyboard.press("Alt+ArrowLeft")
+  await studio.locator(".studio-label").click()
+  await studio.locator(".studio-fonts .select__trigger").click()
+  await page.getByRole("option",{name:"Consolas",exact:true}).click()
+  await click(studio,"加粗")
+  await click(studio,"左对齐")
+  await studio.locator('input[type=color]').fill("#37b78d")
+  await hit("lowAlert").click()
+  await page.keyboard.press("Delete")
+  assert.equal(await hit("lowAlert").count(),0)
+  await click(studio,"撤销")
+  await hit("lowAlert").waitFor()
+  await click(studio,"重做")
+  assert.equal(await hit("lowAlert").count(),0)
+  await choose(2)
+  await hit("lowAlert").waitFor()
+  await click(studio,"清空画布")
+  await click(studio,"应用设计")
+  await button("已应用").waitFor()
+  const result=await page.evaluate(()=>JSON.parse(window.preferences.card_layouts))
+  const items=result.byDevice.k1.hover.items
+  assert.deepEqual(items.map(l=>l.kind),["updated","batteryInfo","connection"])
+  assert(items[0].y < items[1].y && items[1].y < items[2].y)
+  assert.deepEqual([items[2].font,items[2].bold,items[2].color,items[2].align,items[2].w,items[2].showLabel],
+    ["Consolas",true,"#37b78d","left",293,false])
+  assert.deepEqual(result.byDevice.k2.hover.items,[])
+  assert.deepEqual(result.tray,reset.tray)
+  assert.deepEqual(result.overview,reset.overview)
+  assert.deepEqual(result.byDevice.k0,reset.byDevice.k0)
+  await tab("托盘")
+  await click(row("k1"),"悬停设计")
+  await selected(studio,"悬停详情")
+  await hit("updated").waitFor()
+  assert.equal(await art.locator(".studio-detail-label").count(),2)
+  assert.equal(await hit("lowAlert").count(),0)
+  await click(studio,"恢复跟随")
+  await hit("lowAlert").waitFor()
+  await click(studio,"应用设计")
+  await button("使用模板").waitFor()
+  assert.equal(await page.evaluate(()=>JSON.parse(window.preferences.card_layouts).byDevice.k1),undefined)
   await page.evaluate(()=>window.fire("route","capture"))
   await page.locator('.shell[data-page="capture"]').waitFor()
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--background").trim()),"#030805")
@@ -585,7 +687,10 @@ async function measure(folder, alert, check, previewScale=0) {
       window.devicePrefs.k1.display_location = "taskbar"
       window.fire("hover-target",window.hoverKey = "k1")
     })
-    await page.locator('.hover-details[data-hover-key="k1"]').waitFor()
+    await page.locator('[data-hover-key="k1"]').waitFor()
+    assert.equal((await customized.boundingBox()).height,194)
+    assert.equal(await customized.locator(".studio-detail").count(),4)
+    await customized.getByText("Only 1").waitFor()
     assert.equal(await page.locator(".peek").count(),0)
     assert.equal(await customized.count(),1)
     await page.getByRole("button",{name:"查看设备详情"}).click()
@@ -600,12 +705,69 @@ async function measure(folder, alert, check, previewScale=0) {
       window.fire("hover-target",window.hoverKey = "k2")
       window.resume()
     })
-    await page.locator('.hover-details[data-hover-key="k2"]').waitFor()
-    assert.equal(await page.locator(".peek").count(),1)
+    const focused=page.locator('[data-hover-key="k2"]')
+    await focused.waitFor()
+    assert.equal(await page.locator(".peek").count(),0)
     assert.equal(await customized.count(),0)
-    assert.equal(await page.locator(".hover-details").evaluate(el=>el.offsetHeight),108)
+    await page.setViewportSize({width:344,height:288})
+    assert.equal((await focused.boundingBox()).height,184)
+    assert.equal(await focused.locator(".studio-detail").count(),4)
+    assert.match(await focused.innerText(), /30% \/ 20% \/ 10%/)
+    assert(await page.locator(".hover-list").evaluate(el=>el.scrollHeight<=el.clientHeight))
+    const clock=focused.locator('[data-kind="updated"]')
+    const previousTime=await clock.innerText()
+    await page.evaluate(()=>{ window.sampleTime=1777777777; window.fire("changed") })
+    await page.waitForFunction(prev=>document.querySelector('[data-kind="updated"]').innerText!==prev, previousTime)
+    await page.evaluate(()=>{
+      const data=JSON.parse(window.preferences.card_layouts)
+      data.hover={height:123,items:[{kind:"text",text:"Shared detail"}]}
+      data.byDevice.k2={hover:{height:64,items:[
+        {kind:"lowAlert",x:88,y:6,w:224,h:20,align:"right",color:"#abcdff",font:"Consolas",size:15,bold:true},
+        {kind:"connection",x:4,y:36,w:96,h:20,showLabel:false},
+      ]}}
+      window.devicePrefs.k2.levels=[15,9,3]
+      window.preferences.card_layouts=JSON.stringify(data)
+      window.fire("changed")
+    })
+    await page.setViewportSize({width:344,height:176})
+    await focused.getByText("15% / 9% / 3%").waitFor()
+    assert.equal((await focused.boundingBox()).height,72)
+    assert.equal(await focused.locator(".studio-content").count(),2)
+    assert.equal(await focused.locator(".studio-detail-label").count(),1)
+    assert.equal(await focused.locator('[data-kind="connection"]').innerText(),"HID")
+    assert.equal(await clock.count(),0)
+    assert.equal(await page.locator(".hover-details").count(),0)
+    const style=await focused.locator('[data-kind="lowAlert"]').evaluate(el=>{
+      const css=getComputedStyle(el)
+      return [el.offsetLeft,el.offsetTop,css.fontFamily,css.fontSize,css.fontWeight,css.color]
+    })
+    assert.deepEqual(style,[88,6,"Consolas","15px","600","rgb(171, 205, 255)"])
+    await page.evaluate(()=>{window.preferences.low_alerts=false;window.fire("changed")})
+    await focused.getByText("已关闭").waitFor()
+    await page.evaluate(()=>window.fire("hover-target",window.hoverKey="k1"))
+    await page.locator('[data-hover-key="k1"]').getByText("Shared detail").waitFor()
+    assert.equal((await customized.boundingBox()).height,123)
+    assert.equal(await page.locator(".studio-detail").count(),0)
+    await page.setViewportSize({width:344,height:422})
     await page.evaluate(() => {window.preferences.pinned=true;window.fire("changed")})
-    await page.locator(".hover-details").waitFor({state:"detached"})
+    await page.locator("[data-hover-key]").waitFor({state:"detached"})
+    assert.equal(await page.getByText("Shared detail").count(),0)
+    assert.equal(await page.locator(".peek").count(),17)
+    await page.evaluate(()=>{
+      window.preferences.show_sleeping_icons=false
+      window.preferences.show_offline_icons=false
+      window.setDeviceState(2,{asleep:true,live:false})
+      window.setDeviceState(3,{connected:false,asleep:true})
+      window.setDeviceState(4,{asleep:true,holding:true,live:false})
+    })
+    await page.getByText("Test 2",{exact:true}).waitFor({state:"detached"})
+    assert.equal(await page.locator(".peek").count(),15)
+    assert.equal(await page.getByText("Test 4",{exact:true}).count(),1)
+    await page.evaluate(()=>{
+      window.devicePrefs.k3.show_offline_icons=true
+      window.setDeviceState(2,{asleep:false,live:true})
+    })
+    await page.getByText("Test 3",{exact:true}).waitFor()
     assert.equal(await page.locator(".peek").count(),17)
     assert.deepEqual(errors,[])
     await page.close()

@@ -1,8 +1,8 @@
 """Interactive Windows smoke test. Requires pywinauto, pywin32, psutil.
 
 Run with Python 3 and a built BatteryHub.exe path. The default check uses
-UI Automation only. Pass --drag to move the real pointer for the duration
-of a cross-screen test. Run on an unlocked Chinese or English desktop.
+UI Automation only. Pass --drag to move the real pointer for a window and
+cross-screen badge test. Run on an unlocked Chinese or English desktop.
 """
 import argparse
 import os
@@ -15,6 +15,7 @@ import time
 from pywinauto import Desktop, mouse
 from pywinauto.uia_defines import NoPatternInterfaceError
 import win32gui as gui
+import win32api
 
 window = runpy.run_path(str(Path(__file__).with_name("test-window-memory.py")))
 owner, wait = window["owner"], window["wait_until"]
@@ -46,6 +47,62 @@ def badges(pid):
         gui.EnumChildWindows(host, inspect, 0)
     gui.EnumWindows(inspect, 0)
     return result
+
+
+def check_window_drag(pid, handle):
+    """Pause midway through a caption drag and reopen the deliberately offset window."""
+    user = window["user"]
+    work = win32api.GetMonitorInfo(win32api.MonitorFromWindow(handle, 2))["Work"]
+    x, y, r, b = gui.GetWindowRect(handle)
+    previous = gui.GetCursorPos()
+    # Leave the caption grab point on the original monitor, with a quarter
+    # of the window past the work area. This also works on negative origins.
+    start = ((x + r) // 2, y + round(18 * user.GetDpiForWindow(handle) / 96))
+    dx = work[0] - (r - x) // 4 - x
+    end = (start[0] + dx, start[1])
+
+    def check_pointer():
+        actual = gui.GetCursorPos()
+        if actual != end:
+            raise RuntimeError(f"Pointer moved during the test: expected {end}, got {actual}")
+
+    try:
+        mouse.move(coords=start)
+        time.sleep(0.2)
+        if owner(handle) != pid or gui.GetAncestor(gui.WindowFromPoint(start), 2) != handle:
+            raise RuntimeError("The test window title bar is obscured")
+        mouse.press(coords=start)
+        try:
+            time.sleep(0.1)
+            for i in range(1, 25):
+                user.SetCursorPos(start[0] + dx * i // 24, start[1])
+                time.sleep(0.02)
+            time.sleep(0.12)
+            paused = gui.GetWindowRect(handle)
+            check_pointer()
+            assert abs(paused[0] - x - dx) <= 3, (paused, end, start, x, y)
+            time.sleep(0.65)
+            check_pointer()
+            assert gui.GetWindowRect(handle) == paused, "Window moved while the pointer was stationary"
+        finally:
+            mouse.release(coords=gui.GetCursorPos())
+        time.sleep(0.65)
+        dropped = gui.GetWindowRect(handle)
+        assert abs(dropped[0] - paused[0]) <= 3, (dropped, paused)
+        if owner(handle) != pid or not user.PostMessageW(handle, 0x10, 0, 0):
+            raise RuntimeError("Could not hide the demo window")
+        wait(lambda: not gui.IsWindowVisible(handle), "main window hidden")
+        demo = controller()
+        if owner(demo) != pid or not user.PostMessageW(demo, 0x8002, 0, 0):
+            raise RuntimeError("Could not reopen the demo window")
+        wait(lambda: gui.IsWindowVisible(handle), "main window reopened")
+        time.sleep(0.4)
+        assert gui.GetWindowRect(handle) == dropped
+        print("Window held, released and reopened", dropped)
+    finally:
+        user.SetCursorPos(*previous)
+        if owner(handle) == pid:
+            user.SetWindowPos(handle, None, x, y, r - x, b - y, 0x14)
 
 
 def drag(pid, badge, host):
@@ -123,6 +180,9 @@ def check(pid, move):
                 element.toggle()
         time.sleep(0.35)
 
+    if move:
+        app.child_window(title_re="^(设置|Settings)$", control_type="Button").wait("exists", timeout=12)
+        check_window_drag(pid, main)
     invoke("^(设置|Settings)$")
     invoke("^(托盘|Tray)$", tab=True)
     # The device list is sorted dynamically. Determine its actual order

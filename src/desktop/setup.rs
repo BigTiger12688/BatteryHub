@@ -287,12 +287,6 @@ pub(crate) fn run(args: &[String]) -> Option<u8> {
             Ok(())
         })
         .on_window_event(|win, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Moved(_)
-            ) {
-                display::refit(win);
-            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && win.state::<Setup>().busy.load(Ordering::SeqCst)
             {

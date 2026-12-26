@@ -199,9 +199,41 @@ struct Entry {
 struct Drag {
     key: String,
     origin: POINT,
-    fx: f64,
-    fy: f64,
+    source: Bounds,
+    dpi: u32,
     ghost: Option<Window>,
+}
+
+impl Drag {
+    fn moved(&self, pt: POINT) -> bool {
+        let threshold = (4 * self.dpi + 48) / 96;
+        self.ghost.is_some()
+            || pt
+                .x
+                .abs_diff(self.origin.x)
+                .max(pt.y.abs_diff(self.origin.y))
+                >= threshold
+    }
+
+    // Keep the original grab point under the cursor across monitors. The
+    // preview is allowed to cross taskbar buttons and neighbouring devices.
+    fn preview(&self, pt: POINT, dpi: u32) -> Bounds {
+        let scale = |n: i32| (n * dpi as i32 + self.dpi as i32 / 2) / self.dpi as i32;
+        Bounds {
+            x: pt.x - scale(self.origin.x - self.source.x),
+            y: pt.y - scale(self.origin.y - self.source.y),
+            w: scale(self.source.w).max(1),
+            h: scale(self.source.h).max(1),
+        }
+    }
+
+    fn drop_point(&self, pt: POINT) -> (POINT, f64, f64) {
+        (
+            pt,
+            f64::from(self.origin.x - self.source.x) / f64::from(self.source.w),
+            f64::from(self.origin.y - self.source.y) / f64::from(self.source.h),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -333,42 +365,46 @@ impl Desktop {
         self.suppressed = Some(key.clone());
         on_badge(app, BadgeHover::Press);
         let Some(p) = point else { return };
-        let r = entry.win.rect;
         self.drag = Some(Drag {
             key: key.clone(),
             origin: p,
+            source: entry.win.rect,
+            dpi: self
+                .screens
+                .iter()
+                .find(|s| s.area.contains(p))
+                .map_or(96, |s| s.dpi),
             ghost: None,
-            fx: f64::from(p.x - r.x) / f64::from(r.w),
-            fy: f64::from(p.y - r.y) / f64::from(r.h),
         });
     }
 
-    fn tick_drag(&mut self, app: &AppHandle) -> bool {
+    fn tick_drag(&mut self, app: &AppHandle, released: Option<POINT>) -> bool {
         let Some(mut drag) = self.drag.take() else {
             return false;
         };
-        let mut pt = POINT::default();
-        // Poll the primary button only during an active drag. A non-activating
-        // child cannot retain mouse capture outside its parent across screens.
+        // Prefer the actual release position. Outside our non-activating child
+        // the release may go to another process, so keep polling as a fallback.
+        let mut pt = released.unwrap_or_default();
         // SAFETY: Win32 writes to a live POINT and returns current button state.
         let down = unsafe {
-            if GetCursorPos(&mut pt) == 0 || GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
+            if GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
                 return true;
             }
-            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
-                VK_RBUTTON
+            if released.is_some() {
+                false
             } else {
-                VK_LBUTTON
-            };
-            GetAsyncKeyState(key as i32) < 0
+                if GetCursorPos(&mut pt) == 0 {
+                    return true;
+                }
+                let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                    VK_RBUTTON
+                } else {
+                    VK_LBUTTON
+                };
+                GetAsyncKeyState(key as i32) < 0
+            }
         };
-        if drag.ghost.is_none()
-            && pt
-                .x
-                .abs_diff(drag.origin.x)
-                .max(pt.y.abs_diff(drag.origin.y))
-                < 4
-        {
+        if !drag.moved(pt) {
             if !down {
                 reveal(app, &format!("device:{}", drag.key));
                 return true;
@@ -382,6 +418,23 @@ impl Desktop {
         let Some(screen) = self.screens.iter().find(|s| s.area.contains(pt)) else {
             return true;
         };
+        if down {
+            let rect = drag.preview(pt, screen.dpi);
+            let first = drag.ghost.is_none();
+            let ghost = drag
+                .ghost
+                .get_or_insert_with(|| Window::create(0, "BatteryHub · Drag", true));
+            if ghost.rect != rect && !ghost.show(rect, &entry.item.badge, self.light, true) {
+                return true;
+            }
+            if first {
+                entry.win.hide();
+            }
+            self.drag = Some(drag);
+            return false;
+        }
+
+        // Fit, avoid controls and resolve collisions only once, at release.
         let floating = !screen.host.as_ref().is_some_and(|h| h.area.contains(pt));
         let taken: Vec<_> = self
             .entries
@@ -394,33 +447,28 @@ impl Desktop {
             buttons: &self.buttons,
             taken: &taken,
         }
-        .place(&entry.item, None, Some((pt, drag.fx, drag.fy)), floating);
-        if !down {
-            let rt = app.state::<Runtime>();
-            let mut m = rt.guard();
-            if m.visible()
+        .place(&entry.item, None, Some(drag.drop_point(pt)), floating);
+        let rt = app.state::<Runtime>();
+        let mut m = rt.guard();
+        if !game::hide_overlays(&rt, &m.settings)
+            && m.visible()
                 .any(|d| d.key == drag.key && m.settings.on_taskbar(d))
-            {
-                let pref = m.settings.edit(&drag.key);
-                pref.dock_position = Some(place.saved);
-                pref.dock_floating = floating;
-                m.persist(true);
-                let error = m.error.clone();
-                drop(m);
-                if let Some(error) = error {
-                    let _ = app.emit_to("main", "notice", error);
-                }
-                let _ = app.emit("changed", ());
+        {
+            let pref = m.settings.edit(&drag.key);
+            if pref.dock_position.as_ref() == Some(&place.saved) && pref.dock_floating == floating {
+                return true;
             }
-            return true;
+            pref.dock_position = Some(place.saved);
+            pref.dock_floating = floating;
+            m.persist(true);
+            let error = m.error.clone();
+            drop(m);
+            if let Some(error) = error {
+                let _ = app.emit_to("main", "notice", error);
+            }
+            let _ = app.emit("changed", ());
         }
-        let ghost = drag.ghost.get_or_insert_with(|| {
-            entry.win.hide();
-            Window::create(0, "BatteryHub · Drag", true)
-        });
-        ghost.show(place.rect, &entry.item.badge, self.light, true);
-        self.drag = Some(drag);
-        false
+        true
     }
 
     fn check_hover(&mut self, app: &AppHandle) {
@@ -490,14 +538,21 @@ fn run(app: AppHandle) {
     let mut dirty = true;
     let mut last = Instant::now();
     while !rt.stopped.load(Ordering::Acquire) {
+        let mut notified = false;
+        let mut released = None;
         // SAFETY: messages are dispatched only on this GUI thread. No monitor
         // lock or UIA call is held while calling window procedures.
         while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
             match msg.message {
-                WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => dirty = true,
+                WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => notified = true,
                 WM_QUIT => return,
                 WM_LBUTTONDOWN if desktop.drag.is_none() => {
                     desktop.press(&app, msg.hwnd, Some(msg.pt))
+                }
+                WM_LBUTTONUP if desktop.drag.is_some() => {
+                    released = Some(msg.pt);
+                    // Finish this gesture before another queued button-down.
+                    break;
                 }
                 WM_RBUTTONDOWN if desktop.drag.is_none() => desktop.press(&app, msg.hwnd, None),
                 WM_RBUTTONUP => {
@@ -512,12 +567,19 @@ fn run(app: AppHandle) {
                 },
             }
         }
-        if dirty && desktop.drag.is_some() && game::hide_overlays(&rt, &rt.guard().settings) {
+        // A deferred refresh stays dirty while dragging. Check settings only
+        // on a new notification, never on every movement tick.
+        if notified
+            && desktop.drag.is_some()
+            && rt.game_active.load(Ordering::Acquire)
+            && game::hide_overlays(&rt, &rt.guard().settings)
+        {
             desktop.drag = None;
         }
-        dirty |= desktop.tick_drag(&app);
+        dirty |= notified;
+        dirty |= desktop.tick_drag(&app, released);
         let delay = if desktop.drag.is_some() {
-            12
+            8
         } else {
             if dirty || last.elapsed() >= Duration::from_secs(1) {
                 desktop.update(&app);
@@ -538,6 +600,71 @@ fn run(app: AppHandle) {
         // updates, or the next display/Explorer check while badges exist.
         unsafe {
             MsgWaitForMultipleObjectsEx(0, null(), delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example_drag() -> Drag {
+        Drag {
+            key: "mouse".into(),
+            source: Bounds {
+                x: 400,
+                y: 100,
+                w: 120,
+                h: 32,
+            },
+            origin: POINT { x: 430, y: 108 },
+            dpi: 96,
+            ghost: None,
+        }
+    }
+
+    #[test]
+    fn preview_tracks_each_pixel_even_between_distant_taskbar_gaps() {
+        let drag = example_drag();
+        assert_eq!(drag.preview(drag.origin, 96), drag.source);
+        for x in [739, 740] {
+            let rect = drag.preview(POINT { x: x + 30, y: 1050 }, 96);
+            assert_eq!((rect.x, rect.y), (x, 1042));
+        }
+        let pt = POINT { x: -800, y: -190 };
+        let rect = drag.preview(pt, 144);
+        assert_eq!(
+            rect,
+            Bounds {
+                x: -845,
+                y: -202,
+                w: 180,
+                h: 48
+            }
+        );
+        let (_, fx, fy) = drag.drop_point(pt);
+        assert_eq!((fx, fy), (0.25, 0.25));
+    }
+
+    #[test]
+    fn click_slop_scales_with_the_source_display() {
+        let mut drag = example_drag();
+        for dpi in [96, 120, 144, 192, 384] {
+            drag.dpi = dpi;
+            let threshold = dpi as i32 / 24;
+            let POINT { x, y } = drag.origin;
+            assert!(!drag.moved(POINT {
+                x: x - threshold + 1,
+                y: y + threshold - 1
+            }));
+            assert!(drag.moved(POINT {
+                x: x - threshold,
+                y
+            }));
+            assert!(drag.moved(POINT {
+                x,
+                y: y + threshold
+            }));
         }
     }
 }

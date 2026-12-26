@@ -22,6 +22,9 @@
 .studio-list .studio-tile {
   flex: none;
 }
+.studio-list [data-empty-estimate] {
+  visibility: hidden;
+}
 .studio-face, .studio-content {
   position: absolute;
   display: flex;
@@ -38,6 +41,25 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.studio-detail {
+  display: flex;
+  align-items: baseline;
+  gap: .75em;
+}
+.studio-detail-label, .studio-detail-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-detail-label {
+  flex: none;
+  max-width: 45%;
+  text-align: start;
+  opacity: .76;
+}
+.studio-detail-value {
+  flex: 1;
 }
 .studio-content .studio-bar, .studio-content .studio-rect {
   height: 100%;

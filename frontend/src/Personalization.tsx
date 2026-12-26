@@ -5,7 +5,7 @@ import {
   ShieldCheck, Zap, type LucideIcon,
 } from "lucide-react"
 import { t } from "./i18n"
-import { DeviceRow, Options, iconColors as colors } from "./DeviceDisplay"
+import { DeviceRow, IconVisibilityDefaults, Options, iconColors as colors } from "./DeviceDisplay"
 import { call, type Settings, type Snapshot } from "./model"
 import { Meter } from "./Levels"
 import { deviceIcon } from "./Devices"
@@ -109,8 +109,9 @@ function StylePicker({ snap, change }: Props) {
   </>
 }
 
-export function TraySettings({ snap, change, inspect, focusDevice }: Props & {
+export function TraySettings({ snap, change, inspect, focusDevice, designHover }: Props & {
   inspect: (key: string) => void
+  designHover: (key: string) => void
   focusDevice?: { key: string }
 }) {
   const s = snap.settings
@@ -118,10 +119,10 @@ export function TraySettings({ snap, change, inspect, focusDevice }: Props & {
   return <>
     <Card className="personal-panel display-panel">
       <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
-      <p className="display-caption">{t("展开独立图标设计，分别拖动排版托盘和任务栏图标。保存后立即生效。")}</p>
-      <p className="display-caption">{t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。")}</p>
+      <IconVisibilityDefaults settings={s} change={change} />
+      <p className="display-caption">{t("展开“独立图标设计”可更改单台设备的显示规则和外观。悬停时，单设备图标显示详情，合并图标和固定浮窗显示列表。")}</p>
       {visible.length ? <div className="device-placements">
-        {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect}
+        {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect} designHover={designHover}
           focused={d.key === focusDevice?.key ? focusDevice : undefined} />)}
       </div> : <p className="display-caption">{t("未找到设备")}</p>}
     </Card>
@@ -138,7 +139,7 @@ export function TraySettings({ snap, change, inspect, focusDevice }: Props & {
     <Card className="personal-panel">
       <Title icon={PanelBottom} label={t("任务栏默认设置")} />
       <Setting label={t("默认显示在任务栏")} value={!!s.dock_enabled}
-        hint={t("跟随全局的设备始终显示在托盘，开启后也显示在任务栏。")}
+        hint={t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}
         set={dock_enabled => change({ dock_enabled })} />
       <div className="meter-sample" data-size={s.dock_size} aria-hidden>
         <div><Keyboard size="1.25em" />76%</div>

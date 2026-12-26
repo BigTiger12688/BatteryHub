@@ -149,16 +149,14 @@ impl Window {
                 HWND_TOP
             };
             let hidden = IsWindowVisible(self.hwnd) == 0;
+            // Preserve the paint surface and stacking order for position-only
+            // moves. A new or previously hidden badge still needs its z-order.
+            let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            if !hidden && !resized {
+                flags |= SWP_NOSIZE | SWP_NOZORDER;
+            }
             if (self.rect != rect || hidden)
-                && SetWindowPos(
-                    self.hwnd,
-                    z,
-                    point.x,
-                    point.y,
-                    rect.w,
-                    rect.h,
-                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                ) == 0
+                && SetWindowPos(self.hwnd, z, point.x, point.y, rect.w, rect.h, flags) == 0
             {
                 return false;
             }

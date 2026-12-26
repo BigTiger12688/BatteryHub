@@ -167,7 +167,7 @@ export function Details({
                     <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
                   </Button>
                   {designing && <>
-                    <p className="text-xs text-muted">{t("图标设计会随设备详情一起保存。")}</p>
+                    <p className="text-xs text-muted">{t("图标设置随设备详情一起保存。隐藏图标不影响监控，设备重新连接或唤醒后会自动恢复显示。")}</p>
                     <DeviceAppearance d={{ ...d, pref }} settings={snap.settings} patch={patch} disabled={busy} />
                   </>}
                 </div>

@@ -64,6 +64,42 @@ fn nearest(
         .min_by_key(|&p| (p.abs_diff(at), p < at))
 }
 
+// The closest free row is either the requested row or immediately above
+// or below an obstacle. Compare actual pixel distances across those rows
+// so a slight vertical overlap never forces a long horizontal jump.
+fn desktop_position(area: Bounds, at: Bounds, taken: &[Bounds], gap: i32) -> Bounds {
+    let mut best = at;
+    let mut distance = i64::MAX;
+    let edges = taken
+        .iter()
+        .filter(|b| area.overlaps(**b))
+        .flat_map(|b| [b.y - gap - at.h, b.y + b.h + gap]);
+    for y in std::iter::once(at.y).chain(edges) {
+        let dy = i64::from(y - at.y);
+        if y < area.y || y + at.h > area.y + area.h || dy * dy >= distance {
+            continue;
+        }
+        let busy = taken
+            .iter()
+            .filter(|b| area.overlaps(**b) && b.y < y + at.h + gap && b.y + b.h + gap > y)
+            .map(|b| (b.x, b.x + b.w))
+            .collect();
+        let Some(x) = nearest(area.x, area.w, at.w, at.x, busy, gap) else {
+            continue;
+        };
+        let dx = i64::from(x - at.x);
+        let score = dx * dx + dy * dy;
+        if score == 0 {
+            return at;
+        }
+        if score < distance {
+            distance = score;
+            best = Bounds { x, y, ..at };
+        }
+    }
+    best
+}
+
 pub(super) struct Target<'a> {
     pub screen: &'a Screen,
     pub buttons: &'a [(isize, Bounds)],
@@ -159,36 +195,14 @@ impl Target<'_> {
         }
         // A display may have no taskbar, or Explorer can be rebuilding it.
         // Keep the user's dock preference so we will retry on the next refresh.
-        let area = if floating { s } else { screen.work };
+        // Even when the pointer is just outside the taskbar, a floating
+        // badge must leave the full strip of Explorer controls accessible.
+        let area = screen.work;
         let (w, h) = size(area.w, area.h);
         let (x, y) = goal(w, h);
         let x = x.clamp(area.x, area.x + (area.w - w).max(0));
         let y = y.clamp(area.y, area.y + (area.h - h).max(0));
-        let mut rect = Bounds { x, y, w, h };
-        for dy in 0..=self.taken.len() as i32 {
-            rect.y = y - (h + gap) * dy;
-            if rect.y < area.y {
-                rect.y = y + (h + gap) * dy;
-            }
-            if rect.y + h > area.y + area.h {
-                continue;
-            }
-            let busy = self
-                .taken
-                .iter()
-                .filter(|b| b.y < rect.y + h && b.y + b.h > rect.y)
-                .map(|b| (b.x, b.x + b.w))
-                .collect();
-            if let Some(left) = nearest(area.x, area.w, w, x, busy, gap) {
-                rect.x = left;
-                return Place {
-                    parent: 0,
-                    rect,
-                    saved: saved(screen, rect),
-                };
-            }
-        }
-        rect.y = y;
+        let rect = desktop_position(area, Bounds { x, y, w, h }, self.taken, gap);
         Place {
             parent: 0,
             rect,
@@ -271,6 +285,22 @@ mod tests {
             );
             assert_eq!(desktop.parent, 0);
             assert_eq!(desktop, t.place(&item, Some(&desktop.saved), None, true));
+            let edge = t.place(
+                &item,
+                None,
+                Some((
+                    POINT {
+                        x: -1800,
+                        y: screen.work.h - 1,
+                    },
+                    0.5,
+                    0.5,
+                )),
+                true,
+            );
+            assert_eq!(edge.parent, 0);
+            assert_eq!(edge.rect.y + edge.rect.h, screen.work.h);
+            assert_eq!(edge, t.place(&item, Some(&edge.saved), None, true));
             let busy = Target {
                 buttons: &[(7, screen.host.as_ref().unwrap().area)],
                 ..t
@@ -376,7 +406,7 @@ mod tests {
         let desktop = target.place(&item, None, None, true);
         assert_eq!(
             (desktop.rect.x, desktop.rect.w, desktop.rect.h),
-            (-960, 960, 144)
+            (-800, 800, 120)
         );
         assert_eq!(
             desktop,
@@ -389,6 +419,46 @@ mod tests {
         .place(&item, None, None, false);
         assert_eq!(busy.parent, 0);
         assert_eq!((busy.rect.x, busy.rect.w, busy.rect.h), (-800, 800, 120));
+        let free = Target {
+            screen: &Screen {
+                work: screen.area,
+                host: None,
+                ..screen.clone()
+            },
+            ..target
+        }
+        .place(&item, None, None, true);
+        assert_eq!((free.rect.x, free.rect.w, free.rect.h), (-960, 960, 144));
+    }
+
+    #[test]
+    fn a_small_vertical_overlap_uses_the_nearest_free_edge() {
+        let area = Bounds {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1000,
+        };
+        let other = Bounds {
+            x: 400,
+            y: 100,
+            w: 120,
+            h: 32,
+        };
+        let at = Bounds { y: 131, ..other };
+        let resolved = desktop_position(area, at, &[other], 2);
+        assert_eq!(resolved, Bounds { y: 134, ..at });
+        assert_eq!(desktop_position(area, resolved, &[other], 2), resolved);
+        let beside = Bounds { x: 519, ..other };
+        assert_eq!(
+            desktop_position(area, beside, &[other], 2),
+            Bounds { x: 522, ..beside }
+        );
+        let below = Bounds { y: 134, ..other };
+        assert_eq!(
+            desktop_position(area, at, &[other, below], 2),
+            Bounds { y: 168, ..at }
+        );
     }
 
     #[test]
@@ -409,6 +479,9 @@ mod tests {
 
     #[test]
     fn nearest_free_space_avoids_notifications_and_other_devices() {
+        // Only the final insertion may switch sides of this button group.
+        assert_eq!(nearest(0, 1920, 120, 739, vec![(400, 1200)], 2), Some(278));
+        assert_eq!(nearest(0, 1920, 120, 740, vec![(400, 1200)], 2), Some(1202));
         let busy = vec![(930, 1000), (10, 500), (400, 540), (612, 680)];
         assert_eq!(nearest(0, 1000, 70, 360, busy.clone(), 2), Some(682));
         assert_eq!(nearest(0, 1000, 60, 360, busy.clone(), 2), Some(542));

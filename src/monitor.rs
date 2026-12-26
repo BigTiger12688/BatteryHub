@@ -68,6 +68,9 @@ pub struct Preference {
     /// Presentation only. Leave the hardware classification and driver intact.
     pub display_icon: Option<crate::DeviceIcon>,
     pub display_location: DisplayLocation,
+    /// None inherits the corresponding global icon visibility setting.
+    pub show_offline_icons: Option<bool>,
+    pub show_sleeping_icons: Option<bool>,
     pub tray_style: Option<String>,
     pub tray_color: Option<String>,
     pub tray_icon: Option<crate::DeviceIcon>,
@@ -175,6 +178,8 @@ pub struct Settings {
     pub tray_mode: String,
     pub tray_style: String,
     pub tray_color: String,
+    pub show_offline_icons: bool,
+    pub show_sleeping_icons: bool,
     pub dock_enabled: bool,
     pub dock_size: String,
     pub dock_position: Option<DockPosition>,
@@ -217,6 +222,8 @@ impl Default for Settings {
             tray_mode: "single".into(),
             tray_style: "classic".into(),
             tray_color: "#22c55e".into(),
+            show_offline_icons: true,
+            show_sleeping_icons: true,
             dock_enabled: false,
             dock_size: "normal".into(),
             dock_position: None,
@@ -252,14 +259,35 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// Shell presentation only. Keep monitoring, alerts, history and the
+    /// overview independent of temporary connection or sleep transitions.
+    pub fn icons_visible(&self, d: &Device) -> bool {
+        let pref = self.devices.get(&d.key);
+        if pref.is_some_and(|p| p.hidden) {
+            return false;
+        }
+        // A disconnected receiver may also mark the device asleep. A brief
+        // sleep hold still appears connected, matching the UI snapshot.
+        if !d.connected {
+            pref.and_then(|p| p.show_offline_icons)
+                .unwrap_or(self.show_offline_icons)
+        } else if d.asleep && !d.holding() {
+            pref.and_then(|p| p.show_sleeping_icons)
+                .unwrap_or(self.show_sleeping_icons)
+        } else {
+            true
+        }
+    }
+
     pub fn in_tray(&self, d: &Device) -> bool {
-        self.location(d) != DisplayLocation::Taskbar
+        self.icons_visible(d) && self.location(d) != DisplayLocation::Taskbar
     }
 
     /// A dedicated tray placement or appearance opts out of the shared
     /// icon. Device-wide and taskbar overrides alone do not split the group.
     pub fn shares_tray_icon(&self, d: &Device) -> bool {
         self.tray_mode != "device"
+            && self.icons_visible(d)
             && self.devices.get(&d.key).is_none_or(|p| {
                 p.display_location == DisplayLocation::Default
                     && p.tray_style.is_none()
@@ -270,14 +298,13 @@ impl Settings {
             })
     }
 
-    // Explicitly placed devices keep their slot when they go offline.
-    // Only inherited devices follow the global switch and connection state.
     pub fn on_taskbar(&self, d: &Device) -> bool {
-        match self.location(d) {
-            DisplayLocation::Default => self.dock_enabled && d.connected,
-            DisplayLocation::Tray => false,
-            DisplayLocation::Taskbar | DisplayLocation::Both => true,
-        }
+        self.icons_visible(d)
+            && match self.location(d) {
+                DisplayLocation::Default => self.dock_enabled,
+                DisplayLocation::Tray => false,
+                DisplayLocation::Taskbar | DisplayLocation::Both => true,
+            }
     }
 
     /// A device-specific mute affects notifications only. The meter still
@@ -1775,6 +1802,138 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn icon_visibility_defaults_and_overrides_survive_settings_roundtrips() {
+        use serde_json::json;
+        let mut s: Settings = serde_json::from_value(json!({
+            "dock_enabled": true,
+            "devices": {"mouse": {"alias": "Desk mouse"}}
+        }))
+        .unwrap();
+        let mut d = Device {
+            key: "mouse".into(),
+            connected: false,
+            asleep: true,
+            ..Default::default()
+        };
+        assert!(s.show_offline_icons && s.show_sleeping_icons);
+        assert_eq!(s.pref(&d.key).show_offline_icons, None);
+        assert_eq!(s.pref(&d.key).show_sleeping_icons, None);
+        assert!(s.in_tray(&d) && s.on_taskbar(&d) && s.shares_tray_icon(&d));
+
+        // A disconnected device uses the offline rule, even if asleep is set.
+        s.show_offline_icons = false;
+        assert!(!s.icons_visible(&d));
+        d.connected = true;
+        assert!(s.icons_visible(&d));
+        let pref = s.edit(&d.key);
+        pref.show_sleeping_icons = Some(false);
+        pref.show_offline_icons = Some(true);
+        let mut s: Settings = serde_json::from_value(json!(s)).unwrap();
+        assert!(!s.icons_visible(&d));
+        assert!(s.visible(&d));
+        d.connected = false;
+        assert!(s.shares_tray_icon(&d) && s.on_taskbar(&d));
+        d.key = "other".into();
+        assert!(!s.icons_visible(&d));
+        d.key = "mouse".into();
+        s.edit(&d.key).show_offline_icons = None;
+        assert!(!s.icons_visible(&d));
+        d.connected = true;
+        s.edit(&d.key).show_sleeping_icons = None;
+        assert!(s.icons_visible(&d));
+        s.edit(&d.key).hidden = true;
+        assert!(!s.icons_visible(&d));
+    }
+
+    #[test]
+    fn temporary_icon_filters_preserve_all_destinations_and_saved_positions() {
+        let mut s = Settings {
+            dock_enabled: true,
+            show_offline_icons: false,
+            show_sleeping_icons: false,
+            ..Default::default()
+        };
+        let pos = DockPosition {
+            monitor: "Display 2".into(),
+            x: 8275,
+            y: 1600,
+        };
+        let mut d = Device {
+            key: "desk".into(),
+            ..Default::default()
+        };
+        for (location, tray, bar) in [
+            (DisplayLocation::Default, true, true),
+            (DisplayLocation::Tray, true, false),
+            (DisplayLocation::Taskbar, false, true),
+            (DisplayLocation::Both, true, true),
+        ] {
+            let p = s.edit(&d.key);
+            p.display_location = location;
+            p.dock_floating = true;
+            p.dock_position = Some(pos.clone());
+            for (connected, asleep) in [(false, false), (true, true)] {
+                d.connected = connected;
+                d.asleep = asleep;
+                assert!(!s.in_tray(&d) && !s.on_taskbar(&d) && !s.shares_tray_icon(&d));
+                assert!(s.visible(&d));
+                // A newly connected device waiting for its first gauge is
+                // already awake, even when its percentage is still unknown.
+                d.connected = true;
+                d.asleep = false;
+                assert_eq!((s.in_tray(&d), s.on_taskbar(&d)), (tray, bar));
+                assert_eq!(s.shares_tray_icon(&d), location == DisplayLocation::Default);
+                let p = &s.devices[&d.key];
+                assert!(p.dock_floating);
+                assert_eq!(p.dock_position.as_ref(), Some(&pos));
+                assert_eq!(p.display_location, location);
+            }
+        }
+    }
+
+    #[test]
+    fn sleeping_icons_leave_the_aggregate_only_after_the_hold_and_return_on_wake() {
+        let mut m = Monitor::default();
+        m.settings.show_sleeping_icons = false;
+        m.settings.show_offline_icons = false;
+        m.settings.dock_enabled = true;
+        let now = 1_760_000_000;
+        let live = Device {
+            key: "keyboard".into(),
+            kind: "keyboard".into(),
+            percent: 60,
+            grace_sec: 1800,
+            ..Default::default()
+        };
+        let sleep = Device {
+            asleep: true,
+            percent: -1,
+            ..live.clone()
+        };
+        m.accept(vec![live.clone()], now);
+        // The first sleep transition is provisional. Confirm it with a
+        // second report after the receiver's two-second debounce.
+        m.accept(vec![sleep.clone()], now + 10);
+        m.accept(vec![sleep], now + 13);
+        let held = &m.devices[0];
+        assert!(held.holding() && m.settings.shares_tray_icon(held));
+        assert!(m.settings.on_taskbar(held));
+        assert_eq!(m.tray_meter().0, Some(60));
+        assert!(m.expire_sleep_holds(now + 10 + SLEEP_HOLD_SEC));
+        let asleep = m.visible().next().unwrap();
+        assert!(asleep.asleep && !m.settings.icons_visible(asleep));
+        assert_eq!(m.tray_reading().0, None);
+        assert_eq!(m.history.last_sample(&live.key).unwrap().percent, 60);
+        assert_eq!(m.status()["devices"].as_array().unwrap().len(), 1);
+        let events = m.accept(vec![Device { percent: 4, ..live }], now + 100);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1, Alert::Emergency);
+        assert_eq!(m.history.last_sample("keyboard").unwrap().percent, 4);
+        assert_eq!(m.tray_meter(), (Some(4), Severity::Emergency));
+        assert!(m.settings.on_taskbar(&m.devices[0]));
     }
 
     #[test]

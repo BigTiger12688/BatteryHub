@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
-import { Button, ListBox, Select } from "@heroui/react"
+import { Button, ListBox, Select, Switch } from "@heroui/react"
 import {
-  Battery, Check, ChevronDown, CircleGauge, Layers, Monitor, PanelBottom, PencilRuler, RefreshCw, RotateCcw,
+  Battery, Check, ChevronDown, CircleGauge, Layers, Monitor, Moon, MousePointer2, PanelBottom, PencilRuler, RefreshCw, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { CustomIcon, ImageImport } from "./IconImage"
@@ -9,7 +9,7 @@ import { IconPreview } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
 import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
-import { call, type Device, type Preference, type Settings } from "./model"
+import { call, iconsVisible, type Device, type Preference, type Settings } from "./model"
 import { IconPicker } from "./ProfileEditor"
 import { deviceIcon } from "./Devices"
 import { useDarkMode } from "./useAppTheme"
@@ -32,6 +32,11 @@ const faces = [
 const destinations = [
   ["tray", "仅系统托盘"], ["taskbar", "仅任务栏"], ["both", "两处显示"], ["default", "跟随全局"],
 ] as const
+const visibilityRules = [
+  { id: "offline", field: "show_offline_icons", icon: Unplug, label: "未连接时", title: "未连接时显示图标" },
+  { id: "sleeping", field: "show_sleeping_icons", icon: Moon, label: "休眠时", title: "休眠时显示图标" },
+] as const
+const visibilityChoices = [["default", "跟随全局"], ["show", "显示"], ["hide", "隐藏"]] as const
 
 export function Options<T extends string>({ value, choices, label, select, disabled }: {
   value: T; choices: readonly (readonly [T, string])[]; label: string; select: (key: T) => void; disabled?: boolean
@@ -46,6 +51,44 @@ export function Placement({ d, disabled, patch }: Pick<PanelProps, "d" | "disabl
   return <div className="display-location">
     <Options label={d.title + " · " + t("显示位置")} value={d.pref.display_location ?? "default"}
       choices={destinations} disabled={disabled} select={display_location => patch({ display_location })} />
+  </div>
+}
+
+export function IconVisibilityDefaults({ settings, change }: {
+  settings: Settings; change: (patch: Partial<Settings>) => void
+}) {
+  return <div className="icon-visibility-defaults">
+    {visibilityRules.map(({ id, field, title, icon: Icon }) => (
+      <Switch key={field} data-global-icons={id} aria-label={t(title)}
+        isSelected={settings[field] ?? true} onChange={value => change({ [field]: value })}>
+        <Switch.Content className="w-full">
+          <Icon size={16} aria-hidden />
+          <span className="flex-1">{t(title)}</span>
+          <Switch.Control><Switch.Thumb /></Switch.Control>
+        </Switch.Content>
+      </Switch>
+    ))}
+    <p className="display-caption">
+      {t("适用于系统托盘、任务栏和桌面悬浮图标。隐藏图标不影响监控，设备重新连接或唤醒后会自动恢复显示。")}
+    </p>
+  </div>
+}
+
+function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
+  return <div className="device-visibility">
+    {visibilityRules.map(({ id, field, label, icon: Icon }) => {
+      const value = d.pref[field]
+      return <div key={field} data-icon-visibility={id}>
+        <div className="visibility-label">
+          <Icon size={15} aria-hidden />
+          <span>{t(label)}</span>
+          <span className="display-caption">{t(settings[field] === false ? "全局隐藏" : "全局显示")}</span>
+        </div>
+        <Options label={t(label)} value={value == null ? "default" : value ? "show" : "hide"}
+          choices={visibilityChoices} disabled={disabled}
+          select={mode => patch({ [field]: mode === "default" ? null : mode === "show" })} />
+      </div>
+    })}
   </div>
 }
 
@@ -269,6 +312,7 @@ function DockControls(props: PanelProps) {
 
 export function DeviceAppearance({ taskbarFirst, ...props }: PanelProps & { taskbarFirst?: boolean }) {
   return <div className="device-appearance" data-taskbar-first={taskbarFirst}>
+    <DeviceVisibility {...props} />
     <div className="display-channels">
       <Channel {...props} dock={false} />
       <Channel {...props} dock />
@@ -278,8 +322,9 @@ export function DeviceAppearance({ taskbarFirst, ...props }: PanelProps & { task
   </div>
 }
 
-export function DeviceRow({ d, settings, inspect, focused }: {
+export function DeviceRow({ d, settings, inspect, focused, designHover }: {
   d: Device; settings: Settings; inspect: (key: string) => void; focused?: { key: string }
+  designHover: (key: string) => void
 }) {
   const [open, expand] = useState(!!focused)
   // The device command can resolve one frame before the changed snapshot.
@@ -306,17 +351,24 @@ export function DeviceRow({ d, settings, inspect, focused }: {
         <Icon size={18} className="shrink-0" />
         <span className="grid min-w-0 text-left">
           <span className="truncate" title={d.title}>{d.title}</span>
-          {d.taskbar && <span className="truncate font-normal text-xs text-muted">
+          {!iconsVisible(shown, settings) ? <span className="display-icons-hidden truncate font-normal text-xs text-muted">
+            {t(d.connected ? "休眠" : "未连接")} · {t("图标已隐藏")}
+          </span> : d.taskbar && <span className="truncate font-normal text-xs text-muted">
             {t(d.taskbar.floating ? "桌面悬浮" : "任务栏")} · {t("显示器")} {d.taskbar.display}
             {d.taskbar.temporary && " · " + t("临时")}
           </span>}
         </span>
       </Button>
       <Placement d={d} patch={patch} />
-      <Button size="sm" variant="secondary" className="display-design-toggle" aria-expanded={open}
-        aria-controls={id} onPress={() => expand(!open)}>
-        <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
-      </Button>
+      <div className="display-designs">
+        <Button size="sm" variant="secondary" className="display-design-toggle" aria-expanded={open}
+          aria-controls={id} onPress={() => expand(!open)}>
+          <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
+        </Button>
+        <Button size="sm" variant="ghost" onPress={() => designHover(d.key)}>
+          <MousePointer2 size={14} />{t("悬停设计")}
+        </Button>
+      </div>
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {open && <div id={id}><DeviceAppearance d={shown} settings={settings} patch={patch} taskbarFirst={!!focused}

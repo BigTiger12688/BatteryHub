@@ -34,8 +34,8 @@ use windows_sys::Win32::{
         },
         WindowsAndMessaging::{
             GetCursorPos, GetWindowRect, HWND_TOPMOST, IsWindowVisible, KillTimer, SW_HIDE,
-            SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
-            ShowWindow,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
+            SetWindowPos, ShowWindow,
         },
     },
 };
@@ -650,8 +650,8 @@ fn hover(app: &AppHandle) -> Option<HWND> {
     Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
 }
 
-// A user can drag a pinned panel between monitors without a new tray event.
-// Let Windows finish WM_DPICHANGED, then refit the logical card dimensions.
+// A pinned panel can cross monitors without a new tray event. Correct only
+// its size after WM_DPICHANGED. Re-anchoring during a drag fights Windows.
 fn watch_scale(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
     window.on_window_event(move |event| {
@@ -667,8 +667,26 @@ fn watch_scale(window: &tauri::WebviewWindow) {
                 if panel.pinned
                     && let Some(hwnd) = hover(&handle)
                     && unsafe { IsWindowVisible(hwnd) } != 0
+                    && let Some(old) = window_bounds(hwnd)
+                    && let Some((work, dpi)) = display(old.center())
                 {
-                    present(hwnd, panel, true);
+                    let r = placement(old, work, dpi, panel.list_height, Some(old));
+                    let width = r.right - r.left;
+                    let height = r.bottom - r.top;
+                    if (width, height) != (old.right - old.left, old.bottom - old.top) {
+                        // SAFETY: the visible preview HWND belongs to this UI thread.
+                        unsafe {
+                            SetWindowPos(
+                                hwnd,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                width,
+                                height,
+                                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+                            );
+                        }
+                    }
                 }
             });
         });

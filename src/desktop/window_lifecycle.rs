@@ -4,13 +4,9 @@ use super::*;
 use tauri::WebviewWindow;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
 use windows::core::Interface;
-use windows_sys::Win32::{
-    Foundation::RECT,
-    Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
-    UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE,
-        SW_SHOW, SetForegroundWindow, ShowWindow,
-    },
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, ShowWindow,
 };
 
 #[derive(Default)]
@@ -135,6 +131,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .shadow(false)
         .inner_size(1120., 758.)
+        .min_inner_size(480., 360.)
         .prevent_overflow()
         .center()
         .visible(false)
@@ -144,8 +141,9 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some((position, size)) = placement {
         let _ = window.set_position(position);
         let _ = window.set_size(size);
+    } else {
+        let _ = display::fit(&window);
     }
-    let _ = display::fit(&window);
     let app = app.clone();
     if let Err(e) = window.with_webview(move |view| {
         // SAFETY: the controller and the callback are both used on their STA.
@@ -281,7 +279,6 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
     foreground(window, true);
     // Keep Tao's cached visibility flag in sync so the next close really
     // hides the window. Fall back to Win32 if its cache was out of date.
-    let _ = display::fit(window);
     window.show()?;
     // SAFETY: all operations target this live top-level window on its owner
     // thread. SW_RESTORE on a maximized window would lose the maximized state.
@@ -295,16 +292,7 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
         if IsWindowVisible(hwnd) == 0 {
             ShowWindow(hwnd, SW_SHOW);
         }
-        let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect) != 0 {
-            // Include only the draggable top strip. A sliver of the bottom
-            // edge on a remaining monitor does not make the window usable.
-            rect.bottom = rect.top.saturating_add(40);
-            if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() {
-                window.center()?;
-                batteryhub::trace("window main re-centered");
-            }
-        }
+        let _ = display::recover(window);
         SetForegroundWindow(hwnd);
         window.set_focus()?;
         batteryhub::trace(&format!(

@@ -41,12 +41,21 @@
   padding-bottom: 12px;
 }
 .display-caption { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere }
+.icon-visibility-defaults {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+  gap: 6px 24px; padding-block: 4px 12px; border-bottom: 1px solid var(--separator);
+}
+.icon-visibility-defaults [data-global-icons] {
+  width: 100%; min-width: 0; font-size: 14px; font-weight: 500; min-height: 32px;
+}
+.icon-visibility-defaults svg, .visibility-label svg { color: var(--accent-ink); flex: none }
+.icon-visibility-defaults p { grid-column: 1 / -1 }
 .device-placements { min-width: 0; container: placements / inline-size }
 .display-device { scroll-margin-block-start: 12px; padding-block: 10px; min-width: 0 }
 .display-device + .display-device { border-top: 1px solid var(--separator) }
 .display-row {
   display: grid; align-items: center; gap: 8px 16px;
-  grid-template-columns: minmax(0, 1fr) minmax(336px, min(48%, 480px)) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(336px, min(42%, 480px)) auto;
 }
 .display-row .display-name {
   height: auto; min-height: 36px;
@@ -59,18 +68,20 @@
 .display-location .mode-buttons {
   display: grid; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch;
 }
-.display-location .mode-buttons .button { padding-inline: 6px; font-size: 13px }
+.display-location .mode-buttons .button { width: 100%; padding-inline: 6px; font-size: 13px }
 .display-location .mode-buttons .button[aria-pressed="true"] { color: var(--accent-ink); font-weight: 600 }
+.display-designs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
 .display-design-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(180deg) }
 .display-design-toggle[aria-expanded="true"] { color: var(--accent-ink); background: var(--rail) }
-@container placements (max-width: 725px) {
+@container placements (max-width: 805px) {
   .display-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
   .display-row .display-location { grid-row: 2; grid-column: 1 / -1 }
-  .display-row .display-design-toggle { grid-column: 2; grid-row: 1 }
+  .display-row .display-designs { grid-column: 2; grid-row: 1 }
 }
-@container placements (max-width: 320px) {
+@container placements (max-width: 455px) {
   .display-row { grid-template-columns: minmax(0, 1fr) }
-  .display-row .display-design-toggle { grid-column: 1; grid-row: 3 }
+  .display-row .display-designs { grid-column: 1; grid-row: 3 }
+  .display-row .display-designs .button { flex: 1 1 auto }
 }
 @container placement (max-width: 335px) {
   .display-location .mode-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -79,6 +90,22 @@
   min-width: 0; container: designs / inline-size;
   margin-block: 12px 4px; font-size: 13px; line-height: 1.5;
 }
+.device-visibility {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end;
+  gap: 10px 24px; margin-bottom: 12px;
+}
+.device-visibility [data-icon-visibility] {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+}
+.device-visibility .visibility-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.device-visibility .visibility-label > span:first-of-type { font-weight: 500 }
+.device-visibility .visibility-label > span:last-child { margin-inline-start: auto }
+.device-visibility .mode-buttons {
+  min-width: 0; display: grid; align-items: stretch;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+}
+.device-visibility .mode-buttons .button { width: 100%; padding-inline: 5px }
+.device-visibility .mode-buttons .button[aria-pressed=true] { color: var(--accent-ink); font-weight: 600 }
 .display-channels {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas: "tray dock" "controls controls";
@@ -157,6 +184,7 @@
   .display-position { grid-column: 1 / -1 }
 }
 @container designs (max-width: 645px) {
+  .device-visibility { grid-template-columns: minmax(0, 1fr) }
   .display-channels { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tray" "dock" "controls" }
   .device-appearance[data-taskbar-first="true"] .display-channels { grid-template-areas: "dock" "controls" "tray" }
   .channel-design { border-top: 1px solid var(--separator); padding-top: 10px }

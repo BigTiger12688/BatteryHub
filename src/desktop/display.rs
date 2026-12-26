@@ -1,6 +1,46 @@
-//! Keep ordinary windows inside the selected work area. Sizes returned by
-//! Win32/Tao are already physical pixels. Only scale the logical minimum.
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window};
+//! Initial placement and recovery only. Windows owns the interactive move,
+//! resize, snap and per-monitor DPI loops, including pauses during a drag.
+use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+
+type Rect = (i32, i32, u32, u32);
+
+fn title_reachable((x, y, w, _): Rect, (left, top, width, height): Rect, scale: f64) -> bool {
+    let px = |v: f64| (v * scale).round() as i32;
+    // Leave enough of the draggable strip to grab. The three caption
+    // buttons at the right edge are not part of that strip.
+    let right = x.saturating_add(w as i32).saturating_sub(px(132.));
+    let bottom = y.saturating_add(px(36.));
+    let visible_x = right
+        .min(left.saturating_add(width as i32))
+        .saturating_sub(x.max(left));
+    let visible_y = bottom
+        .min(top.saturating_add(height as i32))
+        .saturating_sub(y.max(top));
+    visible_x >= px(48.) && visible_y >= px(12.)
+}
+
+// A window restored after a monitor was unplugged may be entirely off-screen.
+// A user-selected position spanning two work areas is otherwise intentional.
+pub(super) fn recover(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_minimized()? || window.is_maximized()? {
+        return Ok(());
+    }
+    let pos = window.outer_position()?;
+    let size = window.outer_size()?;
+    let scale = window.scale_factor()?;
+    let rect = (pos.x, pos.y, size.width, size.height);
+    if window.available_monitors()?.iter().any(|screen| {
+        let a = screen.work_area();
+        title_reachable(
+            rect,
+            (a.position.x, a.position.y, a.size.width, a.size.height),
+            scale,
+        )
+    }) {
+        return Ok(());
+    }
+    fit(window)
+}
 
 fn fit_axis(origin: i32, available: u32, start: i32, length: u32, frame: u32) -> (i32, u32) {
     let inner = length.min(available.saturating_sub(frame)).max(1);
@@ -19,13 +59,6 @@ pub(super) fn fit(window: &WebviewWindow) -> tauri::Result<()> {
         return Ok(());
     };
     let area = screen.work_area();
-    if window.label() == "main" {
-        let px = |n: f64| (n * screen.scale_factor()).round() as u32;
-        window.set_min_size(Some(PhysicalSize::new(
-            px(620.).min(area.size.width),
-            px(430.).min(area.size.height),
-        )))?;
-    }
     let pos = window.outer_position()?;
     let outer = window.outer_size()?;
     let inner = window.inner_size()?;
@@ -52,43 +85,24 @@ pub(super) fn fit(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-pub(super) fn refit(win: &Window) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static MAIN: AtomicU64 = AtomicU64::new(0);
-    static SPONSOR: AtomicU64 = AtomicU64::new(0);
-    static SETUP: AtomicU64 = AtomicU64::new(0);
-    let counter = match win.label() {
-        "main" => &MAIN,
-        "sponsor" => &SPONSOR,
-        "setup" => &SETUP,
-        _ => return,
-    };
-    let seq = counter.fetch_add(1, Ordering::Relaxed) + 1;
-    if seq != 1 {
-        return;
-    }
-    // One task per burst. Moving between equally scaled displays with
-    // different resolutions need not send a WM_DPICHANGED message.
-    let handle = win.app_handle().clone();
-    let label = win.label().to_owned();
-    tauri::async_runtime::spawn(async move {
-        let mut seen = seq;
-        loop {
-            tokio::time::sleep(std::time::Duration::from_millis(240)).await;
-            match counter.compare_exchange(seen, 0, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => break,
-                Err(new) => seen = new,
-            }
-        }
-        if let Some(w) = handle.get_webview_window(&label) {
-            let _ = fit(&w);
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn straddling_visible_windows_survive_reopen_but_lost_title_bars_are_recovered() {
+        let primary = (0, 0, 1920, 1040);
+        let secondary = (-1920, -100, 1920, 1040);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let span = (-315, 270, 1120, 758);
+            assert!(title_reachable(span, primary, scale));
+            assert!(title_reachable(span, secondary, scale));
+            assert!(title_reachable((1800, 800, 1120, 758), primary, scale));
+            assert!(!title_reachable((-1090, 64, 1120, 758), primary, scale));
+            assert!(!title_reachable((-1590, 0, 1120, 758), primary, scale));
+            assert!(!title_reachable((240, -90, 1120, 758), primary, scale));
+            assert!(!title_reachable((240, 1039, 1120, 758), primary, scale));
+        }
+    }
     #[test]
     fn small_work_areas_and_negative_origins_keep_controls_visible() {
         assert_eq!(fit_axis(-1920, 1920, -2000, 2240, 0), (-1920, 1920));

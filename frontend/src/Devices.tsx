@@ -1,5 +1,5 @@
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
-import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, width } from "./CardStudioLayout"
+import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { motion } from "motion/react"
 import { memo, useMemo, useState } from "react"
@@ -10,7 +10,7 @@ import {
   Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, Tablet, Moon, Mouse, Radio,
   Pin, PinOff, RefreshCw, Settings2, Search, Smartphone, Speaker, Unplug, Usb, WifiOff, Zap, type LucideIcon,
 } from "lucide-react"
-import { action, type Device, type Snapshot } from "./model"
+import { action, iconsVisible, type Device, type Snapshot } from "./model"
 import { t, dateLocale } from "./i18n"
 import { deviceLevels, warningLabel } from "./thresholds"
 import type { Levels } from "./model"
@@ -224,40 +224,88 @@ type FaceProps = {
   design: Design
   target: Target
   settings: Snapshot["settings"]
+  updated?: number
 }
 
-// The editor preview and both live surfaces share the same data formatting
+function detailLabel(kind: Layer["kind"]) {
+  switch (kind) {
+    case "connection": return t("连接方式")
+    case "batteryInfo": return t("电池信息")
+    case "lowAlert": return t("低电提醒")
+    case "updated": return t("上次更新")
+  }
+}
+
+function cellSummary(d: Device, percent: boolean) {
+  if (!d.connected || d.asleep || d.pendingReading || !d.batteries?.length ||
+      (d.cachedAt != null && !d.holding)) return ""
+  const parts = d.batteries.map(cell => {
+    const hasReading = cell.online && cell.percent >= 0 && cell.percent <= 100 && (percent || stateLabel(cell.level))
+    const level = hasReading ? formatReading(cell) : formatCellStatus(cell)
+    const state = hasReading && (cell.full || cell.charging || cell.inferred_full) && formatCellStatus(cell)
+    return [cellName(cell.name, d.kind), level, state !== level && state, cell.muted && t("已静音")]
+      .filter(Boolean).join(" ")
+  })
+  return (d.holding ? t("上次电量") + " " : "") + parts.join(" · ")
+}
+
+// The editor preview and live surfaces share the same data formatting
 // and geometry. Drag handles live outside this clipped, read-only drawing.
-export function CardFace({ d, design, target, settings }: FaceProps) {
+export function CardFace({ d, design, target, settings, updated }: FaceProps) {
   const limits = deviceLevels(d, settings)
   const known = d.percent >= 0 && d.percent <= 100
-  const recent = (d.live || d.holding) && !d.pendingReading
+  const current = d.live && !d.holding && !d.pendingReading && d.cachedAt == null
+  const recent = current || (d.holding && !d.pendingReading)
   const reading = !known ? status(d, limits, true) :
-    recent ? formatReading(d) : t("上次电量") + " " + formatReading(d)
+    current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
   const fill = recent && known && !stateLabel(d.level) ? d.percent : undefined
   const Icon = deviceIcon(d)
-  const background = design.background || (target === "tray" ? "var(--surface-secondary)" : "var(--surface)")
+  const background = design.background || (target === "overview" ? "var(--surface)" : "var(--surface-secondary)")
   const unit = (n: number) => n * 100 / width[target] + "cqw"
   const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
+  const health = d.health != null && t("电池健康度") + " " + d.health + "%"
+  const voltage = current && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V"
   function value(item: Layer) {
     switch (item.kind) {
       case "name": return d.title
       case "status": return status(d, limits)
       case "connection": return d.via
-      // Keep the actual percentage visible even in a small tray ring. Cached
-      // values always carry a history mark, even with no separate state layer.
-      case "reading": return !known ? "—" : recent ? reading : "↺ " + formatReading(d)
-      case "cells": return recent && d.batteries?.map(c =>
-        cellName(c.name, d.kind) + " " + (c.online && c.percent >= 0 ? formatReading(c) : formatCellStatus(c)),
-      ).join(" · ")
-      case "health": return d.health != null && t("电池健康度") + " " + d.health + "%"
-      case "voltage": return recent && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V"
+      // Explicit reading layers always show the chosen measurement. A
+      // standalone cached reading must be identifiable even without a label.
+      case "reading": return !known ? "—" : current ? reading : "↺ " + formatReading(d)
+      case "cells": return cellSummary(d, true)
+      case "health": return health
+      case "voltage": return voltage
+      case "batteryInfo": {
+        const percent = target === "overview" || settings.hover_percent !== false
+        const cells = cellSummary(d, percent)
+        if (cells) return cells
+        let level = known && (percent || stateLabel(d.level)) ? reading : ""
+        if (!level && current && known) {
+          level = d.charging || d.full || d.inferredFull || d.hardwareLow || lowReading(d, limits[0])
+            ? status(d, limits) : t("正常")
+        }
+        return [level, health, voltage].filter(Boolean).join(" · ")
+      }
+      case "lowAlert": return settings.low_alerts === false || d.pref.levels?.[0] === 0
+        ? t("已关闭") : limits.map(n => n + "%").join(" / ")
       case "runtime": {
-        const text = d.live && !d.holding && settings.record && runtimeValue(d.forecast)
+        const text = current && settings.record && runtimeValue(d.forecast)
         return text && (d.forecast?.toFull === 0 ? text :
           t(d.forecast?.toFull != null ? "约 %s 充满" : "约剩 %s").replace("%s", text))
       }
-      case "updated": return d.cachedAt != null && new Date(d.cachedAt * 1000).toLocaleTimeString(dateLocale())
+      case "updated": {
+        // A refresh cannot give a cached, pending or disconnected device a
+        // newer sample. Snapshot timestamps are Unix seconds, as is cachedAt.
+        const at = d.cachedAt ?? (current ? updated : undefined)
+        if (!at || at < 0) return "—"
+        const date = new Date(at * 1000)
+        if (!Number.isFinite(date.getTime())) return "—"
+        if (target !== "hover") return date.toLocaleTimeString(dateLocale())
+        const compact = item.showLabel === false && item.w < item.size * 11
+        return (d.cachedAt != null ? "↺ " : "") +
+          (compact ? date.toLocaleTimeString(dateLocale()) : date.toLocaleString(dateLocale()))
+      }
       case "text": return item.text
       case "icon": return <Icon width="100%" height="100%" strokeWidth={1.75} aria-hidden />
       case "bar": return (
@@ -284,17 +332,26 @@ export function CardFace({ d, design, target, settings }: FaceProps) {
     }}>
       {design.items.map((item, i) => {
         const output = value(item) || "—"
+        // Keep an empty estimate selectable in the editor. On the actual
+        // popup it would just be a stray dash between status and level.
+        const emptyEstimate = target === "hover" && item.kind === "runtime" && output === "—"
+        const label = target === "hover" && detailLabel(item.kind)
         const tone = item.kind === "status" || (item.kind === "reading" && (!recent || d.hardwareLow || lowReading(d, limits[0]))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape"].includes(item.kind) ? "var(--meter)" :
-          ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
+          label || ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
         return (
-          <span key={i} className="studio-content" data-kind={item.kind} style={{
+          <span key={i} className="studio-content" data-kind={item.kind} data-empty-estimate={emptyEstimate || undefined} style={{
             ...position(item, target, design.height), opacity: item.opacity / 100,
-            fontSize: unit(item.kind === "reading" && !recent ? Math.min(item.size, item.w / 4.5) : item.size),
+            fontSize: unit(item.kind === "reading" && !current ? Math.min(item.size, item.w / 4.5) : item.size),
             color: item.color || design.ink || tone,
-            fontWeight: item.bold ? 600 : 400, textAlign: item.align,
+            fontFamily: item.font || undefined, fontWeight: item.bold ? 600 : 400, textAlign: item.align,
           }}>
-            {typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
+            {label && item.showLabel !== false && typeof output === "string" ? (
+              <span className="studio-detail" title={label + " · " + output}>
+                <span className="studio-detail-label">{label}</span>
+                <span className="studio-detail-value">{output}</span>
+              </span>
+            ) : typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
           </span>
         )
       })}
@@ -304,11 +361,12 @@ export function CardFace({ d, design, target, settings }: FaceProps) {
 
 function CustomTile({ open, ...props }: FaceProps & { open: (key: string) => void }) {
   const { d, settings, target, design } = props
-  const tray = target === "tray"
   return (
     <button className="studio-tile" data-device-key={d.key}
-      style={tray ? { height: design.height } : { aspectRatio: width[target] + "/" + design.height }}
-      aria-label={[d.title, status(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
+      style={target === "overview" ? { aspectRatio: width[target] + "/" + design.height } : { height: design.height }}
+      title={target === "hover" ? d.title : undefined}
+      aria-label={target === "hover" ? undefined :
+        [d.title, status(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
       onClick={() => open(d.key)}>
       <CardFace {...props} />
     </button>
@@ -441,45 +499,19 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
   )
 })
 
-function HoverDetails({ d, snap, custom }: { d: Device; snap: Snapshot; custom: boolean }) {
-  const levels = deviceLevels(d, snap.settings)
-  const muted = !snap.settings.low_alerts || d.pref.levels?.[0] === 0
-  const last = d.cachedAt ?? (d.live ? snap.updated : null)
-  const connected = [d.via, (custom || !d.via) && status(d, levels)].filter(Boolean).join(" · ")
-  const reading = custom && snap.settings.hover_percent && (d.live || d.holding) ? formatReading(d) : ""
-  const cells = d.batteries?.length && d.live ? d.batteries.map(cell =>
-    cellName(cell.name, d.kind) + " " + (snap.settings.hover_percent && cell.online && cell.percent >= 0
-      ? formatReading(cell) : formatCellStatus(cell)) + (cell.muted ? " " + t("已静音") : "")).join(" · ") : ""
-  const details = cells || [
-    reading, d.health != null && t("电池健康度") + " " + d.health + "%",
-    d.live && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V",
-  ].filter(Boolean).join(" · ")
-  const rows = [
-    [t("连接方式"), connected],
-    ...(details ? [[t("电池信息"), details]] : []),
-    [t("低电提醒"), muted ? t("已关闭") : levels.map(n => n + "%").join(" / ")],
-    ...(last ? [[t("上次更新"), new Date(last * 1000).toLocaleString(dateLocale())]] : []),
-  ]
-  return <dl className="hover-details" data-hover-key={d.key}>
-    {rows.map(([label, value]) => <div key={label}>
-      <dt>{label}</dt><dd title={value}>{value}</dd>
-    </div>)}
-  </dl>
-}
-
 export function Hover({ snap }: { snap: Snapshot }) {
   const { pinned, hover_percent } = snap.settings
   const focused = !pinned && snap.hoverKey
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
   const list = snap.devices
-    .filter(d => !d.pref.hidden && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
-    .map(d => ({ d, design: resolveDesign(layouts, "tray", d.key) }))
+    .filter(d => iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
+    .map(d => ({ d, design: focused ? resolveHover(layouts, d.key, snap.settings) : resolveDesign(layouts, "tray", d.key) }))
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
         <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
         <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region>
-          {focused ? (list[0]?.design ? list[0].d.title : t("设备详情")) : "BatteryHub"}
+          {focused ? t("设备详情") : "BatteryHub"}
         </strong>
         <Button
           size="sm"
@@ -504,8 +536,8 @@ export function Hover({ snap }: { snap: Snapshot }) {
         key={!pinned ? list[0]?.d.key : undefined}>
         {list.length ? (
           list.map(({ d, design }) => design ? (
-            <div className="studio-list" key={d.key}>
-              <CustomTile d={d} target="tray" settings={snap.settings} design={design}
+            <div className="studio-list" key={d.key} data-hover-key={focused ? d.key : undefined}>
+              <CustomTile d={d} target={focused ? "hover" : "tray"} settings={snap.settings} design={design} updated={snap.updated}
                 open={key => void action("inspect", { key })} />
             </div>
           ) : (
@@ -518,7 +550,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
               <span className="min-w-0 flex-1 flex flex-col gap-1">
                 <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
                 <span className="text-xs text-muted truncate">
-                  {!focused && d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
+                  {d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
                     <>
                       <Cells d={d} percent={hover_percent} compact />
                       {snap.settings.record && snap.settings.hover_runtime &&
@@ -540,7 +572,6 @@ export function Hover({ snap }: { snap: Snapshot }) {
             {snap.polling ? t("正在扫描设备…") : t("未找到设备")}
           </div>
         )}
-        {focused && list[0] && <HoverDetails d={list[0].d} snap={snap} custom={!!list[0].design} />}
       </div>
       <footer>
         <Button variant="ghost" size="sm" onPress={() => void action("settings")}>

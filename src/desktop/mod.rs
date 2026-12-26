@@ -399,11 +399,6 @@ fn snapshot(
     } else {
         chrono::Utc::now().timestamp()
     };
-    let need_forecasts = m.settings.record
-        && (m.settings.card_runtime
-            || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
-            || layout_runtime(&m.settings.card_layouts, page.as_deref()));
-    let locations = bar.status();
     // Resolve the target once. A taskbar-only device has no tray slot and
     // must be matched by identity before the aggregate tray filter is used.
     let hover_key = if page.as_deref() == Some("hover") && !m.settings.pinned {
@@ -411,6 +406,17 @@ fn snapshot(
     } else {
         None
     };
+    let need_forecasts = m.settings.record
+        // The editor can preview a runtime layer before a design is saved.
+        && (page.as_deref() == Some("settings")
+            || m.settings.card_runtime
+            || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
+            || layout_runtime(
+                &m.settings.card_layouts,
+                page.as_deref(),
+                hover_key.as_deref(),
+            ));
+    let locations = bar.status();
     let devices: Vec<_> = m
         .devices
         .iter()
@@ -418,6 +424,7 @@ fn snapshot(
         .filter(|d| match page.as_deref() {
             Some("hover") => {
                 m.settings.visible(d)
+                    && m.settings.icons_visible(d)
                     && hover_key
                         .as_ref()
                         .map_or_else(|| m.settings.in_tray(d), |key| key == &d.key)
@@ -607,28 +614,48 @@ async fn preview_icon_layout(
     Ok(tauri::ipc::Response::new(pixels))
 }
 
-fn layout_runtime(layouts: &str, page: Option<&str>) -> bool {
+fn layout_runtime(layouts: &str, page: Option<&str>, hover_key: Option<&str>) -> bool {
     if !layouts.contains("\"runtime\"") {
         return false;
     }
-    let contains = |scope: &Value| {
-        let has_runtime = |context: &str| {
-            scope[context]["items"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item["kind"] == "runtime"))
-        };
-        match page {
-            Some("hover") => has_runtime("tray"),
-            Some("settings") | None => has_runtime("overview") || has_runtime("tray"),
-            _ => has_runtime("overview"),
-        }
+    let Ok(root) = serde_json::from_str::<Value>(layouts) else {
+        return false;
     };
-    serde_json::from_str::<Value>(layouts).is_ok_and(|v| {
-        contains(&v)
-            || v["byDevice"]
-                .as_object()
-                .is_some_and(|devices| devices.values().any(contains))
-    })
+    if root["version"] != 1 {
+        return false;
+    }
+    let has_runtime = |design: &Value| {
+        design["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["kind"] == "runtime"))
+    };
+    if let (Some("hover"), Some(key)) = (page, hover_key) {
+        // A blank, explicitly saved hover canvas also overrides the legacy
+        // tray layout. Only the resolved canvas can request an estimate.
+        let local = &root["byDevice"][key];
+        return [
+            &local["hover"],
+            &root["hover"],
+            &local["tray"],
+            &root["tray"],
+        ]
+        .into_iter()
+        .find(|design| design["items"].is_array())
+        .is_some_and(has_runtime);
+    }
+    let contains = |scope: &Value| match page {
+        Some("hover") => has_runtime(&scope["tray"]),
+        Some("settings") | None => {
+            has_runtime(&scope["overview"])
+                || has_runtime(&scope["tray"])
+                || has_runtime(&scope["hover"])
+        }
+        _ => has_runtime(&scope["overview"]),
+    };
+    contains(&root)
+        || root["byDevice"]
+            .as_object()
+            .is_some_and(|devices| devices.values().any(contains))
 }
 
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
@@ -1241,13 +1268,6 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             Ok(())
         })
         .on_window_event(|win, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Moved(_)
-            ) && matches!(win.label(), "main" | "sponsor")
-            {
-                display::refit(win);
-            }
             if win.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 platform::refresh_startup();
                 let _ = win.emit("changed", ());
@@ -1316,6 +1336,7 @@ mod personalization_tests {
         assert_eq!(old.tray_style, "classic");
         assert_eq!(old.game_mode, "off");
         assert!(!old.dock_enabled);
+        assert!(old.show_offline_icons && old.show_sleeping_icons);
         assert!(old.card_layouts.is_empty());
     }
 
@@ -1365,9 +1386,58 @@ mod personalization_tests {
         patch_settings(&mut m, &json!({"card_layouts":layouts})).unwrap();
         let restored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
         assert_eq!(restored.card_layouts, layouts);
-        assert!(layout_runtime(&layouts, Some("overview")));
-        assert!(layout_runtime(&layouts, Some("settings")));
-        assert!(!layout_runtime(&layouts, Some("hover")));
+        assert!(layout_runtime(&layouts, Some("overview"), None));
+        assert!(layout_runtime(&layouts, Some("settings"), None));
+        assert!(!layout_runtime(&layouts, Some("hover"), None));
+    }
+
+    #[test]
+    fn hover_runtime_follows_the_saved_canvas_and_preserves_other_designs() {
+        let mut m = Monitor::open(true);
+        let mut layouts = json!({
+            "version":1,
+            "overview":{"height":160, "items":[]},
+            "tray":{"height":88, "items":[{"kind":"name"}]},
+            "hover":{"height":270, "items":[{"kind":"runtime","font":"Segoe UI"}]},
+            "byDevice": {
+                "keyboard":{"hover":{"height":103, "items":[]}},
+                "mouse":{"hover":{"height":199,"items":[{"kind":"runtime"}]}},
+                "mic":{"tray":{"height":80, "items":[{"kind":"name"}]}}
+            }
+        });
+        let saved = layouts.to_string();
+        patch_settings(&mut m, &json!({"card_layouts":saved})).unwrap();
+        patch_settings(
+            &mut m,
+            &json!({"hover_runtime":false, "card_runtime":false}),
+        )
+        .unwrap();
+        let restored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert_eq!(restored.card_layouts, saved);
+        let requests = |s: &str, key| layout_runtime(s, Some("hover"), Some(key));
+        assert!(requests(&saved, "mouse"));
+        assert!(requests(&saved, "mic"));
+        assert!(requests(&saved, "other"));
+        assert!(!requests(&saved, "keyboard"));
+        // Group and pinned windows render tray rows only.
+        assert!(!layout_runtime(&saved, Some("hover"), None));
+        assert!(!layout_runtime(&saved, Some("overview"), None));
+        assert!(layout_runtime(&saved, Some("settings"), None));
+        assert!(layout_runtime(&saved, None, None));
+
+        layouts["hover"] = json!(null);
+        let device_only = layouts.to_string();
+        assert!(requests(&device_only, "mouse"));
+        assert!(!requests(&device_only, "mic"));
+        assert!(layout_runtime(&device_only, Some("settings"), None));
+        layouts["tray"]["items"] = json!([{"kind":"runtime"}]);
+        let legacy = layouts.to_string();
+        assert!(requests(&legacy, "other"));
+        assert!(!requests(&legacy, "keyboard"));
+        assert!(!requests(&legacy, "mic"));
+        assert!(layout_runtime(&legacy, Some("hover"), None));
+        patch_settings(&mut m, &json!({"card_layouts":""})).unwrap();
+        assert!(m.settings.card_layouts.is_empty());
     }
 
     #[test]
@@ -1382,8 +1452,12 @@ mod personalization_tests {
         });
         patch_settings(&mut m, &patch).unwrap();
         let stored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
-        assert!(layout_runtime(&stored.card_layouts, Some("hover")));
-        assert!(!layout_runtime(&stored.card_layouts, Some("overview")));
+        assert!(layout_runtime(&stored.card_layouts, Some("hover"), None));
+        assert!(!layout_runtime(
+            &stored.card_layouts,
+            Some("overview"),
+            None
+        ));
         for (key, value) in patch.as_object().unwrap() {
             assert_eq!(json!(stored)[key], *value);
         }

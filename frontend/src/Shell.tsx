@@ -67,7 +67,7 @@ const pages = [
 type Page = (typeof pages)[number][0]
 function Frame() {
   return (
-    <div className="window-controls" data-tauri-drag-region>
+    <div className="window-controls">
       <button aria-label={t("最小化")} title={t("最小化")} onClick={() => void win?.minimize()}>
         <Minus size={15} />
       </button>
@@ -237,7 +237,7 @@ function App() {
           if (request.page === "settings") setStartupReady(true)
           if (first && value.history && !routed) show("history")
           first = false
-          setSnap(old => shareSnapshot(old, value))
+          setSnap(old => shareSnapshot(old, value, request.page === "settings"))
         } while (pending && !stop && (first || !document.hidden))
       } catch (e) {
         tell(String(e))
@@ -346,7 +346,8 @@ function App() {
           {page !== "capture" && <ThemeButton dark={dark} save={save} />}
         </footer>
       </aside>
-      <div className="titlebar" data-tauri-drag-region>
+      <div className="titlebar">
+        <div className="window-handle" data-tauri-drag-region />
         <Frame />
       </div>
       <main className="workspace" ref={pane}>

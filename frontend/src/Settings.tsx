@@ -250,7 +250,7 @@ function useCardDesigns(settings: Settings) {
     const scopes = [layouts, ...Object.values(layouts.byDevice ?? {})]
     return {
       overview: scopes.some(scope => scope.overview),
-      tray: scopes.some(scope => scope.tray),
+      tray: scopes.some(scope => scope.tray || scope.hover),
     }
   }, [settings.card_layouts])
 }
@@ -933,9 +933,18 @@ export function SettingsPage({
 }) {
   const [pending, setPending] = useState("")
   const [tab, setTab] = useState(taskbarTarget ? "tray" : "general")
+  const [hoverDevice, setHoverDevice] = useState<string>()
   useEffect(() => {
-    if (taskbarTarget) setTab("tray")
+    if (taskbarTarget) {
+      setHoverDevice(undefined)
+      setTab("tray")
+    }
   }, [taskbarTarget])
+  function designHover(key: string) {
+    setHoverDevice(key)
+    setTab("cards")
+    requestAnimationFrame(() => document.querySelector(".settings-tabs")?.scrollIntoView({ block: "start" }))
+  }
   const [error, setError] = useState("")
   const [status, setStatus] = useState("")
   const change: Patch = (patch) => {
@@ -963,8 +972,8 @@ export function SettingsPage({
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect}
-      focusDevice={taskbarTarget} />],
-    ["cards", t("卡片设计"), <CardStudio snap={snap} change={change} />],
+      focusDevice={taskbarTarget} designHover={designHover} />],
+    ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} change={change} hoverDevice={hoverDevice} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [
       "levels",
@@ -1007,7 +1016,10 @@ export function SettingsPage({
         </Alert>
       )}
       <Tabs variant="secondary" className="settings-tabs w-full min-w-0"
-        selectedKey={tab} onSelectionChange={key => setTab(String(key))}>
+        selectedKey={tab} onSelectionChange={key => {
+          setHoverDevice(undefined)
+          setTab(String(key))
+        }}>
         <Tabs.ListContainer className="max-w-full">
           <Tabs.List aria-label={t("设置分类")}>
             {groups.map(([id, name]) => (

@@ -6,6 +6,8 @@ export type Levels = [number, number, number]
 export type Preference = {
   display_icon?: string | null
   display_location?: "default" | "tray" | "taskbar" | "both"
+  show_offline_icons?: boolean | null
+  show_sleeping_icons?: boolean | null
   tray_style?: Settings["tray_style"] | null
   tray_color?: string | null
   tray_icon?: string | null
@@ -44,6 +46,8 @@ export type Settings = {
   theme_light: string
   card_layouts?: string
   tray_mode: "single" | "device"
+  show_offline_icons: boolean
+  show_sleeping_icons: boolean
   tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
   tray_color: string
   dock_enabled: boolean
@@ -231,6 +235,14 @@ export type Device = {
   pendingReading?: boolean
   holding?: boolean
   pref: Preference
+}
+// Match the shell's display filter. Held readings are still in the grace
+// period and should not make an icon blink off while a device is queried.
+export function iconsVisible(d: Device, settings: Settings): boolean {
+  if (d.pref.hidden) return false
+  if (!d.connected) return d.pref.show_offline_icons ?? settings.show_offline_icons ?? true
+  if (d.asleep && !d.holding) return d.pref.show_sleeping_icons ?? settings.show_sleeping_icons ?? true
+  return true
 }
 export type UpdateResult = {
   state?: "unpublished" | "current" | "available" | "installed" | "error"

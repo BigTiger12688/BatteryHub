@@ -4,10 +4,12 @@
  */
 export const kinds = [
   "icon", "name", "status", "connection", "reading", "bar", "ring",
-  "cells", "runtime", "health", "voltage", "updated", "text", "shape",
+  "cells", "runtime", "health", "voltage", "batteryInfo", "lowAlert", "updated", "text", "shape",
 ] as const
 export type Kind = typeof kinds[number]
-export type Target = "overview" | "tray"
+export type Target = "overview" | "tray" | "hover"
+export const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas", "Georgia", "Verdana"] as const
+export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
 export type Point = [number, number]
 export type Layer = {
   kind: Kind
@@ -21,6 +23,8 @@ export type Layer = {
   color: string
   opacity: number
   text: string
+  font?: string
+  showLabel?: boolean
 }
 export type Design = {
   height: number
@@ -34,14 +38,16 @@ export type Design = {
 export type Pair = Partial<Record<Target, Design>>
 export type Layouts = Pair & { byDevice?: Record<string, Pair> }
 export const layoutByteLimit = 2 * 1024 * 1024
-export const width = { overview: 360, tray: 326 }
-export const heights = { overview: [88, 280], tray: [48, 220] } as const
+export const width = { overview: 360, tray: 326, hover: 326 }
+export const heights = { overview: [88, 280], tray: [48, 220], hover: [48, 420] } as const
 export const maxLayers = 32
+export const layerLimit = (target: Target) => target === "hover" ? 40 : maxLayers
 const sizes: Record<Kind, [number, number, number]> = {
   icon: [36, 36, 16], name: [166, 24, 16], status: [100, 20, 13],
   connection: [96, 20, 13], reading: [88, 38, 28], bar: [180, 8, 4],
   ring: [54, 54, 7], cells: [180, 22, 12], runtime: [150, 22, 12],
   health: [134, 22, 12], voltage: [74, 22, 13], updated: [88, 22, 12],
+  batteryInfo: [220, 22, 12], lowAlert: [148, 22, 12],
   text: [108, 24, 15], shape: [80, 36, 12],
 }
 export const clamp = (value: number, min: number, max: number) =>
@@ -66,6 +72,7 @@ export function fit(item: Layer, target: Target, height: number): Layer {
 }
 
 export function template(target: Target): Design {
+  if (target === "hover") return hoverTemplate()
   const base = { background: "", gradient: "", ink: "" }
   return target === "overview" ? {
     ...base, height: 156, radius: 16,
@@ -90,6 +97,40 @@ export function template(target: Target): Design {
   }
 }
 
+type HoverSettings = { hover_percent: boolean; record: boolean; hover_runtime: boolean }
+
+export function hoverField(kind: Kind) {
+  return layer(kind, 0, 0, { w: 294, h: 24, size: 12, align: "right" })
+}
+
+// A previous tray design becomes the starting point, never a nested, locked
+// card. Once edited, the whole canvas is saved independently of the list.
+export function hoverTemplate(tray?: Design, settings?: HoverSettings): Design {
+  const runtime = settings?.record && settings.hover_runtime
+  const base = tray ?? {
+    height: 68, radius: 14, background: "", gradient: "", ink: "",
+    items: [
+      layer("icon", 16, 18, { w: 32, h: 32 }),
+      layer("name", 60, 12, { w: 194, size: 15 }),
+      layer("status", 60, 36, { w: runtime ? 88 : 194, size: 12 }),
+      ...(runtime ? [layer("runtime", 148, 36, { w: 106, h: 20, size: 11, align: "right" })] : []),
+      layer("ring", 260, 10, { w: 50, h: 50 }),
+      ...(settings?.hover_percent === false ? [] :
+        [layer("reading", 263, 24, { w: 44, h: 22, size: 12, align: "center" })]),
+    ],
+  }
+  // Keep existing compact fields where the user placed them. Adding a
+  // label to an inherited 88px clock would push its time out of view.
+  const fields = detailKinds.filter(kind => !base.items.some(item => item.kind === kind))
+  const items = base.items.map(item => detailKinds.includes(item.kind)
+    ? { ...item, showLabel: false } : { ...item })
+  for (const [i, kind] of fields.entries()) {
+    const center = Math.round(96 * (i + 0.5) / fields.length)
+    items.push({ ...hoverField(kind), x: 16, y: base.height + center - 12 })
+  }
+  return { ...base, height: base.height + 108, items }
+}
+
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
@@ -109,7 +150,7 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
   const [min, max] = heights[target]
   const height = clamp(number(input.height, min), min, max)
   const items: Layer[] = []
-  for (const value of input.items.slice(0, maxLayers)) {
+  for (const value of input.items.slice(0, layerLimit(target))) {
     if (!object(value) || !kinds.includes(value.kind as Kind)) continue
     const item = layer(value.kind as Kind, number(value.x, 0), number(value.y, 0))
     items.push(fit({
@@ -119,6 +160,8 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
       bold: value.bold === true, color: color(value.color),
       opacity: clamp(number(value.opacity, 100), 5, 100),
       text: typeof value.text === "string" ? value.text.slice(0, 96) : "",
+      ...(fonts.some(font => value.font === font) ? { font: value.font as string } : {}),
+      ...(typeof value.showLabel === "boolean" ? { showLabel: value.showLabel } : {}),
     }, target, height))
   }
   if (input.items.length && !items.length) return
@@ -134,9 +177,11 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
 }
 
 function parsePair(value: Record<string, unknown>): Pair {
+  const hover = parseDesign(value.hover, "hover")
   return {
     overview: parseDesign(value.overview, "overview"),
     tray: parseDesign(value.tray, "tray"),
+    ...(hover && { hover }),
   }
 }
 
@@ -148,6 +193,14 @@ export function devicePair(layouts: Layouts, key: string) {
 
 export function resolveDesign(layouts: Layouts, target: Target, key: string) {
   return devicePair(layouts, key)?.[target] ?? layouts[target]
+}
+
+export function resolveHover(layouts: Layouts, key: string, settings?: HoverSettings): Design {
+  return resolveDesign(layouts, "hover", key) ?? hoverTemplate(resolveDesign(layouts, "tray", key), settings)
+}
+
+function hasDesign(pair: Pair) {
+  return !!(pair.overview || pair.tray || pair.hover)
 }
 
 export function readLayouts(serialized?: string): Layouts {
@@ -162,7 +215,7 @@ export function readLayouts(serialized?: string): Layouts {
         for (const [key, raw] of Object.entries(data.byDevice)) {
           if (!key || !object(raw)) continue
           const pair = parsePair(raw)
-          if (pair.overview || pair.tray) pairs.set(key, pair)
+          if (hasDesign(pair)) pairs.set(key, pair)
         }
         if (pairs.size) layouts.byDevice = Object.fromEntries(pairs)
       }
@@ -174,10 +227,10 @@ export function readLayouts(serialized?: string): Layouts {
   return {}
 }
 
-export function writeLayouts({ overview, tray, byDevice }: Layouts) {
-  const pairs = Object.entries(byDevice || {}).filter(([key, pair]) => key && (pair.overview || pair.tray))
-  if (!overview && !tray && !pairs.length) return ""
-  return JSON.stringify({ version: 1, overview, tray, byDevice: pairs.length ? Object.fromEntries(pairs) : undefined })
+export function writeLayouts({ overview, tray, hover, byDevice }: Layouts) {
+  const pairs = Object.entries(byDevice || {}).filter(([key, pair]) => key && hasDesign(pair))
+  if (!overview && !tray && !hover && !pairs.length) return ""
+  return JSON.stringify({ version: 1, overview, tray, hover, byDevice: pairs.length ? Object.fromEntries(pairs) : undefined })
 }
 
 export function position(item: Layer, target: Target, height: number) {
