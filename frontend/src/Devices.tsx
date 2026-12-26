@@ -1,5 +1,6 @@
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
+import { StudioGauge } from "./StudioGauge"
 import { StudioHistory } from "./StudioHistory"
 import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, resolveHover, width } from "./CardStudioLayout"
@@ -308,7 +309,7 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
   const recent = current || (d.holding && !d.pendingReading)
   const reading = !known ? status(d, limits, true) :
     current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
-  const fill = recent && known && !stateLabel(d.level) ? d.percent : undefined
+  const fill = recent && known && !d.level ? d.percent : undefined
   const Icon = deviceIcon(d)
   const background = design.background || (target === "overview" || design.width ? "var(--surface)" : "var(--surface-secondary)")
   const unit = (n: number) => n * 100 / (design.width ?? width[target]) + "cqw"
@@ -362,19 +363,8 @@ export function CardFace({ d, design, target, settings, updated, popup }: FacePr
         metric={item.kind === "historyStats" ? item.metric ?? "range" : undefined}
         d={d} updated={updated} record={settings.record} w={item.w} h={item.h} />
       case "icon": return <Icon width="100%" height="100%" strokeWidth={1.75} aria-hidden />
-      case "bar": return (
-        <span className="studio-bar" style={{ borderRadius: unit(item.size) }} title={reading}>
-          {fill != null && <span style={{ width: fill + "%" }} />}
-        </span>
-      )
-      case "ring": {
-        const stroke = Math.max(1, Math.min(46, item.size))
-        return <svg width="100%" height="100%" viewBox="0 0 100 100" aria-hidden>
-          <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke="currentColor" strokeWidth={stroke} opacity=".16" />
-          {fill != null && fill > 0 && <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke="currentColor"
-            strokeWidth={stroke} transform="rotate(-90 50 50)" pathLength="100" strokeDasharray={fill + " 100"} />}
-        </svg>
-      }
+      case "bar":
+      case "ring": return <StudioGauge item={item} percent={fill} label={reading} />
       case "shape": return <StudioShape w={item.w} h={item.h} geometry={item.geometry} radius={item.size} />
     }
   }

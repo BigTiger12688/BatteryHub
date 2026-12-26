@@ -561,6 +561,7 @@ pub(crate) fn example_layout(
             kind: kind.into(),
             geometry: None,
             chart: None,
+            gauge: None,
             x: 1,
             y: 1,
             w: width - 2,

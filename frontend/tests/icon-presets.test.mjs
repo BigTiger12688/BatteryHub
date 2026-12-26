@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { starter, meterFaces, symbolFaces } from "../src/IconPresets.ts"
+import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces } from "../src/IconPresets.ts"
 
 const color = "#cc529a"
 const settings = { device_tray_style: "device", dock_size: "large" }
@@ -73,4 +73,48 @@ test("loading a different starting design does not modify the old drawing or imp
   assert.equal(replacement.items[0].kind,"icon")
   assert.equal(replacement.items[0].icon,"microphone")
   assert.deepEqual(pref,before)
+})
+
+test("switching a stock rail to vertical keeps the device legible at every taskbar size", () => {
+  for (const scale of [null, "compact", "normal", "large"]) {
+    const layout = make({ dock_style:"device", dock_size:scale, dock_label:"name" }, !!scale)
+    const [original, bar] = layout.items
+    const before = structuredClone(layout)
+    const vertical = rotatePresetBar(layout, bar, { ...bar.gauge, vertical:true, segments:6 }, !!scale)
+    const [icon, rail, ...rest] = vertical.items
+    assert(rail.x > icon.x + icon.w)
+    assert(rail.x + rail.w <= layout.height && rail.y + rail.h <= layout.height)
+    assert.equal(rail.gauge.segments,6)
+    assert.deepEqual(rest,layout.items.slice(2))
+    assert.deepEqual(layout,before)
+    const back = rotatePresetBar(vertical, rail, bar.gauge, !!scale)
+    assert.deepEqual(back,layout)
+    original.y++
+    assert.equal(rotatePresetBar(layout,bar,rail.gauge,!!scale),undefined)
+    original.y--
+    bar.x++
+    assert.equal(rotatePresetBar(layout,bar,rail.gauge,!!scale),undefined)
+  }
+})
+
+test("a primary tray mark uses the whole slot, and fitting a layer respects proportions and rail thickness", () => {
+  const layout = make({})
+  for (const kind of ["icon","ring","image"]) {
+    const item = fresh({...layout,items:[]}, kind, false, color)
+    assert.deepEqual([item.x,item.y,item.w,item.h],[0,0,64,64])
+    assert.deepEqual(fitToCanvas(layout,item),item)
+  }
+  const bar = layout.items[1]
+  assert.deepEqual(fitToCanvas(layout,bar),{...bar,x:0,w:64})
+  const shape = fresh(layout,"shape",false,color,{w:20,h:10})
+  assert.deepEqual(fitToCanvas(layout,shape),{...shape,x:0,y:16,w:64,h:32})
+  const value = fresh(layout,"reading",false,color,{fitText:false,size:7})
+  assert.deepEqual(fitToCanvas(layout,value),{...value,x:0,y:0,w:64,h:64,fitText:true,size:64})
+  const vertical = rotatePresetBar(layout,bar,{...bar.gauge,vertical:true},false).items[1]
+  assert.deepEqual(fitToCanvas(layout,vertical),{...vertical,y:0,h:64})
+  for (const l of [bar,vertical,make({tray_style:"ring"}).items[0]]) {
+    assert(!denseGauge(l))
+    assert(!denseGauge({...l,gauge:{...l.gauge,segments:4,gap:25}}))
+    assert(denseGauge({...l,gauge:{...l.gauge,segments:30,gap:20}}))
+  }
 })

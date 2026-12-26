@@ -8,6 +8,7 @@ import { IconPreview, type IconLayout } from "./IconLayout"
 import { IconStudio } from "./IconStudio"
 import { Meter, previewMeters, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
+import { sameDesignData } from "./StudioLayers"
 import { localizeMessage, t } from "./i18n"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { call, followSharedTray, hasTrayDesign, iconsVisible, type Device, type Settings, type Snapshot } from "./model"
@@ -119,13 +120,6 @@ function template(single: boolean, layout: IconLayout | null, image: string | nu
 
 type Design = { layout: IconLayout | null; image: string | null }
 
-// Rust serializes layer fields in declaration order. JS insertion order can
-// be different, especially after a user changes fonts or adds a shape.
-function signature(layout?: IconLayout | null) {
-  return JSON.stringify(layout ?? null, (_, value) => value && typeof value === "object" && !Array.isArray(value)
-    ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value)
-}
-
 // Save-and-switch can reopen the same device (or inherit a just-saved
 // template) before WebView2 receives the new snapshot. Keep only the
 // affected fields until their matching snapshot arrives.
@@ -141,7 +135,7 @@ function useSavedDesigns(snap: Snapshot) {
       const layout = pref ? pref.tray_layout : single ? s.single_tray_layout : s.device_tray_layout
       const image = pref ? pref.tray_image : single ? s.single_tray_image : s.device_tray_image
       if (pref === undefined || (pref && !design.layout ? !hasTrayDesign(pref)
-        : (image ?? null) === design.image && signature(layout) === signature(design.layout))) next.delete(id)
+        : (image ?? null) === design.image && sameDesignData(layout ?? null, design.layout))) next.delete(id)
     }
     if (next.size !== pending.size) setPending(current => current === pending ? next : current)
   }, [snap, pending, single])

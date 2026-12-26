@@ -1,5 +1,20 @@
 import shapes from "./StudioShapes.json" with { type: "json" }
 
+// Design documents contain only JSON values. Property order is irrelevant
+// after parsing or a Rust round trip, but the order of layers is meaningful.
+// Unchanged subtrees are shared during a drag and compare immediately.
+export function sameDesignData(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+      a.every((item, i) => sameDesignData(item, b[i]))
+  }
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>
+  for (const k of Object.keys(left)) if (!sameDesignData(left[k], right[k])) return false
+  return Object.keys(right).every(k => right[k] === undefined || Object.hasOwn(left, k))
+}
+
 // Both renderers use the same closed catalogue. Paths start with a point,
 // then line, quadratic or cubic segments in a 100 by 100 design grid.
 export type Point = [number, number]
@@ -18,6 +33,58 @@ export type Geometry = {
 
 export const baseShape: Geometry = { type: "rect", turn: 0, width: 0, stroke: "", hollow: false }
 export const customVertices = catalog.custom.path as Point[]
+
+// Start is measured clockwise from twelve o'clock. In a vertical bar
+// the natural direction is bottom to top. Gaps are a percentage of a
+// single segment's pitch, so the design survives resizing and DPI changes.
+export type GaugeStyle = {
+  vertical: boolean
+  reverse: boolean
+  start: number
+  span: number
+  segments: number
+  gap: number
+  markers: boolean
+}
+export const baseGauge: GaugeStyle = {
+  vertical: false, reverse: false, start: 0, span: 360, segments: 1, gap: 18, markers: true,
+}
+export function parseGauge(input: unknown): GaugeStyle | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return
+  const v = input as Record<string, unknown>
+  function bound(key: "start" | "span" | "segments" | "gap", min: number, max: number) {
+    const value = v[key]
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.round(Math.max(min, Math.min(max, value))) : baseGauge[key]
+  }
+  return {
+    vertical: v.vertical === true, reverse: v.reverse === true,
+    start: bound("start", 0, 359), span: bound("span", 15, 360),
+    segments: bound("segments", 1, 40), gap: bound("gap", 0, 70),
+    markers: v.markers !== false,
+  }
+}
+
+// Open tracks should finish flush at both ends. Closed rings also need
+// a gap at the join. The native renderer uses the same normalized intervals.
+export function gaugeIntervals({ segments, gap }: GaugeStyle, closed: boolean): Point[] {
+  if (segments <= 1 || !gap) return [[0, 1]]
+  const spacing = gap / 100
+  const pitch = 1 / (segments - (closed ? 0 : spacing))
+  return Array.from({length: segments}, (_, i) => {
+    const start = (i + (closed ? spacing / 2 : 0)) * pitch
+    return [start, Math.min(1, start + (1 - spacing) * pitch)]
+  })
+}
+
+export function gaugeBounds(item: {x: number; y: number; w: number; h: number; gauge?: GaugeStyle},
+  gauge: GaugeStyle, width: number, height: number) {
+  if (gauge.vertical === !!item.gauge?.vertical || (gauge.vertical ? item.h >= item.w : item.w >= item.h)) return { gauge }
+  const w = Math.min(item.h, width), h = Math.min(item.w, height)
+  const x = Math.max(0, Math.min(width - w, Math.round(item.x + (item.w - w) / 2)))
+  const y = Math.max(0, Math.min(height - h, Math.round(item.y + (item.h - h) / 2)))
+  return { gauge, x, y, w, h }
+}
 
 export const chartWindows = [1, 6, 12, 24, 72, 168, 336, 720] as const
 export const chartModes = ["line", "step", "area", "bars"] as const

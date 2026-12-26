@@ -11,9 +11,10 @@ import {
 import { CardFace } from "./Devices"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
+import { GaugeTools } from "./GaugeTools"
 import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, type Shape } from "./StudioLayers"
+import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
@@ -275,6 +276,13 @@ function Inspector({ design, index, target, update, select, scale, setScale, sou
         </div>}
         {item.kind === "shape" && <ShapeInspector key={index} value={item.geometry}
           change={(geometry, merge) => edit({ geometry }, merge)} />}
+        {(item.kind === "bar" || item.kind === "ring") && <>
+          <GaugeTools value={item.gauge} ring={item.kind === "ring"}
+            change={(g, merge) => edit(gaugeBounds(item, g, design.width ?? width[target], design.height), merge)} />
+          <Paint title={t("轨道颜色")} value={item.track ?? ""} set={track => edit({ track: track || undefined }, "track")} />
+          <Range title={t("轨道不透明度")} min={0} max={100} value={item.trackOpacity ?? 16}
+            set={trackOpacity => edit({ trackOpacity }, "trackOpacity")} />
+        </>}
         {item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
           <Range title={hoverControls.includes(item.kind) ? tr("图标与字号", "Icon and text size") : typography ? tr("字号", "Text size") :
           item.kind === "ring" ? tr("环宽", "Thickness") : tr("圆角", "Radius")}

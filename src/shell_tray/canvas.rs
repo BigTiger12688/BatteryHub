@@ -2,6 +2,7 @@
 //! layout. Pixels here are straight RGBA; only the Windows window compositor
 //! converts to premultiplied BGRA.
 mod chart;
+mod gauge;
 mod vector;
 
 use super::{Severity, artwork, dock, icons};
@@ -9,7 +10,7 @@ use batteryhub::{
     DeviceIcon,
     monitor::{IconLayer, IconLayout},
 };
-use std::{f32::consts::TAU, sync::Arc};
+use std::sync::Arc;
 
 type Rgb = [u8; 3];
 
@@ -198,15 +199,6 @@ impl Composition {
             }
             _ => canvas.ink(item, area, self.severity),
         };
-        let track = |light| {
-            if item.track_auto == Some(true) {
-                icons::rail(light)
-            } else {
-                icons::accent(&item.track)
-            }
-        };
-        let opacity = f32::from(item.track_opacity.unwrap_or(100)) / 100.;
-        let progress = f32::from(self.pct.unwrap_or(0).min(100)) / 100.;
         let size = (f32::from(item.size) * scale).max(1.);
         match kind {
             "history" => {
@@ -294,100 +286,17 @@ impl Composition {
                     canvas.paint(area, item.opacity, |x, y| [r, g, b, mask[y * area.w + x]]);
                 }
             }
-            "shape" | "bar" => {
+            "bar" | "ring" => self.gauge(canvas, item, area, ink, scale),
+            "shape" => {
                 if let Some(g) = &item.geometry {
                     return canvas.shape(area, item, g, ink, scale);
                 }
-                let track = track(canvas.light);
                 let (cx, cy) = (area.w as f32 * 0.5, area.h as f32 * 0.5);
                 let radius = (f32::from(item.radius) * scale).min(cx.min(cy));
-                let signals = item.track_auto == Some(true) && kind == "bar";
-                let end = if signals && progress > 0. {
-                    (progress * area.w as f32).max((area.w as f32 / 14.).max(1.))
-                } else {
-                    progress * area.w as f32
-                };
-                // Keep the native device rail's three dots for missing
-                // readings and its single warning dot for a measured zero.
-                // A wide battery interior gets a dash or a vertical stroke.
-                if signals && self.pct.unwrap_or_default() == 0 {
-                    let empty = self.pct.is_none();
-                    let tint = if empty && !self.available {
-                        icons::IDLE_SYMBOL
-                    } else {
-                        ink
-                    };
-                    let rail = cx >= 3. * cy;
-                    let r = if rail { cy * 0.88 } else { cx.min(cy) * 0.20 };
-                    let r = r.max(0.72);
-                    canvas.paint(area, item.opacity, |x, y| {
-                        let x = (x as f32 + 0.5 - cx).abs();
-                        let y = (y as f32 + 0.5 - cy).abs();
-                        let distance = match (rail, empty) {
-                            (true, true) => x.min((x - cx * 4. / 7.).abs()).hypot(y),
-                            (true, false) => x.hypot(y),
-                            (false, true) => (x - 0.35 * cx).max(0.).hypot(y),
-                            (false, false) => x.hypot((y - 0.74 * cy).max(0.)),
-                        };
-                        pixel(tint, r + 0.5 - distance)
-                    });
-                    return;
-                }
                 canvas.paint(area, item.opacity, |x, y| {
-                    let dx = (x as f32 + 0.5 - cx).abs() - cx + radius;
-                    let dy = (y as f32 + 0.5 - cy).abs() - cy + radius;
-                    let coverage = if dx <= 0. || dy <= 0. {
-                        1.
-                    } else {
-                        radius + 0.5 - dx.hypot(dy)
-                    };
-                    if kind == "bar" {
-                        gauge_pixel(track, opacity, ink, end - x as f32, coverage)
-                    } else {
-                        pixel(ink, coverage)
-                    }
-                });
-            }
-            "ring" => {
-                let area = area.square();
-                let track = track(canvas.light);
-                let radius = area.w as f32 * 0.5;
-                let inner = radius - size;
-                let signals = item.track_auto == Some(true);
-                let (sin, cos) = (progress * TAU).sin_cos();
-                canvas.paint(area, item.opacity, |x, y| {
-                    let dx = x as f32 + 0.5 - radius;
-                    let dy = y as f32 + 0.5 - radius;
-                    let distance = dx.hypot(dy);
-                    if signals && self.pct.is_none() && inner > 1. && distance < inner {
-                        let r = (inner * 0.18).max(0.65);
-                        let dash = (dx.abs() - inner * 0.43).max(0.).hypot(dy);
-                        if dash < r + 0.5 {
-                            return pixel(icons::IDLE_SYMBOL, r + 0.5 - dash);
-                        }
-                    }
-                    let outer = radius + 0.5 - distance;
-                    let coverage = if inner > 0. {
-                        outer.min(distance - inner + 0.5)
-                    } else {
-                        outer
-                    };
-                    // Clockwise from twelve o'clock. Two signed half-planes
-                    // give antialiased ends without a per-pixel angle lookup.
-                    let end = -cos * dx - sin * dy;
-                    let t = if signals && self.pct == Some(0) {
-                        let half = size.min(radius) * 0.5;
-                        half + 0.5 - dx.hypot(dy + radius - half)
-                    } else if progress == 0. {
-                        0.
-                    } else if progress == 1. {
-                        1.
-                    } else if progress <= 0.5 {
-                        dx.min(end) + 0.5
-                    } else {
-                        dx.max(end) + 0.5
-                    };
-                    gauge_pixel(track, opacity, ink, t, coverage)
+                    let dx = x as f32 + 0.5 - cx;
+                    let dy = y as f32 + 0.5 - cy;
+                    pixel(ink, gauge::rounded_coverage(dx, dy, cx, cy, radius))
                 });
             }
             _ => {}
@@ -695,6 +604,79 @@ mod tests {
                     assert!(pixels[gap..].chunks_exact(4).any(|px| px[3] > 127));
                 }
             }
+        }
+    }
+
+    fn gauge(segments: u8) -> batteryhub::monitor::GaugeStyle {
+        batteryhub::monitor::GaugeStyle {
+            vertical: false,
+            reverse: false,
+            start: 0,
+            span: 360,
+            segments,
+            gap: 30,
+            markers: false,
+        }
+    }
+
+    #[test]
+    fn bars_fill_in_all_four_directions_and_do_not_extend_into_the_gaps() {
+        let mut c = sample("bar");
+        let points = [(7, 32), (56, 32), (32, 56), (32, 7)];
+        let mut style = gauge(1);
+        for (i, &(x, y)) in points.iter().enumerate() {
+            style.vertical = i >= 2;
+            style.reverse = i % 2 == 1;
+            first(&mut c).gauge = Some(style);
+            let pixels = c.render(64, 64);
+            assert_eq!(at(&pixels, x, y), [255, 0, 0, 255]);
+            assert_eq!(at(&pixels, 63 - x, 63 - y), [0, 0, 255, 255]);
+        }
+        first(&mut c).gauge = Some(gauge(4));
+        c.pct = Some(100);
+        for side in [16, 20, 24, 28, 32, 48, 64, 256] {
+            let pixels = c.render(side, side);
+            let middle = pixels
+                .chunks_exact(4 * side as usize)
+                .nth(side as usize / 2)
+                .unwrap();
+            let row: Vec<bool> = middle.chunks_exact(4).map(|p| p[3] >= 128).collect();
+            assert!(row[0] && row.last() == Some(&true));
+            assert_eq!(
+                row.windows(2).filter(|p| p[0] != p[1]).count(),
+                6,
+                "{side} {row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn half_rings_reverse_in_place_and_have_evenly_spaced_radial_gaps() {
+        let mut c = sample("ring");
+        c.pct = Some(50);
+        let mut style = gauge(1);
+        style.start = 270;
+        style.span = 180;
+        for reverse in [false, true] {
+            style.reverse = reverse;
+            if reverse {
+                style.start = 90;
+            }
+            first(&mut c).gauge = Some(style);
+            let pixels = c.render(64, 64);
+            let (red, blue) = if reverse { (51, 12) } else { (12, 51) };
+            assert_eq!(at(&pixels, red, 12), [255, 0, 0, 255]);
+            assert_eq!(at(&pixels, blue, 12), [0, 0, 255, 255]);
+            assert_eq!(at(&pixels, red, 51), [0; 4]);
+            assert_eq!(at(&pixels, blue, 51), [0; 4]);
+        }
+        first(&mut c).gauge = Some(gauge(4));
+        let pixels = c.render(64, 64);
+        for (x, y) in [(32, 4), (32, 59), (4, 32), (59, 32)] {
+            assert_eq!(at(&pixels, x, y), [0; 4], "{x} {y}");
+        }
+        for (x, y) in [(12, 12), (51, 12), (51, 51), (12, 51)] {
+            assert_eq!(at(&pixels, x, y)[3], 255, "{x} {y}");
         }
     }
 

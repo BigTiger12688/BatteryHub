@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device } from "./model"
-import type { ChartStyle, Geometry } from "./StudioLayers"
+import type { ChartStyle, GaugeStyle, Geometry } from "./StudioLayers"
 
 export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape" | "history"
 export type IconLayer = {
@@ -9,6 +9,7 @@ export type IconLayer = {
   kind: IconKind
   geometry?: Geometry
   chart?: ChartStyle
+  gauge?: GaugeStyle
   x: number
   y: number
   w: number

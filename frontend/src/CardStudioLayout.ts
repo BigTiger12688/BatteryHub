@@ -1,4 +1,5 @@
-import { baseChart, chartMetrics, parseChart, parseGeometry, type ChartMetric, type ChartStyle, type Geometry, type Point } from "./StudioLayers.ts"
+import { baseChart, baseGauge, chartMetrics, parseChart, parseGauge, parseGeometry,
+  type ChartMetric, type ChartStyle, type GaugeStyle, type Geometry, type Point } from "./StudioLayers.ts"
 export type { Point }
 
 /**
@@ -20,6 +21,9 @@ export type Layer = {
   kind: Kind
   geometry?: Geometry
   chart?: ChartStyle
+  gauge?: GaugeStyle
+  track?: string
+  trackOpacity?: number
   metric?: ChartMetric
   x: number
   y: number
@@ -76,6 +80,7 @@ export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = 
     align: hoverControls.includes(kind) && kind !== "hoverTitle" ? "center" : "left",
     color: "", opacity: kind === "shape" ? 25 : 100, text: "",
     ...(kind === "history" || kind === "historyStats" ? { chart: baseChart } : {}),
+    ...(kind === "ring" || kind === "bar" ? { gauge: baseGauge } : {}),
     ...(kind === "refresh" || kind === "pin" ? { showLabel: false } : {}),
     ...patch,
   }
@@ -228,6 +233,11 @@ function parseDesign(input: unknown, target: Target): Design | undefined {
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
       ...(item.kind === "shape" && value.geometry ? { geometry: parseGeometry(value.geometry) } : {}),
       ...(item.chart && { chart: parseChart(value.chart) }),
+      ...(item.gauge && {
+        gauge: parseGauge(value.gauge),
+        ...(color(value.track) && { track: color(value.track) }),
+        ...(value.trackOpacity != null && { trackOpacity: clamp(number(value.trackOpacity, 16), 0, 100) }),
+      }),
       ...(item.kind === "historyStats" && chartMetrics.some(m => m === value.metric) ? { metric: value.metric as ChartMetric } : {}),
       size: clamp(number(value.size, item.size), 0, 64),
       align: value.align === "center" || value.align === "right" ? value.align : "left",

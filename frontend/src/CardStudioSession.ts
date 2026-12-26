@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
-import { devicePair, readLayouts, type Design, type Pair, type Target } from "./CardStudioLayout"
+import { devicePair, readLayouts, type Design, type Layer, type Pair, type Target } from "./CardStudioLayout"
+import { sameDesignData } from "./StudioLayers"
 import type { Settings } from "./model"
 
 export const targets = ["overview", "tray", "hover"] as const
@@ -8,20 +9,19 @@ export type History = { before: Revision[]; now: Revision; after: Revision[] }
 const history = (now?: Design): History => ({ before: [], now, after: [] })
 // Drafts may omit default fields or acquire properties in a different order
 // from the parser. Compare their values without serializing each drag frame.
+function normalized(layer: Layer) {
+  return { ...layer, font: layer.font || "", track: layer.track || "", trackOpacity: layer.trackOpacity ?? 16,
+    showLabel: layer.showLabel !== false, showIcon: layer.showIcon !== false }
+}
+
 export function equal(a: Revision, b: Revision) {
   if (a === b) return true
   if (!a || !b || a.width !== b.width || a.height !== b.height || a.radius !== b.radius || a.background !== b.background ||
     a.gradient !== b.gradient || a.ink !== b.ink || a.items.length !== b.items.length ||
-    JSON.stringify(a.outline) !== JSON.stringify(b.outline)) return false
+    !sameDesignData(a.outline, b.outline)) return false
   return a.items.every((l, i) => {
     const r = b.items[i]
-    return l === r || l.kind === r.kind && l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h &&
-      l.size === r.size && l.align === r.align && l.color === r.color && l.bold === r.bold &&
-      JSON.stringify(l.geometry) === JSON.stringify(r.geometry) &&
-      JSON.stringify(l.chart) === JSON.stringify(r.chart) &&
-      l.metric === r.metric &&
-      l.opacity === r.opacity && l.text === r.text && (l.font || "") === (r.font || "") &&
-      (l.showLabel !== false) === (r.showLabel !== false) && (l.showIcon !== false) === (r.showIcon !== false)
+    return l === r || sameDesignData(normalized(l), normalized(r))
   })
 }
 export const histories = (pair?: Pair) => ({

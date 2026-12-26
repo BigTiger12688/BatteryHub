@@ -2,18 +2,22 @@ import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, 
 import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
-  ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
+  ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Maximize, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
   RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind, type PreviewReading } from "./IconLayout"
 import { iconReading } from "./reading"
-import { clamp, fit, fonts, fresh, maxItems, meterFaces, nextId, starter, symbolFaces, words, type Frame } from "./IconPresets"
+import {
+  clamp, denseGauge, fit, fitToCanvas, fonts, fresh, maxItems, meterFaces, nextId, rotatePresetBar, starter,
+  symbolFaces, words, type Frame,
+} from "./IconPresets"
 import { ImageImport } from "./IconImage"
 import { ConfirmAction } from "./Feedback"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
+import { GaugeTools } from "./GaugeTools"
 import { shapeLabel } from "./StudioShape"
-import { changeShape, type Shape } from "./StudioLayers"
+import { changeShape, gaugeBounds, sameDesignData, type Shape } from "./StudioLayers"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
@@ -196,6 +200,9 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
         <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
     </>}
     {gauge && <>
+      <GaugeTools value={item.gauge} markers={item.trackAuto} ring={type === "ring"}
+        dense={layout.height === 64 && denseGauge(item)}
+        change={(g, merge) => update(gaugeBounds(item, g, layout.width, layout.height), merge)} />
       <Switch aria-label={t("轨道跟随任务栏")} isSelected={!!item.trackAuto}
         className="w-full" onChange={trackAuto => update({ trackAuto })}>
         <Switch.Content className="w-full justify-between">
@@ -342,11 +349,13 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
     stage.current?.focus({ preventScroll: true })
   }
   function update(patch: Partial<IconLayer>, group?: string) {
+    const pair = patch.gauge && rotatePresetBar(layout, item, patch.gauge, dock)
+    if (pair) return commit(pair)
     const layer = fit(layout, { ...item, ...patch })
-    if (JSON.stringify(layer) === JSON.stringify(item)) return
+    if (sameDesignData(layer, item)) return
     const key = Object.keys(patch)[0]
     const merge = group ? item.id + "/" + group :
-      ["bold", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
+      ["bold", "fitText", "align", "percent", "warning", "icon", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
   function loadPreset(face?: Settings["tray_style"]) {
@@ -409,7 +418,7 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
       return
     }
     const old = initial.current
-    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose({ proceed, switching })
+    if (old.image !== image || !sameDesignData(old.layout, layout)) setConfirmClose({ proceed, switching })
     else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
@@ -476,7 +485,7 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
     if (done) {
       cancelDrag()
       if (next && g.add) insert(next, Math.hypot(dx, dy) < 4)
-      else if (next && JSON.stringify(next) !== JSON.stringify(layout)) commit(next)
+      else if (next && !sameDesignData(next, layout)) commit(next)
     } else setPreview(next)
   }
   function shortcut(e: KeyboardEvent) {
@@ -690,6 +699,8 @@ export function IconStudio({ d, dock, channelTitle, targets, settings, deferred,
                   <div className="icon-tools">
                     <Tool label={t("下移一层")} icon={ArrowDown} disabled={index === 0} onPress={() => reorder(index - 1)} />
                     <Tool label={t("上移一层")} icon={ArrowUp} disabled={index === items.length - 1} onPress={() => reorder(index + 1)} />
+                    <Tool label={t("适配画布")} icon={Maximize} disabled={sameDesignData(item, fitToCanvas(layout, item))}
+                      onPress={() => update(fitToCanvas(layout, item))} />
                     <Tool label={t("复制图层")} icon={Copy} disabled={full} onPress={() => reorder(index + 1, true)} />
                     <Tool label={t("删除图层")} icon={Trash2} danger onPress={remove} />
                   </div>

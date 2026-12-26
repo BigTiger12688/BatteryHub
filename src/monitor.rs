@@ -7,7 +7,7 @@ use super::{
 use chrono::Utc;
 mod icon_layout;
 pub use icon_layout::{
-    ChartStyle, Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image,
+    ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, ShapeSpec, shapes, valid_icon_image,
 };
 mod initial;
 #[cfg(test)]

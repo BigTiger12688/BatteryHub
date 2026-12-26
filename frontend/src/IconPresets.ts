@@ -1,6 +1,6 @@
 import type { IconKind, IconLayer, IconLayout } from "./IconLayout"
 import type { Device, Settings } from "./model"
-import { baseChart, baseShape } from "./StudioLayers.ts"
+import { baseChart, baseGauge, baseShape, type GaugeStyle } from "./StudioLayers.ts"
 
 export type Frame = Pick<IconLayout, "width" | "height">
 export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
@@ -13,6 +13,31 @@ export function fit(frame: Frame, item: IconLayer): IconLayer {
   const w = clamp(item.w, 1, frame.width), h = clamp(item.h, 1, frame.height)
   return { ...item, w, h, x: clamp(item.x, 0, frame.width - w), y: clamp(item.y, 0, frame.height - h) }
 }
+export function fitToCanvas({ width, height }: Frame, item: IconLayer): IconLayer {
+  if (item.kind === "bar") return item.gauge?.vertical
+    ? { ...item, y: 0, h: height } : { ...item, x: 0, w: width }
+  const full = { ...item, x: 0, y: 0, w: width, h: height }
+  if (words(item.kind)) return { ...full, fitText: true, size: Math.min(128, height) }
+  if (item.kind === "history" || (item.kind === "icon" && item.iconFit === "stretch")) return full
+  const ratio = item.kind === "shape" ? item.w / item.h : item.kind === "icon" && item.iconFit === "wide" ? 4/3 : 1
+  const w = Math.max(1, Math.round(Math.min(width, height * ratio)))
+  const h = Math.max(1, Math.round(Math.min(height, width / ratio)))
+  return { ...item, w, h, x: Math.floor((width - w) / 2), y: Math.floor((height - h) / 2) }
+}
+
+// At 100% Windows scaling, a 64-unit design is displayed in a 16px slot.
+// Give feedback for gaps below a pixel while keeping all custom values valid.
+export function denseGauge(item: IconLayer) {
+  const g = item.gauge
+  if (!g || g.segments < 2 || !g.gap) return false
+  const ring = item.kind === "ring"
+  const diameter = Math.min(item.w, item.h)
+  const length = ring ? Math.PI * (diameter - Math.min(item.size, diameter / 2)) * g.span / 360
+    : g.vertical ? item.h : item.w
+  const space = g.gap / 100
+  const pitch = length / 4 / (g.segments - (ring && g.span === 360 ? 0 : space))
+  return pitch * Math.min(space, 1 - space) < .65
+}
 export function nextId(items: IconLayer[]) {
   const ids = new Set(items.map(i => i.id))
   let n = 1
@@ -23,18 +48,57 @@ export function nextId(items: IconLayer[]) {
 export function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string, patch: Partial<IconLayer> = {}) {
   const side = Math.min(layout.width, layout.height)
   const reading = kind === "reading" && !dock
-  const w = reading ? layout.width * .88 : kind === "bar" || words(kind) ? layout.width * .7 : side * .78
-  const h = kind === "bar" ? side * .13 : reading ? side * .8 : words(kind) ? side * .54 : side * .78
+  const main = !dock && !layout.items.length && (kind === "icon" || kind === "ring" || kind === "image")
+  const mark = main ? side : side * .78
+  const w = reading ? layout.width * .88 : kind === "bar" || words(kind) ? layout.width * .7 : mark
+  const h = kind === "bar" ? side * .13 : reading ? side * .8 : words(kind) ? side * .54 : mark
   return fit(layout, {
     kind, id: nextId(layout.items), w, h, x: (layout.width - w) / 2, y: (layout.height - h) / 2,
-    size: kind === "ring" ? (dock ? 4 : 9) : Math.round(side * (reading ? .94 : .42)), bold: true,
+    size: kind === "ring" ? (dock ? 4 : main ? 12 : 9) : Math.round(side * (reading ? .94 : .42)), bold: true,
     ...(words(kind) && { fitText: true }),
+    ...((kind === "ring" || kind === "bar") && { gauge: baseGauge }),
     percent: dock, align: "center", color, track: "#485366", font: fonts[0],
     text: "BT", opacity: 100, radius: 4, icon: null,
     ...(kind === "history" && { chart: { ...baseChart, width: dock ? 2 : 4 },
       w: layout.width * .88, h: layout.height * .68 }),
     warning: kind === "bar" || kind === "reading" || kind === "ring", ...patch,
   })
+}
+
+// Round shared edges in the same 64-unit design grid, including on the taskbar.
+function faceBox(side: number, inset: number) {
+  const edge = (n: number) => Math.round(side * n / 64)
+  return (x: number, y: number, w: number, h: number) => ({
+    x: inset + edge(x), y: inset + edge(y),
+    w: edge(x + w) - edge(x), h: edge(y + h) - edge(y),
+  })
+}
+
+function devicePair(box: ReturnType<typeof faceBox>, vertical: boolean) {
+  return vertical
+    ? { icon: { ...box(0,8,48,48), iconFit: undefined }, bar: box(56,4,8,56) }
+    : { icon: { ...box(0,0,64,48), iconFit: "wide" as const }, bar: box(4,56,56,8) }
+}
+
+// Only rearrange the original preset pair. A manually positioned layer, a second
+// icon or a different canvas must keep its independent geometry.
+export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: GaugeStyle, dock: boolean) {
+  if (bar.kind !== "bar" || gauge.vertical === !!bar.gauge?.vertical) return
+  const { height, width, items } = layout
+  const side = dock ? ({26:20, 34:26, 42:31} as Record<number, number>)[height]
+    : width === 64 && height === 64 ? 64 : 0
+  if (!side || width < height) return
+  const icons = items.filter(l => l.kind === "icon")
+  if (icons.length !== 1 || items.filter(l => l.kind === "bar").length !== 1) return
+  const icon = icons[0]
+  const box = faceBox(side, Math.floor((height - side) / 2))
+  const current = devicePair(box, !gauge.vertical)
+  const matches = (l: IconLayer, r: ReturnType<typeof box>) =>
+    l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h
+  if (!matches(bar, current.bar) || !matches(icon, current.icon) || icon.iconFit !== current.icon.iconFit) return
+  const next = devicePair(box, gauge.vertical)
+  return { ...layout, items: items.map(l => l === icon ? { ...l, ...next.icon }
+    : l === bar ? { ...l, ...next.bar, gauge } : l) }
 }
 
 // Translate a built-in face to ordinary, independently selectable layers.
@@ -58,12 +122,7 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
   function put(kind: IconKind, patch: Partial<IconLayer>) {
     layout.items.push(fresh(layout, kind, dock, color, patch))
   }
-  // Round shared edges, not lengths, in the same 64-unit design grid.
-  function box(x: number, y: number, w: number, h: number) {
-    const edge = (n: number) => Math.round(side * n / 64)
-    return { x: inset + edge(x), y: inset + edge(y),
-      w: edge(x + w) - edge(x), h: edge(y + h) - edge(y) }
-  }
+  const box = faceBox(side, inset)
   const size = (n: number) => Math.max(1, Math.round(side * n / 64))
   const full = box(0,0,64,64)
   if (image && !preset) put("image", full)
@@ -71,10 +130,12 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
     case "glyph":
       put("icon", { ...full, icon: deviceIcon, warning: true, tone: "adaptive" })
       break
-    case "device":
-      put("icon", { ...box(0,0,64,48), icon: deviceIcon, tone: "foreground", iconFit: "wide" })
-      put("bar", { ...box(4,56,56,8), radius: size(4), tone: "adaptive", trackAuto: true })
+    case "device": {
+      const pair = devicePair(box, false)
+      put("icon", { ...pair.icon, icon: deviceIcon, tone: "foreground" })
+      put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true })
       break
+    }
     case "ring":
       put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })
       break

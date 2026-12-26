@@ -72,6 +72,28 @@ impl ChartStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GaugeStyle {
+    pub vertical: bool,
+    pub reverse: bool,
+    /// Degrees clockwise from twelve o'clock.
+    pub start: u16,
+    pub span: u16,
+    pub segments: u8,
+    /// Percentage of each segment's pitch.
+    pub gap: u8,
+    pub markers: bool,
+}
+
+impl GaugeStyle {
+    fn valid(&self) -> bool {
+        self.start < 360
+            && (15..=360).contains(&self.span)
+            && (1..=40).contains(&self.segments)
+            && self.gap <= 70
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconLayout {
     pub version: u8,
@@ -89,6 +111,8 @@ pub struct IconLayer {
     pub geometry: Option<Geometry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<ChartStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge: Option<GaugeStyle>,
     pub x: u16,
     pub y: u16,
     pub w: u16,
@@ -167,6 +191,9 @@ impl IconLayout {
                         Some(chart) => layer.kind == "history" && chart.valid(),
                         None => layer.kind != "history",
                     }
+                    && layer
+                        .gauge
+                        .is_none_or(|g| matches!(layer.kind.as_str(), "bar" | "ring") && g.valid())
                     && layer
                         .geometry
                         .as_ref()
@@ -248,6 +275,7 @@ mod tests {
                 kind: (*kind).into(),
                 geometry: None,
                 chart: None,
+                gauge: None,
                 x: 0,
                 y: 0,
                 w: width,
@@ -276,6 +304,47 @@ mod tests {
             width,
             height,
             items,
+        }
+    }
+
+    #[test]
+    fn gauges_validate_before_applying_and_round_trip_per_surface() {
+        let style = super::GaugeStyle {
+            vertical: true,
+            reverse: true,
+            start: 359,
+            span: 320,
+            segments: 13,
+            gap: 35,
+            markers: true,
+        };
+        for (w, h, dock) in [(64, 64, false), (124, 34, true)] {
+            let mut layout = layout(w, h, &["bar", "ring", "reading"]);
+            assert!(layout.valid(dock));
+            layout.items[0].gauge = Some(style);
+            layout.items[1].gauge = Some(super::GaugeStyle {
+                markers: false,
+                ..style
+            });
+            assert!(layout.valid(dock));
+            let data = serde_json::to_value(&layout).unwrap();
+            let restored: IconLayout = serde_json::from_value(data.clone()).unwrap();
+            assert_eq!(restored, layout);
+            layout.items[2].gauge = Some(style);
+            assert!(!layout.valid_draft(dock));
+            for (field, bad) in [
+                ("gap", 71),
+                ("start", 360),
+                ("span", 14),
+                ("span", 361),
+                ("segments", 0),
+                ("segments", 41),
+            ] {
+                let mut invalid = data.clone();
+                invalid["items"][1]["gauge"][field] = bad.into();
+                let wrong: IconLayout = serde_json::from_value(invalid).unwrap();
+                assert!(!wrong.valid(dock), "{field}={bad}");
+            }
         }
     }
 
