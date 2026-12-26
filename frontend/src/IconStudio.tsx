@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { AlertDialog, Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
@@ -7,7 +7,7 @@ import {
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { ImageImport } from "./IconImage"
-import { saveShortcut, useDesignDrag } from "./useDesignDrag"
+import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { useNavigationGuard } from "./NativeNavigation"
 import { IconPicker } from "./ProfileEditor"
 import { localizeMessage, t } from "./i18n"
@@ -25,7 +25,7 @@ type Props = {
 type Draft = { layout: IconLayout; image: string | null }
 type Frame = Pick<IconLayout, "width" | "height">
 type Drag = {
-  x: number; y: number
+  x: number; y: number; left: number; top: number
   add?: IconKind; move?: IconLayer; edge?: string
 }
 const labels: Record<IconKind, [LucideIcon, string]> = {
@@ -229,7 +229,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
   const [preview, setPreview] = useState<IconLayout>()
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind }>()
   const stage = useRef<HTMLDivElement>(null)
-  const { drag, begin, cancel: cancelDrag } = useDesignDrag<Drag>(() => {
+  const { drag, begin, cancel: cancelDrag, followScroll } = useDesignDrag<Drag>(() => {
     setPreview(undefined)
     setGhost(undefined)
   })
@@ -253,13 +253,31 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
 
   // Zoom the work area independently of the Windows-size preview. Keep a
   // selected layer in view without snapping the viewport on each edit.
-  useLayoutEffect(() => {
+  function frameLayer(layer?: IconLayer, reveal = false) {
     const art = stage.current, space = art?.parentElement
     if (!art || !space) return
-    const x = item ? (item.x + item.w / 2) / width : .5
-    const y = item ? (item.y + item.h / 2) / height : .5
+    const x = layer ? (layer.x + layer.w / 2) / width : .5
+    // For an oversized layer keep the upper edge and its grip accessible.
+    const y = layer ? art.clientHeight * layer.y / height
+      + Math.min(art.clientHeight * layer.h / height / 2, space.clientHeight / 2 - 20)
+      : art.clientHeight / 2
     space.scrollLeft = art.offsetLeft + art.clientWidth * x - space.clientWidth / 2
-    space.scrollTop = art.offsetTop + art.clientHeight * y - space.clientHeight / 2
+    space.scrollTop = art.offsetTop + y - space.clientHeight / 2
+    if (reveal) {
+      art.focus({ preventScroll: true })
+      space.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" })
+    }
+  }
+  const refit = useEffectEvent(() => {
+    if (!drag.current) frameLayer(item)
+  })
+  useLayoutEffect(() => {
+    const port = stage.current?.parentElement
+    if (!port) return
+    refit()
+    const observer = new ResizeObserver(refit)
+    observer.observe(port)
+    return () => observer.disconnect()
   }, [zoom])
 
   async function save() {
@@ -328,11 +346,12 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     const placed = fit(layout, { ...layer, x: x - layer.w / 2, y: y - layer.h / 2 })
     return { ...layout, items: [...items, placed] }
   }
-  function insert(next: IconLayout) {
+  function insert(next: IconLayout, reveal = true) {
     if (full) return
     commit(next)
     select(next.items.at(-1)?.id)
     stage.current?.focus({ preventScroll: true })
+    if (reveal) frameLayer(next.items.at(-1), true)
   }
   useNavigationGuard((to, next) => {
     if (deferred && to === "device:" + d.key) return
@@ -352,32 +371,56 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
-    if (!stage.current || !begin(e, { x: e.clientX, y: e.clientY, ...changes }, stage.current)) return
+    if (!stage.current) return
+    const { left, top } = stage.current.getBoundingClientRect()
+    if (!begin(e, { x: e.clientX, y: e.clientY, left, top, ...changes }, stage.current)) return
+    followScroll(() => move(e, false))
     stage.current.focus({ preventScroll: true })
     if (changes.move) select(changes.move.id)
+  }
+  // On short displays, reveal the clipped work area before panning its
+  // zoomed contents. Don't scroll horizontally under a palette drag.
+  function scrollAtEdge(e: PointerEvent, port: HTMLElement, pane: HTMLElement, adding: boolean) {
+    const view = port.getBoundingClientRect(), clip = pane.getBoundingClientRect()
+    if (adding && (e.clientX < view.left || e.clientX > view.right)) return
+    const step = edgeStep(e.clientY, clip.top, clip.bottom)
+    const shift = Math.round(step > 0
+      ? Math.min(step, Math.max(0, view.bottom - clip.bottom))
+      : Math.max(step, Math.min(0, view.top - clip.top)))
+    if (shift) {
+      pane.scrollTop += shift
+      return
+    }
+    if (adding && (e.clientY < view.top || e.clientY > view.bottom)) return
+    const x = edgeStep(e.clientX, view.left, view.left + port.clientWidth)
+    const y = edgeStep(e.clientY, view.top, view.top + port.clientHeight)
+    if (x || y) port.scrollBy({ left: x, top: y, behavior: "instant" })
   }
   // Pointer events and getBoundingClientRect share logical coordinates.
   // Always derive from the original layer, never a rounded previous frame.
   function move(e: PointerEvent, done: boolean) {
     const g = drag.current
+    if (!g || g.id !== e.pointerId) return
+    const port = stage.current?.parentElement, pane = port?.closest<HTMLElement>(".icon-body")
     const rect = stage.current?.getBoundingClientRect()
-    if (!g || g.id !== e.pointerId || !rect?.width || !rect.height) return
+    if (!port || !pane || !rect?.width || !rect.height) return
     const dx = e.clientX - g.x, dy = e.clientY - g.y
+    if (!done) followScroll(() => move(e, false), Math.hypot(dx, dy) >= 4
+      ? () => scrollAtEdge(e, port, pane, !!g.add) : undefined)
     let next: IconLayout | undefined
     if (g.add) {
-      const viewport = stage.current!.parentElement!.getBoundingClientRect()
       const inside = (r: DOMRect) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
       if (Math.hypot(dx, dy) < 4) {
         if (done) next = add(g.add)
-      } else if (inside(rect) && inside(viewport)) {
+      } else if (inside(rect) && inside(port.getBoundingClientRect()) && inside(pane.getBoundingClientRect())) {
         next = add(g.add, (e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
       }
       setGhost(next ? undefined : { x: e.clientX + 12, y: e.clientY + 8, kind: g.add })
     } else if (g.move) {
       const l = g.move
       const multiplier = e.shiftKey ? 4 : 1
-      const x = Math.round(dx * width / rect.width / multiplier) * multiplier
-      const y = Math.round(dy * height / rect.height / multiplier) * multiplier
+      const x = Math.round((dx + g.left - rect.left) * width / rect.width / multiplier) * multiplier
+      const y = Math.round((dy + g.top - rect.top) * height / rect.height / multiplier) * multiplier
       let changed: IconLayer
       if (g.edge) {
         const left = g.edge.includes("w") ? clamp(l.x + x, 0, l.x + l.w - 1) : l.x
@@ -390,7 +433,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     }
     if (done) {
       cancelDrag()
-      if (next && g.add) insert(next)
+      if (next && g.add) insert(next, Math.hypot(dx, dy) < 4)
       else if (next && JSON.stringify(next) !== JSON.stringify(layout)) commit(next)
     } else setPreview(next)
   }
@@ -424,6 +467,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
         const y = key === "arrowup" ? -step : key === "arrowdown" ? step : 0
         update(e.altKey ? { w: clamp(item.w + x, 1, width - item.x), h: clamp(item.h + y, 1, height - item.y) }
           : { x: item.x + x, y: item.y + y })
+        revealLayer(stage)
       }
     }
   }
@@ -485,7 +529,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
                   {items.map((l, i) => {
                     const Icon = labels[l.kind][0]
                     return <button key={l.id} type="button" data-layer-id={l.id} aria-pressed={l.id === selected}
-                      onClick={() => { select(l.id); stage.current?.focus({ preventScroll: true }) }}>
+                      onClick={() => { select(l.id); frameLayer(l, true) }}>
                       <Icon size={15} /><span>{l.kind === "text" && l.text || nameOf(l.kind)}</span><small>{i + 1}</small>
                     </button>
                   }).reverse()}
@@ -548,7 +592,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
                     <Tool label={t("复制图层")} icon={Copy} disabled={full} onPress={() => reorder(index + 1, true)} />
                     <Tool label={t("删除图层")} icon={Trash2} danger onPress={remove} />
                   </div>
-                  <Properties key={item.id} layout={layout} item={item} image={image} update={update}
+                  <Properties key={item.id} layout={layout} item={preview?.items[index] ?? item} image={image} update={update}
                     baseIcon={baseIcon} picture={v => commit(layout, "", v)} />
                 </>}
               </section>

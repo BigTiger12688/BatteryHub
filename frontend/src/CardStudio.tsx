@@ -9,7 +9,7 @@ import {
   Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
-import { saveShortcut, useDesignDrag } from "./useDesignDrag"
+import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
 import type { Device, Snapshot } from "./model"
 import {
@@ -290,7 +290,7 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
 
 type Gesture = {
   origin: Point; base: Design
-  top: number
+  left: number; top: number
   resize?: { zoom: number; minHeight: number; stageTop: number }
   add?: Kind; at?: number; corner?: string; point?: number
 }
@@ -313,9 +313,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind }>()
   const stage = useRef<HTMLDivElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
-  const scrollFrame = useRef(0)
-  const { drag, begin, cancel } = useDesignDrag<Gesture>(() => {
-    cancelAnimationFrame(scrollFrame.current)
+  const { drag, begin, cancel, followScroll } = useDesignDrag<Gesture>(() => {
     setPreview(undefined)
     setGhost(undefined)
   })
@@ -425,16 +423,19 @@ export function CardStudio({ snap, session, hoverDevice }: {
     item.y = y - item.h / 2
     return { ...base, items: [...base.items, fit(item, target, base.height, base.width)] }
   }
-  function insert(next: Design) {
+  function insert(next: Design, reveal = true) {
     update(next)
     select(next.items.length - 1)
     stage.current?.focus({ preventScroll: true })
+    if (reveal) revealLayer(stage)
   }
   function start(e: PointerEvent, action: Partial<Gesture>) {
-    if (!stage.current || !begin(e, {
-      origin: [e.clientX, e.clientY], top: stage.current.getBoundingClientRect().top,
-      base: design, ...action,
+    if (!stage.current) return
+    const { left, top } = stage.current.getBoundingClientRect()
+    if (!begin(e, {
+      origin: [e.clientX, e.clientY], left, top, base: design, ...action,
     }, stage.current)) return
+    followScroll(() => move(e, false))
     stage.current.focus({ preventScroll: true })
     if (action.at != null) select(action.at)
   }
@@ -444,23 +445,17 @@ export function CardStudio({ snap, session, hoverDevice }: {
     const pane = stage.current?.closest(".workspace")
     if (!pane || pane.scrollHeight <= pane.clientHeight) return
     const { top, bottom } = pane.getBoundingClientRect()
-    const step = clamp((Math.min(0, e.clientY - top - 28) + Math.max(0, e.clientY - bottom + 28)) / 2, -15, 15)
-    if (!step) return
-    scrollFrame.current = requestAnimationFrame(() => {
-      if (!stage.current || drag.current?.id !== e.pointerId) return
-      const before = pane.scrollTop
-      pane.scrollTop += step
-      if (pane.scrollTop !== before) move(e, false)
-    })
+    const step = edgeStep(e.clientY, top, bottom)
+    if (step) pane.scrollTop += step
   }
   function move(e: PointerEvent, end: boolean) {
     const g = drag.current
+    if (!g || e.pointerId !== g.id) return
     const box = stage.current?.getBoundingClientRect()
-    if (!g || !box?.width || !box.height || e.pointerId !== g.id) return
+    if (!box?.width || !box.height) return
     const { base, origin, point, at } = g
     const dx = e.clientX - origin[0], dy = e.clientY - origin[1]
-    cancelAnimationFrame(scrollFrame.current)
-    if (!end && Math.hypot(dx, dy) >= 4) scrollAtEdge(e)
+    if (!end) followScroll(() => move(e, false), Math.hypot(dx, dy) >= 4 ? () => scrollAtEdge(e) : undefined)
     const x = (e.clientX - box.left) * w / box.width
     const y = (e.clientY - box.top) * base.height / box.height
     let next: Design | undefined
@@ -488,7 +483,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
       const items = base.items.slice()
       const item = { ...items[at] }
       const grid = e.shiftKey ? 8 : 1
-      const shiftX = Math.round(dx * w / box.width / grid) * grid
+      const shiftX = Math.round((dx + g.left - box.left) * w / box.width / grid) * grid
       const shiftY = Math.round((dy + g.top - box.top) * base.height / box.height / grid) * grid
       if (g.corner) {
         if (g.corner.includes("w")) {
@@ -511,7 +506,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
     if (end) {
       cancel()
       if (next && !equal(base, next)) {
-        if (g.add) insert(next)
+        if (g.add) insert(next, Math.hypot(dx, dy) < 4)
         else update(next)
       }
     } else setPreview(next)
@@ -542,6 +537,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
       } else return
       e.preventDefault()
       update({ ...design, items }, key.startsWith("arrow") ? "move" + index : "")
+      if (key.startsWith("arrow")) revealLayer(stage)
     }
   }
   const title = tr("卡片画布", "Card canvas")
@@ -724,7 +720,10 @@ export function CardStudio({ snap, session, hoverDevice }: {
           </p>
         </div>
         <Inspector key={JSON.stringify([scope, target])} design={design} index={index} target={target}
-          update={update} select={select} scale={scale} setScale={setScale} />
+          update={update} select={i => {
+            select(i)
+            if (i >= 0) revealLayer(stage)
+          }} scale={scale} setScale={setScale} />
       </div>
       {ghost && createPortal(<div className="studio-ghost" style={{ left: ghost.x + 10, top: ghost.y + 10 }}>
         {name(ghost.kind, target)}

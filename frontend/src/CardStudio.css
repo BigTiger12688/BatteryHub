@@ -158,6 +158,7 @@
   background: transparent;
 }
 .studio-art .studio-hit:not(:disabled) {
+  scroll-margin: 22px 8px;
   cursor: grab;
 }
 .studio-art .studio-hit:active {
