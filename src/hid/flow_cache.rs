@@ -8,6 +8,8 @@ struct Cached {
     at: Instant,
     delay: u16,
     value: Option<Device>,
+    // After a timeout keep only the key needed to identify skipped polls.
+    last_key: Option<String>,
     // None after the first reply, even if a later request times out.
     unanswered: Option<u8>,
 }
@@ -28,12 +30,30 @@ pub(super) fn poll(
     let [hit, miss] = flow.cache?;
     let mut unanswered = Some(0u8);
     let mut last = None;
+    let mut last_key = None;
     if let Some(saved) = CACHE.lock().ok()?.get(&path)
         && &saved.flow == flow
     {
         if saved.at.elapsed().as_secs() < u64::from(saved.delay) {
-            return replay(&saved.value);
+            let until = saved.at + std::time::Duration::from_secs(saved.delay.into());
+            return match replay(&saved.value) {
+                Some(mut d) => {
+                    d.recheck_at = Some(until);
+                    Some(d)
+                }
+                None => saved
+                    .last_key
+                    .clone()
+                    .map(|key| Device::cooldown(key, until)),
+            };
         }
+        last_key = saved
+            .value
+            .as_ref()
+            .map(|d| &d.key)
+            .filter(|k| !k.is_empty())
+            .or(saved.last_key.as_ref())
+            .cloned();
         unanswered = saved.unanswered;
         if hit > 0 && flow.first_attempts.is_some() {
             last = replay(&saved.value);
@@ -68,12 +88,16 @@ pub(super) fn poll(
             }
         }
     };
+    if value.is_some() {
+        last_key = None;
+    }
     CACHE.lock().ok()?.insert(
         path,
         Cached {
             flow: flow.clone(),
             at: Instant::now(),
             delay,
+            last_key,
             value: value.clone(),
             unanswered,
         },
@@ -157,6 +181,27 @@ mod tests {
             assert!(asked);
         }
         CACHE.lock().unwrap().remove(&path);
+    }
+
+    #[test]
+    fn cache_miss_cannot_be_recounted_on_each_early_scan() {
+        let flow = engine::BASE.configs.load("320F:5048").unwrap().flows[0].clone();
+        let path = String::from("test-periodic-miss");
+        let d = Device {
+            key: flow.key.clone(),
+            percent: 63,
+            charging: true,
+            ..Default::default()
+        };
+        poll(path.clone(), &flow, || Some(d.clone())).unwrap();
+        CACHE.lock().unwrap().get_mut(&path).unwrap().at -= Duration::from_secs(601);
+        assert!(poll(path.clone(), &flow, || None).is_none());
+        let wait =
+            poll(path.clone(), &flow, || panic!("not due")).expect("remember a timed-out query");
+        assert_eq!(wait.key, d.key);
+        assert!(wait.replayed && !wait.live() && !wait.charging);
+        assert_eq!(wait.percent, -1);
+        assert_eq!(CACHE.lock().unwrap().remove(&path).unwrap().delay, 600);
     }
 
     #[test]

@@ -133,15 +133,17 @@ fn poll_gate(
         let sec = retry_sec.get(g.failures).or_else(|| retry_sec.last())?;
         g.next = now + Duration::from_secs(u64::from(*sec).max(minimum));
         g.failures = g.failures.saturating_add(1);
+        // One failed exchange must reach the meter as a failure. Returning
+        // a synthetic status here also reused stale charge and signal bits.
+        return None;
     }
-    let mut last = g.last.clone()?;
-    if g.failures == 0 {
-        last.replayed = true;
+    let last = g.last.as_ref()?;
+    if g.failures > 0 {
+        return Some(Device::cooldown(last.key.clone(), g.next));
     }
-    if g.failures > 0 && last.connected {
-        last.asleep = true;
-        last.percent = -1;
-    }
+    let mut last = last.clone();
+    last.replayed = true;
+    last.recheck_at = Some(g.next);
     Some(last)
 }
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
@@ -212,16 +214,111 @@ mod tests {
             Some(resumed)
         );
         let next = now + Duration::from_secs(30);
-        assert!(
-            poll_gate(&mut gate, next, 30, &[180], || None)
-                .unwrap()
-                .asleep
-        );
+        assert!(poll_gate(&mut gate, next, 30, &[180], || None).is_none());
         assert_eq!(
             (gate.failures, gate.next),
             (1, next + Duration::from_secs(180))
         );
     }
+    #[test]
+    fn missed_scheduled_reply_is_counted_once_and_cannot_replay_charge_or_confirm_loss() {
+        use crate::monitor::{Feed, LinkSchedule, Monitor};
+        let start = Instant::now();
+        let wall = 1_760_000_000;
+        let at = |s| start + Duration::from_secs(s);
+        let mut gate = Gate {
+            next: start,
+            failures: 0,
+            last: None,
+            policy: (60, Default::default()),
+        };
+        let level = Device {
+            key: "wireless:headset".into(),
+            kind: "headset".into(),
+            charging: true,
+            millivolts: 3990,
+            grace_sec: 0,
+            percent: 67,
+            ..Default::default()
+        };
+        let mut m = Monitor::default();
+        let read = |s, g: &mut Gate, sample: Option<Device>| {
+            poll_gate(g, at(s), 60, &[120, 240], || sample)
+        };
+        let first = read(0, &mut gate, Some(level.clone())).unwrap();
+        m.receive(Feed::Standard, vec![first], wall);
+        let miss = read(60, &mut gate, None);
+        assert!(
+            miss.is_none(),
+            "a timeout must be metered as a missed HID request"
+        );
+        m.receive(Feed::Standard, vec![], wall + 60);
+        assert!(m.needs_confirmation(Feed::Standard));
+        let mut jobs = LinkSchedule::default();
+        assert_eq!(jobs.next(&mut m, at(60), false, at(360)), at(62));
+        jobs.inventory(at(62));
+        for sec in [62, 75, 120, 179] {
+            let waiting = poll_gate(&mut gate, at(sec), 60, &[120, 240], || {
+                panic!("queried early")
+            })
+            .unwrap();
+            assert!(waiting.replayed && !waiting.live() && !waiting.charging && !waiting.asleep);
+            assert_eq!(waiting.millivolts, 0);
+            let now = wall + sec as i64;
+            assert!(m.receive(Feed::Standard, vec![waiting], now).is_empty());
+            let d = &m.devices[0];
+            assert!(d.connected && !d.charging && !d.live());
+            assert_eq!((d.percent, d.cached_at), (67, Some(wall)));
+            assert_eq!(m.history.summary(d, now, 1).count, 1);
+            assert!(m.needs_confirmation(Feed::Standard));
+            assert_eq!(jobs.next(&mut m, at(sec), false, at(360)), at(180));
+        }
+        let recovered = read(
+            180,
+            &mut gate,
+            Some(Device {
+                charging: false,
+                percent: 69,
+                ..level.clone()
+            }),
+        )
+        .unwrap();
+        m.receive(Feed::Standard, vec![recovered], wall + 180);
+        assert!(!m.needs_confirmation(Feed::Standard));
+        let report = m.analysis(&m.devices[0].key);
+        let recent = report["batteries"][0]["recent"].as_array().unwrap();
+        let raw = recent.last().unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!(raw["raw"], 69);
+        assert_eq!(raw["time"], wall + 180);
+        assert!(!m.devices[0].charging && m.devices[0].live());
+        // This single noncharging uptick must be visible to analysis, not
+        // confirmed by any of the earlier scheduler placeholders.
+        assert_eq!(raw["reason"], "confirmRise");
+        assert_eq!(m.minimum(), Some(67));
+        assert_eq!(jobs.next(&mut m, at(181), false, at(360)), at(360));
+        let falling = read(
+            240,
+            &mut gate,
+            Some(Device {
+                charging: false,
+                percent: 66,
+                ..level
+            }),
+        )
+        .unwrap();
+        m.receive(Feed::Standard, vec![falling], wall + 240);
+        assert_eq!(m.minimum(), Some(66));
+        assert!(read(300, &mut gate, None).is_none());
+        m.receive(Feed::Standard, vec![], wall + 300);
+        assert!(read(420, &mut gate, None).is_none());
+        m.receive(Feed::Standard, vec![], wall + 420);
+        assert!(!m.devices[0].connected);
+        assert!(!m.needs_confirmation(Feed::Standard));
+        assert_eq!(m.devices[0].cached_at, Some(wall + 240));
+        assert_eq!((gate.failures, gate.next), (2, at(660)));
+    }
+
     #[test]
     fn each_radio_file_resolves_locally_and_round_trips() {
         let doc: serde_json::Value =

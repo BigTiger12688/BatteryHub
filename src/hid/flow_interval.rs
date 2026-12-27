@@ -133,6 +133,7 @@ struct Timer {
     until: Instant,
     scope: Option<Scope>,
     peer: Option<Peer>,
+    measured: bool,
     waiting: bool,
 }
 impl Timer {
@@ -167,17 +168,15 @@ impl Timers {
         now: Instant,
         peer: &Peer,
     ) -> Option<Device> {
-        self.next
+        let until = self
+            .next
             .iter()
-            .any(|(route, t)| {
+            .filter(|(route, t)| {
                 now < t.until && t.covers(route, path, group) && t.peer.as_ref() == Some(peer)
             })
-            .then(|| Device {
-                key: peer.key.clone(),
-                connected: false,
-                replayed: true,
-                ..Device::default()
-            })
+            .map(|(_, t)| t.until)
+            .max()?;
+        Some(Device::cooldown(peer.key.clone(), until))
     }
     fn postpone(&mut self, path: &str, group: Option<&Scope>, peer: &Peer) -> bool {
         if !self.away.contains(&peer.pair) {
@@ -185,7 +184,10 @@ impl Timers {
         }
         let mut hold = false;
         for (route, timer) in &mut self.next {
-            if timer.covers(route, path, group) && timer.peer.as_ref() == Some(peer) {
+            if timer.measured
+                && timer.covers(route, path, group)
+                && timer.peer.as_ref() == Some(peer)
+            {
                 timer.waiting = true;
                 hold = true;
             }
@@ -219,12 +221,17 @@ impl Timers {
         // A missed reply delays this interface but must not block its
         // alternative. Explicit minimum protocol intervals always apply.
         let scope = scope.filter(|v| valid || matches!(v, Scope::Minimum(_)));
+        // A previously identified route can signal its own cooldown after a
+        // miss. It cannot authorize a new idle delay until it answers again.
+        let peer = peer
+            .filter(|p| valid || self.next.get(&path).and_then(|old| old.peer.as_ref()) == Some(p));
         self.next.insert(
             path,
             Timer {
                 until,
                 scope,
-                peer: peer.filter(|_| valid),
+                peer,
+                measured: valid,
                 waiting: false,
             },
         );
@@ -496,7 +503,11 @@ mod tests {
             Some(peer.clone()),
         );
         assert!(!times.due("A2", Some(&original), next));
-        assert!(times.pending("A2", Some(&original), next, &peer).is_none());
+        let wait = times.pending("A2", Some(&original), next, &peer).unwrap();
+        assert_eq!(wait.recheck_at, Some(next + Duration::from_secs(300)));
+        assert!(wait.replayed && !wait.live() && !wait.charging);
+        times.update_idle(&[pair].into());
+        assert!(!times.postpone("A", Some(&original), &peer));
         times.sync(&|key| key != "A");
         assert!(times.due("A", Some(&original), next));
     }

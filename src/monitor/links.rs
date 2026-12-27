@@ -91,6 +91,12 @@ impl LinkSchedule {
                 Some((old, at)) if old == reason || reason == Reason::Wake => at.min(now + delay),
                 _ => now + delay,
             };
+            // A timed reader could not yet repeat a missing observation.
+            // Leave inventory and physical changes free to run meanwhile.
+            let due = match (reason, d.recheck_at) {
+                (Reason::Confirm, Some(at)) => due.max(at),
+                _ => due,
+            };
             if prior != Some((reason, due)) {
                 self.pending.insert(d.key.clone(), (reason, due));
             }
@@ -150,6 +156,36 @@ mod tests {
             m.observed_inputs.insert(key.into());
         }
         (m, LinkSchedule::default(), Instant::now())
+    }
+
+    #[test]
+    fn recheck_deadline_is_local_to_a_confirmation_and_never_hides_hardware_events() {
+        let (mut m, mut jobs, start) = setup();
+        let at = |s| start + Duration::from_secs(s);
+        let a = (7, 0);
+        let b = (7, 1);
+        for key in ["a", "b"] {
+            m.checking[Feed::Standard as usize].insert(key.into(), 100);
+        }
+        let exposed = m.devices[0].external_reading();
+        m.devices[0].recheck_at = Some(at(120));
+        assert_eq!(m.devices[0].external_reading(), exposed);
+        assert_eq!(jobs.next(&mut m, start, false, at(60)), at(2));
+        let first = jobs.plan(&m, at(2), &BTreeSet::new(), false);
+        assert_eq!(first.hid.pairs, [b].into());
+        m.checking[Feed::Standard as usize].remove("b");
+        for sec in 3..60 {
+            assert_eq!(jobs.next(&mut m, at(sec), false, at(60)), at(60));
+        }
+        jobs.inventory(at(60));
+        assert_eq!(jobs.next(&mut m, at(61), false, at(150)), at(120));
+        let explicit = jobs.plan(&m, at(62), &[a].into(), false);
+        assert_eq!(explicit.hid.pairs, [a].into());
+        assert_eq!(jobs.next(&mut m, at(63), false, at(150)), at(120));
+        assert_eq!(
+            jobs.plan(&m, at(120), &BTreeSet::new(), false).hid.pairs,
+            [a].into()
+        );
     }
 
     #[test]

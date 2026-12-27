@@ -1444,7 +1444,17 @@ impl Monitor {
             if !d.replayed {
                 return true;
             }
-            if known.find(&self.devices, &d.key).is_some() {
+            if let Some(index) = known.find(&self.devices, &d.key) {
+                let old = &mut self.devices[index];
+                if feed == Feed::Standard
+                    && d.recheck_at.is_some()
+                    && self.checking[feed as usize].contains_key(&d.key)
+                    && !old.live()
+                    && old.usb_id == d.usb_id
+                    && !crate::hid::distinct_identity(old, d)
+                {
+                    old.recheck_at = d.recheck_at;
+                }
                 if d.poll_deferred {
                     deferred.insert(d.key.clone());
                 }
@@ -1670,6 +1680,7 @@ impl Monitor {
                 checking.insert(old.key.clone(), prior.unwrap_or(now));
                 let mut pending = disconnect(old);
                 pending.connected = true;
+                pending.recheck_at = current.recheck_at;
                 pending.no_response = current.no_response || current.radio_silent;
                 pending.detail.clear();
                 pending.millivolts = 0;

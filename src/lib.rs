@@ -134,6 +134,10 @@ pub struct Device {
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
     pub replayed: bool,
+    /// Earliest useful follow-up on this attachment, supplied by a
+    /// scheduler replay. Never persist a monotonic clock or export it.
+    #[serde(skip)]
+    pub recheck_at: Option<std::time::Instant>,
     /// The poll was due but no transfer could run. Keep the previous link
     /// decision and mark its last measurement stale, even without I/O stats.
     #[serde(skip)]
@@ -211,6 +215,7 @@ impl Default for Device {
             cached_at: None,
             cached_property: false,
             replayed: false,
+            recheck_at: None,
             poll_deferred: false,
             inventory_incomplete: false,
             input_id: None,
@@ -256,6 +261,16 @@ impl Device {
     pub(crate) fn discharge_unconfirmed(&self) -> bool {
         use windows_devices::host::Supply;
         !self.charging && matches!(self.system_power, Some(Supply::External | Supply::Unknown))
+    }
+
+    pub(crate) fn cooldown(key: String, until: std::time::Instant) -> Self {
+        Self {
+            key,
+            connected: false,
+            replayed: true,
+            recheck_at: Some(until),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn deferred(key: String) -> Self {
