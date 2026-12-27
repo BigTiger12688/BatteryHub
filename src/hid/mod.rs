@@ -298,13 +298,16 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
     let Ok(api) = discovery::api() else {
         return false;
     };
+    if !traffic::inventory_live() {
+        return false;
+    }
     let excluded = safety::inventory(&api, hardware);
     if traffic::refresh_inventory() {
         events::sync_receivers(&api);
         power::sync(&api);
     }
     sync_transports(&api, hardware);
-    if hardware != hotplug_revision() {
+    if !traffic::inventory_live() || hardware != hotplug_revision() {
         return false;
     }
     let Some(notifications) = rapoo::arm(&api, poll_targets(&api)) else {
@@ -320,6 +323,9 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
         .collect();
     flow::interval::prefer_status_routes(&mut targets);
     for info in targets {
+        if !traffic::inventory_live() {
+            return false;
+        }
         if let Some(device) = single(&api, info)
             && tx.send(device.with_hid(info)).is_err()
         {
@@ -327,6 +333,9 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
         }
     }
     logitech::poll(&api, &tx);
+    if !traffic::inventory_live() {
+        return false;
+    }
     vendor::poll_receivers(&api, &tx);
     shared::poll_slots(&api, &tx);
     flow::slots::poll(&api, &tx);

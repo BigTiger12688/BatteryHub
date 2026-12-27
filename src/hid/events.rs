@@ -492,7 +492,7 @@ fn receive(
     // the existing listener will wake the event loop on the next frame.
     // Standalone scans have no event loop and keep their normal wait.
     if !wait.is_zero() && sample.should_wait(super::power::async_delivery()) {
-        let left = wait.saturating_sub(opened.elapsed());
+        let left = super::traffic::inventory_wait(wait.saturating_sub(opened.elapsed()));
         if !left.is_zero() {
             sample = w
                 .changed
@@ -500,9 +500,10 @@ fn receive(
                 .ok()?
                 .0;
         }
-        sample.waited_for_silent_source = sample.missing();
+        sample.waited_for_silent_source = sample.missing() && super::traffic::inventory_live();
     }
-    if !w.running() {
+    // An expired scan must not claim a newly arrived passive frame.
+    if !w.running() || !super::traffic::inventory_live() {
         return None;
     }
     sample.full(peer)
@@ -602,6 +603,37 @@ mod tests {
         }));
         assert!(with_decoders(&revision, || selected(8)));
         assert!(selected(9));
+    }
+
+    #[test]
+    fn late_passive_sample_is_left_unclaimed_for_the_next_delivery() {
+        let listener = Arc::new(Listener {
+            attachment: super::super::discovery::Attachment::capture((0xeaab, 0xda01)),
+            ..Default::default()
+        });
+        let poll = listener.clone();
+        thread::spawn(move || {
+            super::super::traffic::inventory(Instant::now(), Duration::ZERO);
+            let collect = || {
+                Pending {
+                    listener: poll.clone(),
+                    opened: Instant::now(),
+                    wait: Duration::from_secs(8),
+                }
+                .finish()
+            };
+            assert!(collect().is_none());
+            assert!(!poll.sample.lock().unwrap().waited_for_silent_source);
+            assert!(poll.sample.lock().unwrap().push(sample_row(65)));
+            assert!(collect().is_none());
+        })
+        .join()
+        .unwrap();
+        let mut reports = listener.sample.lock().unwrap();
+        assert!(reports.pending);
+        let first = reports.full(None).unwrap();
+        assert_eq!(first.percent, 65);
+        assert!(!first.replayed);
     }
 
     #[test]

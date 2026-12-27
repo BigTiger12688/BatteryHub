@@ -1952,7 +1952,7 @@ fn start_control(
             (info.vendor_id(), info.product_id()),
             || open(path, access),
             Option::is_none,
-        )
+        )?
     };
     let handle = previous
         .or_else(|| attempt(GENERIC_READ | GENERIC_WRITE))

@@ -445,6 +445,9 @@ impl Batch {
     // pause selected during that gap. Once an exchange has started, allow
     // its reply and protocol cleanup to finish as one transaction.
     fn cancelled_before_io(&mut self, waited: bool) -> bool {
+        if !inventory_live() && !self.allow_completion() {
+            return true;
+        }
         if self.transferred || self.key.is_none() {
             return false;
         }
@@ -453,6 +456,20 @@ impl Batch {
             crate::energy::observe(key, crate::energy::Event::Skipped);
         }
         cancelled
+    }
+    // The consumer has already returned. A reply or mandatory cleanup of
+    // a started exchange may finish, but a reservation is not a transfer.
+    // Give the lease back without treating cancellation as a device failure.
+    fn allow_completion(&mut self) -> bool {
+        if self.transferred || self.remote || self.supplement {
+            return true;
+        }
+        if self.decision == Some(Admission::Ready) {
+            state().in_flight.remove(&(self.remote, self.pair));
+        }
+        self.decision = Some(Admission::NotDue);
+        self.started = None;
+        false
     }
     fn recheck(&mut self, st: &mut State, waited: bool) -> bool {
         let Some(key) = self.key.as_deref() else {
@@ -620,10 +637,22 @@ impl Drop for Batch {
 // Inventory polls run on a dedicated worker. Share the deferral budget
 // across its devices and leave room for peers before the outer scan timeout.
 pub(super) fn inventory(deadline: Instant, reserve: Duration) {
+    SCAN_END.set(Some(deadline));
     GAP_BUDGET.set(Some((
         deadline.checked_sub(reserve).unwrap_or_else(Instant::now),
         Duration::from_secs(3),
     )));
+}
+pub(super) fn inventory_live() -> bool {
+    SCAN_END.get().is_none_or(|end| Instant::now() < end)
+}
+pub(super) fn inventory_wait(requested: Duration) -> Duration {
+    SCAN_END.get().map_or(requested, |end| {
+        requested.min(end.saturating_duration_since(Instant::now()))
+    })
+}
+pub(super) fn may_transfer() -> bool {
+    inventory_live() || CURRENT.with_borrow_mut(|b| b.as_mut().is_some_and(Batch::allow_completion))
 }
 fn available_gap(limit: u32, start: Instant) -> Duration {
     let requested = Duration::from_millis(limit.into());
@@ -688,6 +717,7 @@ pub(super) fn due(pair: Product, key: &str) -> bool {
 }
 thread_local! {
     static FOCUS: RefCell<Option<Focus>>=const{RefCell::new(None)};
+    static SCAN_END:std::cell::Cell<Option<Instant>>=const{std::cell::Cell::new(None)};
     static GAP_BUDGET:std::cell::Cell<Option<(Instant,Duration)>>=const{std::cell::Cell::new(None)};
     static CURRENT:RefCell<Option<Batch>>=const{RefCell::new(None)};
 }
@@ -847,7 +877,7 @@ pub(crate) fn io(write: bool) -> bool {
 }
 fn admit(transfer: Option<bool>) -> bool {
     let write = transfer.unwrap_or(false);
-    if !super::access::still_allowed() {
+    if !may_transfer() || !super::access::still_allowed() {
         return false;
     }
     CURRENT.with_borrow_mut(|b| {
@@ -1302,7 +1332,56 @@ mod tests {
             Duration::ZERO
         );
         GAP_BUDGET.set(None);
+        SCAN_END.set(None);
     }
+    #[test]
+    fn expired_inventory_cannot_start_a_contact_or_report_a_failed_open() {
+        let key = "test:expired-inventory-no-contact";
+        let pair = (0xab01, 0xcd01);
+        let arm = || inventory(Instant::now() + Duration::from_secs(5), Duration::ZERO);
+        let expire = || inventory(Instant::now(), Duration::ZERO);
+        arm();
+        {
+            let _batch = known(pair, key, Default::default());
+            assert!(reserve());
+            expire();
+            assert!(!io(true));
+            assert!(denied());
+            assert!(!state().in_flight.contains(&(false, pair)));
+        }
+        assert!(
+            super::super::access::opening(pair, || panic!("late open"), |_: &()| false).is_none()
+        );
+        assert_eq!(inventory_wait(Duration::from_secs(5)), Duration::ZERO);
+        assert!(
+            super::super::endpoints::retry_window::<u8>(
+                300,
+                |_| panic!("late wait"),
+                |_| panic!("late resend")
+            )
+            .is_none()
+        );
+        assert!(snapshot(key).is_none_or(|m| m.sends == 0 && m.failures == 0));
+        arm();
+        {
+            let _batch = known(pair, key, Default::default());
+            assert!(io(true));
+            expire();
+            assert!(io(false)); // Finish reading this transaction.
+            finish(Some(key), true);
+        }
+        {
+            let _batch = known(pair, key, Default::default());
+            assert!(!reserve() && !io(true));
+        }
+        GAP_BUDGET.set(None);
+        SCAN_END.set(None);
+        assert!(inventory_live());
+        let meter = snapshot(key).unwrap();
+        assert_eq!((meter.sends, meter.failures), (1, 0));
+        forget(Some(key));
+    }
+
     #[test]
     fn pending_and_per_attempt_timeout_remain_distinct() {
         let key = "test:pending:diagnostic";

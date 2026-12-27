@@ -92,7 +92,10 @@ pub(crate) fn opening<T>(
     pair: Product,
     run: impl FnOnce() -> T,
     failed: impl FnOnce(&T) -> bool,
-) -> T {
+) -> Option<T> {
+    if !super::traffic::may_transfer() {
+        return None;
+    }
     let start = Instant::now();
     let result = run();
     let slow = start.elapsed() >= Duration::from_millis(500);
@@ -105,10 +108,11 @@ pub(crate) fn opening<T>(
     if slow || failure {
         abnormal();
     }
-    result
+    Some(result)
 }
 pub(super) fn open(info: &DeviceInfo, api: &HidApi) -> hidapi::HidResult<hidapi::HidDevice> {
     opening(product(info), || info.open_device(api), Result::is_err)
+        .unwrap_or(Err(hidapi::HidError::HidApiErrorEmpty))
 }
 
 pub(crate) fn configure(excluded: &[String]) {
@@ -291,7 +295,7 @@ mod tests {
         assert!(counters(pair).is_none());
         assert!(super::super::traffic::io(true));
         assert!(super::super::traffic::io(false));
-        opening(pair, || None::<()>, Option::is_none);
+        assert_eq!(opening(pair, || None::<()>, Option::is_none), Some(None));
         let c = counters(pair).unwrap();
         assert_eq!((c.reads, c.writes, c.opens, c.open_failures), (1, 1, 1, 1));
         drop(_s);

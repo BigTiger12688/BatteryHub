@@ -39,7 +39,7 @@ impl Features {
                 )
             },
             |h| *h == INVALID_HANDLE_VALUE,
-        );
+        )?;
         (h != INVALID_HANDLE_VALUE).then_some(h).map(Self)
     }
     fn send(&self, mut r: Report) -> Option<()> {

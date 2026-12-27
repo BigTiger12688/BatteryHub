@@ -56,7 +56,7 @@ impl Control {
                     )
                 },
                 |h| *h == INVALID_HANDLE_VALUE,
-            );
+            )?;
             if raw == INVALID_HANDLE_VALUE {
                 return None;
             }

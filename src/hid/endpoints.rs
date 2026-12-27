@@ -538,11 +538,17 @@ pub(super) fn retry_window<T>(
     mut listen: impl FnMut(u64) -> Option<T>,
     mut resend: impl FnMut(u64) -> Option<T>,
 ) -> Option<T> {
+    if !super::traffic::inventory_live() {
+        return None;
+    }
     let drain = (ms / 10).min(125);
     if drain > 0
         && let Some(value) = listen(drain)
     {
         return Some(value);
+    }
+    if !super::traffic::inventory_live() {
+        return None;
     }
     resend(ms - drain)
 }
