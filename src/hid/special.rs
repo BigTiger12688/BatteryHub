@@ -12,20 +12,31 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
 }
 
 pub(super) fn feature(d: &HidDevice, len: usize, req: &[u8], wait: u64) -> Option<Vec<u8>> {
+    feature_exchange(d, len, req, wait).ok()?
+}
+
+// Some devices answer a successful SET with an input event even if the
+// matching GET returned nothing. Keep a failed submission distinct.
+pub(super) fn feature_exchange(
+    d: &HidDevice,
+    len: usize,
+    req: &[u8],
+    wait: u64,
+) -> hidapi::HidResult<Option<Vec<u8>>> {
     if len < req.len() || len > 1024 || req.is_empty() {
-        return None;
+        return Err(hidapi::HidError::HidApiErrorEmpty);
     }
     let mut buf = vec![0; len];
     buf[..req.len()].copy_from_slice(req);
-    d.monitor_set(&buf).ok()?;
+    d.monitor_set(&buf)?;
     thread::sleep(Duration::from_millis(wait));
     buf[1..].fill(0);
-    let n = d.monitor_get(&mut buf).ok()?;
-    if n == 0 || buf[0] != req[0] {
-        return None;
+    let n = d.monitor_get(&mut buf).unwrap_or(0);
+    if n == 0 || n > buf.len() || buf[0] != req[0] {
+        return Ok(None);
     }
     buf.truncate(n);
-    Some(buf)
+    Ok(Some(buf))
 }
 
 pub(super) fn sibling<'a>(

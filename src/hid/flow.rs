@@ -16,6 +16,8 @@ mod cache;
 #[cfg(test)]
 #[path = "flow_headsets_tests.rs"]
 mod headsets_tests;
+#[path = "flow_inputs.rs"]
+mod inputs;
 #[path = "flow_interval.rs"]
 pub(super) mod interval;
 #[cfg(test)]
@@ -2546,8 +2548,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             }
             if let Some(m) = &step.merge {
                 dev.monitor_write(q).ok()?;
-                let r = m.single(&dev, step.timeout)?;
-                return accept(&r).then_some(r);
+                return m.receive(&mut vec![&dev], step.timeout, accept);
             }
             if let Some([page, size]) = step.output_on {
                 let tx = super::special::sibling(api, info, page, None)?;

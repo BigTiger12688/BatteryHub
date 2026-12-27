@@ -20,15 +20,25 @@ impl Probe {
         flows: &[Flow],
         f: u16,
     ) -> Option<Device> {
+        let first = flows.first()?;
+        let first_step = first.steps.first()?;
+        if f == 0 || f > 1024 {
+            return None;
+        }
         let d = crate::hid::access::open(c, api).ok()?;
-        let first = &flows[0];
         let read = |s: &Step| {
+            let reads = s.reads?;
+            if reads == 0 || s.op != Op::Feature || s.request.len() > usize::from(f) {
+                return None;
+            }
+            let report_id = *s.request.first()?;
+            crate::hid::traffic::check_deadline()?;
             crate::hid::meter::active();
             d.monitor_set(&s.request).ok()?;
-            for _ in 0..s.reads? {
+            for _ in 0..reads {
                 crate::hid::traffic::wait_for_retry(s.delay.into())?;
                 let mut r = vec![0; f.into()];
-                r[0] = s.request[0];
+                r[0] = report_id;
                 let n = d.monitor_get(&mut r).ok()?;
                 r.truncate(n);
                 if s.accepts(&r) {
@@ -37,9 +47,9 @@ impl Probe {
             }
             None
         };
-        let info = [read(&first.steps[0])?];
+        let info = [read(first_step)?];
         let route = flows.iter().skip(1).find(|v| matches(&info, &v.branch))?;
-        let trigger = route.steps[0].op == Op::Feature;
+        let trigger = route.steps.first()?.op == Op::Feature;
         let receiver = crate::hid::discovery::Receiver::new(api, c);
         let inputs = api.device_list().filter(|i| {
             i.usage_page() == self.page
@@ -56,70 +66,37 @@ impl Probe {
                 }
             } else {
                 let mut selected = 0;
-                let key = engine::key((c.vendor_id(), c.product_id()));
+                let selected_route = route.clone();
                 let ms = self.wait[usize::from(matches(&info, &self.slow))];
                 if let Some(live) = super::super::events::sample(api, input, ms.into(), move |r| {
-                    let cfg = engine::config(&key);
-                    let route = cfg.flows.last()?;
-                    route.layout(&mut selected, r)
+                    selected_route.layout(&mut selected, r)
                 }) {
                     return Some(live);
                 }
             }
         }
-        if trigger && !readers.is_empty() {
-            let (tail, commands) = route.steps.split_last()?;
-            crate::hid::traffic::wait_for_retry(tail.delay.into())?;
-            for a in 0..tail.attempts {
-                crate::hid::traffic::check_deadline()?;
-                for s in commands
-                    .iter()
-                    .take(if a == 0 { commands.len() } else { 1 })
-                {
-                    super::super::special::feature(&d, f.into(), &s.request, s.delay.into());
-                }
-                let until = Instant::now()
-                    + Duration::from_millis(
-                        if a == 0 {
-                            tail.timeout
-                        } else {
-                            tail.retry_delay
-                        }
-                        .into(),
-                    );
-                while Instant::now() < until {
-                    for reader in &readers {
-                        crate::hid::traffic::check_deadline()?;
-                        if let Some(dev) = read_until(reader, 50, |r| {
-                            route.execute(|s, _, _, test| {
-                                if s.op == Op::Feature {
-                                    Some(vec![])
-                                } else {
-                                    test(r).then(|| r.to_vec())
-                                }
-                            })
-                        }) {
-                            return Some(dev);
-                        }
-                    }
-                }
+        if trigger {
+            if readers.is_empty() {
+                return None;
             }
+            let mut inputs: Vec<_> = readers.iter().collect();
+            return route.solicit(
+                |s| {
+                    super::super::special::feature_exchange(
+                        &d,
+                        f.into(),
+                        &s.request,
+                        s.delay.into(),
+                    )
+                    .is_ok()
+                },
+                |wait, decoder| {
+                    inputs::receive(&mut inputs, wait, 50, |r| decoder.pushed_report(r))
+                },
+            );
         }
-        if trigger || (!self.stale.is_empty() && matches(&info, &self.stale)) {
-            return Some(Device {
-                key: route.key.clone(),
-                kind: route.kind.clone(),
-                name: route.name.clone(),
-                via: if route.wired {
-                    super::super::CABLE
-                } else {
-                    super::super::WIRELESS
-                }
-                .into(),
-                asleep: true,
-                grace_sec: route.grace.unwrap_or(1800),
-                ..Device::default()
-            });
+        if !self.stale.is_empty() && matches(&info, &self.stale) {
+            return Some(route.probe_state(false));
         }
         if !matches(&info, &self.poll) {
             return None;
@@ -133,6 +110,80 @@ impl Probe {
     }
 }
 impl Flow {
+    fn probe_state(&self, no_response: bool) -> Device {
+        Device {
+            key: self.key.clone(),
+            kind: self.kind.clone(),
+            name: self.name.clone(),
+            via: if self.wired {
+                super::super::CABLE
+            } else {
+                super::super::WIRELESS
+            }
+            .into(),
+            asleep: true,
+            no_response,
+            grace_sec: self.grace.unwrap_or(1800),
+            ..Device::default()
+        }
+    }
+
+    fn solicit(
+        &self,
+        mut send: impl FnMut(&Step) -> bool,
+        mut listen: impl FnMut(u16, &Flow) -> inputs::Outcome<Device>,
+    ) -> Option<Device> {
+        let (tail, commands) = self.steps.split_last()?;
+        if tail.op != Op::Input
+            || commands.is_empty()
+            || commands.iter().any(|s| s.op != Op::Feature)
+        {
+            return None;
+        }
+        // Retries here refer to real requests. The decoder must not run
+        // the retry loop again for every unrelated input on each channel.
+        let mut decoder = self.clone();
+        decoder.steps.last_mut()?.attempts = 1;
+        crate::hid::traffic::wait_for_retry(tail.delay.into())?;
+        for attempt in 0..tail.attempts {
+            let mut sent = false;
+            let count = if attempt == 0 { commands.len() } else { 1 };
+            for command in &commands[..count] {
+                crate::hid::traffic::check_deadline()?;
+                if crate::hid::traffic::denied() {
+                    return None;
+                }
+                sent |= send(command);
+            }
+            if !sent {
+                return None;
+            }
+            let wait = if attempt == 0 {
+                tail.timeout
+            } else {
+                crate::hid::traffic::retry();
+                tail.retry_delay
+            };
+            match listen(wait, &decoder) {
+                inputs::Outcome::Reply(dev) => return Some(dev),
+                inputs::Outcome::Elapsed => crate::hid::traffic::timeout(),
+                inputs::Outcome::Cancelled | inputs::Outcome::Unavailable => return None,
+            }
+        }
+        // No status push is different from an explicit sleeping bit.
+        Some(self.probe_state(true))
+    }
+
+    fn pushed_report(&self, frame: &[u8]) -> Option<Device> {
+        self.execute(|s, _, _, test| {
+            if s.op == Op::Feature {
+                Some(vec![])
+            } else {
+                test(frame).then(|| frame.to_vec())
+            }
+        })
+    }
+
     fn layout(&self, selected: &mut usize, r: &[u8]) -> Option<Device> {
         let mut chosen = self.clone();
         if !self.layouts.is_empty() {
@@ -232,6 +283,113 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn triggered_reports_account_for_real_commands_not_unrelated_events() {
+        use crate::hid::traffic;
+        let cfg = engine::config("093A:522C");
+        let mut f = cfg.flows[1].clone();
+        f.steps.last_mut().unwrap().delay = 0;
+        let name = "test:probe:account";
+        let _batch = traffic::known((0x10, 0x752), name, Default::default());
+        let mut waits = vec![];
+        let mut sent = vec![];
+        let d = f
+            .solicit(
+                |s| {
+                    sent.push(s.request.clone());
+                    traffic::io(true)
+                },
+                |wait, decoder| {
+                    waits.push(wait);
+                    for frame in [&[][..], &[9], &[7, 70], &[8, 91]] {
+                        assert!(decoder.pushed_report(frame).is_none());
+                    }
+                    if waits.len() == 1 {
+                        inputs::Outcome::Elapsed
+                    } else {
+                        inputs::Outcome::Reply(decoder.pushed_report(&[9, 173]).unwrap())
+                    }
+                },
+            )
+            .unwrap();
+        assert_eq!((d.percent, d.charging), (45, true));
+        assert_eq!(waits, [400, 550]);
+        assert_eq!(sent.len(), 6);
+        assert_eq!(sent[0], sent[5]);
+        traffic::finish_device(Some(name), Some(&d));
+        let diag = serde_json::to_value(traffic::snapshot(name).unwrap()).unwrap();
+        traffic::forget(Some(name));
+        assert_eq!(diag["timeouts"], 1);
+        assert_eq!(diag["retries"], 1);
+        assert_eq!(diag["sends"], 6);
+    }
+
+    #[test]
+    fn unavailable_inputs_and_rejected_sends_never_report_sleep() {
+        let cfg = engine::config("093A:622C");
+        let mut f = cfg.flows[2].clone();
+        f.steps.last_mut().unwrap().delay = 0;
+        assert!(
+            f.solicit(|_| false, |_, _| panic!("no submission"))
+                .is_none()
+        );
+        for cancelled in [false, true] {
+            let mut attempts = 0;
+            let d = f.solicit(
+                |_| true,
+                |_, _| {
+                    attempts += 1;
+                    if cancelled {
+                        inputs::Outcome::Cancelled
+                    } else {
+                        inputs::Outcome::Unavailable
+                    }
+                },
+            );
+            assert!(d.is_none());
+            assert_eq!(attempts, 1);
+        }
+        crate::hid::traffic::test_expiry(|expire| {
+            let mut sent = 0;
+            assert!(
+                f.solicit(
+                    |_| {
+                        sent += 1;
+                        expire();
+                        true
+                    },
+                    |_, _| panic!("scan cancelled")
+                )
+                .is_none()
+            );
+            assert_eq!(sent, 1);
+        });
+    }
+
+    #[test]
+    fn unanswered_requests_are_distinct_from_a_reported_sleep_state() {
+        use crate::hid::traffic::Report;
+        let cfg = engine::config("093A:522C");
+        let mut f = cfg.flows[1].clone();
+        f.steps.last_mut().unwrap().delay = 0;
+        let mut attempts = 0;
+        let d = f
+            .solicit(
+                |_| true,
+                |_, _| {
+                    attempts += 1;
+                    inputs::Outcome::Elapsed
+                },
+            )
+            .unwrap();
+        assert_eq!(attempts, 5);
+        assert_eq!(Report::device(&d), Report::Missing);
+        assert_eq!(d.percent, -1);
+        let stale = cfg.flows.last().unwrap().probe_state(false);
+        assert!(stale.asleep && !stale.no_response);
+        assert_eq!(Report::device(&stale), Report::Status);
+    }
+
     #[test]
     fn packed_and_split_events_remember_unambiguous_samples() {
         let cfg = engine::config("093A:522C");

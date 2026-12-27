@@ -1,6 +1,5 @@
 //! Optional multi-interface collection and out-of-order event assembly.
 use super::*;
-use std::time::Instant;
 
 // Reserve an empty buffer for "no fragment". Initializing it from configuration
 // before a report arrives would make a timeout look like a real sample.
@@ -46,9 +45,14 @@ impl Merge {
             })
             && self.ready.iter().all(|v| valid(v, 1))
     }
-    fn feed(&self, buf: &mut Vec<u8>, r: &[u8]) -> Option<()> {
+    fn feed(&self, buf: &mut Vec<u8>, r: &[u8], accept: &dyn Fn(&[u8]) -> bool) -> Option<()> {
         let packet = [r.to_vec()];
         if !self.direct.is_empty() && matches(&packet, &self.direct) {
+            // An unrelated or invalid direct report cannot replace fragments
+            // which belong to a response still being assembled.
+            if !accept(r) {
+                return None;
+            }
             *buf = packet.into_iter().next()?;
             return Some(());
         }
@@ -62,13 +66,27 @@ impl Merge {
             && self
                 .ready
                 .iter()
-                .any(|t| matches(std::slice::from_ref(buf), t)))
+                .any(|t| matches(std::slice::from_ref(buf), t))
+            && accept(buf))
         .then_some(())
     }
-    pub(super) fn single(&self, d: &HidDevice, ms: u16) -> Option<Vec<u8>> {
+    pub(super) fn receive(
+        &self,
+        readers: &mut Vec<&HidDevice>,
+        ms: u16,
+        accept: &dyn Fn(&[u8]) -> bool,
+    ) -> Option<Vec<u8>> {
         let mut buf = Vec::new();
-        read_until(d, ms.into(), |r| self.feed(&mut buf, r));
-        (!buf.is_empty()).then_some(buf)
+        let outcome = inputs::receive(readers, ms, 30, |r| self.feed(&mut buf, r, accept));
+        // An optional fragment may be missing even when a valid gauge or
+        // a definitive status arrived. Do not count those as timeouts.
+        if !buf.is_empty() && accept(&buf) {
+            return Some(buf);
+        }
+        if outcome == inputs::Outcome::Elapsed {
+            crate::hid::traffic::timeout();
+        }
+        None
     }
     pub(super) fn multi(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let [preferred, min_page, min_read] = self.channels?;
@@ -99,35 +117,25 @@ impl Merge {
             })
             .collect();
         channels.sort_by_key(|v| v.0 != preferred);
-        let inputs: Vec<_> = channels.iter().filter(|v| v.1 >= min_read.max(1)).collect();
-        if inputs.is_empty() {
+        let mut readers: Vec<_> = channels
+            .iter()
+            .filter(|v| v.1 >= min_read.max(1))
+            .map(|v| &v.3)
+            .collect();
+        if readers.is_empty() {
             return None;
         }
         f.execute(|s, q, _, accept| {
+            if readers.is_empty() {
+                return None;
+            }
             channels.iter().find(|(page, _, out, d)| {
                 *page >= min_page && usize::from(*out) >= q.len() && {
                     crate::hid::meter::active();
                     d.monitor_write(q).is_ok()
                 }
             })?;
-            let mut buf = Vec::new();
-            let mut r = [0u8; 1024];
-            let end = Instant::now() + Duration::from_millis(s.timeout.into());
-            'read: while Instant::now() < end {
-                for (_, _, _, d) in &inputs {
-                    let left = end.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        break 'read;
-                    }
-                    if let Ok(n) = d.read_timeout(&mut r, left.as_millis().clamp(1, 30) as i32)
-                        && n > 0
-                        && self.feed(&mut buf, &r[..n]).is_some()
-                    {
-                        break 'read;
-                    }
-                }
-            }
-            (!buf.is_empty() && accept(&buf)).then_some(buf)
+            self.receive(&mut readers, s.timeout, accept)
         })
     }
 }
@@ -143,15 +151,35 @@ mod tests {
         let b = [7, 181, 0, 0, 0];
         for (first, last) in [(a, b), (b, a)] {
             let mut buf = Vec::new();
-            assert!(m.feed(&mut buf, &first).is_none());
-            m.feed(&mut buf, &last).unwrap();
+            assert!(m.feed(&mut buf, &first, &|_| true).is_none());
+            m.feed(&mut buf, &last, &|_| true).unwrap();
             let (_, dev) = f.simulate(&buf).unwrap();
             assert_eq!((dev.percent, dev.charging), (39, true))
         }
         let mut buf = Vec::new();
-        m.feed(&mut buf, &[7, 181, 0, 0, 1]).unwrap();
+        m.feed(&mut buf, &[7, 181, 0, 0, 1], &|_| true).unwrap();
         assert!(!f.simulate(&buf).unwrap().1.connected);
     }
+    #[test]
+    fn a_rejected_direct_reply_does_not_discard_a_pending_event() {
+        let cfg = engine::config("1038:2244");
+        let f = &cfg.flows[0];
+        let m = f.steps[0].merge.as_ref().unwrap();
+        let mut buf = vec![];
+        let accept = |r: &[u8]| f.simulate(r).is_some();
+        let level = [7, 183, 39, 0, 2];
+        let state = [7, 181, 0, 0, 0];
+        m.feed(&mut buf, &level, &accept);
+        let before = buf.clone();
+        let invalid = [1, 176, 0, 0, 0, 0, 252, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(!accept(&invalid));
+        assert!(m.feed(&mut buf, &invalid, &accept).is_none());
+        assert_eq!(buf, before);
+        m.feed(&mut buf, &state, &accept).unwrap();
+        let d = f.simulate(&buf).unwrap().1;
+        assert_eq!((d.percent, d.charging), (39, true));
+    }
+
     #[test]
     fn delayed_status_preserves_measured_levels_in_either_order() {
         for (id, report) in [("361D:0100", 5), ("361D:0300", 2), ("361D:0301", 2)] {
@@ -164,11 +192,14 @@ mod tests {
                     let power = [report, 3, 37, 1, flag];
                     for (first, last) in [(battery, power), (power, battery)] {
                         let mut buf = Vec::new();
-                        assert!(m.feed(&mut buf, &[report, 5, 38, 3]).is_none());
-                        assert!(m.feed(&mut buf, &[report ^ 7, 5, 38, 3, level]).is_none());
+                        assert!(m.feed(&mut buf, &[report, 5, 38, 3], &|_| true).is_none());
+                        assert!(
+                            m.feed(&mut buf, &[report ^ 7, 5, 38, 3, level], &|_| true)
+                                .is_none()
+                        );
                         assert!(buf.is_empty());
-                        assert!(m.feed(&mut buf, &first).is_none());
-                        m.feed(&mut buf, &last).unwrap();
+                        assert!(m.feed(&mut buf, &first, &|_| true).is_none());
+                        m.feed(&mut buf, &last, &|_| true).unwrap();
                         let d = f.decode_samples(&[Vec::new(), buf]).unwrap();
                         assert_eq!((d.percent, d.charging), (i32::from(level), flag == 1));
                     }
