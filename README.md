@@ -404,6 +404,7 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
   <a href="https://github.com/tjsky" title="tjsky · 🐛 🤔"><img src="https://avatars.githubusercontent.com/u/7272911?v=4" width="56" height="56" alt="@tjsky" /></a>
   <a href="https://github.com/krisgfx9" title="krisgfx9 · 💻"><img src="https://avatars.githubusercontent.com/u/85200472?v=4" width="56" height="56" alt="@krisgfx9" /></a>
   <a href="https://github.com/starship2018" title="starship2018 · 🤔"><img src="https://avatars.githubusercontent.com/u/42833383?v=4" width="56" height="56" alt="@starship2018" /></a>
+  <a href="https://github.com/execbbbr" title="execbbbr · 🤔"><img src="https://avatars.githubusercontent.com/u/93364843?v=4" width="56" height="56" alt="@execbbbr" /></a>
 </p>
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
