@@ -10,6 +10,22 @@ import { buildSponsor } from "./sponsor/build.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
 const base = "https://bigtiger12688.github.io/BatteryHub/"
+// GitHub strips custom elements. Render the linked SVG there and enhance
+// only the two requested Pages surfaces, keeping a real link if JS is blocked.
+function storeBadge(lang, fallback) {
+  const locale = lang === "zh" ? "zh-cn" : "en-us"
+  if (!fallback.includes('href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=' + (lang === "zh" ? "zh-CN" : "en-US") + '"'))
+    throw Error("Invalid Store listing for " + lang)
+  if (fallback.includes("<picture>") && !["light", "dark"].every(theme =>
+    fallback.includes("https://get.microsoft.com/images/" + locale + "%20" + theme + ".svg")))
+    throw Error("Missing localized Store badge for " + lang)
+  return `<div class="store-badge">
+<script type="module" src="https://get.microsoft.com/badge/ms-store-badge.bundled.js"></script>
+<ms-store-badge productid="9nznk4hhv1z3" window-mode="full" theme="auto" size="large" language="${locale}" animation="on"></ms-store-badge>
+${fallback.trim()}
+</div>`
+}
+
 const output = "target/docs-site"
 process.chdir(path.resolve(import.meta.dirname, "../.."))
 const pages = [
@@ -149,8 +165,10 @@ for (const item of pages) {
     if (id === "index") writeBadgePage(lang, original, shares)
     const markdown = original
       // The site has its own baseline styling and supports selectable text.
-      // Keep repository badges on GitHub. The docs need no third-party image requests.
+      // Keep project status badges on GitHub.
       .replace(badgeBlock, "")
+      .replace(/<!-- microsoft-store:start -->([\s\S]*?)<!-- microsoft-store:end -->/g,
+        (_, fallback) => storeBadge(lang, fallback))
       // The full contributor list stays linked on Pages without loading remote avatars.
       .replace(/<!-- ALL-CONTRIBUTORS-BADGE:START -->[\s\S]*?<!-- ALL-CONTRIBUTORS-BADGE:END -->/g, "")
       .replace(shareBlock, () => shares)

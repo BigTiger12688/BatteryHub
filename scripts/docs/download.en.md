@@ -1,6 +1,10 @@
 # Download BatteryHub
 
-**Windows x64** · Both options include all features. Choose one.
+**Windows x64** · Install and update through Microsoft Store, or choose the installer or portable ZIP below.
+
+<!-- microsoft-store:start -->
+<p><a href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=en-US">Get BatteryHub from Microsoft Store</a></p>
+<!-- microsoft-store:end -->
 
 <div class="download-options">
 <section id="installer">

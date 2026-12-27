@@ -36,6 +36,17 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml">申请设备支持</a>
 </p>
 
+<!-- microsoft-store:start -->
+<p align="center">
+  <a href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=zh-CN">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg">
+      <img src="https://get.microsoft.com/images/zh-cn%20dark.svg" width="220" alt="从 Microsoft Store 下载 BatteryHub">
+    </picture>
+  </a>
+</p>
+<!-- microsoft-store:end -->
+
 <p align="center">
   <a href="docs/social.zh.png"><img src="docs/social.zh.png" width="100%" alt="BatteryHub 托盘浮窗 · 查看无线设备和各部件的电量"></a>
 </p>
@@ -221,10 +232,11 @@
 
 ## 🚀 开始使用
 
-从 [GitHub Releases](https://github.com/BigTiger12688/BatteryHub/releases/latest) 选择适合你的 Windows x64 版本。
+在 Microsoft Store 安装，或从 [GitHub Releases](https://github.com/BigTiger12688/BatteryHub/releases/latest) 下载安装包或便携版。选择其中一种即可。
 
 | 下载 | 怎么用 |
 | --- | --- |
+| 🛍️ [微软商店版](https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=zh-CN) | 在商店中选择「获取」或「安装」，后续由 Microsoft Store 管理应用更新。 |
 | 📦 [安装版 · EXE](https://bigtiger12688.github.io/BatteryHub/zh/download.html#installer) | 下载以 `-Setup.exe` 结尾的文件，双击运行安装向导，之后从开始菜单打开 BatteryHub。 |
 | 🗂️ [便携版 · ZIP](https://bigtiger12688.github.io/BatteryHub/zh/download.html#portable) | 下载 `.zip` 文件并解压到单独的文件夹，保留同级的 `device-library` 文件夹，再运行 `BatteryHub.exe`。 |
 

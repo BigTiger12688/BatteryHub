@@ -9,6 +9,15 @@ export function checkDownloads(docs, base, repo) {
   for (const page of pages) {
     const home = docs.get(page.lang === "zh" ? "README.zh-CN.md" : "README.md")
     const url = base + page.url
+    for (const doc of [home, page]) {
+      const badge = doc.html.match(/<ms-store-badge\b[^>]*>/g) || []
+      assert.equal(badge.length, 1, doc.source + " needs one Store badge")
+      const locale = page.lang === "zh" ? "zh-cn" : "en-us"
+      assert(badge[0].includes('productid="9nznk4hhv1z3"') && badge[0].includes('language="' + locale + '"'))
+      assert.equal(doc.html.split('src="https://get.microsoft.com/badge/ms-store-badge.bundled.js"').length, 2)
+      assert(doc.html.includes('href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl='))
+    }
+    assert(home.html.includes("<picture>"), home.source + " missing static GitHub Store badge")
     assert(home.html.split("<h2")[0].includes('href="' + url + '"'), home.source + " missing download button")
     for (const id of ["installer", "portable"]) {
       assert(home.html.includes('href="' + url + '#' + id + '"'), home.source + " missing " + id + " link")

@@ -36,6 +36,17 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml">Request device support</a>
 </p>
 
+<!-- microsoft-store:start -->
+<p align="center">
+  <a href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=en-US">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/en-us%20light.svg">
+      <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="220" alt="Get BatteryHub from Microsoft Store">
+    </picture>
+  </a>
+</p>
+<!-- microsoft-store:end -->
+
 <p align="center">
   <a href="docs/social.png"><img src="docs/social.png" width="100%" alt="BatteryHub tray popup showing battery levels for wireless devices and their individual parts"></a>
 </p>
@@ -221,10 +232,11 @@ Use **Export style** to share tray, taskbar and card designs. Card styles includ
 
 ## 🚀 Getting started
 
-Choose a Windows x64 download from [GitHub Releases](https://github.com/BigTiger12688/BatteryHub/releases/latest).
+Install from Microsoft Store or choose the installer or portable ZIP from [GitHub Releases](https://github.com/BigTiger12688/BatteryHub/releases/latest). You only need one.
 
 | Download | How to use it |
 | --- | --- |
+| 🛍️ [Microsoft Store](https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=en-US) | Select **Get** or **Install**. Microsoft Store manages app updates. |
 | 📦 [Installer · EXE](https://bigtiger12688.github.io/BatteryHub/en/download.html#installer) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
 | 🗂️ [Portable · ZIP](https://bigtiger12688.github.io/BatteryHub/en/download.html#portable) | Download the `.zip` file, extract it to its own folder and keep the `device-library` folder alongside `BatteryHub.exe`. |
 

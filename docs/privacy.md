@@ -13,7 +13,7 @@
 
 ## 哪些信息会离开电脑
 
-**更新与在线文档。** 程序每次启动都会检查软件和设备库更新。启动、定时、手动检查及下载可能访问 [Cloudflare](https://www.cloudflare.com/privacypolicy/)（`update.tiger007.com`）、GitHub 及其文件分发服务。访问在线文档会连接 GitHub Pages。服务方可以接收 IP 地址、请求时间、所请求的资源和客户端信息。文档站在浏览器本地保存你选择的语言。请参阅 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
+**更新与在线文档。** 程序每次启动都会检查软件和设备库更新。启动、定时、手动检查及下载可能访问 [Cloudflare](https://www.cloudflare.com/privacypolicy/)（`update.tiger007.com`）、GitHub 及其文件分发服务。访问在线文档会连接 GitHub Pages。首页和下载页还会连接微软，以加载 Microsoft Store 徽章。请参阅[微软隐私声明](https://privacy.microsoft.com/zh-cn/privacystatement)。服务方可以接收 IP 地址、请求时间、所请求的资源和客户端信息。文档站在浏览器本地保存你选择的语言。请参阅 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
 
 **设备支持与配置分享。** 打开预填的 GitHub 申请时，浏览器会将网址中的型号、连接方式和设备诊断摘要发送给 GitHub，网址也可能留在浏览历史中。点击「分享」会在本机临时目录生成单份 JSON 文件并将文件复制到剪贴板。浏览器会将含设备名称、连接方式和 VID:PID 的草稿标题发给 GitHub。将文件粘贴或拖到 GitHub 时即开始上传。提交到公开仓库的申请、配置、附件和反馈可被他人查看。分享前请检查内容，移除序列号、个人路径、密钥和临时授权码。复制内容会使用系统剪贴板，若开启剪贴板同步，内容可能同步到其他设备。
 

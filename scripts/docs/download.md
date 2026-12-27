@@ -1,6 +1,10 @@
 # 下载 BatteryHub
 
-**Windows x64** · 两种方式都能使用全部功能，选择一种即可。
+**Windows x64** · 可通过 Microsoft Store 安装并更新，或在下方选择安装包或便携版。
+
+<!-- microsoft-store:start -->
+<p><a href="https://apps.microsoft.com/detail/9nznk4hhv1z3?hl=zh-CN">从 Microsoft Store 下载 BatteryHub</a></p>
+<!-- microsoft-store:end -->
 
 <div class="download-options">
 <section id="installer">
