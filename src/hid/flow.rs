@@ -1144,9 +1144,59 @@ impl Flow {
             || self.prefer.is_some()
             || self.address.is_some()
     }
+    // Numeric USB descriptors identify the receiver. The paired product
+    // can instead be selected by its name, a slot, or a reply field.
+    pub(super) fn needs_product_identity(&self) -> bool {
+        self.keyboard.is_some()
+            || self.require_name.is_some()
+            || self.exclude_name.is_some()
+            || self.name_if.is_some()
+            || !self.aliases.is_empty()
+            || self.model_at.is_some()
+            || self.model_word.is_some()
+            || self.identify.is_some()
+            || self.identity_from.is_some()
+            || !self.identity_names.is_empty()
+            || self.bus.is_some()
+            || self.slot_table.is_some()
+    }
+
+    pub(super) fn request_kind(&self) -> Option<&'static str> {
+        // Only expose known categories, never user-controlled text in a reply.
+        [
+            "keyboard",
+            "mouse",
+            "headset",
+            "microphone",
+            "gamepad",
+            "speaker",
+            "phone",
+            "tablet",
+            "laptop",
+        ]
+        .into_iter()
+        .find(|&kind| self.kind == kind)
+    }
+
+    fn valid_model_map(&self) -> bool {
+        let Some([slot, offset]) = self.model_at else {
+            return self.models.is_empty();
+        };
+        let mut seen = [false; 256];
+        usize::from(slot) < self.steps.len()
+            && offset < 1024
+            && !self.models.is_empty()
+            && self.models.iter().all(|(code, key, name)| {
+                !std::mem::replace(&mut seen[usize::from(*code)], true)
+                    && !key.trim().is_empty()
+                    && !name.trim().is_empty()
+            })
+    }
+
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
+            && self.valid_model_map()
             && self.source().is_none_or(|s| s.valid(&self.steps))
             && self.directory.as_ref().is_none_or(|d| d.valid(&self.steps))
             && self.address.as_ref().is_none_or(|a| a.valid(&self.steps))
@@ -1409,14 +1459,11 @@ impl Flow {
         if !self.matches_layout(c.iface, c.page, c.usage, [input, output, feature]) {
             return Some(false);
         }
-        (self.require_name.is_none()
-            && self.exclude_name.is_none()
-            && self.aliases.is_empty()
+        (!self.needs_product_identity()
             && self.release.is_none()
             && self.path_contains.is_none()
             && self.bluetooth.is_none()
             && self.descriptor.is_none()
-            && self.keyboard.is_none()
             && self.directory.is_none()
             && self.probe.is_none()
             && self.presence.is_none()
@@ -1745,12 +1792,17 @@ impl Flow {
             let (prefix, _) = d.key.rsplit_once(':')?;
             d.key = format!("{prefix}:{:04X}", u16::from_le_bytes([id[0], id[1]]));
         }
-        if let Some([s, i]) = self.model_at
-            && let Some(id) = slots.get(s as usize).and_then(|r| r.get(i as usize))
-            && let Some((_, key, name)) = self.models.iter().find(|v| v.0 == *id)
-        {
-            d.key.clone_from(key);
-            d.name.clone_from(name)
+        if let Some([s, i]) = self.model_at {
+            let id = *slots.get(s as usize)?.get(i as usize)?;
+            if let Some((_, key, name)) = self.models.iter().find(|v| v.0 == id) {
+                d.key.clone_from(key);
+                d.name.clone_from(name)
+            } else if self.models.iter().any(|(_, _, name)| *name == self.name) {
+                // A per-model default is not a generic fallback. In particular,
+                // an edited predicate must not attribute an unknown response
+                // to the first named child.
+                return None;
+            }
         }
         if let Some(s) = self.identity_from
             && let Some(frame) = slots.get(s as usize)
@@ -2665,12 +2717,6 @@ pub(super) fn adapter(v: u16, p: u16, name: &str) -> bool {
         .adapters
         .get(&engine::key((v, p)))
         .is_some_and(|a| a.adapter == name)
-}
-pub(super) fn ambiguous(vid: u16, pid: u16) -> bool {
-    engine::config(&engine::key((vid, pid)))
-        .flows
-        .iter()
-        .any(|v| v.keyboard.is_some() || v.require_name.is_some() || !v.aliases.is_empty())
 }
 
 /// Accumulate fragments arriving on a sibling collection until the end marker.

@@ -11,6 +11,7 @@
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/wadezyj"><img src="https://avatars.githubusercontent.com/u/3404985?v=4&size=60" width="60px" height="60px" alt="wadezyj"/><br /><sub><b>wadezyj</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/commit/96d81c2f299dab79068618af298b6cb574827c0f" title="Code">💻</a></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/tjsky"><img src="https://avatars.githubusercontent.com/u/7272911?v=4&size=60" width="60px" height="60px" alt="tjsky"/><br /><sub><b>tjsky</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/6" title="Bug reports">🐛</a> <a href="https://github.com/BigTiger12688/BatteryHub/pull/8" title="Ideas & Planning">🤔</a></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/krisgfx9"><img src="https://avatars.githubusercontent.com/u/85200472?v=4&size=60" width="60px" height="60px" alt="krisgfx9"/><br /><sub><b>krisgfx9</b></sub></a><br /><a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/commit/54ae43427ca23a9fb7793de25684adc0e9c7ea2f" title="Code">💻</a></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/starship2018"><img src="https://avatars.githubusercontent.com/u/42833383?v=4&size=60" width="60px" height="60px" alt="starship2018"/><br /><sub><b>starship2018</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/22" title="Ideas & Planning">🤔</a></td>
     </tr>
   </tbody>
 </table>

@@ -167,7 +167,7 @@ jobs:
         run: |
           ./target/debug/examples/device_trial.exe validate-library
           if ($LASTEXITCODE) { throw 'Invalid library' }
-          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history:: lifecycle::
+          cargo test --locked --lib -- hid::custom:: hid::flow:: hid::requests:: hid::models:: hid::vgn:: update:: library_files:: battery:: history:: lifecycle::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
           cargo test --locked --example device_trial
       - name: Share tested tools only from main

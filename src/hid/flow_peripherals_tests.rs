@@ -16,6 +16,97 @@ fn replay(f: &Flow, frame: &[u8]) -> Option<Device> {
 }
 
 #[test]
+fn reported_model_names_do_not_gate_verified_battery_layouts() {
+    // Public captures, not a reading from the requester in #22.
+    // https://github.com/Renly1994/xiaotang-daozai/issues/554
+    // https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4656
+    let f = route("3837:1015");
+    let mut r = [0; 64];
+    r[..29].copy_from_slice(&[
+        0x4d, 1, 1, 20, 0, 9, 0, 0, 0x37, 0x38, 0x29, 0x20, 3, 2, 0, 0, 0, 0x10, 2, 0, 0x3b, 0,
+        0x0e, 0xc9, 0, 0xff, 0xd6, 0xff, 0x23,
+    ]);
+    for residual in [0, 0xda] {
+        r[31..33].copy_from_slice(&[0x23, residual]);
+        let d = replay(&f, &r).unwrap();
+        assert_eq!(d.name, "MCHOSE G87 V3");
+        assert_eq!((d.percent, d.charging), (59, false));
+    }
+    let mut other = r;
+    other[10] = 0x25;
+    other[19..29].copy_from_slice(&[1, 70, 0, 12, 0xe4, 0, 0xff, 0xff, 0xff, 0x55]);
+    let d = replay(&f, &other).unwrap();
+    assert_eq!(d.name, "MCHOSE G98 V3");
+    assert_eq!((d.percent, d.charging), (70, true));
+
+    // An unseen model in the same verified format gets a neutral label.
+    // No retry, alternate query or model-specific fallback is required.
+    let seal = |r: &mut [u8; 64]| r[28] = r[2..28].iter().fold(0, |a, b| a ^ b);
+    r[10] = 0x42;
+    seal(&mut r);
+    let mut count = 0;
+    let d = f
+        .execute(|_, q, _, accept| {
+            count += 1;
+            assert_eq!(q, &[77, 1, 1, 0, 0, 9, 0, 0, 8]);
+            accept(&r).then(|| r.to_vec())
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(d.name, "MCHOSE wireless keyboard");
+    assert_eq!((d.percent, d.charging), (59, false));
+    assert!(replay(&f, &r[..28]).is_none());
+    let mut bad_sum = r;
+    bad_sum[20] += 1;
+    assert!(replay(&f, &bad_sum).is_none());
+    for (pos, byte) in [
+        (0, 0),
+        (2, 0),
+        (3, 19),
+        (5, 8),
+        (8, 0),
+        (10, 0),
+        (10, 255),
+        (11, 0x21),
+        (12, 0),
+        (17, 0),
+        (18, 0),
+        (18, 255),
+        (19, 2),
+        (20, 101),
+        (21, 1),
+    ] {
+        let mut bad = r;
+        bad[pos] = byte;
+        seal(&mut bad);
+        assert!(replay(&f, &bad).is_none(), "offset {pos} = {byte}");
+    }
+}
+
+#[test]
+fn invalid_or_duplicate_model_selectors_are_not_silently_ignored() {
+    let mut f = route("1915:0723");
+    let entry = f.models[0].clone();
+    f.models.push(entry);
+    assert!(!f.valid());
+    f.models.pop();
+    assert!(f.valid());
+    f.model_at = Some([1, 0]);
+    assert!(!f.valid());
+    f.model_at = None;
+    assert!(!f.valid());
+
+    let mut f = route("1D57:212C");
+    f.steps[0].accept.retain(|test| test[1] != 1);
+    assert!(replay(&f, &[3, 14, 64, 3, 81]).is_some());
+    assert!(replay(&f, &[3, 15, 64, 3, 81]).is_none());
+    f.name = "Wireless mouse".into();
+    let unnamed = replay(&f, &[3, 15, 64, 3, 81]).unwrap();
+    assert_eq!(unnamed.name, "Wireless mouse");
+    assert!(unnamed.charging && unnamed.percent == -1);
+}
+
+#[test]
 fn shared_ids_choose_only_the_reported_model() {
     let keyboard = route("3837:1015");
     for (model, name) in [(0x23, "MCHOSE K87 V3"), (0x25, "MCHOSE G98 V3")] {

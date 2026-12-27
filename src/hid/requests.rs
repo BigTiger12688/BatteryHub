@@ -166,12 +166,23 @@ pub struct RequestInterface {
 pub fn request_kind(vid: u16, pid: u16) -> Option<&'static str> {
     let db = engine::snapshot();
     let id = engine::key((vid, pid));
-    let cfg = db.configs.get(&id)?;
-    if shared(vid, pid, cfg)
+    // The compact index omits the reply selectors. Resolve only this ID.
+    let cfg = db.configs.load(&id)?;
+    if shared(vid, pid, &cfg)
         || matches!(cfg.radio.as_deref(), Some(super::vendor::Radio::Indexed(_)))
-        || cfg.has_flows() && engine::config(&id).flows.iter().any(|f| f.detect_keyboard)
+        || cfg.flows.iter().any(|f| f.detect_keyboard)
     {
         return None;
+    }
+    // A presentation icon can reflect a product line or platform. When
+    // there is a decoder, use the category it would report on this ID.
+    if let Some(first) = cfg.flows.first() {
+        let kind = first.request_kind()?;
+        return cfg
+            .flows
+            .iter()
+            .all(|f| f.request_kind() == Some(kind))
+            .then_some(kind);
     }
     cfg.icon
         .filter(|icon| *icon != crate::DeviceIcon::Battery)
@@ -183,7 +194,11 @@ fn shared(vid: u16, pid: u16, cfg: &engine::Config) -> bool {
     // adaptive name preference, a mandatory product filter or a second set
     // of radio routes cannot be disambiguated by numeric descriptors alone.
     super::models::polling_routes(vid, pid).len() > 1
-        || super::flow::ambiguous(vid, pid)
+        || cfg.flows.iter().any(|f| f.needs_product_identity())
+        || cfg
+            .flows
+            .windows(2)
+            .any(|f| f[0].request_kind() != f[1].request_kind())
         || cfg.flows.len() > 1 && cfg.flows.iter().any(|f| f.prefer.is_some())
         || cfg.wireless.as_ref().is_some_and(|w| {
             !w.routes.is_empty() && !cfg.flows.is_empty()
@@ -508,6 +523,12 @@ mod tests {
         ];
         for (v, p) in [
             (0xa8a5, 0x2255),
+            (0x3837, 0x1015),
+            (0x1915, 0x0723),
+            (0x1d57, 0xfa60),
+            (0x2516, 0x01b7),
+            (0x3434, 0xd030),
+            (0x3367, 0x1970),
             (0x3554, 0xfb40),
             (0x36b0, 0x3002),
             (0x320f, 0x22a0),
@@ -528,6 +549,11 @@ mod tests {
         assert_eq!(request_match(0x36b0, 0x3004, &layouts).0, "id-only");
         assert_eq!(request_match(0x3434, 0xd032, &layouts).0, "layout-match");
         assert_eq!(request_kind(0x3434, 0xd032), Some("mouse"));
+    }
+    #[test]
+    fn lookup_category_comes_from_the_decoder_instead_of_the_library_icon() {
+        assert_eq!(request_kind(0x1532, 0x0a49), Some("headset"));
+        assert_eq!(request_kind(0x0b05, 0x1ace), None);
     }
     #[test]
     fn unknown_ids_require_a_vendor_rule_and_its_report_sizes() {

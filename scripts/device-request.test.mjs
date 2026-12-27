@@ -1,6 +1,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
+import {document as deviceLibrary} from "./library.mjs"
 import {libraryStatus, classify, parse, candidatePatch, triage, response} from "./device-request.mjs"
 
 const keyboard = "if0 0001:0006 9/2/0"
@@ -12,6 +13,39 @@ function body(id,layout,link="2.4 GHz") {
     "BatteryHub · Windows","VID:PID "+id,keyboard,layout,"```",
     "### Readings and symptoms / 对照读数与实际表现","VID:PID 9999:1234\n@someone"].join("\r\n")
 }
+test("every bundled model can pass its own reply selector and open selectors have a neutral name",()=>{
+  const {rules}=JSON.parse(deviceLibrary())
+  let checked=0
+  for(const rule of rules) for(const flow of rule.config?.flows ?? []){
+    if(!flow.modelAt && !flow.models?.length) continue
+    const id=rule.product ?? rule.id
+    const [report,pos]=flow.modelAt
+    const step=flow.steps[report]
+    assert.ok(step && flow.models?.length && pos<step.min,id)
+    const codes=new Set(flow.models.map(([code])=>code))
+    assert.equal(codes.size,flow.models.length,id)
+    // Check only predicates on the model byte. Conditions on other fields
+    // require real frames and are covered by protocol replay tests.
+    function canPass(code){
+      const allows=([,offset,lo,hi,mask])=>offset!==pos || (lo<=(code&mask) && (code&mask)<=hi)
+      const rejects=group=>group?.length && group.every(c=>c[1]===pos && allows(c))
+      return (step.accept??[]).every(allows) &&
+        (!step.acceptAny?.length || step.acceptAny.some(group=>group.every(allows))) &&
+        (!step.ranges?.length || step.ranges.some(([offset,lo,hi])=>offset!==pos || (lo<=code && code<=hi))) &&
+        !rejects(step.reject) && !step.rejectAny?.some(rejects) &&
+        flow.fields.some(field=>
+          (field.when??[]).every(c=>c[0]!==report || allows(c)) &&
+          !(field.unless?.length && field.unless.every(c=>c[0]===report) && rejects(field.unless)))
+    }
+    for(const code of codes) assert.ok(canPass(code),id+" disallows mapped model "+code)
+    if(flow.models.some(([,,name])=>name===flow.name)){
+      for(let code=0;code<256;code++)
+        assert.ok(codes.has(code) || !canPass(code),id+" can mislabel an unknown model as "+flow.name)
+    }
+    checked++
+  }
+  assert.ok(checked>0)
+})
 test("new and upstream device reports, unknown lengths and ambiguous IDs",()=>{
   assert.equal(parse("IDs 1234:abcd\nHID: if0 0001:0006 9/2/0,if2 FF60:0061 33/33/0").layouts.length,2)
   assert.equal(classify("BatteryHub · Windows").status,"needs-info")
@@ -30,6 +64,7 @@ test("reviewed library profiles require the same revision, usage and report type
   assert.equal(libraryStatus({...data,incomplete:true},rules),"needs-info")
   assert.equal(libraryStatus(data,[...rules,{...rules[0],release:0xA002}]),"shared-id")
   assert.equal(libraryStatus(data,[...rules,{product:"342D:BEEF"}]),"shared-id")
+  assert.equal(libraryStatus(data,[...rules,{id:"342D:BEEF",adapter:"Board"}]),"shared-id")
   rules[0].profile.source.query={type:"output",bytes:[0,1]}
   assert.equal(libraryStatus(data,rules),"layout-mismatch")
   delete rules[0].profile.source.query
@@ -38,8 +73,10 @@ test("reviewed library profiles require the same revision, usage and report type
   assert.equal(libraryStatus({...data,pid:1},rules),null)
 })
 test("classifier uses actual lookup tables, vendor rules and transport exclusions",()=>{
+  const audio = body("3547:0411","if1 FF90:0001 64/64/0")
+  assert.equal(classify(audio.replace("Test device","Hollyland LARK A2")).status,"layout-match")
   for(const [id,layout,want] of [
-    ["3547:0411","if1 FF90:0001 64/64/0","layout-match"],
+    ["3547:0411","if1 FF90:0001 64/64/0","model-review"],
     ["3547:0412","if1 FF90:0001 64/64/0","needs-review"],
     ["046D:C542",keyboard,"vendor"],
     ["1234:5678","if1 FF02:0002 17/17/0","auto-detect"],
@@ -48,6 +85,21 @@ test("classifier uses actual lookup tables, vendor rules and transport exclusion
     ["342D:BEEF",sonix+"\n+ 3 more","needs-review"],
     ["342D:BEEF",sonix,"pid-add"],["41E4:BEEF",by,"pid-add"]
   ]) assert.equal(classify(body(id,layout)).status,want,id)
+})
+test("a receiver layout cannot identify a child selected by its reply (issue #22)",()=>{
+  const hid="HID release: 0032\nif2 FF80:0001 64/64/0\nif3 FF70:0071 65/65/0\nif4 FF81:0001 64/64/0\nDevice type: keyboard"
+  for (const name of ["MCHOSE G87 V3 2.4G","MCHOSE K87 V3","Unlisted keyboard"]) {
+    const request=body("3837:1015",hid).replace("Test device",name)
+    const result=classify(request)
+    const reply=response(result)
+    assert.deepEqual(reply.labels,["device-request","status:shared-id","device:3837-1015"])
+    assert.deepEqual(result.drivers,[])
+    assert.match(reply.body,/无需重复提交/)
+    assert.doesNotMatch(reply.body,/Try a proposed profile|HID product|@someone|MCHOSE|Unlisted keyboard/)
+    assert.throws(()=>candidatePatch(request))
+  }
+  for (const id of ["1D57:FA60","1915:0723","2516:01B7","3434:D030","3367:1970"])
+    assert.equal(classify(body(id,keyboard)).status,"shared-id",id)
 })
 test("shared IDs and name-gated receivers stay open for review, including issue #4",()=>{
   const g7=body("A8A5:2255","if0 0001:0002 9/0/0\nif2 FF01:0010 65/65/0\nHID release: 0200")
@@ -82,7 +134,7 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
     ["3434:D032","if2 FFFF:0001 0/0/65","layout-mismatch"],
     ["3434:D032",sonix,"model-review"],
     ["3151:5054","if2 FFFF:0002 0/0/63","layout-mismatch"],
-    ["054C:0FA8","if1 0001:0002 9/0/0","id-only"],
+    ["054C:0FA8","if1 0001:0002 9/0/0","model-review"],
   ]){
     const request=body(id,hid)
     const result=classify(request)
@@ -90,6 +142,8 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
     assert.doesNotMatch(response(result).body,/Try a proposed profile|Test device|@someone/)
     assert.throws(()=>candidatePatch(request))
   }
+  const headset=body("054C:0FA8","if1 0001:0002 9/0/0").replace("Test device","Sony INZONE H9 II")
+  assert.equal(classify(headset).status,"id-only")
   assert.equal(classify(body("3434:D032",sonix).replace("Test device","Keychron M3")).status,"layout-match")
   assert.equal(classify(body("3434:D032",sonix).replace("Test device","Keychron M30")).status,"model-review")
   const sameModel=body("3151:5054","if2 FFFF:0002 0/0/65").replace("Test device","VGN Neon75 Extreme Tri-mode Keyboard")

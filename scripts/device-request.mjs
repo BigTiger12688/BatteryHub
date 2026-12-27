@@ -19,8 +19,8 @@ const advice = {
     "Confirm direct Bluetooth, report what Windows and the vendor app show, and identify missing parts. No USB trace is needed for Bluetooth."
   ],
   "shared-id": [
-    "**可能共用硬件编号，待人工核对。** 这个编号有多个驱动入口，或还需核对产品名。维护者会检查设备是否被其他驱动或名称过滤条件拦截。",
-    "**Possible shared ID.** Multiple driver paths or a product-name filter apply. A maintainer will check whether routing or a name filter skipped this device."
+    "**可能共用硬件编号，待人工核对。** 不同型号可以共用同一接收器。维护者会核对产品名、配对设备和电量回包的识别条件。",
+    "**Possible shared ID.** Several models may use the same receiver. A maintainer will check the product name, paired device and battery report format."
   ],
   "id-only": [
     "**仅编号吻合，支持情况待确认。** 请说明是设备完全不出现、某个部件缺失，还是读数异常。保留当前连接方式和完整接口信息，便于维护者核对协议。",
@@ -118,7 +118,7 @@ export function libraryStatus(data, rules) {
   const matches = rules.filter(({profile}) => profile &&
     hex(profile.source.vid) === data.vid && hex(profile.source.pid) === data.pid)
   if (!matches.length) return null
-  if (matches.length > 1 || rules.some(r=>r.product && r.product===data.key)) return "shared-id"
+  if (matches.length > 1 || rules.some(r=>!r.profile && (r.product ?? r.id)===data.key)) return "shared-id"
   if (data.incomplete || data.release===undefined) return "needs-info"
   const {profile,release}=matches[0]
   if (data.release!==release) return "layout-mismatch"
@@ -143,9 +143,18 @@ function modelConflict(data,kind,name) {
 
 function nativeConflict(data,binding,kind) {
   if (!binding) return modelConflict(data,kind)
-  const driver=binding.driver.type
+  const driver=binding.driver?.type
+  // Many adapter titles only describe a protocol family and its VID:PID.
   const generic=["Sonix","Logitech","RazerMouse","RazerKeyboard"].includes(driver)
+    || !driver && (!/\d/.test(binding.name) || binding.name.toUpperCase().includes(data.key))
   return modelConflict(data,kind,generic ? null : binding.name)
+}
+
+// The library can be newer than the cached descriptor classifier. Never
+// promote a receiver layout to a model match if identity comes from a reply.
+function replyIdentifiesProduct(binding) {
+  return binding?.config?.flows?.some(f=>f.modelAt || f.modelWord || f.identify ||
+    f.identityFrom!=null || f.identityNames?.length || f.bus || f.slotTable)
 }
 
 let cachedRules
@@ -156,22 +165,25 @@ function protocol(body) {
   if (!key || !layouts.length) return {key,status:"needs-info",drivers:[]}
   if (data.ambiguous) return {key,status:"needs-review",drivers:[]}
   const rules = cachedRules ??= JSON.parse(deviceLibrary()).rules
+  const binding=rules.find(r=>!r.profile && (r.product ?? r.id)===key)
+  const paired=replyIdentifiesProduct(binding)
   const profileStatus = libraryStatus(data,rules)
   const {kind,...result} = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
     input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
   }))
-  if (result.status==="shared-id" || profileStatus==="shared-id" ||
+  if (result.status==="shared-id" || paired || profileStatus==="shared-id" ||
       (profileStatus && ["layout-match","layout-mismatch","id-only"].includes(result.status))) {
     const missing=[]
     if (!data.model) missing.push(["设备完整型号","exact model"])
-    if (!data.productProvided) missing.push(["Windows 接收器产品名（HID product）","Windows receiver name (HID product)"])
+    if (!data.productProvided && (!paired || binding.config.flows.some(f=>f.requireName || f.excludeName || f.aliases?.length || f.prefer)))
+      missing.push(["Windows 接收器产品名（HID product）","Windows receiver name (HID product)"])
     if (data.release===undefined) missing.push(["HID release","HID release"])
     if (incomplete) missing.push(["完整接口表","complete interface list"])
-    return {key,status:"shared-id",drivers:[],missing}
+    return {key,status:"shared-id",drivers:[],missing,paired}
   }
   if (profileStatus && result.status!=="needs-review") return {key,status:profileStatus,drivers:[]}
   if (incomplete && ["layout-match","layout-mismatch","id-only"].includes(result.status)) result.status="needs-info"
-  if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,rules.find(r=>r.product===key),kind))
+  if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,binding,kind))
     result.status="model-review"
   if (incomplete && ["pid-add","auto-detect","vendor"].includes(result.status)) result.status="needs-review"
   if (result.status==="auto-detect") {
@@ -241,6 +253,9 @@ export function response(result, related=[]) {
     guidance=missing.length ? [
       guidance[0]+" 如能查到，请补充"+missing.map(x=>x[0]).join("、")+"。",
       guidance[1]+" If available, please add the "+missing.map(x=>x[1]).join(", ")+"."
+    ] : result.paired ? [
+      guidance[0]+" 型号和接口信息已收到。接收器编号和接口吻合仍需核对实际配对设备，无需重复提交。",
+      guidance[1]+" We have the model and interface details. The receiver alone cannot confirm the paired model. No need to resubmit."
     ] : [
       guidance[0]+" 已有型号、产品名、硬件版本及接口信息，无需重复提交。",
       guidance[1]+" Model, product name, revision and interfaces are already included."

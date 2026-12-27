@@ -179,6 +179,16 @@ struct Route {
     paired: Option<u16>,
 }
 impl Route {
+    fn product(&mut self, receiver: u16, reported: Option<u16>) -> u16 {
+        // An omitted identity may reuse the previous handshake. A new,
+        // unlisted child still supersedes the previous one. Lookup of its
+        // display name must not decide which device owns the reading.
+        if let Some(id) = reported {
+            self.paired = (!matches!(id, 0 | 0xffff)).then_some(id);
+        }
+        self.paired.unwrap_or(receiver)
+    }
+
     fn miss(&mut self) {
         self.misses = self.misses.saturating_add(1);
         if self.misses >= 6 {
@@ -276,11 +286,7 @@ pub(super) fn select(
         state.selected = Some(i);
         state.misses = 0;
         state.next = None;
-        let model = id.unwrap_or(c.product_id());
-        if f.models16.iter().any(|m| m.0 == model) {
-            state.paired = Some(model)
-        }
-        let model = state.paired.unwrap_or(model);
+        let model = state.product(c.product_id(), id);
         if let Some((_, name)) = f.models16.iter().find(|m| m.0 == model) {
             dev.name.clone_from(name)
         } else if f.product_name {
@@ -299,6 +305,22 @@ pub(super) fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn child_replacement_supersedes_a_cached_name_even_for_an_unlisted_model() {
+        let mut route = Route::default();
+        let receiver = 0x2000;
+        assert_eq!(route.product(receiver, None), receiver);
+        for model in [0x2001, 0xabcd, 0x2002] {
+            assert_eq!(route.product(receiver, Some(model)), model);
+            assert_eq!(route.product(receiver, None), model);
+        }
+        for empty in [0, 0xffff] {
+            route.product(receiver, Some(0x2001));
+            assert_eq!(route.product(receiver, Some(empty)), receiver);
+            assert_eq!(route.product(receiver, None), receiver);
+        }
+    }
+
     #[test]
     fn exhausted_route_selection_releases_the_previous_child_identity() {
         let mut route = Route {

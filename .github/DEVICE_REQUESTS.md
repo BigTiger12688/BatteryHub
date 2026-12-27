@@ -27,7 +27,7 @@
 | `needs-info` | 选择设备后用「复制信息」补充接口行。只提供软件版本无法识别接收器。 |
 | `standard` | 优先核对系统读数。存在电源接口也可能无法读取电量。 |
 | `bluetooth` | 提供 Windows 蓝牙设置与厂商软件的读数，说明是 BLE 还是经典蓝牙（如知道）。无需 USB 抓包。 |
-| `shared-id` | 多个驱动或产品可能共用编号。请区分机身型号和 Windows 接收器名称，按回复补齐缺项。维护者需核对驱动选择和产品名过滤条件。 |
+| `shared-id` | 同一接收器可能搭配不同设备。按回复补齐缺项即可。维护者会分别核对查询前的接口和产品名条件、回包中的配对型号及电量格式。 |
 | `id-only` | 仅编号吻合，缺少可自动核对的接口规则。请说明设备是否出现、哪些部件或读数异常。 |
 | `model-review` | 型号或设备类型有出入。请核对实际型号，接收器名称可另写在 `HID product: …` 一行。 |
 | `layout-mismatch` | 编号相同，但接口或硬件版本不符。请确认选对接收器，并保留该连接方式下的完整接口表。 |
@@ -46,6 +46,8 @@
 | `awaiting-release` | 候选规则已合并，尚待发布。实际可用版本请看发布说明。 |
 
 ### 如何提供可验证的证据
+
+接收器编号和接口相同，只能说明设备可能使用同一种通信方式。若同系列的电量格式已经核实，未收录的型号可能先显示通用名称。遇到不同协议、校验失败或未连接的回包，BatteryHub 不会据此猜测电量。提供过型号和接口表后，无需重复提交。
 
 先确认厂商软件能在**同一种连接方式**下读取电量。在「自定义设备」里按[教程](../docs/custom-devices.md)进行本机对比。厂商软件自动轮询时，打开电量页等待更新即可。每轮只改变一项，记录同一时刻的真实读数。下表仅为示例。
 
@@ -85,11 +87,13 @@ The bot compares public metadata with the Windows drivers. It cannot access your
 
 | Review label | What to check |
 | --- | --- |
-| `shared-id` | Several drivers or products may share the ID. Add only the missing details. Maintainers should check routing and product-name filters. |
+| `shared-id` | One receiver can pair with different devices. Add only missing details. Maintainers check the interface and name before a query, then the paired model and battery format in the reply. |
 | `id-only` | The ID matches but no automatic layout check is available. Describe missing devices, components or incorrect readings. |
 | `model-review` | Check the exact model and device type. You can add the Windows receiver name on a separate `HID product: …` line. |
 | `layout-mismatch` | Interfaces or hardware revision differ. Check the selected receiver and include all interfaces in this connection mode. |
 | `layout-match` | The interface matches a known rule. Compare battery levels and charging states on real hardware using the same connection mode. |
+
+The same receiver and interface can serve more than one model. When a reply matches a verified battery format, an unlisted model may appear under a generic name. Incompatible formats, failed checksums and offline reports do not establish a battery reading. You only need to provide the model and interface table once.
 
 If more evidence is needed, compare the same connection mode in the vendor utility and [Custom devices](../docs/custom-devices.en.md). Change one thing per sample. For example, record 72% unplugged, 72% charging, 76% charging and 76% unplugged. Keep bars and text states in their original units. Change one component at a time and reserve a new reading for independent verification.
 
