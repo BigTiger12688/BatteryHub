@@ -181,7 +181,7 @@ impl QuickList {
             layer.device_row(row, x, y, col);
         }
         let mut bytes = layer.map.take();
-        for pixel in bytes.chunks_exact_mut(4) {
+        for pixel in bytes.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2)
         }
         Some((frame, bytes, grid.pages))
@@ -240,7 +240,7 @@ mod tests {
         let (rect, bytes, _) = list.draw(144, 1920, 1040, 0).unwrap();
         assert_eq!(bytes.len(), (rect.w * rect.h * 4) as usize);
         assert_eq!(bytes[3], 0);
-        assert!(bytes.chunks_exact(4).any(|p| p[3] == 255));
+        assert!(bytes.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
         m.settings.quick_view.show_offline = false;
         let filtered = QuickList::capture(&m, "en");
         assert!(filtered.view.rows.iter().all(|r| r.connected));

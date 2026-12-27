@@ -268,7 +268,7 @@ fn preview_and_native_match_across_dpi_themes_and_edges() {
             assert_eq!(native.len(), (r.w * r.h * 4) as usize);
             assert_eq!(native[3], 0);
             let mut opaque = 0;
-            for p in native.chunks_exact(4) {
+            for p in native.as_chunks::<4>().0 {
                 assert!(p[..3].iter().all(|&v| v <= p[3]));
                 opaque += usize::from(p[3] == 255);
             }
