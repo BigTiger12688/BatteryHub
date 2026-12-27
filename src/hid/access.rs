@@ -229,7 +229,7 @@ pub(super) fn admitted(pair: Product, write: bool) {
 }
 
 pub fn diagnostics() -> serde_json::Value {
-    let devices = super::discovery::units();
+    let (scope, devices) = super::discovery::units();
     let st = state();
     let now = Instant::now();
     let mut rows = vec![];
@@ -237,7 +237,7 @@ pub fn diagnostics() -> serde_json::Value {
         rows.push(serde_json::json!({"unit":unit,"rule":rule,"endpoint":endpoint,"attempts":t.attempts,"successes":t.successes,
             "last":t.last,"durationMs":t.last_ms,"deferred":t.deferred,"backoffMs":t.waiting(now)}));
     }
-    serde_json::json!({"devices":devices,"probes":rows})
+    serde_json::json!({"scope":scope,"devices":devices,"probes":rows})
 }
 
 #[cfg(test)]
@@ -435,6 +435,7 @@ mod tests {
             .unwrap();
         let pair = product(d);
         let id = discovery::unit(d);
+        assert_eq!(diagnostics()["scope"], "receivers");
         assert!(diagnostics()["devices"].get(&id).is_some());
         let before = counters(pair).unwrap();
         safety::set_experimental(true);
@@ -484,7 +485,7 @@ mod tests {
         );
         println!(
             "{} HID units, diagnostics x100 added 0 enumerations, opens, GETs, writes. Synthetic slow probe isolated.",
-            discovery::units().len()
+            discovery::units().1.len()
         );
         safety::set_experimental(false);
     }

@@ -114,6 +114,7 @@ export function Choice({
   set,
   disabled,
   wide = false,
+  placeholder,
 }: {
   label: string
   options: Item[]
@@ -121,13 +122,14 @@ export function Choice({
   set: (id: string) => void
   disabled?: boolean
   wide?: boolean
+  placeholder?: string
 }) {
   return (
     <Select
       aria-label={label}
       className={wide ? "w-full min-w-0" : "w-44 max-w-full"}
       value={value}
-      placeholder={options.length ? t("请选择") : t("没有可用设备")}
+      placeholder={placeholder ?? (options.length ? t("请选择") : t("没有可用设备"))}
       isDisabled={disabled || options.length === 0}
       onChange={(key) => {
         if (typeof key === "string") set(key)
@@ -449,14 +451,16 @@ type ProbeLog = {
   unit: string; rule: string; endpoint: string; attempts: number; successes: number; deferred: number
   durationMs: number; last: number; backoffMs: number
 }
-type ProbeData = { devices: Record<string, string>; probes: ProbeLog[] }
+type ProbeData = { scope?: "pending" | "products" | "receivers"; devices: Record<string, string>; probes: ProbeLog[] }
 
-function ProbeSettings({ snap, change, devices, revision }: GroupProps & { devices: Usb[]; revision: number }) {
+function ProbeSettings({ snap, change, devices, reload }: GroupProps & { devices: Usb[] | null; reload: () => void }) {
   const excluded = snap.settings.probe_exclusions ?? []
   const [summary, setSummary] = useState<ProbeData>({ devices: {}, probes: [] })
   const [selected, select] = useState("")
   const [error, setError] = useState(false)
   const [version, refresh] = useState(0)
+  const [resolved, setResolved] = useState<{ devices: Usb[]; version: number } | null>(null)
+  const ready = resolved?.devices === devices && resolved.version === version && !error && summary.scope !== "pending"
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     const end = Math.max(0, ...summary.probes.map(row => row.backoffMs))
@@ -470,36 +474,63 @@ function ProbeSettings({ snap, change, devices, revision }: GroupProps & { devic
     return () => window.clearInterval(timer)
   }, [summary])
   useEffect(() => {
-    if (snap.demo) return
+    // Enumerating IDs also refreshes the per-receiver inventory. Do not offer
+    // product-wide exclusions while the new container list is in flight.
+    if (snap.demo || devices === null) return
     let current = true
     void action<ProbeData>("probeDiagnostics").then(data => {
-      if (current) { setSummary(data); setElapsed(0); setError(false) }
+      if (!current) return
+      setSummary(data)
+      setElapsed(0)
+      setError(false)
+      setResolved({ devices, version })
     }).catch(() => { if (current) setError(true) })
     return () => { current = false }
-  }, [snap.demo, revision, devices, version])
+  }, [snap.demo, devices, version])
   const names = new Map(Object.entries(summary.devices))
-  for (const d of devices) {
-    const pair = usbId([d.vid, d.pid])
-    if (![...names.keys()].some(id => id.startsWith(pair + "@"))) names.set(pair, d.name)
+  if (summary.scope === "products") {
+    for (const d of devices ?? []) names.set(usbId([d.vid, d.pid]), d.name)
+  }
+  // Historical unscoped attempts do not prove that the product is still
+  // present or that its individual receivers cannot now be distinguished.
+  const units = new Set(names.keys())
+  if (summary.scope !== "products") {
+    for (const { unit } of summary.probes) {
+      if (unit.includes("@")) units.add(unit)
+    }
   }
   const describe = (unit: string) => {
     const [id, token] = unit.split("@")
     const scope = token ? "#" + token.slice(-6).toUpperCase() : t("相同 VID:PID 的全部设备")
     return [names.get(unit) || t("未连接的设备"), id, scope].join(" · ")
   }
-  const options = [...new Set([...names.keys(), ...summary.probes.map(row => row.unit)])]
-    .filter(unit => !excluded.includes(unit) && !excluded.includes(unit.split("@")[0]))
+  const options = [...units]
+    .filter(unit => {
+      const [id, token] = unit.split("@")
+      // An unidentified sibling would also be excluded by a per-unit rule.
+      // Offer only the clearly labelled whole-product option in that case.
+      return !(token && names.has(id)) && !excluded.includes(unit) && !excluded.includes(id)
+    })
     .map((unit): Item => [unit, describe(unit)])
-  const active = options.some(([key]) => key === selected)
-  function exclude(unit: string) {
-    change({ probe_exclusions: [...excluded, unit] })
+  const active = ready && options.some(([key]) => key === selected)
+  function exclude() {
+    if (!active || snap.demo) return
+    change({ probe_exclusions: [...excluded, selected] })
     select("")
   }
-  return <div data-probe-settings className="min-w-0 wrap-anywhere">
+  const stale = summary.scope === "pending" && resolved?.devices === devices
+  const pending = !snap.demo && !ready && !error && !stale
+  function retry() {
+    setError(false)
+    if (stale) reload()
+    else refresh(n => n + 1)
+  }
+  return <div data-probe-settings aria-busy={pending} className="min-w-0 wrap-anywhere">
     <Row title={t("排除实验性探测")} hint={t("只停止实验性探测，保留常规监测。")}>
-      <Choice label={t("排除实验性探测")} wide options={options} value={active ? selected : null}
-        set={select} disabled={snap.demo} />
-      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={!active || snap.demo} onPress={() => exclude(selected)}>
+      <Choice label={t("排除实验性探测")} wide options={ready ? options : []} value={active ? selected : null}
+        placeholder={pending ? t("正在读取设备…") : error || stale ? t("未能读取设备列表，请重试。") : undefined}
+        set={select} disabled={snap.demo || !ready} />
+      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={!active || snap.demo} onPress={exclude}>
         <Plus size={14} aria-hidden />{t("添加")}
       </Button>
     </Row>
@@ -511,12 +542,12 @@ function ProbeSettings({ snap, change, devices, revision }: GroupProps & { devic
     </Row>)}
     <div className="flex flex-wrap gap-2 justify-between items-center pb-2">
       <strong className="text-sm">{t("探测记录")} · {t("仅本次运行")}</strong>
-      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={snap.demo} onPress={() => refresh(n => n + 1)}>
+      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={snap.demo || pending} onPress={retry}>
         <RefreshCw size={14} aria-hidden />{t("刷新")}
       </Button>
     </div>
     {error ? <Feedback message={t("未能读取设备列表，请重试。")} /> :
-      !summary.probes.length && <p className="text-muted text-xs pb-3">{t("暂无探测记录")}</p>}
+      ready && !summary.probes.length && <p className="text-muted text-xs pb-3">{t("暂无探测记录")}</p>}
     {[...summary.probes].sort((a,b) => b.last - a.last).map(row =>
       <div key={row.unit+"|"+row.rule+"|"+row.endpoint} className="rounded-lg bg-surface-secondary px-3 py-2 mb-2 text-xs leading-5 tabular-nums">
         <div className="font-medium"><bdi>{describe(row.unit)}</bdi></div>
@@ -537,23 +568,26 @@ export function Identification({ snap, change }: GroupProps) {
   const { ignored, experimental } = snap.settings
   const [devices, setDevices] = useState<Usb[]>([])
   const [text, setText] = useState("")
-  const [reading, setReading] = useState(false)
+  const [completed, markCompleted] = useState(-1)
   const [error, setError] = useState(false)
   const [revision, refresh] = useState(0)
+  const reading = !snap.demo && completed !== revision
   useEffect(() => {
     if (snap.demo) return
     let active = true
-    setReading(true)
     setError(false)
     void action<Usb[]>("ids")
       .then((next) => {
         if (active) setDevices(next)
       })
       .catch(() => {
-        if (active) setError(true)
+        if (active) {
+          setDevices([])
+          setError(true)
+        }
       })
       .finally(() => {
-        if (active) setReading(false)
+        if (active) markCompleted(revision)
       })
     return () => {
       active = false
@@ -585,7 +619,7 @@ export function Identification({ snap, change }: GroupProps) {
           set={(experimental) => change({ experimental })}
           hint={t("为部分未知设备尝试读取电量。可能唤醒设备或暂时影响音频，遇到异常请关闭。")}
         />
-        <ProbeSettings snap={snap} change={change} devices={devices} revision={revision} />
+        <ProbeSettings snap={snap} change={change} devices={reading ? null : devices} reload={() => refresh(n => n + 1)} />
       </Section>
       <Section title={t("忽略 HID 设备")} icon={SlidersHorizontal}>
         <Row

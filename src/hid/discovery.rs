@@ -509,9 +509,31 @@ pub(super) fn unit(d: &DeviceInfo) -> String {
         })
         .unwrap_or_else(|| label(d))
 }
-pub(super) fn units() -> BTreeMap<String, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum UnitScope {
+    Receivers,
+    Products,
+    Pending,
+}
+
+fn unit_scope(watching: bool, snapshot: Option<u64>, epoch: u64) -> UnitScope {
+    match (watching, snapshot) {
+        (true, Some(observed)) if observed == epoch => UnitScope::Receivers,
+        (false, None) => UnitScope::Products,
+        _ => UnitScope::Pending,
+    }
+}
+
+pub(super) fn units() -> (UnitScope, BTreeMap<String, String>) {
+    let watching = WATCHERS.load(Ordering::Acquire) != 0;
     let Some(c) = current() else {
-        return BTreeMap::new();
+        let scope = unit_scope(
+            watching || WATCHERS.load(Ordering::Acquire) != 0,
+            None,
+            EPOCH.load(Ordering::Acquire),
+        );
+        return (scope, BTreeMap::new());
     };
     let mut names = BTreeMap::new();
     for d in c.api.device_list() {
@@ -524,7 +546,17 @@ pub(super) fn units() -> BTreeMap<String, String> {
                 .or_insert_with(|| super::product(d, "USB HID"));
         }
     }
-    names
+    // Hotplug may have invalidated this snapshot while collecting names.
+    // A missing snapshot must not be mistaken for product-only support.
+    let scope = unit_scope(
+        WATCHERS.load(Ordering::Acquire) != 0,
+        Some(c.epoch),
+        EPOCH.load(Ordering::Acquire),
+    );
+    if scope != UnitScope::Receivers {
+        names.clear();
+    }
+    (scope, names)
 }
 pub(super) fn api() -> HidResult<Arc<HidApi>> {
     if WATCHERS.load(Ordering::Acquire) == 0 {
@@ -699,6 +731,16 @@ pub(crate) fn identity(path: &str) -> Option<((u16, u16), (u16, u16))> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidated_units_never_become_a_product_wide_selection() {
+        use UnitScope::*;
+        assert_eq!(unit_scope(false, None, 11), Products);
+        assert_eq!(unit_scope(true, None, 11), Pending);
+        assert_eq!(unit_scope(false, Some(11), 11), Pending);
+        assert_eq!(unit_scope(true, Some(10), 11), Pending);
+        assert_eq!(unit_scope(true, Some(11), 11), Receivers);
+    }
 
     #[test]
     fn discovery_may_rebuild_handles_but_cannot_adopt_a_new_device_or_rules() {

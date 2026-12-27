@@ -51,17 +51,27 @@ const device = {
   name:"Example", title:"Example", key:"PRIVATE", kind:"mouse", via:"HID",
   connected:true, live:!p.has("empty"), percent:p.has("empty") ? -1 : 51,
   hidAccess:p.has("accessOnly") ? energy.hidAccess : undefined,
-  pref:{query_mode:mode, order:0, alias:"PRIVATE", charge_limit:0}, energy:p.has("empty") ? null : energy,
+  pref:{query_mode:mode, order:0, alias:"PRIVATE", charge_limit:0, levels:p.has("muted")?[0,0,0]:null},
+  energy:p.has("empty") ? null : energy,
 }
-const snap = {settings:{levels:[30,20,10], low_alerts:true, record:true}}
+const snap = {settings:{levels:[30,20,10], low_alerts:!p.has("silent"), record:true}}
 const done = () => {}
 const unit="1234:ABCD@0123456789abcdef"
 const second="1234:ABCD@0123456789aaaaaa"
-const ids = {settings:{experimental:true, ignored:[],probe_exclusions:[unit]}}
+const ids = {settings:{experimental:true, ignored:[],probe_exclusions:p.has("anonymous")?[]:[unit]}}
+let diagnosticsCalls=0
 window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
   if(cmd==="action" && data.name==="ids") return [{vid:0x1234,pid:0xabcd,name:"Receiver"}]
-  if(cmd==="action" && data.name==="probeDiagnostics")return {devices:{[unit]:"Receiver", [second]:"Receiver"},
-    probes:[{unit,rule:"auto:example",endpoint:"IF 1 · FF00:0001",attempts:9,successes:3,deferred:2,last:1761234567,durationMs:1678,backoffMs:27000}]}
+  if(cmd==="action" && data.name==="probeDiagnostics"){
+    diagnosticsCalls++
+    if(p.has("delay") && diagnosticsCalls===1)await new Promise(resolve=>{window.ready=resolve})
+    if(p.has("reject") && diagnosticsCalls===1)throw Error("unavailable")
+    if(p.has("rebuild") && diagnosticsCalls===1)return {scope:"pending",devices:{},probes:[]}
+    if(p.has("products"))return {scope:"products",devices:{},probes:[{unit,rule:"old",endpoint:"IF 1",last:1,backoffMs:0}]}
+    if(p.has("anonymous"))return {scope:"receivers",devices:{"1234:ABCD":"Receiver",[second]:"Receiver"},probes:[]}
+    return {scope:"receivers",devices:{[unit]:"Receiver", [second]:"Receiver"},
+      probes:[{unit:p.has("older")?"1234:ABCD":unit,rule:"auto:example",endpoint:"IF 1 · FF00:0001",attempts:9,successes:3,deferred:2,last:1761234567,durationMs:1678,backoffMs:27000}]}
+  }
   if (cmd==="phrases") return data.labels.map(([,en])=>window.translations[en]??en)
   if (cmd==="profiles" && data.action==="ruleFile") {
     const flow = {name:"Test", steps:[], fields:[], usages:[]}
@@ -240,6 +250,40 @@ try {
   await button("移除排除项").click()
   assert.deepEqual(await page.evaluate(()=>window.sent),{probe_exclusions:[]})
   const area = page.locator("[data-probe-settings]")
+  const scopes = area.getByRole("button",{name:/排除实验性探测/})
+  const add = area.getByRole("button",{name:"添加",exact:true})
+  for(const phase of ["delay","reject","rebuild"]){
+    await open("view=probe&older&"+phase)
+    if(phase==="delay"){
+      await page.waitForFunction(()=>!!window.ready)
+      assert.equal(await area.getAttribute("aria-busy"),"true")
+    } else {
+      await area.getByText("未能读取设备列表，请重试。").first().waitFor()
+    }
+    assert.ok(await scopes.isDisabled())
+    assert.ok(await add.isDisabled())
+    assert.ok(await area.getByRole("button",{name:"移除排除项"}).isEnabled())
+    if(phase==="delay")await page.evaluate(()=>window.ready())
+    else await area.getByRole("button",{name:"刷新"}).click()
+    await area.getByText("auto:example").waitFor()
+    await scopes.click()
+    assert.equal(await page.getByRole("option").count(),1)
+    await page.getByRole("option",{name:/AAAAAA/}).click()
+    await add.click()
+    assert.deepEqual(await page.evaluate(()=>window.sent),{probe_exclusions:["1234:ABCD@0123456789abcdef","1234:ABCD@0123456789aaaaaa"]})
+  }
+  for(const scope of ["anonymous","anonymous&products"]){
+    await open("view=probe&"+scope)
+    await scopes.click()
+    assert.equal(await page.getByRole("option").count(),1)
+    await page.getByRole("option",{name:/相同 VID:PID 的全部设备/}).click()
+    await add.click()
+    assert.deepEqual(await page.evaluate(()=>window.sent),{probe_exclusions:["1234:ABCD"]})
+  }
+  await page.getByRole("textbox",{name:"VID:PID",exact:true}).fill("1234:abcd")
+  await page.getByRole("button",{name:"添加",exact:true}).and(page.locator("form button")).click()
+  assert.deepEqual(await page.evaluate(()=>window.sent),{ignored:[[0x1234,0xabcd]]})
+  await open("view=probe")
   await area.getByRole("button",{name:/排除实验性探测/}).click()
   await page.getByRole("option",{name:/AAAAAA/}).click()
   await area.getByRole("button",{name:"添加"}).click()
@@ -247,6 +291,13 @@ try {
   for (const dark of [true, false]) for (const [i, lang] of locales.entries()) {
     await open("view=probe&lang="+lang+(dark?"&dark":""))
     await area.getByText("auto:example").waitFor()
+    const local = (cn,en) => i===0 ? cn : labels.find(row => row[0]===en)[i-1]
+    for(const [cn,en] of [
+      ["仅在手柄发送精简报告时尝试切换，可能影响游戏兼容性。重新连接手柄可恢复。","Only request full reports after a reduced packet. This may affect game compatibility. Reconnect the controller to reset it."],
+      ["为部分未知设备尝试读取电量。可能唤醒设备或暂时影响音频，遇到异常请关闭。","Try additional battery queries for unknown devices. This may wake devices or briefly interrupt audio. Turn it off if you encounter problems."],
+      ["跳过所有具有相同厂商 ID 和产品 ID 的设备。也可手动填写。","Skip all devices with the same vendor and product IDs. You may also enter IDs manually."],
+    ]) assert.equal(await page.getByText(local(cn,en),{exact:true}).count(),1,lang+" "+en)
+    assert.equal(await page.getByRole("status").filter({hasText:"1234:ABCD"}).count(),1,lang)
     assert.deepEqual(await area.locator("*").evaluateAll(items=>items
       .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2 && !el.closest('[aria-hidden=true]') && el.tagName!=="SELECT")
       .map(el=>el.innerText)),[],lang+" probe overflow")
@@ -258,7 +309,11 @@ try {
     assert.ok(await modes.evaluateAll(items => items.length === 2 && items.every(el =>
       el.innerText.trim() && el.scrollWidth <= el.clientWidth + 2 && el.getBoundingClientRect().right <= innerWidth
     )),lang+" rule mode switch")
-    await details("mode=passive&lang="+lang+(dark ? "&dark" : ""))
+    await details("mode=passive&lang="+lang+(dark ? "&dark&muted" : "&silent"))
+    const alertHint = dark
+      ? local(...["仅关闭此设备的低电通知，图标仍显示全局档位。","Only this device’s low battery alerts are off. Its icon uses global thresholds."])
+      : local(...["全局低电通知已关闭，图标仍会更新。","Low battery notifications are off for all devices. Icons will still update."])
+    assert.equal(await page.getByText(alertHint,{exact:true}).count(),1,lang+" muted alerts")
     await page.locator("[data-hid-access]").waitFor()
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
