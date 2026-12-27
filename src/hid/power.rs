@@ -87,13 +87,18 @@ struct Traffic {
     key: Option<String>,
     rule: String,
     scanning: bool,
+    other_reader: bool,
     finished: Option<Instant>,
     delivered: Option<Reading>,
     // A stream report already given to the monitor can cover a nearby
     // scheduled poll, but must never be issued as a second observation.
     published: Option<(Instant, Reading)>,
 }
-pub(super) struct Scan(Arc<Channel>, Instant);
+pub(super) struct Scan {
+    channel: Arc<Channel>,
+    started: Instant,
+    same_reader: bool,
+}
 pub(super) fn recent(
     info: &DeviceInfo,
     route: &mice::Route,
@@ -108,8 +113,7 @@ pub(super) fn recent(
     let channel = CHANNELS.lock().ok()?.get(&pair)?.clone();
     if channel.path != super::identity::cache_key(info)
         || !channel.running()
-        || channel.plan.wire != *wire
-        || channel.plan.route != *route
+        || !channel.plan.selects(route, wire)
         || super::traffic::adaptive_limit(key, channel.plan.policy).is_none()
     {
         return None;
@@ -118,33 +122,60 @@ pub(super) fn recent(
     channel.running().then_some(d)
 }
 
-pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
+pub(super) fn begin(
+    info: &DeviceInfo,
+    route: &mice::Route,
+    wire: &super::models::Wire,
+) -> Option<Scan> {
     let id = (info.vendor_id(), info.product_id());
     let channel = CHANNELS.lock().ok()?.get(&id)?.clone();
-    if channel.path != super::identity::cache_key(info) || !channel.running() {
+    if !channel.running() {
         return None;
     }
-    {
-        let mut traffic = channel.traffic.lock().ok()?;
-        traffic.scanning = true;
-        traffic.delivered = None;
-        traffic.published = None;
-    }
-    Some(Scan(channel, Instant::now()))
+    let same_reader =
+        channel.path == super::identity::cache_key(info) && channel.plan.selects(route, wire);
+    Scan::start(channel, same_reader)
 }
 impl Scan {
+    fn start(channel: Arc<Channel>, same_reader: bool) -> Option<Self> {
+        {
+            let mut traffic = channel.traffic.lock().ok()?;
+            traffic.scanning = true;
+            traffic.delivered = None;
+            traffic.published = None;
+        }
+        Some(Self {
+            channel,
+            started: Instant::now(),
+            same_reader,
+        })
+    }
     pub(super) fn identify(&self, device: &Device, rule: &str) {
         let key = device.key.as_str();
-        let Ok(mut traffic) = self.0.traffic.lock() else {
+        let Ok(mut traffic) = self.channel.traffic.lock() else {
             return;
         };
+        // A different collection or protocol won the foreground scan. It
+        // cannot grant permission for the stream's independent commands.
+        let previously_other = traffic.other_reader;
+        traffic.other_reader = !self.same_reader;
+        if !self.same_reader {
+            traffic.rule.clear();
+            if let Some(old) = traffic.key.take() {
+                crate::energy::supplement(&old, None);
+            }
+            if let Ok(mut pending) = self.channel.sample.lock() {
+                pending.take();
+            }
+            return;
+        }
         rule.clone_into(&mut traffic.rule);
         traffic.delivered = raw_report(device);
         // identify() runs only after a validated foreground response.
         // Discard mail predating that scan, or addressed to a former peer.
-        let rebound = traffic.key.as_deref().is_some_and(|old| old != key);
-        if let Ok(mut sample) = self.0.sample.lock() {
-            sample.take_if(|(received, _)| rebound || *received < self.1);
+        let rebound = previously_other || traffic.key.as_deref().is_some_and(|old| old != key);
+        if let Ok(mut sample) = self.channel.sample.lock() {
+            sample.take_if(|(received, _)| rebound || *received < self.started);
         }
         if traffic.key.as_deref() == Some(key) {
             return;
@@ -156,7 +187,7 @@ impl Scan {
 }
 impl Drop for Scan {
     fn drop(&mut self) {
-        if let Ok(mut traffic) = self.0.traffic.lock() {
+        if let Ok(mut traffic) = self.channel.traffic.lock() {
             traffic.scanning = false;
             traffic.finished = Some(Instant::now());
         }
@@ -230,7 +261,11 @@ impl Channel {
         // of link and foreground scans. Never restore a revoked receipt.
         let mut t = self.traffic.try_lock().ok()?;
         let (time, reading) = self.take_locked(&mut t)?;
-        if time.elapsed() > self.plan.fresh() || custom::configured(id.0, id.1) {
+        if time.elapsed() > self.plan.fresh()
+            || t.other_reader
+            || (self.plan.require_owner && t.key.is_none())
+            || custom::blocks_auxiliary(id)
+        {
             return None;
         }
         let mut matches = devices.iter().filter(|d| {
@@ -297,6 +332,7 @@ fn raw_report(d: &Device) -> Option<Reading> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Plan {
     adaptive: bool,
+    require_owner: bool,
     policy: crate::energy::PowerPolicy,
     revision: u64,
     wire: super::models::Wire,
@@ -304,20 +340,32 @@ struct Plan {
     stream: mice::StreamPlan,
 }
 impl Plan {
-    fn load(id: Pair, usage: Pair, iface: i32, sz: Option<(u16, u16, u16)>) -> Option<Self> {
+    fn selects(&self, route: &mice::Route, wire: &super::models::Wire) -> bool {
+        self.route == *route && self.wire == *wire
+    }
+    fn load(id: Pair, usage: Pair, iface: i32, sz: (u16, u16, u16), product: &str) -> Option<Self> {
         let revision = custom::native::revision();
         let key = engine::key(id);
-        let route = engine::config(&key)
-            .wireless?
-            .routes
-            .into_iter()
-            .find(|r| r.stream.is_some() && r.sibling.is_none())?;
+        let routes = engine::config(&key).wireless?.routes;
+        let multiple = routes.len() > 1;
+        let mut candidates = routes.into_iter().filter(|r| {
+            r.stream.is_some()
+                && r.sibling.is_none()
+                && r.feature.is_none()
+                && r.feature_send != Some(true)
+                && r.names.as_ref().is_none_or(|n| n.accepts(product))
+                && !r.exclude.as_ref().is_some_and(|p| p.contains(&id.1))
+                && r.accepts(iface, usage, sz)
+        });
+        let route = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
         let stream = route.stream.clone()?;
-        let sz = sz.unwrap_or((stream.size, stream.size, 0));
         let wire = engine::report_by_id(&key, &route.report)?;
         if wire.collection != usage
-            || !route.accepts(iface, usage, sz)
             || (sz.0, sz.1) != (stream.size, stream.size)
+            || wire.request.is_empty()
             || wire.request.len() > sz.1.into()
             || route
                 .link
@@ -326,10 +374,11 @@ impl Plan {
         {
             return None;
         }
+        let policy = custom::policy_for_id(&key).unwrap_or_default();
         (revision == custom::native::revision()).then_some(Self {
-            adaptive: custom::policy_for_id(&key).unwrap_or_default().mode
-                == crate::energy::Mode::Adaptive,
-            policy: custom::policy_for_id(&key).unwrap_or_default(),
+            adaptive: policy.mode == crate::energy::Mode::Adaptive,
+            require_owner: multiple || route.pairing.is_some(),
+            policy,
             revision,
             wire,
             route,
@@ -596,7 +645,7 @@ fn watch(
                 }
                 deferred_since = None;
                 if let Some(command) = state.due(now)
-                    && !custom::configured(id.0, id.1)
+                    && !custom::blocks_auxiliary(id)
                     && !ignored(id.0, id.1)
                     && worker.running()
                 {
@@ -673,10 +722,7 @@ pub(super) fn sync(api: &HidApi) {
     let mut targets = BTreeMap::new();
     for c in api.device_list() {
         let id = (c.vendor_id(), c.product_id());
-        if blocked(c)
-            || matches!(c.bus_type(), hidapi::BusType::Bluetooth)
-            || custom::configured(id.0, id.1)
-        {
+        if blocked(c) || matches!(c.bus_type(), hidapi::BusType::Bluetooth) {
             continue;
         }
         let snapshot = engine::snapshot();
@@ -686,6 +732,7 @@ pub(super) fn sync(api: &HidApi) {
             .get(&key)
             .and_then(|cfg| cfg.wireless.as_ref())
             .is_some_and(|w| w.routes.iter().any(|r| r.stream.is_some()))
+            || custom::blocks_auxiliary(id)
         {
             continue;
         }
@@ -694,7 +741,8 @@ pub(super) fn sync(api: &HidApi) {
             id,
             (c.usage_page(), c.usage()),
             c.interface_number(),
-            Some(sz),
+            sz,
+            &super::product(c, ""),
         ) else {
             continue;
         };
@@ -1006,7 +1054,7 @@ mod tests {
     }
 
     fn sample_stream() -> Stream {
-        Stream::new(Plan::load((0x3554, 0xfb56), (0xff02, 2), 1, None).unwrap())
+        Stream::new(Plan::load((0x3554, 0xfb56), (0xff02, 2), 1, (17, 17, 0), "").unwrap())
     }
     #[test]
     fn same_receiver_samples_keep_history_dependent_voltage_recovery() {
@@ -1223,6 +1271,70 @@ mod tests {
     }
 
     #[test]
+    fn supplements_and_reports_follow_the_reader_that_won_the_scan() {
+        let mut ch = test_channel();
+        ch.plan.require_owner = true;
+        let channel = Arc::new(ch);
+        let id = (0xda3c, 0xe113);
+        let row = Device {
+            key: "multi:shared".into(),
+            input_id: Some(id),
+            percent: 65,
+            ..Default::default()
+        };
+        let deliver = || {
+            *channel.sample.lock().unwrap() =
+                Some((Instant::now(), Reading::new(62, false).unwrap()));
+            channel
+                .event(id, std::slice::from_ref(&row))
+                .map(|d| d.percent)
+        };
+        let owner = || channel.independent(Instant::now() + Duration::from_secs(1));
+        let route = &channel.plan.route;
+        let wire = &channel.plan.wire;
+        let mut other = route.clone();
+        other.report.push_str("-alt");
+        let mut edited = wire.clone();
+        edited.request[0] ^= 1;
+        assert!(channel.plan.selects(route, wire));
+        assert!(!channel.plan.selects(&other, wire));
+        assert!(!channel.plan.selects(route, &edited));
+        assert_eq!(deliver(), None);
+        for _ in 0..3 {
+            let first = Scan::start(channel.clone(), true).unwrap();
+            first.identify(&row, "rule");
+            assert_eq!(owner(), None);
+            drop(first);
+            assert_eq!(owner().as_ref(), Some(&row.key));
+            assert_eq!(deliver(), Some(62));
+            // An attempt alone is not evidence of a reader change.
+            drop(Scan::start(channel.clone(), false).unwrap());
+            assert_eq!(owner().as_ref(), Some(&row.key));
+            let next = Scan::start(channel.clone(), false).unwrap();
+            assert_eq!(deliver(), None);
+            next.identify(&row, "rule");
+            drop(next);
+            assert!(channel.take_report().is_none());
+            assert_eq!(owner(), None);
+            assert_eq!(deliver(), None);
+            assert!(channel.recent("rule", &row.key, Instant::now()).is_none());
+        }
+    }
+
+    #[test]
+    fn multiple_readers_do_not_activate_a_stream_by_product_number_alone() {
+        let pair = (0x33e4, 0x1619);
+        let usage = (0xff02, 2);
+        let plan = Plan::load(pair, usage, 1, (17, 17, 65), "").unwrap();
+        assert!(plan.require_owner);
+        let routes = engine::config(&engine::key(pair)).wireless.unwrap().routes;
+        let other = routes.iter().find(|r| r.feature.is_some()).unwrap();
+        assert!(!plan.selects(other, &plan.wire));
+        assert!(Plan::load(pair, usage, 1, (0, 0, 65), "").is_none());
+        assert!(Plan::load(pair, (0xff02, 3), 1, (17, 17, 65), "").is_none());
+    }
+
+    #[test]
     fn a_stream_can_cover_one_timer_without_inventing_a_second_measurement() {
         let channel = test_channel();
         let id = (0xda3c, 0xe107);
@@ -1324,9 +1436,8 @@ mod tests {
     #[test]
     fn listener_distinguishes_own_query_from_external_report() {
         let channel = Arc::new(test_channel());
-        channel.traffic.lock().unwrap().scanning = true;
-        let now = Instant::now();
-        let scan = Scan(channel.clone(), now);
+        let scan = Scan::start(channel.clone(), true).unwrap();
+        let now = scan.started;
         let put =
             |time| *channel.sample.lock().unwrap() = Some((time, Reading::new(70, false).unwrap()));
         put(now - Duration::from_millis(5));

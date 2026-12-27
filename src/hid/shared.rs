@@ -269,7 +269,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             .get(&key)
             .is_some_and(|cfg| cfg.wireless.as_ref().is_some_and(|w| w.slots.is_some()))
             || super::blocked(c)
-            || super::custom::configured(id.0, id.1)
+            || super::custom::blocks_auxiliary(id)
         {
             continue;
         }

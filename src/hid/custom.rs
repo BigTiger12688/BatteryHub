@@ -527,27 +527,52 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     f(guard.as_mut().ok_or("无法访问自定义设备配置")?)
 }
 
+// A saved draft excludes experimental discovery, but must not silence an
+// exact library reader. An active shared decoder still needs its transport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Claim {
+    #[default]
+    Vacant,
+    Saved,
+    Active,
+    Replacement,
+}
+impl Claim {
+    fn blocks_auxiliary(self) -> bool {
+        matches!(self, Self::Active | Self::Replacement)
+    }
+}
+
 #[derive(Default)]
 struct Overrides {
-    owned: BTreeSet<Product>,
+    targets: BTreeMap<Product, Claim>,
     personal: BTreeMap<String, PowerPolicy>,
     shared: BTreeMap<Product, String>,
 }
 impl Overrides {
     fn from_records(records: &[Record]) -> Self {
         let mut index = Self::default();
-        for r in records.iter().filter(|r| r.enabled) {
+        for r in records {
             let p = &r.profile;
-            let policy = p.power_policy.unwrap_or_default();
-            if p.layout().library_rule.is_some() {
-                index.owned.insert(p.ids());
+            let claim = index.targets.entry(p.ids()).or_insert(Claim::Saved);
+            if !r.enabled {
+                continue;
             }
+            *claim = if p.layout().library_rule.is_some() {
+                Claim::Replacement
+            } else {
+                Claim::Active
+            };
+            let policy = p.power_policy.unwrap_or_default();
             if p.layout().shared_input().is_some() {
                 index.shared.insert(p.ids(), r.id.clone());
             }
             index.personal.insert(r.id.clone(), policy);
         }
         index
+    }
+    fn claim(&self, pair: Product) -> Claim {
+        self.targets.get(&pair).copied().unwrap_or_default()
     }
     fn personal_id<'a>(&'a self, d: &'a Device) -> Option<&'a str> {
         if let Some(id) = d.key.strip_prefix("custom:") {
@@ -565,9 +590,10 @@ impl Overrides {
 static OWNED: std::sync::RwLock<Option<Overrides>> = std::sync::RwLock::new(None);
 
 fn publish_overrides(records: &[Record]) {
-    native::invalidate();
     let index = Overrides::from_records(records);
-    *OWNED.write().unwrap_or_else(|e| e.into_inner()) = Some(index);
+    let mut published = OWNED.write().unwrap_or_else(|e| e.into_inner());
+    native::invalidate();
+    *published = Some(index);
 }
 
 /// Return the public rule selector used by monitorPolicy, never an HID path.
@@ -602,22 +628,24 @@ pub fn power_policy(d: &Device) -> PowerPolicy {
 }
 // This index is kept separate from STATE: polling a USB interface must never
 // acquire the profile store lock while a transaction is in progress.
-pub(super) fn replaced(pair: Product) -> bool {
-    if SAMPLING.lock().is_ok_and(|s| *s == Some(pair)) {
-        return true;
+fn claim(pair: Product) -> Option<Claim> {
+    if *SAMPLING.lock().ok()? == Some(pair) {
+        return Some(Claim::Replacement);
     }
-    let selected = || {
-        OWNED
-            .read()
-            .ok()?
-            .as_ref()
-            .map(|index| index.owned.contains(&pair))
-    };
+    let selected = || OWNED.read().ok()?.as_ref().map(|index| index.claim(pair));
     if let Some(active) = selected() {
-        return active;
+        return Some(active);
     }
-    let _ = with_state(|_| Ok(()));
-    selected().unwrap_or(false)
+    with_state(|_| Ok(())).ok()?;
+    selected()
+}
+pub(super) fn replaced(pair: Product) -> bool {
+    claim(pair) == Some(Claim::Replacement)
+}
+// Only for a verified exact product route. A missing index must never enable
+// extra requests, including while the personal store is unavailable.
+pub(super) fn blocks_auxiliary(pair: Product) -> bool {
+    claim(pair).is_none_or(Claim::blocks_auxiliary)
 }
 
 fn check_records(records: &[Record]) -> Result<()> {
@@ -730,16 +758,8 @@ fn new_id() -> String {
 /// Opt out of experimental probing even while the user's configuration is
 /// disabled. Deleting the saved profile releases this VID/PID.
 pub(super) fn configured(vid: u16, pid: u16) -> bool {
-    if catalog::reserved((vid, pid)) {
-        return true;
-    }
-    if SAMPLING
-        .lock()
-        .map_or(true, |pair| *pair == Some((vid, pid)))
-    {
-        return true;
-    }
-    with_state(|s| Ok(s.records.iter().any(|r| r.profile.ids() == (vid, pid)))).unwrap_or(true)
+    let pair = (vid, pid);
+    claim(pair) != Some(Claim::Vacant) || catalog::reserved(pair)
 }
 
 impl Profile {
@@ -1969,6 +1989,43 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");
     fn sample() -> Profile {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
+    }
+
+    #[test]
+    fn paused_targets_release_exact_readers_but_still_exclude_experimental_queries() {
+        let draft = Record {
+            id: "ca11".into(),
+            profile: sample(),
+            enabled: false,
+        };
+        let pair = draft.profile.ids();
+        let mut enabled = draft.clone();
+        enabled.enabled = true;
+        enabled.id = "ca12".into();
+        let mut bound = enabled.clone();
+        let (Source::Input(layout) | Source::Feature(layout)) = &mut bound.profile.source;
+        layout.library_rule = Some(super::super::engine::key(pair));
+        for (record, expected) in [
+            (draft.clone(), Claim::Saved),
+            (enabled, Claim::Active),
+            (bound, Claim::Replacement),
+        ] {
+            for rows in [
+                vec![record.clone()],
+                vec![draft.clone(), record.clone()],
+                vec![record, draft.clone()],
+            ] {
+                let index = Overrides::from_records(&rows);
+                let claim = index.claim(pair);
+                assert_eq!(claim, expected);
+                assert_ne!(claim, Claim::Vacant);
+                assert_eq!(claim.blocks_auxiliary(), expected != Claim::Saved);
+                assert_eq!(index.claim((pair.0, pair.1 ^ 1)), Claim::Vacant);
+            }
+        }
+        let removed = Overrides::from_records(&[]).claim(pair);
+        assert_eq!(removed, Claim::Vacant);
+        assert!(!removed.blocks_auxiliary());
     }
 
     #[test]

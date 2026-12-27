@@ -786,7 +786,7 @@ impl Route {
         let scan = if shared {
             None
         } else {
-            super::power::begin(info)
+            super::power::begin(info, self, &wire)
         };
         let reusable = self.feature.is_none()
             && self.feature_send != Some(true)
@@ -1074,15 +1074,23 @@ fn hide_silent(live: &FamilyMap, off: &mut FamilyMap, last: &mut FamilyMap) {
 pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     static LAST: Mutex<FamilyMap> = Mutex::new(BTreeMap::new());
     let mut families: BTreeMap<ProductId, Vec<Collection<'_>>> = BTreeMap::new();
+    let experimental = super::safety::EXPERIMENTAL.load(std::sync::atomic::Ordering::Acquire);
     for c in super::poll_targets(api) {
         let id = (c.vendor_id(), c.product_id());
-        if !super::blocked(c)
-            && family_candidate(id.0, id.1)
-            && (super::matched(id.0, id.1) || super::access::permitted(c))
-            && !super::custom::configured(id.0, id.1)
-            && !matches!(c.bus_type(), hidapi::BusType::Bluetooth)
-            && let Some(sz) = lengths(c)
-        {
+        if super::blocked(c) || matches!(c.bus_type(), hidapi::BusType::Bluetooth) {
+            continue;
+        }
+        let Some(rule) = group_rule(id, experimental) else {
+            continue;
+        };
+        if rule == engine::key(id) {
+            if super::custom::blocks_auxiliary(id) {
+                continue;
+            }
+        } else if !super::access::permitted(c) || super::custom::configured(id.0, id.1) {
+            continue;
+        }
+        if let Some(sz) = lengths(c) {
             families.entry(id).or_default().push((c, sz));
         }
     }
