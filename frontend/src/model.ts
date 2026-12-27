@@ -302,7 +302,7 @@ export type Device = {
   asleep: boolean
   cachedAt?: number
   readingState?: "current" | "lastKnown" | "unknown" | "disconnected"
-  readingReason?: "reported" | "noResponse" | "disconnected" | "deferred" | "sleeping" | "charging" | "pending" | "waiting" | "systemCache"
+  readingReason?: "reported" | "noResponse" | "radioSilent" | "disconnected" | "deferred" | "sleeping" | "charging" | "pending" | "waiting" | "systemCache"
   lastReadingAt?: number | null
   readingAgeSeconds?: number | null
   connected: boolean

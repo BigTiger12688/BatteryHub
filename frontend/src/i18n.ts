@@ -23,6 +23,7 @@ const labels: Record<string, string> = {
   "PlayStation 蓝牙完整报告": "Full PlayStation Bluetooth reports",
   "仅在手柄发送精简报告时尝试切换，可能影响游戏兼容性。重新连接手柄可恢复。": "Only request full reports after a reduced packet. This may affect game compatibility. Reconnect the controller to reset it.",
   "设备未响应": "No response",
+  "等待无线信号": "Waiting for signal",
   ...cardStudioStrings,
   ...personalizationLabels,
   ...displayStrings,

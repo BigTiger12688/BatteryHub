@@ -3165,6 +3165,13 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.match(await pending.innerText(), /上次电量/)
     assert.match(await pending.innerText(), /设备未响应.*8\s*分钟前/)
     assert.equal(await pending.locator(".gauge").count(),0)
+    await page.evaluate(()=>window.setDeviceState(0,{readingReason:"radioSilent",pendingReading:false}))
+    await pending.getByText(/等待无线信号/).waitFor()
+    assert.match(await pending.innerText(), /等待无线信号.*8\s*分钟前/)
+    assert.doesNotMatch(await pending.innerText(), /设备未响应|休眠/)
+    assert.equal(await pending.locator(".gauge").count(),0)
+    await page.evaluate(()=>window.setDeviceState(0,{readingReason:"noResponse",pendingReading:true}))
+    await pending.getByText(/设备未响应/).waitFor()
     await page.locator(".peek").nth(1).locator("svg .gauge-fill").waitFor()
     assert(await preview.evaluate(p=>parseFloat(getComputedStyle(p).borderRadius)>0 && p.scrollWidth<=p.clientWidth))
     for(const dark of [false,true]){

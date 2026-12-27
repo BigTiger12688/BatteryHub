@@ -791,7 +791,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
         // Drivers can report residual cell bytes together with sleep or
         // disconnect. Scrub before ranking and caching, even on a cold start
         // or after the last cache entry has expired.
-        if d.asleep || !d.connected {
+        if d.asleep || !d.connected || d.radio_silent || d.no_response {
             // Old saved rows may contain a legitimate last percentage without
             // a timestamp. An unavailable hardware packet has no such proof.
             if !from_disk && !d.cached_property && d.cached_at.is_none() {
@@ -1681,7 +1681,11 @@ impl Monitor {
                 let mut pending = disconnect(old);
                 pending.connected = true;
                 pending.recheck_at = current.recheck_at;
-                pending.no_response = current.no_response || current.radio_silent;
+                // A receiver can explicitly report a missing radio link.
+                // Preserve that evidence through the confirmation window.
+                pending.no_response = current.no_response;
+                pending.radio_silent = current.radio_silent;
+                pending.poll_deferred = current.poll_deferred;
                 pending.detail.clear();
                 pending.millivolts = 0;
                 pending.percent = -1;
@@ -1851,6 +1855,14 @@ impl Monitor {
                 continue;
             }
             if d.connected && !d.asleep {
+                // A matching local input can arrive during the first two
+                // seconds of confirmation. The recheck is already scheduled.
+                // Clear the radio verdict without polling or reviving a gauge.
+                if d.radio_silent {
+                    d.radio_silent = false;
+                    d.sleep_hold_until = None;
+                    changed = true;
+                }
                 continue;
             }
             if Feed::of(&d.key) == Feed::Standard && self.link_retries.insert(d.key.clone()) {
@@ -2526,7 +2538,7 @@ mod tests {
                     radio_silent: true,
                     ..Default::default()
                 },
-                "noResponse",
+                "radioSilent",
             ),
             (
                 Device {
@@ -2780,6 +2792,72 @@ mod tests {
         m.accept(vec![], start + 601);
         assert!(m.cache[0].0.is_empty());
     }
+    #[test]
+    fn radio_confirmation_distinguishes_a_link_reply_from_a_missing_reply() {
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "radio".into(),
+            kind: "keyboard".into(),
+            percent: 61,
+            grace_sec: 300,
+            input_id: Some((144, 235)),
+            ..Default::default()
+        };
+        let quiet = Device {
+            connected: false,
+            radio_silent: true,
+            percent: -1,
+            ..d.clone()
+        };
+        m.accept(vec![d.clone()], 100);
+        for now in [110, 111, 112, 171] {
+            m.accept(vec![quiet.clone()], now);
+            let row = &m.status()["devices"][0];
+            assert_eq!(row["readingState"], "lastKnown");
+            assert_eq!(row["readingReason"], "radioSilent");
+            assert_eq!(row["lastReadingAt"], 100);
+            assert_eq!(row["asleep"], false);
+            let device = &m.devices[0];
+            assert!(device.radio_silent && !device.no_response && !device.live());
+            assert_eq!(device.external_reading()["readingReason"], "radioSilent");
+        }
+        m.accept(vec![d.clone()], 175);
+        m.accept(vec![quiet], 180);
+        let active = HashSet::from([d.key.clone()]);
+        assert!(m.apply_activity(&active));
+        assert!(!m.apply_activity(&active));
+        assert!(m.confirming(Feed::Standard, &d.key));
+        assert!(!m.needs_link_retry() && !m.take_link_wake());
+        assert!(!m.devices[0].holding() && !m.devices[0].live());
+        assert_eq!(m.status()["devices"][0]["readingReason"], "pending");
+        assert_eq!(m.status()["devices"][0]["lastReadingAt"], 175);
+        m.accept(vec![], 183);
+        assert_eq!(m.status()["devices"][0]["readingReason"], "noResponse");
+        m.accept(vec![d], 190);
+        assert_eq!(m.status()["devices"][0]["readingReason"], "reported");
+        assert!(m.devices[0].live());
+    }
+
+    #[test]
+    fn negative_link_evidence_cannot_promote_residual_battery_bytes() {
+        for radio_silent in [false, true] {
+            let d = Device {
+                key: "radio".into(),
+                radio_silent,
+                no_response: !radio_silent,
+                charging: true,
+                millivolts: 4200,
+                percent: 100,
+                full_signal: true,
+                ..Default::default()
+            };
+            assert!(!d.live());
+            let row = &normalize(vec![d])[0];
+            assert!(!row.live() && !row.charging && !row.full_signal);
+            assert_eq!((row.percent, row.millivolts), (-1, 0));
+        }
+    }
+
     #[test]
     fn missing_radio_and_reported_sleep_share_age_but_not_reason() {
         let mut m = Monitor::default();

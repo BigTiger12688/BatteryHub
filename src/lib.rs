@@ -351,8 +351,10 @@ impl Device {
             "reported"
         } else if d.poll_deferred {
             "deferred"
-        } else if d.no_response || d.radio_silent {
+        } else if d.no_response {
             "noResponse"
+        } else if d.radio_silent {
+            "radioSilent"
         } else if d.asleep {
             "sleeping"
         } else if d.charging {
@@ -431,6 +433,8 @@ impl Device {
 
     pub fn live(&self) -> bool {
         self.connected
+            && !self.radio_silent
+            && !self.no_response
             && !self.cached_property
             && !self.asleep
             && self.cached_at.is_none()

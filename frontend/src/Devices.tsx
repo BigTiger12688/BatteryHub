@@ -58,6 +58,7 @@ export function status(d: Device, levels: Levels, compact = false) {
   if (!d.connected) return t("未连接")
   if (!d.live) {
     if (d.readingReason === "noResponse") return t("设备未响应")
+    if (d.readingReason === "radioSilent") return t("等待无线信号")
     if (d.readingReason === "deferred") return t("推迟查询")
     if (d.readingReason === "charging") return t("充电中")
     if (d.readingReason === "pending") return t("等待读数")
@@ -137,10 +138,10 @@ export function lastReadingTime(d: Device) {
   return t("上次更新") + " " + new Date(time * 1000).toLocaleString(dateLocale()) + (ago ? " · " + ago : "")
 }
 
-function age(d: Device) {
+function age(d: Device, style: Intl.RelativeTimeFormatStyle = "short") {
   const sec = d.readingAgeSeconds
   if (sec == null || d.live || sec < 0) return ""
-  const format = new Intl.RelativeTimeFormat(dateLocale(), { style: "short" })
+  const format = new Intl.RelativeTimeFormat(dateLocale(), { style })
   if (sec < 60) return format.format(-sec, "second")
   if (sec < 3600) return format.format(-Math.floor(sec / 60), "minute")
   if (sec < 86400) return format.format(-Math.floor(sec / 3600), "hour")
@@ -706,7 +707,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
                   ) : (
                     <span className="runtime-line">
                       <span className="truncate" title={lastReadingTime(d)}>
-                        {[status(d, deviceLevels(d, snap.settings), true), age(d)].filter(Boolean).join(" · ")}
+                        {[status(d, deviceLevels(d, snap.settings), true), age(d, "narrow")].filter(Boolean).join(" · ")}
                       </span>
                       {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
                     </span>
