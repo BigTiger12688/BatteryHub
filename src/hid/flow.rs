@@ -2546,7 +2546,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             }
             if let Some(m) = &step.merge {
                 dev.monitor_write(q).ok()?;
-                let r = m.single(&dev, step.timeout);
+                let r = m.single(&dev, step.timeout)?;
                 return accept(&r).then_some(r);
             }
             if let Some([page, size]) = step.output_on {
@@ -2682,9 +2682,11 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             if let Some(b) = &step.burst {
                 let rx = sibling.as_ref()?.as_ref()?;
                 dev.monitor_set(q).ok()?;
-                let mut data = b.seed.clone();
+                let mut data = Vec::new();
                 read_until(rx, step.timeout.into(), |r| b.feed(&mut data, r));
-                return accept(&data).then_some(data);
+                // Some receivers omit the trailing sentinel. Keep a complete
+                // measured sample, never just a seed or a partial burst.
+                return (b.complete(&data) && accept(&data)).then_some(data);
             }
             if !step.sleep_frames.is_empty() {
                 let resp = step.transfer(&dev, q, f, a, |_| true)?;
@@ -2794,20 +2796,25 @@ impl Burst {
                         .all(|&[src, dst]| src < 1024 && (dst as usize) < self.seed.len())
             })
     }
+    fn complete(&self, data: &Vec<u8>) -> bool {
+        !data.is_empty() && matches(std::slice::from_ref(data), &self.ready)
+    }
     fn feed(&self, data: &mut Vec<u8>, r: &[u8]) -> Option<()> {
-        if r.starts_with(&self.end) && matches(std::slice::from_ref(data), &self.ready) {
-            return Some(());
+        if !self.end.is_empty() && r.starts_with(&self.end) {
+            if self.complete(data) {
+                return Some(());
+            }
+            // A dock or status message from an unfinished burst belongs
+            // to that burst only. Discard it before collecting the next one.
+            data.clear();
+            return None;
         }
         let (_, fields) = self
             .fragments
             .iter()
             .find(|(prefix, _)| r.starts_with(prefix))?;
-        if fields.iter().all(|[src, _]| (*src as usize) < r.len()) {
-            for &[src, dst] in fields {
-                data[dst as usize] = r[src as usize]
-            }
-        }
-        None
+        merge::apply(data, &self.seed, fields, r);
+        (self.end.is_empty() && self.complete(data)).then_some(())
     }
 }
 
@@ -3438,7 +3445,7 @@ mod tests {
         let f = route("1956:3031", 0);
         assert_eq!(f.models.len(), 28);
         let b = f.steps[1].burst.as_ref().unwrap();
-        let mut frame = b.seed.clone();
+        let mut frame = Vec::new();
         assert!(b.feed(&mut frame, &[6, 85, 187]).is_none());
         b.feed(&mut frame, &[6, 86, 38, 0]);
         b.feed(&mut frame, &[6, 88, 1]);
@@ -3447,5 +3454,25 @@ mod tests {
         assert!(d.charging);
         assert_eq!(d.percent, 38);
         assert_eq!(d.key, "bloody:3065");
+    }
+
+    #[test]
+    fn incomplete_bursts_cannot_charge_the_next_sample() {
+        let f = route("1956:3031", 0);
+        let b = f.steps[1].burst.as_ref().unwrap();
+        for level in [0, 38, 100] {
+            let mut data = Vec::new();
+            b.feed(&mut data, &[6, 88, 1]);
+            b.feed(&mut data, &[6, 86, 255, 1]);
+            assert!(b.feed(&mut data, &[6, 85, 187]).is_none());
+            assert!(data.is_empty());
+            b.feed(&mut data, &[6, 86, level]);
+            assert!(!b.complete(&data));
+            b.feed(&mut data, &[6, 86, level, 0]);
+            assert!(b.complete(&data)); // usable even if the end marker is lost
+            b.feed(&mut data, &[6, 85, 187]).unwrap();
+            let d = replay(&f, &[&[128, 0, 0, 0, 1, 1], &data]).unwrap();
+            assert_eq!((d.percent, d.charging), (i32::from(level), false));
+        }
     }
 }
