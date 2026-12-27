@@ -142,6 +142,15 @@ enum Reading {
     Split(Box<Observed>),
     Whole(Box<Device>),
 }
+impl Reading {
+    fn outcome(&self) -> traffic::Report {
+        match self {
+            Self::Whole(d) => traffic::Report::device(d),
+            Self::Split(p) if p.value.levels.iter().any(Option::is_some) => traffic::Report::Gauge,
+            Self::Split(_) => traffic::Report::Status,
+        }
+    }
+}
 // One bounded mailbox per physical endpoint. A notification never waits for
 // the global scan lock. Partial packets only refresh the fields they carry.
 #[derive(Default)]
@@ -150,6 +159,7 @@ struct Mail {
     bridge: Option<&'static str>,
     state: &'static str,
     published: bool,
+    answered: bool,
     deferred: bool,
 }
 pub(super) struct Feed {
@@ -239,12 +249,13 @@ impl Feed {
         }
         let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(key) = &self.energy_key {
-            if m.published || !self.attempted.load(Ordering::Relaxed) {
+            if m.answered || !self.attempted.load(Ordering::Relaxed) {
                 crate::energy::observe(key, crate::energy::Event::Passive);
             } else {
                 // End the transaction on the first reply, before the long-lived
                 // notification loop. Listening time is not response latency.
-                traffic::finish(Some(key), true);
+                traffic::finish(Some(key), result.outcome());
+                m.answered = true;
             }
         }
         if let (Some((_, Reading::Split(previous))), Reading::Split(value)) =
@@ -845,16 +856,21 @@ pub fn collect(
                     .as_deref()
                     .map(|k| traffic::named(k, power));
                 let result = request.run(target, &worker);
-                if let Some(k) = &worker.energy_key {
-                    traffic::finish(Some(k), result.is_some() || worker.published());
-                }
                 if let Some(k) = &worker.energy_key
                     && worker.attempted.load(Ordering::Relaxed)
-                    && !worker.stopped()
-                    && result.is_none()
-                    && !worker.published()
+                    && !worker
+                        .mail
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .answered
                 {
-                    crate::energy::observe(k, crate::energy::Event::Failed);
+                    let report = result
+                        .as_ref()
+                        .map_or(traffic::Report::Missing, Reading::outcome);
+                    traffic::finish(Some(k), report);
+                    if !worker.stopped() && report == traffic::Report::Missing {
+                        crate::energy::observe(k, crate::energy::Event::Failed);
+                    }
                 } else if worker.energy_key.is_none()
                     && let Some(Reading::Whole(d)) = &result
                 {
@@ -1444,7 +1460,7 @@ mod tests {
         for _ in 0..2 {
             let _scope = traffic::named(key, policy);
             assert!(traffic::io(false));
-            traffic::finish(Some(key), false);
+            traffic::finish(Some(key), traffic::Report::Missing);
         }
         assert!(traffic::backing_off(key));
         assert!(!traffic::backing_off("bt:other-session-test"));
@@ -1454,7 +1470,7 @@ mod tests {
         {
             let _scope = traffic::named(key, policy);
             assert!(traffic::io(false));
-            traffic::finish(Some(key), false);
+            traffic::finish(Some(key), traffic::Report::Missing);
         }
         assert!(traffic::backing_off(key));
         assert!(!traffic::paused(
@@ -1465,6 +1481,57 @@ mod tests {
             }
         ));
         assert!(!traffic::backing_off(key));
+        traffic::forget(Some(key));
+    }
+
+    #[test]
+    fn only_the_first_post_after_a_query_can_end_it() {
+        let revision = test_revision();
+        let policy = Job::Scanned("armorx".into()).policy().unwrap();
+        let key = "bt:passive-before-query";
+        let mut feed = Feed::new(revision, &policy, "GATT");
+        feed.energy_key = Some(key.into());
+        let _scope = traffic::named(key, PowerPolicy::default());
+        let publish = |percent| {
+            feed.whole(
+                Device {
+                    percent,
+                    ..Default::default()
+                },
+                "test",
+            )
+        };
+        publish(61);
+        assert!(feed.published());
+        assert!(!feed.mail.lock().unwrap().answered);
+        feed.query(true).unwrap();
+        feed.whole(
+            Device {
+                connected: false,
+                ..Default::default()
+            },
+            "test",
+        );
+        assert!(feed.mail.lock().unwrap().answered);
+        publish(60);
+        let log = serde_json::json!(traffic::snapshot(key).unwrap());
+        assert_eq!(log["sends"], 1);
+        assert_eq!(log["failures"], 0);
+        assert!(log["lastSuccessMs"].is_null());
+        assert!(
+            log["recent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "status")
+        );
+        assert!(
+            !log["recent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "success")
+        );
         traffic::forget(Some(key));
     }
 

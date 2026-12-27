@@ -35,7 +35,7 @@ const transport = {
   conflicts:7, slow:2, failures:7, backoffMs:1300,
   ...p.has("oldStats") ? {} : {
     timeouts:16, pending:12, lastSuccessMs:67,
-    recent:["success","pending","timeout","backoff","busy","pause","defer","passive","failed","PRIVATE"].map((kind,i)=>({
+    recent:["success","status","pending","timeout","backoff","busy","pause","defer","passive","failed","PRIVATE"].map((kind,i)=>({
       at:1761234567+i, kind, durationMs:i===0?67:undefined, secret:"PRIVATE",
     })),
   },
@@ -140,10 +140,11 @@ try {
   assert.equal(JSON.parse(text).session.timeouts,16)
   assert.equal(JSON.parse(text).session.pending,12)
   assert.equal(JSON.parse(text).session.lastSuccessMs,67)
-  assert.equal(JSON.parse(text).session.recent.length,9)
+  assert.equal(JSON.parse(text).session.recent.length,10)
+  assert.equal(JSON.parse(text).session.recent[1].kind,"status")
   assert.deepEqual(JSON.parse(text).session.recent[0],{kind:"success",durationMs:67})
   await page.getByText("近期通信").click()
-  assert.equal(await page.locator("details li time").count(),9)
+  assert.equal(await page.locator("details li time").count(),10)
   await page.getByText("失败退避").waitFor()
   assert.equal((await save()).data.patch.query_mode,"passive")
   for (const suffix of ["","&legacy","&empty"]) {
@@ -262,7 +263,9 @@ try {
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
     await page.locator("details summary").first().click()
-    assert.equal(await page.locator("details li time").count(),9)
+    assert.equal(await page.locator("details li time").count(),10)
+    const status = i===0 ? "仅收到状态" : labels.find(row => row[0]==="Status only")[i-1]
+    assert.equal(await page.locator("details li span").nth(1).innerText(),status,lang)
     const clipped = await page.locator('[data-slot="disclosure-body"] *').evaluateAll(items =>
       items.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth+2 && !el.closest('[aria-hidden=true]'))
         .map(el => el.innerText))

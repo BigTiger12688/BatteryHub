@@ -19,12 +19,9 @@ pub(super) fn result(info: &DeviceInfo, slot: u8, reply: Option<&Device>) {
     if super::traffic::denied() {
         return;
     }
-    if let Some(d) = reply {
-        super::traffic::classify(d);
-    }
     let key = reply
         .map(|d| super::custom::native::device_key((info.vendor_id(), info.product_id()), &d.key));
-    super::traffic::finish(key.as_deref(), reply.is_some());
+    super::traffic::finish_device(key.as_deref(), reply);
     let binding = (identity::cache_key(info), slot);
     if let Some(key) = key {
         if key.is_empty() {

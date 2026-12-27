@@ -403,7 +403,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 }
                 let key = device.key.clone();
                 let result = q.sample(&d, s.transaction, device, active);
-                crate::hid::traffic::finish(Some(&key), result.is_some());
+                crate::hid::traffic::finish_device(Some(&key), result.as_ref());
                 if active && result.is_none() {
                     crate::energy::observe(&key, crate::energy::Event::Failed);
                 }
@@ -439,15 +439,19 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             out.connected.then_some(out)
         }) else {
             if !cfg.transactions.is_empty() {
-                let key = p.device(id, &p.kind, name.into(), &p.via).key;
-                crate::energy::observe(&key, crate::energy::Event::Query);
-                if !replied {
-                    crate::energy::observe(&key, crate::energy::Event::Failed);
+                crate::energy::observe(&direct_key, crate::energy::Event::Query);
+                if replied {
+                    crate::hid::traffic::finish(
+                        Some(&direct_key),
+                        crate::hid::traffic::Report::Status,
+                    );
+                } else {
+                    crate::energy::observe(&direct_key, crate::energy::Event::Failed);
                 }
             }
             continue;
         };
-        crate::hid::traffic::finish(Some(&direct.key), true);
+        crate::hid::traffic::finish_device(Some(&direct.key), Some(&direct));
         drop(direct_session);
         crate::energy::observe(&direct.key, crate::energy::Event::Query);
         seen.insert(pair);
@@ -472,11 +476,14 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 };
                 if out.connected {
                     out.key.push_str(&format!(":{t:02x}"));
-                    crate::hid::traffic::finish(Some(&out.key), true);
+                    crate::hid::traffic::finish_device(Some(&out.key), Some(&out));
                     crate::energy::observe(&out.key, crate::energy::Event::Query);
                     if tx.send(out.with_hid(info)).is_err() {
                         return;
                     }
+                } else {
+                    // Attribute an offline child only to an already known slot.
+                    crate::hid::traffic::finish_device(None, Some(&out));
                 }
                 break;
             }

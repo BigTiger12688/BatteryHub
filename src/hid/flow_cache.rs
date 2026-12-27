@@ -138,7 +138,7 @@ mod tests {
             assert_eq!(poll(key.into(), &flow, || result.clone()), result);
             assert!(!CACHE.lock().unwrap().contains_key(key));
         }
-        traffic::finish(Some(key), false);
+        traffic::finish(Some(key), traffic::Report::Missing);
         drop(guard);
         traffic::forget(Some(key));
     }

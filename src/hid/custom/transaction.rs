@@ -369,10 +369,7 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     if result.as_ref().is_err_and(|reason| reason == TIMEOUT) {
         crate::hid::traffic::timeout();
     }
-    if let Ok(d) = &result {
-        crate::hid::traffic::classify(d);
-    }
-    crate::hid::traffic::finish(Some(&key), result.is_ok());
+    crate::hid::traffic::finish_device(Some(&key), result.as_ref().ok());
     if active {
         observe(&key, Event::Query);
         if result.is_err() {

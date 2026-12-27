@@ -385,8 +385,6 @@ struct Batch {
     retries: u64,
     sends: u64,
     done: bool,
-    status_only: bool,
-    pending: bool,
     timeouts: u64,
 }
 impl Batch {
@@ -408,8 +406,6 @@ impl Batch {
             retries: 0,
             sends: 0,
             done: false,
-            status_only: false,
-            pending: false,
             timeouts: 0,
         }
     }
@@ -568,7 +564,7 @@ impl Batch {
             m.record(Kind::Defer, None);
         }
     }
-    fn finish(&mut self, key: Option<&str>, ok: bool) {
+    fn finish(&mut self, key: Option<&str>, report: Report) {
         let Some(start) = self.started else { return };
         if self.done {
             return;
@@ -598,16 +594,12 @@ impl Batch {
                 m.skipped = false;
             }
             m.timeouts += self.timeouts;
-            let outcome = if self.pending {
-                Kind::Pending
-            } else if self.status_only && ok {
-                Kind::Status
-            } else if ok {
-                Kind::Success
-            } else if self.timeouts > 0 {
-                Kind::Timeout
-            } else {
-                Kind::Failed
+            let outcome = match report {
+                Report::Gauge => Kind::Success,
+                Report::Status => Kind::Status,
+                Report::Pending => Kind::Pending,
+                Report::Missing if self.timeouts > 0 => Kind::Timeout,
+                Report::Missing => Kind::Failed,
             };
             m.complete(start.elapsed(), outcome, Instant::now());
         }
@@ -627,7 +619,7 @@ impl State {
 impl Drop for Batch {
     fn drop(&mut self) {
         if self.started.is_some() {
-            self.finish(None, false);
+            self.finish(None, Report::Missing);
         }
         if self.decision == Some(Admission::Ready) {
             state().in_flight.remove(&(self.remote, self.pair));
@@ -927,13 +919,29 @@ pub(super) fn timeout() {
         }
     });
 }
-pub(super) fn classify(d: &crate::Device) {
-    CURRENT.with_borrow_mut(|b| {
-        if let Some(x) = b {
-            x.pending = d.awaiting_level();
-            x.status_only = !d.live();
+/// A successful transfer can carry only link state or a pending gauge.
+/// Keep it out of battery-read latency samples without penalizing the route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Report {
+    Gauge,
+    Status,
+    Pending,
+    Missing,
+}
+impl Report {
+    pub(crate) fn device(d: &crate::Device) -> Self {
+        if d.no_response {
+            Self::Missing
+        } else if d.replayed || d.cached_property || d.poll_deferred || d.status_only() {
+            Self::Status
+        } else if d.live() {
+            Self::Gauge
+        } else if d.awaiting_level() {
+            Self::Pending
+        } else {
+            Self::Status
         }
-    });
+    }
 }
 pub(crate) fn passive(key: &str) {
     if let Some(m) = state().stats.get_mut(key) {
@@ -949,10 +957,13 @@ pub(crate) fn retry() {
         }
     })
 }
-pub(crate) fn finish(key: Option<&str>, ok: bool) {
+pub(crate) fn finish_device(key: Option<&str>, reply: Option<&crate::Device>) {
+    finish(key, reply.map_or(Report::Missing, Report::device))
+}
+pub(crate) fn finish(key: Option<&str>, report: Report) {
     CURRENT.with_borrow_mut(|b| {
         if let Some(x) = b {
-            x.finish(key, ok)
+            x.finish(key, report)
         }
     })
 }
@@ -1054,7 +1065,7 @@ mod tests {
             let _scope = known(p, k, PowerPolicy::default());
             assert_eq!(io(true), expected);
             assert_eq!(denied(), !expected);
-            finish(None, true);
+            finish(None, Report::Gauge);
         }
         focus(Some(Focus {
             pairs: [(10, 20)].into(),
@@ -1096,7 +1107,7 @@ mod tests {
             assert!(io(false));
             retry();
             assert!(io(true));
-            finish(Some(key), true);
+            finish(Some(key), Report::Gauge);
         }
         let sample = snapshot(key).unwrap();
         assert_eq!((sample.sends, sample.retries, sample.failures), (2, 1, 0));
@@ -1112,7 +1123,7 @@ mod tests {
             assert!(!io(true));
             assert!(!io(false));
             assert!(denied());
-            finish(Some(key), false);
+            finish(Some(key), Report::Missing);
         }
         let paused = snapshot(key).unwrap();
         assert!(paused.paused);
@@ -1134,17 +1145,17 @@ mod tests {
             }
             let _other = known((32, 41), "test:traffic:free", Default::default());
             assert!(io(true));
-            finish(None, true);
+            finish(None, Report::Gauge);
         })
         .join()
         .unwrap();
         assert_eq!(snapshot("test:traffic:blocked").unwrap().conflicts, 1);
         assert!(io(true), "the original completion must still be sent");
-        finish(None, true);
+        finish(None, Report::Gauge);
         drop(original);
         let _guard = known((32, 40), key, Default::default());
         assert!(io(true));
-        finish(None, true);
+        finish(None, Report::Gauge);
     }
     #[test]
     fn failure_backoff_is_bounded_and_never_slides_or_masks_urgent_samples() {
@@ -1387,7 +1398,7 @@ mod tests {
             assert!(io(true));
             expire();
             assert!(io(false)); // Finish reading this transaction.
-            finish(Some(key), true);
+            finish(Some(key), Report::Gauge);
         }
         {
             let _batch = known(pair, key, Default::default());
@@ -1403,19 +1414,87 @@ mod tests {
     }
 
     #[test]
+    fn status_and_cache_are_neither_battery_latency_samples_nor_failures() {
+        use crate::Device;
+        let key = "test:telemetry:status-only";
+        let sample = Device {
+            percent: 0,
+            ..Default::default()
+        };
+        let record = |reply: &Device| {
+            let _scope = known((0x10, 0x28), key, PowerPolicy::default());
+            assert!(io(true));
+            finish_device(Some(key), Some(reply));
+        };
+        record(&sample);
+        let elapsed = state().stats[key].last_success.unwrap();
+        for reply in [
+            Device {
+                connected: false,
+                ..sample.clone()
+            },
+            Device {
+                cached_at: Some(42),
+                ..sample.clone()
+            },
+            Device {
+                cached_property: true,
+                ..sample.clone()
+            },
+            Device {
+                replayed: true,
+                ..sample.clone()
+            },
+            Device {
+                radio_silent: true,
+                ..sample.clone()
+            },
+            Device {
+                asleep: true,
+                ..sample.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..sample.clone()
+            },
+            Device {
+                charging: true,
+                ..Default::default()
+            },
+        ] {
+            record(&reply);
+            let m = &state().stats[key];
+            assert!(matches!(m.events.back().unwrap().kind, Kind::Status));
+            assert_eq!((m.successes, m.failures, m.bad, m.slow), (1, 0, 0, 0));
+            assert_eq!(m.last_success, Some(elapsed));
+        }
+        assert_eq!(snapshot(key).unwrap().sends, 9);
+        record(&Device {
+            no_response: true,
+            ..sample
+        });
+        let diag = snapshot(key).unwrap();
+        assert_eq!(diag.failures, 1);
+        assert!(matches!(diag.recent[0].kind, Kind::Failed));
+        forget(Some(key));
+    }
+
+    #[test]
     fn pending_and_per_attempt_timeout_remain_distinct() {
         let key = "test:pending:diagnostic";
         for missing in [false, true] {
             let _batch = known((0x10, 0x26), key, Default::default());
             assert!(io(true));
             timeout();
-            if missing {
-                classify(&crate::Device::default());
-            } else {
+            if !missing {
                 retry();
                 assert!(io(true));
             }
-            finish(Some(key), true);
+            let reply = crate::Device {
+                percent: if missing { -1 } else { 0 },
+                ..Default::default()
+            };
+            finish_device(Some(key), Some(&reply));
         }
         passive(key);
         let d = snapshot(key).unwrap();

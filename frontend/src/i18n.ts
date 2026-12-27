@@ -102,6 +102,7 @@ const labels: Record<string, string> = {
   "通道不可用": "Channel unavailable",
   "正在监听": "Listening",
   "已收到读数": "Reading received",
+  "仅收到状态": "Status only",
   "监听蓝牙电量通知": "Listen for Bluetooth battery notifications",
   "优先保留精细读数": "Prefer finer readings",
   "电量接近时，短暂保留更精细的读数。充电状态始终取最新值。": "When levels are close, briefly keep the finer reading. Always use the latest charging status.",

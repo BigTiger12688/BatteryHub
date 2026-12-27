@@ -143,7 +143,7 @@ function Comparison({ stats }: { stats: Energy["comparison"] }) {
 }
 
 const eventLabels: Record<TransportEvent["kind"], string> = {
-  success: "已收到读数", status: "设备上报", pending: "等待读数", timeout: "响应超时",
+  success: "已收到读数", status: "仅收到状态", pending: "等待读数", timeout: "响应超时",
   backoff: "失败退避", busy: "通道被占用", pause: "已暂停",
   defer: "推迟查询", passive: "设备上报", failed: "查询失败",
 }

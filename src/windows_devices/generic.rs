@@ -461,7 +461,7 @@ pub(super) fn scan(
                 )
                 .and_then(|(percent, charging)| rule.decode(&[percent as u8, u8::from(charging)]));
             if scope.is_some() && !traffic::denied() {
-                traffic::finish(Some(&key), value.is_some());
+                traffic::finish_device(Some(&key), value.as_ref());
                 observe(&key, Event::Query);
                 if value.is_none() {
                     observe(&key, Event::Failed);

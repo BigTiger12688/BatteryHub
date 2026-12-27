@@ -635,7 +635,7 @@ fn watch(
                         t.note_peer();
                     }
                     if sample.is_some() {
-                        super::traffic::finish(None, true);
+                        super::traffic::finish(None, super::traffic::Report::Gauge);
                         drop(batch.take());
                         if pending_query.take().is_none()
                             && let Some(key) = worker.independent(now)
@@ -644,7 +644,7 @@ fn watch(
                         }
                     } else if receiver && state.link == Some((now, false)) {
                         // A negative link answer is valid, not a transport failure.
-                        super::traffic::finish(None, true);
+                        super::traffic::finish(None, super::traffic::Report::Status);
                         drop(batch.take());
                         pending_query = None;
                     }

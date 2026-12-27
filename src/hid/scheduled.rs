@@ -692,7 +692,7 @@ impl ReceiverSchedule {
                     continue;
                 }
                 if let Some(reading) = reply {
-                    super::traffic::finish(Some(&key), true);
+                    super::traffic::finish_device(Some(&key), Some(&reading));
                     receiver.last = levels(&reading);
                     receiver
                         .stable
