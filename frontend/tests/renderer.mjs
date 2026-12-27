@@ -426,10 +426,18 @@ async function checkStandaloneImport(page) {
     window.importActions = []
     let installed
     api.invoke = async function(cmd, args, ...rest) {
+      if (cmd==="action" && args.name==="requestDevices") return [
+        {ids:"1111:2222",model:"Other",connection:"USB HID",info:"Unrelated",suggested:true},
+        {ids:"DA3C:E108",model:"Bluetooth variant",connection:"Bluetooth",info:"Other bus"},
+        {ids:"DA3C:E108",model:"Target receiver",connection:"USB HID",info:"VID:PID DA3C:E108"},
+      ]
       if (cmd !== "profiles") return invoke.call(this, cmd, args, ...rest)
       const {action, data} = args
       window.importActions.push({action, data})
-      if (action==="ruleIndex") return installed ? [installed] : []
+      if (action==="ruleIndex") return installed ? [installed, {
+        id:"auto:receiver",product:"auto:receiver",engine:"HID",name:"Receiver family",
+        vendorScope:{vid:"DA3C",layout:{page:65535,usage:2,sizes:[[2,65,4096]]}},
+      }] : []
       if (action==="rulePreview") {
         const {id, name, adapter:engine, config} = JSON.parse(data.json)
         const flow = config.flows[0]
@@ -469,6 +477,21 @@ async function checkStandaloneImport(page) {
     assert.equal(calls[0].data.rule,profile.id)
     assert.equal(calls[0].data.revision,7)
     assert.deepEqual(calls[0].data.file.config.flows[0].steps[0].request,[71,3])
+    const search=page.locator('.shell[data-page="library"] .bh-bar input').first()
+    await search.fill("VID_DA3C&PID_E107")
+    const hint=page.locator('li[role="status"]')
+    await page.locator("li.library-row").filter({hasText:"DA3C:E107"}).waitFor()
+    assert.equal(await hint.count(),0)
+    await search.fill("da3c:e108")
+    await hint.getByText(/FFFF:0002.*Feature 65–4096/).waitFor()
+    assert.equal(await page.locator("li.library-row").count(),0)
+    await hint.getByRole("button",{name:"申请设备支持"}).click()
+    await page.waitForFunction(()=>document.querySelector("#request-model")?.value==="Target receiver")
+    await page.keyboard.press("Escape")
+    await page.locator("#request-model").waitFor({state:"hidden"})
+    await hint.getByRole("button",{name:"查看",exact:true}).click()
+    await page.locator("li.library-row").filter({hasText:"Receiver family"}).waitFor()
+    await search.fill("")
     // Support requests can include the same unlisted rule as an attachment.
     // An issue number enables a feedback link but never grants a test result.
     await page.evaluate(()=>window.fire("route","support"))

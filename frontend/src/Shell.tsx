@@ -452,7 +452,7 @@ function App() {
                 </p>
               </>
             )}
-            {page === "library" && <DeviceLibrary devices={snap.devices} demo={snap.demo} />}
+            {page === "library" && <DeviceLibrary devices={snap.devices} demo={snap.demo} request={setRequest} />}
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}

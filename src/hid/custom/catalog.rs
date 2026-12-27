@@ -665,6 +665,42 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
             let personal = models::pair(id).is_some_and(|pair| owned.contains(&pair));
             let mut row =
                 json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal});
+            // Search the in-memory routing index only. A vendor scope is a
+            // reference for the user, never a new binding or a probe target.
+            if let Some(vid) = id.strip_suffix(":*") {
+                row["vendorScope"] = json!({"vid":vid});
+            } else if let Some(w) = lib
+                .details
+                .snapshot
+                .configs
+                .get(id)
+                .and_then(|cfg| cfg.wireless.as_deref())
+                && let Some(d) = &w.discovery
+                && let Some(vid) = d.vendor
+                && !d.excluded_vendors.contains(&vid)
+            {
+                let mut scope = json!({"vid":format!("{vid:04X}")});
+                if !d.excluded_products.is_empty() {
+                    let except: Vec<_> = d
+                        .excluded_products
+                        .iter()
+                        .filter(|&&n| n >> 16 == u32::from(vid))
+                        .map(|&n| format!("{vid:04X}:{:04X}", n as u16))
+                        .collect();
+                    scope["except"] = json!(except);
+                }
+                // A single layout is useful to compare with a HID descriptor.
+                // Do not flatten alternatives into a fictitious requirement.
+                let layout = match (d.layouts.as_slice(), w.routes.as_slice()) {
+                    ([l], []) => Some(l),
+                    ([], [r]) if r.layouts.len() == 1 => r.layouts.first(),
+                    _ => None,
+                };
+                if let Some(l) = layout {
+                    scope["layout"] = json!(l);
+                }
+                row["vendorScope"] = scope;
+            }
             // System transports are in the routing index. No lazy per-HID
             // files need to be opened just to search by serial model or PID.
             if a.adapter == "Windows"
@@ -1505,6 +1541,25 @@ mod tests {
         assert!(active_products(std::slice::from_ref(&draft)).is_empty());
         draft.enabled = true;
         assert!(active_products(std::slice::from_ref(&draft)).contains(&draft.profile.ids()));
+    }
+    #[test]
+    fn vendor_discovery_is_searchable_without_claiming_an_exact_product() {
+        let data = info_for(Some("auto:ajazz-3151")).unwrap();
+        let row = &data["rows"][0];
+        assert_eq!(row["vendorScope"]["vid"], "3151");
+        assert_eq!(row["vendorScope"]["layout"]["page"], 0xffff);
+        assert_eq!(row["vendorScope"]["layout"]["usage"], 2);
+        assert_eq!(
+            row["vendorScope"]["layout"]["sizes"][0],
+            json!([2, 65, 4096])
+        );
+        assert_eq!(row["product"], "auto:ajazz-3151");
+        let generic = info_for(Some("3434:*")).unwrap();
+        assert_eq!(generic["rows"][0]["vendorScope"]["vid"], "3434");
+        for id in ["auto:compx", "3434:D030", "atk-serial"] {
+            let data = info_for(Some(id)).unwrap();
+            assert!(data["rows"][0]["vendorScope"].is_null(), "{id}");
+        }
     }
     #[test]
     fn serial_products_are_searchable_under_their_installed_rule() {

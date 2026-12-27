@@ -358,6 +358,8 @@ const labels: Record<string, string> = {
   搜索设备: "Search devices",
   "正在扫描设备…": "Scanning…",
   未找到设备: "No devices found",
+  "没有该编号的专用规则。": "No dedicated rule for this ID.",
+  "以下规则仅厂商编号相同，仍需核对 HID 接口和通信协议。": "Only the vendor ID matches. Check the HID interface and protocol before using these rules.",
   "唤醒设备，检查连接后刷新。": "Wake your device, check the connection and refresh.",
   "试试其他筛选条件。": "Try another filter.",
   清除筛选: "Clear filters",

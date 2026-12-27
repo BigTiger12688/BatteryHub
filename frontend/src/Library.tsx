@@ -20,6 +20,7 @@ import { RuleDialog, type NativeRule } from "./RuleDialog"
 import { ProfileEditor, RuleIcon } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { copy } from "./clipboard"
+import { layoutHint, librarySearch } from "./librarySearch"
 import type { Profile } from "./multiProfile"
 
 
@@ -31,7 +32,11 @@ const sizes = [8, 16, 32, 50, 100]
 const preference = "batteryhub.library.pageSize"
 const localWindowsRule = (r: NativeRule) => r.engine === "Windows" && r.edited
 
-export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?: Device[] }) {
+export function DeviceLibrary({ demo, devices = [], request }: {
+  demo: boolean
+  devices?: Device[]
+  request: (product: string) => void
+}) {
   const [personal, setPersonal] = useState<Row[]>([])
   const [library, setLibrary] = useState<NativeRule[]>()
   const [importing, setImporting] = useState(false)
@@ -101,26 +106,13 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
       </div>
     )
 
-  const term = query.trim().toLowerCase()
-  const matches = (...fields: (string | undefined)[]) => fields.some((x) => x?.toLowerCase().includes(term))
-  const mine = personal.filter((r) =>
-    matches(r.profile.name, id(r.profile.source), id(r.profile.source).replace(":", "")),
-  )
+  const lookup = librarySearch(query)
+  const mine = personal.filter((r) => lookup.personal(r.profile.name, id(r.profile.source)))
   const known = new Map(devices.filter((d) => d.libraryRule).map((d) => [d.libraryRule, d.name]))
-  const all = (library ?? []).filter((r) =>
-    matches(
-      known.get(r.id),
-      r.id,
-      r.name,
-      r.baseName,
-      ...(r.serialModels?.flatMap(model => [model, model.replace(":", "")]) ?? []),
-      r.product,
-      r.product.replace(":", ""),
-      r.engine,
-      r.release,
-      r.issue ? "#" + r.issue : undefined,
-    ),
-  )
+  const all = (library ?? []).filter((r) => lookup.direct(r, known.get(r.id)))
+  const missingId = library && !all.length && (view === 2 || (view === 0 && !mine.length))
+    ? lookup.product : null
+  const related = missingId && library ? library.filter((r) => !r.deleted && lookup.related(r)) : []
   const active = all
     .filter((r) => !r.deleted)
     .sort(
@@ -289,7 +281,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                   <div className="library-description">
                     <strong>{(!r.edited && !r.local && known.get(r.id)) || r.name}</strong>
                       {r.local && <p>{t("本机导入")}</p>}
-                    {term && r.serialModels?.filter(model => matches(model, model.replace(":", "")))
+                    {lookup.term && r.serialModels?.filter(lookup.serial)
                       .map(model => <p key={model}>{model}</p>)}
                       {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}
                     {r.personal && <p>{t("设备正在使用个人规则")}</p>}
@@ -379,10 +371,34 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                 </li>
               ),
             )}
-            {!list.length && <li className="py-8 text-sm text-muted text-center">{t("未找到设备")}</li>}
+            {missingId ? (
+              <li className="py-4 text-sm" role="status">
+                <div className="flex flex-wrap items-center gap-2">
+                  <bdi dir="ltr" className="font-semibold">{missingId}</bdi>
+                  <span className="me-auto">{t("没有该编号的专用规则。")}</span>
+                  <Button size="sm" variant="secondary" onPress={() => request(missingId)}>
+                    {t("申请设备支持")}
+                  </Button>
+                </div>
+                {!!related.length && <p className="mt-1 text-muted">{t("以下规则仅厂商编号相同，仍需核对 HID 接口和通信协议。")}</p>}
+                {related.map((rule) => (
+                  <div key={rule.id} className="library-row">
+                    <div className="library-description">
+                      <strong>{rule.name}</strong>
+                      <p dir="ltr">{["VID " + rule.vendorScope?.vid, layoutHint(rule.vendorScope)].filter(Boolean).join(" · ")}</p>
+                    </div>
+                    <Button size="sm" variant="secondary" onPress={() => {
+                      search(rule.id)
+                      setPage(0)
+                      jump(undefined)
+                    }}>{t("查看")}</Button>
+                  </div>
+                ))}
+              </li>
+            ) : !list.length && <li className="py-8 text-sm text-muted text-center">{t("未找到设备")}</li>}
           </ul>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3" hidden={!list.length}>
           <div className="flex gap-2 items-center text-sm">
             <span>{t("每页")}</span>
             <div className="w-24">
