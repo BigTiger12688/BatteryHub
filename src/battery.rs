@@ -431,7 +431,12 @@ impl Reading {
                             && first.candidate > limit
                     });
                 if continuing_sag && let Some((_, window)) = first.as_mut() {
-                    window.advance(s.time, fresh && !wake && !gap);
+                    // Before we know the cadence, a normal one-minute poll plus
+                    // scheduler jitter can exceed the generic freshness window.
+                    // Allow at most two default polls between agreeing live dips.
+                    // A known interruption still contributes no observed time.
+                    let startup_poll = policy.cadence == 0 && elapsed <= 120;
+                    window.advance(s.time, (fresh || startup_poll) && !wake && !gap);
                 }
                 let confirmed = first.is_some_and(|(first, window)| {
                     let age = s.time.saturating_sub(first.time);

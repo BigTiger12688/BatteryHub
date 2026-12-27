@@ -127,6 +127,49 @@ fn disjoint_voltage_dips_count_live_time_not_the_sleep_or_cache_gap() {
 }
 
 #[test]
+fn startup_drop_allows_normal_poll_jitter_only_between_live_samples() {
+    for gap in [61, 70, 90, 120, 121, 300, 601] {
+        for kind in 0..5 {
+            let mut t = Tracker::default();
+            if kind == 4 {
+                // An established five-second cadence makes a minute of silence significant.
+                for at in (0..=60).step_by(5) {
+                    assert_eq!(read(&mut t, at, 60, 17, 20), 85);
+                }
+            } else {
+                assert_eq!(read(&mut t, 60, 60, 17, 20), 85);
+            }
+            assert_eq!(read(&mut t, 65, 60, 14, 20), 85);
+            match kind {
+                1 => sleep(&mut t, 70),
+                2 => t.adjust(
+                    &mut Device {
+                        cached_at: Some(AT + 65),
+                        ..packet(60, 14, 20)
+                    },
+                    AT + 70,
+                ),
+                3 => t.adjust(
+                    &mut Device {
+                        connected: false,
+                        ..packet(-1, 14, 20)
+                    },
+                    AT + 70,
+                ),
+                _ => (),
+            }
+            let expected = if kind == 0 && gap <= 120 { 70 } else { 85 };
+            assert_eq!(
+                read(&mut t, 65 + gap, 60, 14, 20),
+                expected,
+                "gap={gap}, interruption={kind}"
+            );
+            assert_eq!(read(&mut t, 70 + gap, 5, 14, 20), 5);
+        }
+    }
+}
+
+#[test]
 fn disjoint_voltage_dips_can_still_recover_across_sparse_real_wakes() {
     let mut t = Tracker::default();
     assert_eq!(read(&mut t, 0, 60, 17, 20), 85);
