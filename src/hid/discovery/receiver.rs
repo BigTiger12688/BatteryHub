@@ -26,7 +26,11 @@ pub(super) fn unseen(
         .collect()
 }
 
-fn uncertain(id: Product, group: Option<&str>, unseen: &[(Product, Option<String>)]) -> bool {
+pub(super) fn uncertain(
+    id: Product,
+    group: Option<&str>,
+    unseen: &[(Product, Option<String>)],
+) -> bool {
     unseen.iter().any(|(pair, other)| {
         *pair == id && !matches!((group, other.as_deref()), (Some(a), Some(b)) if a != b)
     })

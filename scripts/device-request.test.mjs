@@ -156,6 +156,7 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
     ["3547:0411","if1 FF90:0001 64/63/0","layout-mismatch"],
     ["3547:0411","if1 FF90:0002 64/64/0","layout-mismatch"],
     ["3547:0411","if1 FF90:0001 64/64/0\n+ 3 more","needs-info"],
+    ["3547:0411","if1 FF90:0001 64/64/0\nHID scope: incomplete","needs-info"],
     ["3547:0411","if1 FF90:0001 64/64/0\nif2 FF90:0001 64/64/0","needs-review"],
     ["342D:E479",sonix,"layout-match"],
     ["342D:E479",sonix+"\nDevice type: mouse","model-review"],

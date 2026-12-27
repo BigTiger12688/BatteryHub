@@ -504,6 +504,28 @@ fn containers() -> BTreeMap<String, String> {
 fn label(d: &DeviceInfo) -> String {
     super::engine::key((d.vendor_id(), d.product_id()))
 }
+
+// Resolve all collections of a support request against the same enumeration.
+// Owner tokens stay in memory and are never part of the public report.
+pub(super) fn request_owners(api: &HidApi) -> impl Fn(&DeviceInfo) -> (Option<String>, bool) {
+    let snapshot = current().filter(|c| std::ptr::eq(api, &*c.api));
+    let standalone = snapshot.is_none().then(containers);
+    move |d| {
+        let path = d.path().to_string_lossy().to_ascii_lowercase();
+        let Some(c) = &snapshot else {
+            let owner = standalone.as_ref().and_then(|m| m.get(&path)).cloned();
+            return (owner, false);
+        };
+        let owner = c
+            .entries
+            .get(&path)
+            .and_then(|entry| entry.unit.split_once('@'))
+            .map(|(_, id)| id.to_owned());
+        let partial =
+            receiver::uncertain((d.vendor_id(), d.product_id()), owner.as_deref(), &c.unseen);
+        (owner, partial)
+    }
+}
 pub(super) fn unit(d: &DeviceInfo) -> String {
     current()
         .and_then(|c| {

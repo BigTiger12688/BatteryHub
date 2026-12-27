@@ -20,6 +20,7 @@ import {Details} from "./Details"
 import {Identification} from "./Settings"
 import {RuleDialog} from "./RuleDialog"
 import {ProfileEditor} from "./ProfileEditor"
+import {DeviceRequest} from "./DeviceRequest"
 import {prepare} from "./i18n"
 import "./styles.css"
 
@@ -60,7 +61,15 @@ const unit="1234:ABCD@0123456789abcdef"
 const second="1234:ABCD@0123456789aaaaaa"
 const ids = {settings:{experimental:true, ignored:[],probe_exclusions:p.has("anonymous")?[]:[unit]}}
 let diagnosticsCalls=0
+let requestScans=0
 window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
+  if(cmd==="action" && data.name==="requestDevices"){
+    if(requestScans++) throw Error("rescan failed")
+    return ["FF01","FF02"].map((page,index)=>({
+      ids:"3151:3020",model:"Same receiver",connection:"USB HID",suggested:true,
+      info:"VID:PID 3151:3020\\nHID release: 010"+index+"\\nif2 "+page+":0001 32/32/0"
+    }))
+  }
   if(cmd==="action" && data.name==="ids") return [{vid:0x1234,pid:0xabcd,name:"Receiver"}]
   if(cmd==="action" && data.name==="probeDiagnostics"){
     diagnosticsCalls++
@@ -89,6 +98,7 @@ await prepare(p.get("lang")||"zh-CN")
 createRoot(document.getElementById("root")).render(<>
   <Toast.Provider />
   {view==="probe" ? <div className="settings-page devices"><Identification snap={ids} change={patch=>{window.sent=patch}}/></div>
+    : view==="request" ? <DeviceRequest version="test" preferred="3151:3020" close={done}/>
     : view==="personal" ? <ProfileEditor profile={profile} disabled={false} onSave={async data=>{window.sent=data}} />
    : view==="library" ? <RuleDialog rule={{id:win?"test":"1234:ABCD",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
        close={done} done={done} />
@@ -136,6 +146,29 @@ try {
     await page.locator('[data-slot="disclosure-trigger"]').first().click()
   }
 
+  for (const theme of ["", "&dark"]) {
+    await open("view=request"+theme)
+    const model = page.locator("#request-model")
+    const pick = button("选择设备")
+    await pick.click()
+    assert.equal(await model.isDisabled(),true)
+    assert.equal(await page.locator("pre").count(),0)
+    await page.getByRole("option",{name:/#2 .*3151:3020.*REV_0101/}).click()
+    await model.fill("Edited model")
+    await button("复制信息").click()
+    await page.waitForFunction(()=>window.copied?.includes("FF02:0001"))
+    const copied = await page.evaluate(()=>window.copied)
+    assert.doesNotMatch(copied,/FF01|#2|REV_0101/)
+    await button("打开 GitHub 草稿").click()
+    await page.waitForFunction(()=>window.sent?.data.name==="requestDraft")
+    const draft = await page.evaluate(()=>window.sent.data.data)
+    assert.equal(draft.model,"Edited model")
+    assert.equal([draft.model,draft.connection,draft.info].join("\n"),copied)
+    await button("重新扫描").click()
+    await page.getByRole("alert").waitFor()
+    assert.equal(await model.inputValue(),"Edited model")
+    assert.doesNotMatch(await page.locator("pre").innerText(),/3151|FF02|FF01/)
+  }
   await details("dark")
   await select("低干扰")
   await page.getByText("持续输入时短暂推迟查询。").waitFor()

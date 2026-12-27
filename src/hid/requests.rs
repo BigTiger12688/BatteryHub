@@ -19,6 +19,7 @@ struct Interfaces {
     releases: BTreeSet<u16>,
     kinds: BTreeSet<&'static str>,
     caps: BTreeSet<String>,
+    partial: bool,
 }
 
 fn clean_name(name: &str) -> String {
@@ -96,7 +97,19 @@ fn describe(
     }
     if !caps.is_empty() {
         text.push_str("\nHID: interface usagePage:usage input/output/feature");
-        for line in caps.iter().take(16) {
+        let mut sorted: Vec<_> = caps.iter().collect();
+        if sorted.len() > 16 {
+            // Preserve vendor and standard battery interfaces when a large
+            // composite device would otherwise fill the report with keys.
+            sorted.sort_by_key(|line| {
+                let usage = line.split_ascii_whitespace().nth(1).unwrap_or_default();
+                !(usage.starts_with("FF")
+                    || usage.starts_with("0084:")
+                    || usage.starts_with("0085:")
+                    || usage == "0006:0020")
+            });
+        }
+        for line in sorted.into_iter().take(16) {
             text.push('\n');
             text.push_str(line);
         }
@@ -107,61 +120,99 @@ fn describe(
     text
 }
 
-pub fn support_candidates() -> Vec<Candidate> {
-    let missing = safety::unsupported();
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Unit(String),
+    Unresolved(usize),
+}
+
+fn hid_candidates(api: &HidApi, missing: &[super::Device]) -> Vec<Candidate> {
+    let owners = super::discovery::request_owners(api);
     let mut groups = BTreeMap::<_, Interfaces>::new();
-    if let Ok(api) = HidApi::new() {
-        for dev in api.device_list().filter(|d| !safety::blocked(d)) {
-            let link = match dev.bus_type() {
-                hidapi::BusType::Bluetooth => "Bluetooth",
-                hidapi::BusType::Usb => "USB HID",
-                _ => continue,
-            };
-            let group = groups
-                .entry((dev.vendor_id(), dev.product_id(), link))
-                .or_default();
-            group.releases.insert(dev.release_number());
-            if group.name.is_empty() {
-                group.name = clean_name(&product(dev, ""));
-            }
-            if let Some(kind) = match (dev.usage_page(), dev.usage()) {
-                (1, 2) => Some("mouse"),
-                (1, 6) => Some("keyboard"),
-                (1, 4 | 5 | 8) => Some("controller"),
-                (0x0b, _) => Some("telephony"),
-                (0x0d, _) => Some("digitizer"),
-                _ => None,
-            } {
-                group.kinds.insert(kind);
-            }
-            let sizes = lengths(dev)
-                .map(|(i, o, f)| format!("{i}/{o}/{f}"))
-                .unwrap_or_else(|| "?".into());
-            let iface = dev.interface_number();
-            let iface = if iface < 0 {
-                "?".into()
-            } else {
-                iface.to_string()
-            };
-            group.caps.insert(format!(
-                "if{iface} {:04X}:{:04X} {sizes}{}",
-                dev.usage_page(),
-                dev.usage(),
-                collection_hint(dev.path().to_bytes())
-            ));
+    for (index, dev) in api
+        .device_list()
+        .enumerate()
+        .filter(|(_, d)| !safety::blocked(d))
+    {
+        let link = match dev.bus_type() {
+            hidapi::BusType::Bluetooth => "Bluetooth",
+            hidapi::BusType::Usb => "USB HID",
+            _ => continue,
+        };
+        let (owner, partial) = owners(dev);
+        let incomplete = partial || owner.is_none();
+        let key = owner.map(Owner::Unit).unwrap_or(Owner::Unresolved(index));
+        let group = groups
+            .entry((
+                dev.vendor_id(),
+                dev.product_id(),
+                link,
+                dev.release_number(),
+                key,
+            ))
+            .or_default();
+        group.partial |= incomplete;
+        group.releases.insert(dev.release_number());
+        if group.name.is_empty() {
+            group.name = clean_name(&product(dev, ""));
         }
+        if let Some(kind) = match (dev.usage_page(), dev.usage()) {
+            (1, 2) => Some("mouse"),
+            (1, 6) => Some("keyboard"),
+            (1, 4 | 5 | 8) => Some("controller"),
+            (0x0b, _) => Some("telephony"),
+            (0x0d, _) => Some("digitizer"),
+            _ => None,
+        } {
+            group.kinds.insert(kind);
+        }
+        let sizes = lengths(dev)
+            .map(|(i, o, f)| format!("{i}/{o}/{f}"))
+            .unwrap_or_else(|| "?".into());
+        let iface = dev.interface_number();
+        let iface = if iface < 0 {
+            "?".into()
+        } else {
+            iface.to_string()
+        };
+        group.caps.insert(format!(
+            "if{iface} {:04X}:{:04X} {sizes}{}",
+            dev.usage_page(),
+            dev.usage(),
+            collection_hint(dev.path().to_bytes())
+        ));
     }
     let mut out = Vec::new();
-    for ((vid, pid, connection), group) in groups {
+    for ((vid, pid, connection, _, _), group) in groups {
         let ids = format!("{vid:04X}:{pid:04X}");
+        let mut info = describe(&group.kinds, &ids, &group.caps, &group.releases);
+        if group.partial {
+            info.push_str("\nHID scope: incomplete");
+        }
         out.push(Candidate {
             suggested: missing.iter().any(|d| d.detail == ids) && connection == "USB HID",
             model: group.name,
-            info: describe(&group.kinds, &ids, &group.caps, &group.releases),
+            info,
             ids,
             connection,
         });
     }
+    out
+}
+
+pub fn support_candidates() -> Vec<Candidate> {
+    let missing = safety::unsupported();
+    let mut out = super::discovery::api()
+        .ok()
+        .map(|api| {
+            let before = super::discovery::ReadStamp::capture();
+            let mut devices = hid_candidates(&api, &missing);
+            if !before.current() {
+                devices.clear();
+            }
+            devices
+        })
+        .unwrap_or_default();
     // Paired headsets and other non-HID devices need no HID collection.
     for name in crate::windows_devices::bluetooth_request_names() {
         let model = clean_name(&name);
@@ -574,6 +625,83 @@ mod tests {
         ] {
             assert_eq!(collection_hint(path.as_bytes()), "");
         }
+    }
+
+    #[test]
+    #[ignore = "metadata only, requires a stable Windows HID inventory"]
+    fn attached_support_drafts_keep_interface_owners_local() {
+        use crate::hid::{access, discovery};
+        let _watch = discovery::watch_inventory();
+        let api = discovery::api().unwrap();
+        let pairs: BTreeSet<_> = api
+            .device_list()
+            .map(|d| (d.vendor_id(), d.product_id()))
+            .collect();
+        let counters = || {
+            pairs
+                .iter()
+                .map(|pair| serde_json::to_value(access::counters(*pair)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = counters();
+        let expected = hid_candidates(&api, &[]);
+        // Uncached report sizes require a metadata-only handle. They must
+        // never cause a transfer and subsequent scans reuse this metadata.
+        let hydrated = counters();
+        let mut opened = 0;
+        for (a, b) in before.iter().zip(&hydrated) {
+            for key in ["enumerations", "reads", "writes"] {
+                assert_eq!(a[key], b[key]);
+            }
+            opened += b["opens"].as_u64().unwrap_or(0) - a["opens"].as_u64().unwrap_or(0);
+        }
+        assert!(opened <= api.device_list().count() as u64);
+        assert!(!expected.is_empty());
+        let public = serde_json::to_value(&expected).unwrap();
+        for _ in 0..8 {
+            let scanned = discovery::api().unwrap();
+            assert!(std::sync::Arc::ptr_eq(&api, &scanned));
+            assert_eq!(
+                serde_json::to_value(hid_candidates(&scanned, &[])).unwrap(),
+                public
+            );
+        }
+        let owner = discovery::request_owners(&api);
+        let report = public.to_string();
+        for d in api.device_list() {
+            if let (Some(token), _) = owner(d) {
+                assert!(!report.contains(&token));
+            }
+        }
+        for row in &expected {
+            assert_eq!(row.info.matches("VID:PID ").count(), 1);
+            assert!(!row.info.contains("\\?\\") && !row.info.contains("HID#"));
+            assert!(row.info.len() + "\nDevice type: microphone".len() <= 1024);
+        }
+        assert_eq!(hydrated, counters());
+        println!(
+            "reports={} incomplete={} metadata_opens={opened} repeated_scans=8",
+            expected.len(),
+            expected
+                .iter()
+                .filter(|r| r.info.contains("HID scope: incomplete"))
+                .count()
+        );
+    }
+
+    #[test]
+    fn large_composite_requests_keep_battery_collections_and_mark_the_omission() {
+        let mut caps: BTreeSet<_> = (0..24)
+            .map(|i| format!("if0 0001:0006 9/2/0 col{i:02X}"))
+            .collect();
+        for page in ["FF00:000E", "0084:0004", "0085:0020", "0006:0020"] {
+            caps.insert(format!("if9 {page} 32/32/0"));
+        }
+        let report = describe(&BTreeSet::new(), "1234:ABCD", &caps, &BTreeSet::from([1]));
+        assert_eq!(report.matches("\nif9 ").count(), 4);
+        assert_eq!(report.matches("\nif0 ").count(), 12);
+        assert!(report.contains("+ 12 more"));
+        assert!(report.len() + "\nHID scope: incomplete\nDevice type: microphone".len() <= 1024);
     }
 
     #[test]

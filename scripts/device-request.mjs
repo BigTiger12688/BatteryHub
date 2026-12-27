@@ -77,7 +77,7 @@ export function parse(body) {
   const key = ids.length===1 ? ids[0].trim().match(/^(?:VID:PID|IDs)\s+([a-f0-9]{4}:[a-f0-9]{4})$/i)?.[1].toUpperCase() || "" : ""
   const [vid,pid] = key.split(":").map(x => parseInt(x,16))
   const layouts = []
-  let incomplete = /\+ \d+ more|\bif\S+\s+\w+:\w+\s+\?/i.test(info)
+  let incomplete = /\+ \d+ more|\bif\S+\s+\w+:\w+\s+\?|^HID scope:\s*incomplete\b/im.test(info)
   for (const [,index,p,u,a,b,c] of info.matchAll(/\bif(-1|\?|\d{1,3})\s+([a-f0-9]{4}):([a-f0-9]{4})\s+(\d{1,5})\/(\d{1,5})\/(\d{1,5})\b/gi)) {
     const sizes = [Number(a),Number(b),Number(c)]
     if (sizes.some(n => n>65535)) { incomplete=true; continue }

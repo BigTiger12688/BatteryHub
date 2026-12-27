@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Button, Input, Modal } from "@heroui/react"
 import { Check, Copy, ExternalLink, MessageSquarePlus, RefreshCw } from "lucide-react"
 import { action } from "./model"
@@ -9,6 +9,23 @@ import { copy } from "./clipboard"
 import { deviceKinds, kindHint } from "./PartsPicker"
 
 type Candidate = { model: string; connection: string; ids: string; info: string; suggested: boolean }
+
+function requestChoices(items: Candidate[]) {
+  const counts = new Map<string, number>()
+  const seen = new Map<string, number>()
+  const key = (d: Candidate) => d.connection + "/" + d.ids
+  for (const d of items) counts.set(key(d), (counts.get(key(d)) ?? 0) + 1)
+  return items.map(d => {
+    const ambiguous = !!d.ids && (counts.get(key(d)) ?? 0) > 1
+    const number = (seen.get(key(d)) ?? 0) + 1
+    seen.set(key(d), number)
+    const release = d.info.match(/^HID release: ([\dA-F]{4})$/m)?.[1]
+    const parts = ambiguous
+      ? ["#" + number, d.ids, release && "REV_" + release, d.model, d.connection]
+      : [d.model, d.connection, d.ids]
+    return { ambiguous, label: parts.filter(Boolean).join(" · ") }
+  })
+}
 
 export function DeviceRequest({ version, preferred, close }: { version: string; preferred: string; close: () => void }) {
   const [trial, setTrial] = useState(false)
@@ -22,11 +39,14 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
   const [copied, mark] = useState(false)
   const [error, warn] = useState("")
   const device = rows[Number(selected)]
+  const choices = useMemo(() => requestChoices(rows), [rows])
+  const choosing = selected === "pending"
   const [kind, setKind] = useState<string | null>(null)
   const category = kind ?? kindHint(model)
   // Descriptor usages describe a USB collection, not necessarily the product.
   // Never attach the receiver's identifiers to a direct Bluetooth request.
-  const sameBus = !!device && (connection === "Bluetooth") === (device.connection === "Bluetooth")
+  const sameBus = !!device && connection !== "Other" &&
+    (connection === "Bluetooth") === (device.connection === "Bluetooth")
   const info = sameBus && device?.ids
     ? device.info + "\nDevice type: " + category
     : ["BatteryHub " + version + " · Windows", "Type: " + category,
@@ -47,8 +67,14 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
       if (closed) return
       list(items)
       const index = preferred ? items.findIndex(item => item.ids === preferred && item.connection !== "Bluetooth") : items.findIndex(item => item.suggested)
-      choose(index < 0 ? "manual" : String(index), items)
-    }).catch(e => { if (!closed) warn(localizeMessage(e)) })
+      const ambiguous = index >= 0 && requestChoices(items)[index].ambiguous
+      choose(ambiguous ? "pending" : index < 0 ? "manual" : String(index), items)
+    }).catch(e => {
+      if (closed) return
+      list([])
+      select("manual")
+      warn(localizeMessage(e))
+    })
       .finally(() => { if (!closed) load(false) })
     return () => { closed = true }
   }, [scan, preferred])
@@ -99,33 +125,32 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
                     <RefreshCw size={14} className={loading ? "animate-spin" : ""}/>{t("重新扫描")}
                   </Button>
                 </div>
-                <Choice wide label={t("选择设备")} disabled={loading} value={selected} set={key => choose(key,rows)}
+                <Choice wide label={t("选择设备")} disabled={loading} value={choosing ? null : selected} set={key => choose(key,rows)}
                   options={[["manual",loading ? t("正在扫描设备…") : t("手动填写型号")],
-                    ...rows.map((d, i): [string,string] => [String(i),
-                      [d.model, d.connection, d.ids].filter(Boolean).join(" · ")])]} />
+                    ...choices.map((d, i): [string,string] => [String(i), d.label])]} />
               </div>
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(130px,35%)] gap-3">
                 <div className="min-w-0">
                   <label className="mb-2 block text-sm font-medium" htmlFor="request-model">{t("品牌和型号")}</label>
-                  <Input id="request-model" value={model} disabled={loading} maxLength={64} className="w-full"
+                  <Input id="request-model" value={model} disabled={loading || choosing} maxLength={64} className="w-full"
                     placeholder={t("品牌和型号")} onChange={e => edit(e.target.value)} />
                 </div>
                 <div className="min-w-0">
                   <div className="mb-2 text-sm font-medium">{t("连接方式")}</div>
-                  <Choice wide label={t("连接方式")} disabled={loading} value={connection} set={connect}
+                  <Choice wide label={t("连接方式")} disabled={loading || choosing} value={connection} set={connect}
                     options={[["Other",t("其他")],["Bluetooth","Bluetooth"],["2.4 GHz","2.4 GHz"],["USB HID","USB HID"]]} />
                 </div>
               </div>
-              {!loading && (
+              {!loading && !choosing && (
                 <div>
                   <div className="mb-2 text-sm font-medium">{t("设备类型")}</div>
                   <Choice wide label={t("设备类型")} value={category} set={setKind}
                     options={deviceKinds().map(([key, name]) => [key, name])} />
                 </div>
               )}
-              <div className="rounded-xl bg-surface-secondary p-3">
+              {!loading && !choosing && <div className="rounded-xl bg-surface-secondary p-3">
                 <pre dir="ltr" className="max-h-36 select-text overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-5">{info}</pre>
-              </div>
+              </div>}
               <p className="text-sm leading-5 text-muted">{t("请移除名称中的个人信息。打开草稿会将以上内容传给 GitHub，提交后公开。")}</p>
               {error && <p role="alert" className="break-words text-sm">{error}</p>}
             </div>
