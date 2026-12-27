@@ -340,6 +340,115 @@ fn launcher_filter_and_zero_battery_rules_are_protocol_specific() {
 }
 
 #[test]
+fn composite_radio_selects_only_a_bidirectional_data_id_on_the_same_collection() {
+    // Issue 23. The support form describes the common shape, not the
+    // descriptor or a battery sample. All traffic below is synthetic.
+    let f = route("35BB:A226", 0);
+    assert!(f.valid());
+    assert!(f.matches_layout(3, 0xff02, 2, [64, 64, 0]));
+    assert!(!f.matches_layout(3, 0x0c, 1, [3, 0, 0]));
+    let report = u8::try_from(f.descriptor.unwrap()[0]).unwrap();
+    for order in [[0xed, 0xd0, 0xee], [0xee, 0xed, 0xd0], [0xd0, 0xee, 0xed]] {
+        let entries = order.map(|_| super::super::discovery::Descriptor::default());
+        let mut opens = 0;
+        for attempt in 1..=3 {
+            let mut requests = vec![];
+            for (meta, id) in entries.iter().zip(order) {
+                if DuplexIds::excluded(Some(meta), report) {
+                    continue;
+                }
+                opens += 1;
+                if DuplexIds::check_live(Some(meta), report, &[0x85, id, 0x81, 2, 0x91, 2]) {
+                    requests.push(id);
+                }
+            }
+            assert_eq!(requests, [0xd0]);
+            assert_eq!(opens, attempt + 2);
+        }
+    }
+    for (level, charging) in [(1, false), (63, true), (100, false)] {
+        let mut reply = [0u8; 64];
+        reply[..8].copy_from_slice(&[0xd0, 0x35, 0xbb, 10, 0, 1, level, u8::from(charging)]);
+        let reading = f
+            .decode_echo(|query| {
+                assert_eq!(query, [0xd0, 0x35, 0xbb, 1]);
+                assert!(f.steps[0].pad_output);
+                reply.to_vec()
+            })
+            .unwrap();
+        assert_eq!(
+            (reading.percent, reading.charging),
+            (i32::from(level), charging)
+        );
+        assert_eq!(reading.via, crate::hid::WIRELESS);
+        assert!(f.simulate(&reply[..7]).is_none());
+        for (index, value) in [
+            (0, 0xe0),
+            (1, 0xff),
+            (2, 0),
+            (3, 7),
+            (4, 1),
+            (5, 0),
+            (6, 0),
+            (6, 101),
+            (6, 255),
+        ] {
+            let mut wrong = reply;
+            wrong[index] = value;
+            assert!(f.simulate(&wrong).is_none());
+        }
+    }
+}
+
+#[test]
+fn descriptor_ids_follow_global_state_and_reject_padding_or_truncated_items() {
+    let meta = super::super::discovery::Descriptor::default();
+    assert!(!DuplexIds::check_live(Some(&meta), 4, &[0x85]));
+    assert!(!DuplexIds::excluded(Some(&meta), 4));
+    assert!(DuplexIds::check_live(
+        Some(&meta),
+        4,
+        &[0x85, 4, 0x81, 2, 0x91, 2]
+    ));
+    assert!(DuplexIds::excluded(Some(&meta), 3));
+    // A cached match cannot authorize a changed descriptor or a failed read.
+    assert!(!DuplexIds::check_live(
+        Some(&meta),
+        4,
+        &[0x85, 3, 0x81, 2, 0x91, 2]
+    ));
+    assert!(!DuplexIds::check_live(Some(&meta), 4, &[]));
+    let after_replug = super::super::discovery::Descriptor::default();
+    assert!(!DuplexIds::excluded(Some(&after_replug), 3));
+    assert!(DuplexIds::check_live(
+        Some(&after_replug),
+        3,
+        &[0x85, 3, 0x81, 2, 0x91, 2]
+    ));
+    let ids = DuplexIds::parse(&[
+        0x85, 63, 0x81, 2, 0xa4, 0x85, 255, 0x91, 2, 0x81, 2, 0xb4, 0x91, 0,
+    ])
+    .unwrap();
+    for id in 0..=u8::MAX {
+        assert_eq!(ids.contains(id), matches!(id, 63 | 255));
+    }
+    assert!(!input_output_descriptor(2, &[0x85, 2, 0x81, 1, 0x91, 2]));
+    assert!(!input_output_descriptor(2, &[0x85, 2, 0x81, 2, 0x91, 3]));
+    assert!(input_output_descriptor(0, &[0x81, 2, 0x91, 2]));
+    for invalid in [
+        &[][..],
+        &[0x85, 0],
+        &[0x85],
+        &[0xa4, 0x85, 2],
+        &[0xb4],
+        &[0x81, 2, 0x91, 2, 0x85],
+        &[0xfe],
+    ] {
+        assert!(DuplexIds::parse(invalid).is_none());
+    }
+}
+
+#[test]
 fn headset_alternate_reports_must_have_their_own_signature() {
     let d0 = route("35BB:A008", 0);
     let e0 = route("35BB:A008", 1);

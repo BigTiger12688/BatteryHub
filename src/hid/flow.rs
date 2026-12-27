@@ -2099,27 +2099,71 @@ impl Drop for RouteGuard<'_> {
         self.release()
     }
 }
-// Inspect HID short items, ignoring payload bytes that just happen to look
-// like Report ID, Input or Output items. Fail closed on malformed descriptors.
-fn input_output_descriptor(report: u8, mut data: &[u8]) -> bool {
-    let (mut id, mut input, mut output) = (0, false, false);
-    while let Some((&item, rest)) = data.split_first() {
-        if item == 0xfe {
-            return false;
-        }
-        let n = [0, 1, 2, 4][usize::from(item & 3)];
-        if n > rest.len() {
-            return false;
-        }
-        match item {
-            0x85 => id = rest[0],
-            0x81..=0x83 if id == report => input = true,
-            0x91..=0x93 if id == report => output = true,
-            _ => {}
-        }
-        data = &rest[n..];
+// A composite device can expose several HID collections with identical
+// page/usage and lengths but distinct report IDs. A complete descriptor can
+// rule out a collection for this inventory. It must never authorize a send.
+#[derive(Default)]
+pub(super) struct DuplexIds([u64; 4]);
+
+impl DuplexIds {
+    fn excluded(meta: Option<&super::discovery::Descriptor>, report: u8) -> bool {
+        meta.and_then(|d| d.duplex_ids.get())
+            .is_some_and(|ids| !ids.contains(report))
     }
-    input && output
+
+    fn check_live(meta: Option<&super::discovery::Descriptor>, report: u8, raw: &[u8]) -> bool {
+        let Some(ids) = Self::parse(raw) else {
+            return false;
+        };
+        let matched = ids.contains(report);
+        if let Some(d) = meta {
+            let _ = d.duplex_ids.set(ids);
+        }
+        matched
+    }
+
+    fn insert(&mut self, id: u8) {
+        self.0[usize::from(id / 64)] |= 1u64 << (id % 64);
+    }
+
+    fn contains(&self, id: u8) -> bool {
+        self.0[usize::from(id / 64)] & (1u64 << (id % 64)) != 0
+    }
+
+    // Inspect HID short items, ignoring identifiers inside payloads. Global
+    // Push/Pop saves the report ID. Constant padding is not a data channel.
+    fn parse(mut data: &[u8]) -> Option<Self> {
+        let (mut input, mut output) = (Self::default(), Self::default());
+        let mut id = 0;
+        let mut stack = Vec::new();
+        if data.is_empty() {
+            return None;
+        }
+        while let Some((&item, rest)) = data.split_first() {
+            let n = [0, 1, 2, 4][usize::from(item & 3)];
+            let payload = rest.get(..n)?;
+            match item {
+                0xfe => return None,
+                0x85 if payload[0] != 0 => id = payload[0],
+                0x84..=0x87 => return None,
+                0xa4 => stack.push(id),
+                0xb4 => id = stack.pop()?,
+                0x81..=0x83 if payload[0] & 1 == 0 => input.insert(id),
+                0x91..=0x93 if payload[0] & 1 == 0 => output.insert(id),
+                _ => {}
+            }
+            data = &rest[n..];
+        }
+        if !stack.is_empty() {
+            return None;
+        }
+        Some(Self(std::array::from_fn(|i| input.0[i] & output.0[i])))
+    }
+}
+
+#[cfg(test)]
+fn input_output_descriptor(report: u8, data: &[u8]) -> bool {
+    DuplexIds::parse(data).is_some_and(|ids| ids.contains(report))
 }
 
 // A change in power source does not provide a new battery level.
@@ -2310,6 +2354,18 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             ..Device::default()
         });
     }
+    // Collect negative evidence only while handling a normal read. No probing,
+    // no persistent cache and no extra handle for a neighbouring report ID.
+    let binding = if let Some([report, _, _]) = flow.descriptor {
+        let report = u8::try_from(report).ok()?;
+        let meta = super::discovery::live_descriptor(info, api);
+        if DuplexIds::excluded(meta.as_deref(), report) {
+            return None;
+        }
+        Some((report, meta))
+    } else {
+        None
+    };
     let dev = match crate::hid::access::open(info, api) {
         Ok(d) => d,
         Err(_) => {
@@ -2359,10 +2415,14 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     if flow.steps.iter().any(|s| s.packets.is_some()) {
         return packets::run(api, info, flow, &dev);
     }
-    if let Some([report, _, _]) = flow.descriptor {
+    if let Some((report, meta)) = binding {
         let mut desc = [0; 4096];
         let n = dev.get_report_descriptor(&mut desc).ok()?;
-        if !input_output_descriptor(report.try_into().ok()?, &desc[..n]) {
+        // hidapi truncates oversized descriptors to the buffer length.
+        if n >= desc.len() {
+            return None;
+        }
+        if !DuplexIds::check_live(meta.as_deref(), report, &desc[..n]) {
             return None;
         }
     }

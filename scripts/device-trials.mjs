@@ -88,11 +88,15 @@ function render({data,status,step,trial,binding,url,retry,pr,received,zh}) {
         "SHA256 "+tick+trial.fingerprint+tick,
         tr("打开「申请设备支持 → 试用候选配置」，验证并导入。导入不会发送命令。确认厂商查询后点「读取一次」，核对参考值。0% 或不变的旧读数不能证明成功。",
            "Use Request device support → Try a proposed profile → Validate and import. Import sends no commands. Review the query before Read once. A zero or stale reading is inconclusive."),
-        tr("在「测试反馈」点「复制并打开申请」，检查后原样粘贴 JSON 代码块回复。失败也可反馈。请勿公开序列号、日志或抓包。",
-           "In Test report, select Copy and open issue, review and paste the JSON block here, including failures. Keep serial numbers, logs and captures private."),
+        tr("**试完请回到本帖留言，无论是否成功。** 在「测试反馈」点「复制并打开申请」，检查后原样粘贴 JSON 代码块回复。如果没能生成反馈，简单说说停在哪一步即可。请勿公开序列号、日志或抓包。",
+           "**After testing, please come back to this issue, whether it worked or not.** In Test report, select Copy and open issue, review and paste the JSON block here. If no report was generated, tell us where the test stopped. Keep serial numbers, logs and captures private."),
         "<details><summary>"+tr("直接复制 JSON","Copy JSON")+"</summary>\n\n"+tick.repeat(3)+"json\n"+trial.json+"\n"+tick.repeat(3)+"\n\n</details>")
     }
   }
+  if (step==="builtin") body.push(tr(
+    "**试完请回到本帖留言，无论是否成功。** 请写下软件版本、读数和对照结果，或描述遇到的问题。",
+    "**After testing, please come back to this issue, whether it worked or not.** Share the version and both readings or describe what happened."
+  ))
   body.push("["+tr("试读指南","Testing guide")+"](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md)")
   return {labels:labels.filter(Boolean),body:body.filter(Boolean).join("\n\n")}
 }

@@ -36,6 +36,37 @@ fn clean_name(name: &str) -> String {
     name.chars().take(80).collect()
 }
 
+// The same physical interface can expose several collections with the same
+// usage and lengths but different report IDs. Keep only the two-digit HID
+// collection number from the hardware segment. Never include the path,
+// instance ID or serial in a public support request.
+fn collection_hint(path: &[u8]) -> String {
+    let mut parts = path.split(|b| *b == b'#');
+    let Some(prefix) = parts.next() else {
+        return String::new();
+    };
+    if !prefix.eq_ignore_ascii_case(br"\\?\hid") {
+        return String::new();
+    }
+    let Some(hardware) = parts.next() else {
+        return String::new();
+    };
+    for component in hardware.split(|b| *b == b'&') {
+        if let [a, b, c, hi, lo] = *component
+            && [a, b, c].eq_ignore_ascii_case(b"col")
+            && hi.is_ascii_hexdigit()
+            && lo.is_ascii_hexdigit()
+        {
+            return format!(
+                " col{}{}",
+                hi.to_ascii_uppercase() as char,
+                lo.to_ascii_uppercase() as char
+            );
+        }
+    }
+    String::new()
+}
+
 fn describe(
     kinds: &BTreeSet<&str>,
     ids: &str,
@@ -113,9 +144,10 @@ pub fn support_candidates() -> Vec<Candidate> {
                 iface.to_string()
             };
             group.caps.insert(format!(
-                "if{iface} {:04X}:{:04X} {sizes}",
+                "if{iface} {:04X}:{:04X} {sizes}{}",
                 dev.usage_page(),
-                dev.usage()
+                dev.usage(),
+                collection_hint(dev.path().to_bytes())
             ));
         }
     }
@@ -449,6 +481,39 @@ pub fn request_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_collection_layouts_stay_distinct_without_instance_ids() {
+        let mut caps = BTreeSet::new();
+        for col in ["02", "03", "04", "02"] {
+            let path = format!(r"\\?\HID#VID_35BB&PID_A226&MI_03&COL{col}#private&colCD#guid");
+            caps.insert(format!(
+                "if3 FF02:0002 64/64/0{}",
+                collection_hint(path.as_bytes())
+            ));
+        }
+        let info = describe(
+            &BTreeSet::new(),
+            "35BB:A226",
+            &caps,
+            &BTreeSet::from([0x0100]),
+        );
+        assert_eq!(info.matches("if3 FF02:0002 64/64/0 col").count(), 3);
+        assert!(!info.contains("private") && !info.contains("CD"));
+        assert_eq!(
+            collection_hint(br"\\?\hid#vid_1234&pid_5678&col0a#unit"),
+            " col0A"
+        );
+        for path in [
+            r"\\?\hid#VID_1234&PID_5678#private&col03",
+            r"\\?\hid#vid_1234&col011",
+            r"\\?\hid#vid_1234&col0z",
+            "col01",
+            "",
+        ] {
+            assert_eq!(collection_hint(path.as_bytes()), "");
+        }
+    }
 
     #[test]
     fn report_metadata_is_scoped_and_deduplicated() {

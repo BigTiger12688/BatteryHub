@@ -34,6 +34,7 @@ pub(crate) struct Descriptor {
     pub product: Product,
     pub usage: (u16, u16),
     absent: OnceLock<Box<[[u16; 2]]>>,
+    pub(super) duplex_ids: OnceLock<super::flow::DuplexIds>,
 }
 
 impl Descriptor {
@@ -600,19 +601,32 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
 
 // Never reuse a handle for an independently enumerated API, a previous
 // inventory, or a different collection of a composite USB device.
-pub(super) fn session(info: &DeviceInfo, api: &HidApi) -> Option<super::session::Slot> {
+fn with_live_entry<T>(
+    info: &DeviceInfo,
+    api: &HidApi,
+    f: impl FnOnce(&Inventory, &Entry) -> T,
+) -> Option<T> {
     let inventory = current()?;
     if !std::ptr::eq(api, &*inventory.api) {
         return None;
     }
-    let index = inventory
+    let entry = inventory
         .entries
-        .get(&info.path().to_str().ok()?.to_ascii_lowercase())?
-        .index;
-    if !std::ptr::eq(inventory.api.device_list().nth(index)?, info) {
+        .get(&info.path().to_str().ok()?.to_ascii_lowercase())?;
+    if !std::ptr::eq(inventory.api.device_list().nth(entry.index)?, info) {
         return None;
     }
-    Some(inventory.sessions.slot(index))
+    Some(f(&inventory, entry))
+}
+
+pub(super) fn session(info: &DeviceInfo, api: &HidApi) -> Option<super::session::Slot> {
+    with_live_entry(info, api, |inventory, entry| {
+        inventory.sessions.slot(entry.index)
+    })
+}
+
+pub(super) fn live_descriptor(info: &DeviceInfo, api: &HidApi) -> Option<Arc<Descriptor>> {
+    with_live_entry(info, api, |_, entry| entry.descriptor.clone())
 }
 
 // A reused device path and release number do not prove continuity across

@@ -74,7 +74,7 @@
 1. 打开「申请设备支持 → 试用候选配置」，只使用维护者或本仓库 `github-actions[bot]` 在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
 2. 核对型号、VID:PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
 3. 在「参考电量」填写同一时刻的厂商读数，如 `72%`、`3/4` 或「电量低」。单独核对充电等状态，再选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
-4. 展开「测试反馈」检查记录。点「复制并打开申请」，在原帖粘贴，核对后自行提交。包含你填写的参考值，请勿填写个人信息。可补充重新连接后是否正常。
+4. **试完请回到原申请留言，成功和失败都很有用。** 展开「测试反馈」检查记录，点「复制并打开申请」，在原帖粘贴并核对后提交。无法生成报告时，写下卡在哪一步即可。试用已内置规则的版本时，请告诉我们软件版本、电量和充电状态是否与同一时刻的对照一致。不要发序列号、完整抓包或日志。
 5. 关闭弹窗会清空试测记录，请先复制。只协助测试时无需保存。想提前使用可点「仅保存」，稍后在「自定义设备 → 高级管理」试读并启用。个人配置即使停用也会优先占用设备。确认官方设备库已收录相同接收器和硬件版本后，先用「复制配置」备份，再删除对应的个人配置，切换到官方规则。
 
 ## English
@@ -108,7 +108,7 @@ If you opt in and can compare an independent reading, eligible requests get a pi
 1. Choose **Request device support → Try a proposed profile**. Use JSON from a maintainer or this repository’s `github-actions[bot]` on the original issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
 2. Connect only the target device. Check the model, VID:PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
 3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
-4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
+4. **After testing, please return to the original issue, whether it worked or not.** Review **Test report**, select **Copy and open issue**, then paste and submit the report. If you couldn't generate one, tell us where you got stuck. For a build with a bundled rule, share the version and whether the battery level and charging state matched a simultaneous reference. Keep serial numbers, logs and captures private.
 5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
 
 ## 维护者 · Maintainers
@@ -131,6 +131,9 @@ If you opt in and can compare an independent reading, eligible requests get a pi
 - Drafts receive a commit-specific evidence check before creation. Verify physical results and mark the draft ready to run full CI. The data-only validator uses trusted base code and reads only JSON blobs. Running Device support requests without an issue number warms the main cache without posting.
 
 ### 人工处理
+
+- 邀请实测时给出适用版本、测试步骤和回到原申请的链接。请对方无论成功或失败都在原帖留言，能读到时对照电量和充电状态，读不到时说明停在哪一步。仅有接口匹配或离线回放时保留待验证状态。对已说明无法试读的申请人无需催测。
+- When asking for a test, specify the compatible build, the steps and a link back to the original issue. Invite replies there for successes and failures. Ask for simultaneous readings and charging state or the step that failed. Keep the issue open after an offline check alone. Respect anyone who declined testing.
 
 - 初审只更新机器人原有的一条评论。相同账号、标题、正文和明确硬件信息完全一致的较早开放申请会触发 `status:duplicate-review`。核对后使用 GitHub 的重复关闭功能指向原帖。单凭硬件编号不会关闭申请。
 - 发试用配置时在仓库所有者的回复里保留标准文件名 `BatteryHub-申请编号-16位指纹.json`，再加 `status:awaiting-hardware-test`。待合并时移除该标签并加 `status:awaiting-merge`。这两个阶段优先于自动分类。改回初审前先移除人工进度标签。

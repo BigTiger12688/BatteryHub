@@ -150,6 +150,37 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
   assert.equal(classify(sameModel).status,"layout-match")
   assert.equal(classify(sameModel.replace("if2","Device type: mouse\nif2")).status,"model-review")
 })
+test("localized connection suffixes keep model, type and descriptor checks (issue #23)",()=>{
+  const base=body("35BB:A226","if3 FF02:0002 64/64/0\nDevice type: headset")
+    .replace(keyboard,"HID release: 0100\nif3 000C:0001 3/0/0")
+  const radio=base.replace("Test device","HECATE G3 Max无线版")
+  const siblings=radio.replace("if3 FF02:0002 64/64/0",["02","03","04"].map(c=>"if3 FF02:0002 64/64/0 col"+c).join("\n"))
+  assert.equal(parse(siblings).layouts.length,4)
+  for(const report of [radio,siblings,radio.replace("无线版"," 無線版"),radio.replace("无线版"," Wireless")]) {
+    const result=classify(report)
+    assert.equal(result.status,"id-only")
+    assert.equal(result.reportCheck,true)
+    assert.match(response(result).body,/input and output report IDs/)
+    assert.doesNotMatch(response(result).body,/Try a proposed profile|已支持|test stopped/)
+    assert.throws(()=>candidatePatch(report))
+  }
+  for(const wrong of ["G3 Max有线版","G3 Max Pro无线版","G3无线版","G30 Max无线版","G3 Max+无线版"]) {
+    assert.equal(classify(radio.replace("G3 Max无线版",wrong)).status,"model-review")
+  }
+  assert.equal(classify(radio.replace("headset","mouse")).status,"model-review")
+  assert.equal(classify(radio.replace("64/64/0","17/17/0")).status,"layout-mismatch")
+})
+
+test("return-to-issue invitation only accompanies a request to test",()=>{
+  for (const status of ["layout-match","standard","awaiting-hardware-test","pid-add","needs-capture"]) {
+    const render=extra=>response({key:"1234:5678",drivers:[],status,...extra}).body
+    assert.match(render(),/试完请回到本帖留言/)
+    assert.match(render(),/come back to this issue even if everything worked/)
+    assert.doesNotMatch(render({limited:true}),/试完请回到本帖留言|come back to this issue/)
+    assert.doesNotMatch(render({limited:true,unavailable:true}),/试完请回到本帖留言|come back to this issue/)
+  }
+})
+
 test("the native M220 rule takes precedence over EVision keyboard detection (issue #7)",()=>{
   const report=body("17EF:627F",[
     "HID release: 0110",

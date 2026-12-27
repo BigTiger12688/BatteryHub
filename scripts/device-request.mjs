@@ -136,7 +136,12 @@ export function libraryStatus(data, rules) {
 function modelConflict(data,kind,name) {
   if (kind && kind!=="other" && data.type && data.type!=="other" && data.type!==kind) return true
   if (!name || !data.model) return false
-  const clean=s=>s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}+]+/gu," ").trim()
+  // Translate a connection suffix only. Keep the actual model (including
+  // Max/Pro/+, generation and revision) as well as wired vs wireless.
+  const clean=s=>s.normalize("NFKC").toLowerCase()
+    .replace(/(?:无线|無線)版(?=$|[^\p{L}\p{N}+])/gu," wireless")
+    .replace(/(?:有线|有線)版(?=$|[^\p{L}\p{N}+])/gu," wired")
+    .replace(/[^\p{L}\p{N}+]+/gu," ").trim()
   const expected=clean(name)
   return !(" "+clean(data.model)+" ").includes(" "+expected+" ")
 }
@@ -185,6 +190,8 @@ function protocol(body) {
   if (incomplete && ["layout-match","layout-mismatch","id-only"].includes(result.status)) result.status="needs-info"
   if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,binding,kind))
     result.status="model-review"
+  if (result.status==="id-only" && binding?.config?.flows?.some(f=>f.descriptor))
+    result.reportCheck=true
   if (incomplete && ["pid-add","auto-detect","vendor"].includes(result.status)) result.status="needs-review"
   if (result.status==="auto-detect") {
     // Similar vendor collections can use different commands on mice and keyboards.
@@ -244,6 +251,10 @@ export function response(result, related=[]) {
   const labels=["device-request","status:"+next,label].filter(Boolean)
   const {noReading,limited,unavailable,vendor}=result
   let guidance=advice[status]
+  if (status==="id-only" && result.reportCheck) guidance=[
+    "已收到型号和接口信息。设备库中的候选规则还需核对收发报告编号，单凭接口表无法确认能否读取电量。维护者会先核对适用版本和试读方式，无需重复提交。",
+    "We have the model and interface details. The candidate rule also checks input and output report IDs. The interface list alone cannot confirm a battery reading. A maintainer will check which build and test steps apply. No need to resubmit."
+  ]
   if (result.typeConflict) guidance=[
     "接口布局与另一类设备的规则相似，暂不建议开启实验性探测。请确认使用的是接收器还是数据线。如有独立的电量或充电指示，请注明来源。没有对照读数也可以保留申请，等待人工核对。",
     "This layout matches a rule for a different device type. Leave experimental detection off for now. Please confirm whether you used a receiver or a cable and mention any independent battery or charging indicator. We can review the request even without a reference reading."
@@ -303,7 +314,10 @@ export function response(result, related=[]) {
     result.trialComment && "[查看维护者的试读说明 / Maintainer’s trial instructions](#issuecomment-"+result.trialComment+")",
     links && "同编号申请，型号可能不同 / Same ID, possibly different models: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
-    !limited && !noReading && ["pid-add","needs-capture","auto-detect","vendor"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
+    !limited && !noReading && ["pid-add","needs-capture","auto-detect","vendor"].includes(status) && "收到维护者提供的试读 JSON 后，请在「申请设备支持 → 试用候选配置」中试读。 / When you receive a trial JSON, use Request device support → Try a proposed profile.",
+    !unavailable && !limited && (["standard","layout-match","awaiting-hardware-test"].includes(status) ||
+      !noReading && ["pid-add","needs-capture","auto-detect","vendor"].includes(status)) &&
+      "**试完请回到本帖留言，成功或失败都很有帮助。** 能读到时请写下电量、对照读数和充电状态，读不到时说说停在哪一步即可。\n\n**After testing, please come back to this issue even if everything worked.** Share the battery level, reference value and charging state, or tell us where the test stopped.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }
