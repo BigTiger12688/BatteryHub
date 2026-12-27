@@ -8,19 +8,36 @@ update process for distribution.
 
 ## What runs automatically
 
-The Linux job tests automation, parses PowerShell scripts without executing
-them, and compares the checked-out tree with the start of a push or the
-first parent of a PR merge. The run summary shows the selected mode.
+The **checks** job first compares the checkout with the start of the whole
+push or the first parent of a PR merge. The workflow name stays the same
+even when the Windows job is skipped. Look for **CI plan** in the run summary.
+
+The planner uses Git's complete list of changed paths, including both sides
+of renames. A large batch of screenshots cannot hide a source change later
+in the list. If the base is missing, CI falls back to full checks on a PR
+or packaging on a push.
 
 | Mode | Typical change | Work |
 | --- | --- | --- |
-| light | README, notices, site content | Linux automation checks. The site has its own deployment workflow. |
-| web | UI code, embedded help, sponsor assets | Linux also runs the production frontend build and TypeScript checks. |
+| content | READMEs, contributor credits, repository templates, site prose and screenshots | Only select the plan and write the summary. No app build, automation tests or Windows runner. |
+| light | Automation scripts, download statistics, driver inventories | Parse PowerShell and run Node automation tests on Linux. |
+| web | UI code and tests, embedded help, sponsor assets | Also build the production frontend, check TypeScript and run browser tests on Linux. |
 | tools | Device request scripts | Test the Windows classifiers and trial handling. A matching tools cache avoids installing Rust. |
 | library | Device rules and metadata | Validate the library with the runtime parser, run relevant Rust tests and check trial handling. |
 | check | Rust, dependencies, mixed or unknown changes | Build the UI, check formatting and Clippy, run Rust and device tests on Windows. |
 | package | Installer, migration, packaging inputs on main, or manual run | Full Windows checks, optimized binary, ZIP, installer and installation tests. |
 | reuse | Previously verified merge | Link to a passing Windows PR run for the same tree. |
+
+Pages publishes the site separately when its inputs change, including either
+homepage README. Editing only `.all-contributorsrc` or `CONTRIBUTORS.md` does
+not redeploy the site. If a regenerated README is committed too, Pages runs.
+
+Some files under `docs/` are application or test inputs. Help, FAQ and their
+bundled illustrations need the web checks. Custom device examples and the
+audited device CSV need Rust checks. Changes to the four driver TSV files
+run the standalone inventory test on Linux, including in mixed changes,
+unless the full Rust suite already covers it. The shared tray and card JSON
+files under `frontend/src/` are also compiled into Rust.
 
 An installer PR runs checks before merge. On main, automatic packaging waits
 two minutes on Linux so a newer packaging change can supersede it. Manual
