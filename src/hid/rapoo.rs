@@ -95,40 +95,161 @@ pub(super) fn matched(v: u16, p: u16) -> bool {
         .get(&engine::key((v, p)))
         .is_some_and(|c| c.notification.is_some())
 }
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Device> {
-    let id = (info.vendor_id(), info.product_id());
-    let key = engine::key(id);
-    let cfg = engine::config(&key);
-    let n = cfg.notification?;
-    let wire = engine::report_by_id(&key, &n.template)?;
-    if usage != wire.collection {
-        return None;
-    }
-    let len = lengths(info)?.0;
-    if !n.lengths.iter().any(|&[lo, hi]| (lo..=hi).contains(&len)) {
-        return None;
-    }
-    let name = engine::snapshot().adapters.get(&key)?.name.clone();
-    let timeout = cfg.timeout_ms.unwrap_or(n.timeout).into();
-    if let Some([page, us, len]) = n.trigger {
-        let tx = sibling(api, info, page, Some(us))?;
-        if lengths(tx)?.2 != len || wire.request.len() != len as usize {
+struct Route {
+    pair: Pair,
+    name: String,
+    notification: Box<Notification>,
+    wire: models::Wire,
+    input: u16,
+    timeout: u64,
+}
+
+impl Route {
+    fn select(id: Pair, usage: Pair, input: impl FnOnce() -> Option<u16>) -> Option<Self> {
+        let key = engine::key(id);
+        // Reject unrelated collections from the index before loading any
+        // report template or asking Windows for the descriptor lengths.
+        let snapshot = engine::snapshot();
+        if !snapshot.declares_collection(&key, usage) {
             return None;
         }
+        let cfg = engine::config(&key);
+        let notification = cfg.notification?;
+        let wire = engine::report_by_id(&key, &notification.template)?;
+        if usage != wire.collection {
+            return None;
+        }
+        let len = input()?;
+        if !notification
+            .lengths
+            .iter()
+            .any(|&[lo, hi]| (lo..=hi).contains(&len))
+        {
+            return None;
+        }
+        let timeout = cfg.timeout_ms.unwrap_or(notification.timeout).into();
+        Some(Self {
+            pair: id,
+            name: snapshot.adapters.get(&key)?.name.clone(),
+            notification,
+            wire,
+            input: len,
+            timeout,
+        })
+    }
+
+    fn decode(&self, report: &[u8]) -> Option<Device> {
+        // A rule can serve several distinct collections. Keep a fixed
+        // format on its own channel, while permitting short variable reports.
+        let size = u16::try_from(report.len()).ok()?;
+        let fixed = &self.notification.fixed_lengths;
+        if size > self.input
+            || (size != self.input && (fixed.contains(&size) || fixed.contains(&self.input)))
+        {
+            return None;
+        }
+        self.notification
+            .decode(self.pair, &self.name, &self.wire, report)
+    }
+
+    fn trigger(
+        &self,
+        api: &HidApi,
+        info: &DeviceInfo,
+        stamp: super::discovery::ReadStamp,
+    ) -> Option<Device> {
+        let [page, us, len] = self.notification.trigger?;
+        let tx = sibling(api, info, page, Some(us))?;
+        if lengths(tx)?.2 != len || self.wire.request.len() != len as usize {
+            return None;
+        }
+        let key = engine::key(self.pair);
         let _batch = super::traffic::begin(info, 0, None, Some(&key));
         if !super::traffic::reserve() {
             return None;
         }
         let rx = crate::hid::access::open(info, api).ok()?;
-        let tx = crate::hid::access::open(tx, api).ok()?;
-        let result = tx
-            .monitor_set(&wire.request)
+        let handle = crate::hid::access::open(tx, api).ok()?;
+        if !stamp.current() || super::blocked(info) || super::blocked(tx) {
+            return None;
+        }
+        let result = handle
+            .monitor_set(&self.wire.request)
             .ok()
-            .and_then(|_| read_until(&rx, timeout, |r| n.decode(id, &name, &wire, r)));
+            .and_then(|_| read_until(&rx, self.timeout, |r| self.decode(r)));
+        if !stamp.current() {
+            return None;
+        }
         super::meter::result(info, 0, result.as_ref());
-        return result;
+        result
     }
-    super::events::sample(api, info, timeout, move |r| n.decode(id, &name, &wire, r))
+}
+
+/// Open receive-only handles before slower requests on other devices. No
+/// notification wait or feature transfer takes place during this step.
+pub(super) struct Routes<'a> {
+    stamp: super::discovery::ReadStamp,
+    active: Vec<(&'a DeviceInfo, Route)>,
+    passive: Vec<(&'a DeviceInfo, super::events::Pending)>,
+}
+pub(super) fn arm<'a>(
+    api: &HidApi,
+    targets: impl Iterator<Item = &'a DeviceInfo>,
+) -> Option<Routes<'a>> {
+    let stamp = super::discovery::ReadStamp::capture();
+    let mut active = Vec::new();
+    let mut passive = Vec::new();
+    for info in targets {
+        let pair = (info.vendor_id(), info.product_id());
+        if !matched(pair.0, pair.1) || super::blocked(info) {
+            continue;
+        }
+        let usage = (info.usage_page(), info.usage());
+        let Some(route) = Route::select(pair, usage, || Some(lengths(info)?.0)) else {
+            continue;
+        };
+        if !stamp.current() {
+            return None;
+        }
+        if route.notification.trigger.is_some() {
+            active.push((info, route));
+        } else if let Some(listener) =
+            super::events::listen(api, info, route.timeout, move |r| route.decode(r))
+        {
+            passive.push((info, listener));
+        }
+    }
+    stamp.current().then_some(Routes {
+        stamp,
+        active,
+        passive,
+    })
+}
+
+impl Routes<'_> {
+    pub(super) fn finish(self, api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) -> bool {
+        let stamp = self.stamp;
+        let collect = |info: &DeviceInfo, value: Option<Device>| {
+            if !stamp.current() {
+                return false;
+            }
+            value.is_none_or(|d| super::blocked(info) || tx.send(d.with_hid(info)).is_ok())
+        };
+        // Optional triggers keep their usual, serialized traffic policy.
+        for (info, route) in self.active {
+            if !stamp.current()
+                || (!super::blocked(info) && !collect(info, route.trigger(api, info, stamp)))
+            {
+                return false;
+            }
+        }
+        for (info, listener) in self.passive {
+            if !stamp.current() || (!super::blocked(info) && !collect(info, listener.finish())) {
+                return false;
+            }
+        }
+        stamp.current()
+    }
 }
 #[cfg(test)]
 fn decode(pid: u16, r: &[u8]) -> Option<Device> {
@@ -149,6 +270,39 @@ fn vt3se(r: &[u8]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_collections_select_only_the_declared_status_endpoint() {
+        // Inventory from #18. Two vendor collections even share page/usage.
+        let id = (0x24ae, 0x1851);
+        for (usage, len) in [
+            ((1, 2), 8),
+            ((1, 6), 9),
+            ((1, 0x80), 2),
+            ((0xc, 1), 3),
+            ((0xff00, 0xe), 32),
+        ] {
+            assert!(
+                Route::select(id, usage, || panic!(
+                    "unrelated descriptor {usage:?}, {len}"
+                ))
+                .is_none()
+            );
+        }
+        let usage = (0xff00, 2);
+        assert!(Route::select(id, usage, || Some(12)).is_none());
+        let short = Route::select(id, usage, || Some(7)).unwrap();
+        assert!(short.notification.trigger.is_none() && short.wire.request.is_empty());
+        let status = [0xbb, 0xb0, 0, 0, 0, 1, 0];
+        let normal = [7, 1, 0, 0, 0, 0, 0, 1, 54];
+        assert_eq!(short.decode(&status).unwrap().percent, 0);
+        assert!(short.decode(&normal).is_none());
+        for len in [16, 19] {
+            let long = Route::select(id, usage, || Some(len)).unwrap();
+            assert!(long.decode(&status).is_none());
+            assert_eq!(long.decode(&normal).unwrap().percent, 54);
+        }
+    }
+
     #[test]
     fn vt3se_only_accepts_the_battery_event() {
         assert_eq!(vt3se(&[6, 0x56, 97, 1]), Some(97));

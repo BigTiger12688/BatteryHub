@@ -304,6 +304,12 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
         power::sync(&api);
     }
     sync_transports(&api, hardware);
+    if hardware != hotplug_revision() {
+        return false;
+    }
+    let Some(notifications) = rapoo::arm(&api, poll_targets(&api)) else {
+        return false;
+    };
     mice::track_disconnect(&api, &tx);
     mice::poll_families(&api, &tx);
     let mut targets: Vec<_> = poll_targets(&api)
@@ -325,18 +331,8 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
     shared::poll_slots(&api, &tx);
     flow::slots::poll(&api, &tx);
     autodetect::poll(&api, &tx, &excluded);
-    // Passive reports can arrive several seconds apart. Collect them last
-    // so a sleeping Rapoo device cannot delay the active queries.
-    for info in poll_targets(&api) {
-        if !blocked(info)
-            && rapoo::matched(info.vendor_id(), info.product_id())
-            && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
-            && tx.send(d.with_hid(info)).is_err()
-        {
-            return false;
-        }
-    }
-    hardware == hotplug_revision()
+    // Collect passive reports last without serializing their wait windows.
+    notifications.finish(&api, &tx) && hardware == hotplug_revision()
 }
 
 #[derive(Default)]

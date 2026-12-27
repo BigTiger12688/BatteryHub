@@ -379,6 +379,32 @@ fn start(
     Some(watcher)
 }
 
+// Start passive listeners before waiting for the first frame. Each handle
+// gets its own original deadline even when an earlier receiver stays silent.
+pub(super) struct Pending {
+    listener: Arc<Listener>,
+    opened: Instant,
+    wait: Duration,
+}
+impl Pending {
+    pub(super) fn finish(self) -> Option<Device> {
+        receive(&self.listener, self.opened, self.wait, 35, None)
+    }
+}
+pub(super) fn listen(
+    api: &HidApi,
+    c: &DeviceInfo,
+    first_ms: u64,
+    decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
+) -> Option<Pending> {
+    let listener = start(api, c, None, None, decode)?;
+    Some(Pending {
+        listener,
+        opened: Instant::now(),
+        wait: Duration::from_millis(first_ms),
+    })
+}
+
 pub(super) fn sample(
     api: &HidApi,
     c: &DeviceInfo,
@@ -397,21 +423,38 @@ pub(super) fn configured(
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
     let w = start(api, c, initial, None, decode)?;
+    receive(
+        &w,
+        Instant::now(),
+        Duration::from_millis(first_ms),
+        ttl,
+        peer,
+    )
+}
+
+fn receive(
+    w: &Listener,
+    opened: Instant,
+    wait: Duration,
+    ttl: u64,
+    peer: Option<bool>,
+) -> Option<Device> {
     let mut sample = w.sample.lock().ok()?;
     sample.ttl = ttl;
     sample.needs_peer = peer.is_some();
     // One configured wait per silent stretch is enough in the desktop:
     // the existing listener will wake the event loop on the next frame.
     // Standalone scans have no event loop and keep their normal wait.
-    if first_ms > 0 && sample.should_wait(super::power::async_delivery()) {
-        let (guard, outcome) = w
-            .changed
-            .wait_timeout_while(sample, Duration::from_millis(first_ms), |value| {
-                w.running() && value.missing()
-            })
-            .ok()?;
-        sample = guard;
-        sample.waited_for_silent_source = outcome.timed_out() && sample.missing();
+    if !wait.is_zero() && sample.should_wait(super::power::async_delivery()) {
+        let left = wait.saturating_sub(opened.elapsed());
+        if !left.is_zero() {
+            sample = w
+                .changed
+                .wait_timeout_while(sample, left, |value| w.running() && value.missing())
+                .ok()?
+                .0;
+        }
+        sample.waited_for_silent_source = sample.missing();
     }
     if !w.running() {
         return None;
@@ -498,6 +541,31 @@ mod tests {
             percent,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn receiving_multiple_sources_respects_each_original_wait_and_attachment() {
+        let listener = Arc::new(Listener {
+            attachment: super::super::discovery::Attachment::capture((0xe00d, 0xbb00)),
+            ..Default::default()
+        });
+        // Another collection has already consumed the first wait. A frame
+        // received in the meantime must still be usable without waiting again.
+        let expired = || Pending {
+            listener: listener.clone(),
+            opened: Instant::now() - Duration::from_secs(6),
+            wait: Duration::from_secs(5),
+        };
+        assert!(expired().finish().is_none());
+        assert!(listener.sample.lock().unwrap().waited_for_silent_source);
+        assert!(listener.sample.lock().unwrap().push(sample_row(65)));
+        let value = expired().finish().unwrap();
+        assert_eq!(value.percent, 65);
+        assert!(!value.replayed);
+        assert!(expired().finish().unwrap().replayed);
+        assert!(listener.sample.lock().unwrap().push(sample_row(71)));
+        listener.stop.store(true, Ordering::Release);
+        assert!(expired().finish().is_none());
     }
 
     #[test]
