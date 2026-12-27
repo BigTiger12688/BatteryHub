@@ -361,6 +361,10 @@ function ProtocolParameters({ file, change }: ParameterProps) {
   )
 }
 export type NativeRule = {
+  adding?: boolean
+  replaceRoute?: boolean
+  local?: boolean
+  alsoSupplied?: boolean
   defaultIcon?: string
   formats?: number
   imported?: FileRule
@@ -438,7 +442,7 @@ export function RuleDialog({
   const [error, tell] = useState("")
   const file = { ...params, batteryhubRule: 1, id: rule.id, engine: rule.engine, name: name.trim(), icon: icon ?? null }
   const changes = rule.current ? differences(rule.current, file) : []
-  const same = changes.length === 0
+  const same = !rule.adding && changes.length === 0
   const actionText = rule.deleted
     ? same ? t("恢复读取") : t("恢复并替换")
     : t("替换本机规则")
@@ -446,13 +450,13 @@ export function RuleDialog({
   async function submit(action: string) {
     if (blocked) return
     // Imported files use a confirmation button outside the native submit path.
-    if (rule.imported && action === "ruleEdit" && form.current && !form.current.checkValidity()) {
+    if (rule.imported && (action === "ruleEdit" || action === "ruleInstall") && form.current && !form.current.checkValidity()) {
       requestAnimationFrame(() => form.current?.reportValidity())
       return
     }
     setBusy(true)
     try {
-      await profiles(action, { rule: rule.id, file, revision })
+      await profiles(action, { rule: rule.id, file, revision, replaceRoute: rule.replaceRoute })
       done()
     } catch (e) {
       tell(localizeMessage(e))
@@ -520,7 +524,10 @@ export function RuleDialog({
                 {rule.product} · {rule.engine}
               </p>
               {rule.personal && <p className="text-sm text-muted">{t("设备正在使用个人规则")} {t("停用个人规则后，设备库规则才会生效。")}</p>}
-              {rule.imported && <section className="rounded-xl bg-surface-secondary p-3 flex flex-col gap-2 text-sm wrap-anywhere">
+              {rule.adding && <p className="rounded-xl bg-surface-secondary p-3 text-sm wrap-anywhere">
+                {t("配置仅保存在本机。添加后，设备连接时将按配置读取电量。")}
+              </p>}
+              {rule.imported && !rule.adding && <section className="rounded-xl bg-surface-secondary p-3 flex flex-col gap-2 text-sm wrap-anywhere">
                 {rule.deleted && <b>{t("已删除")} · {t("本机将恢复此规则。")}</b>}
                 {same ? <p>{t("与本机规则相同")}</p> : <>
                   <p>{t("将替换本机的整条规则，不会新增副本。")}</p>
@@ -544,7 +551,7 @@ export function RuleDialog({
               <div data-rule-panel="protocol" className={protocol ? "flex flex-col gap-4" : "hidden"}>
                 {/* Only the optional personal draft needs a HID template. Always edit
                     the native protocol in place, preserving all steps and variants. */}
-                {exact && params && params.config.reports.length > 0 && (
+                {exact && !rule.adding && !rule.replaceRoute && params && params.config.reports.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                     {params.config.reports.length > 1 && (
                       <div className="flex-1 min-w-32">
@@ -580,6 +587,17 @@ export function RuleDialog({
             <Feedback message={error} />
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
+            {rule.alsoSupplied && !rule.imported && (
+              <ConfirmAction
+                title={t("使用官方规则")}
+                description={t("此编号已有官方规则。切换后本机导入的规则将停用。")}
+                accept={t("使用官方规则")}
+                onConfirm={() => void submit("ruleUseLibrary")}
+                disabled={blocked}
+              >
+                <Button variant="ghost" isDisabled={blocked}>{t("使用官方规则")}</Button>
+              </ConfirmAction>
+            )}
             {rule.edited && !rule.imported && (
               <Button
                 className="me-auto"
@@ -593,12 +611,16 @@ export function RuleDialog({
             <Button variant="secondary" isDisabled={busy} onPress={close}>
               {t("取消")}
             </Button>
-            {rule.imported ? (
+            {rule.adding ? (
+              <Button type="button" isDisabled={blocked} onPress={() => void submit("ruleInstall")}>
+                {t("添加到设备库")}
+              </Button>
+            ) : rule.imported ? (
               (!same || rule.deleted) && <ConfirmAction
                 title={actionText}
                 description={[name.trim(), rule.product, same ? t("本机将恢复此规则。") : t("将替换本机的整条规则，不会新增副本。"), rule.personal && t("停用个人规则后，设备库规则才会生效。")].filter(Boolean).join(" · ")}
                 accept={actionText}
-                onConfirm={() => void submit(same ? "ruleRestore" : "ruleEdit")}
+                onConfirm={() => void submit(same ? "ruleRestore" : rule.replaceRoute ? "ruleInstall" : "ruleEdit")}
                 disabled={blocked}
               >
                 <Button type="button" isDisabled={blocked}>{actionText}</Button>

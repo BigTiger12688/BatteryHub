@@ -204,7 +204,13 @@ Write-Output 'Mismatched owner refused before installation'
 $data = "$profileDir\BatteryHub-Rust"
 if (Test-Path -LiteralPath $data) { throw 'User data already exists' }
 New-Item -ItemType Directory -Path $data | Out-Null
+New-Item -ItemType Directory -Path "$data/local-rules" | Out-Null
 $fixtures = @{
+    'local-rules.lock' = 'QA'
+    'local-rules/FA01-0020.json' = '{"id":"FA01:0020"}'
+    'local-rules/FA01-0021.inactive' = '{"id":"FA01:0021"}'
+    'local-rules/FA01-0022.0123456789abcdef.bad' = 'bad'
+    'local-rules/FA01-0022.json.0123456789abcdef.tmp' = 'tmp'
     'communication.json' = '{}'
     'runtime-learning.json' = '{"series":{}}'
     'history.json' = '[{"percent":61}]'
@@ -386,6 +392,8 @@ if (!$HostedRunner) {
     Invoke-SilentPackage $setup
     Assert-ProfilePreserved
     $unrelated = Join-Path $data 'exported.json'
+    $userNote = Join-Path $data 'local-rules/user-note.json'
+    Set-Content -LiteralPath $userNote -Value 'note' -NoNewline
     Set-Content -LiteralPath $unrelated -Value 'export' -NoNewline
     $removal = Start-Process -FilePath $uninstall -WindowStyle Hidden -PassThru
     if (!$removal.WaitForExit(90000) -or $removal.ExitCode) { throw 'Explicit data deletion failed' }
@@ -398,7 +406,9 @@ if (!$HostedRunner) {
         if (Test-Path -LiteralPath "$data/$file") { throw "Left behind $file after confirmed data deletion" }
     }
     if ((Get-Content -LiteralPath $unrelated -Raw) -cne 'export') { throw 'Unrelated data lost' }
-    Remove-Item -LiteralPath $unrelated
+    if ((Get-Content -LiteralPath $userNote -Raw) -cne 'note') { throw 'Unexpected local-rules cleanup' }
+    Remove-Item -LiteralPath $unrelated, $userNote
+    [IO.Directory]::Delete("$data/local-rules")
     Write-Output 'Explicit deletion passed, unrelated export preserved'
     foreach ($key in @("$scope\Uninstall", "$scope\Run", $scope)) {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)

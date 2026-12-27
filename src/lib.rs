@@ -259,6 +259,9 @@ impl Device {
     }
 
     pub(crate) fn with_product(mut self, id: (u16, u16)) -> Self {
+        if let std::borrow::Cow::Owned(scoped) = hid::custom::native::device_key(id, &self.key) {
+            self.key = scoped;
+        }
         self.usb_id = Some(id);
         self.library_id
             .get_or_insert_with(|| hid::custom::native::binding(id));

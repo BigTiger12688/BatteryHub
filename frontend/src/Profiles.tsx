@@ -1536,7 +1536,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                   })
                 }
               >
-                {t("验证并导入")}
+                {t("打开配置")}
               </Button>
             </Modal.Footer>
           </Modal.Dialog>

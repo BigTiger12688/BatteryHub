@@ -1,0 +1,483 @@
+use super::*;
+use std::process::Command;
+const NEW: &str = "DA3C:E107";
+const OTHER: &str = "7CA9:11B5";
+const STREAM: &str = "DA3C:E110";
+
+fn scheduled() -> Value {
+    let mut file: Value = serde_json::from_str(include_str!(
+        "../../../../../device-library/rules/3547-0411.json"
+    ))
+    .unwrap();
+    file["id"] = json!(STREAM);
+    file["name"] = json!("Dual sensor");
+    file["poll"]["identity"] = json!("sensor:stub:");
+    file["poll"]["exclude"] = json!([OTHER]);
+    file
+}
+
+fn sample() -> Value {
+    json!({
+        "id":NEW, "adapter":"DirectHid", "name":"Desk sensor",
+        "config":{"icon":"mouse","flows":[{
+            "key":format!("hid:{NEW}"),"name":"Desk sensor","kind":"mouse",
+            "page":65296,"usages":[17],"sizes":[[0,8,8],[1,8,8]],
+            "steps":[{"op":"output","request":[71,3],"padOutput":true,"min":4,
+                "timeout":300,"accept":[[0,0,72,72,255],[0,2,0,100,255]]}],
+            "fields":[{"from":[0,2],"charging":[[0,3,1,1,1]]}]
+        }]}
+    })
+}
+
+fn model() -> Value {
+    let mut v: Value = serde_json::from_str(include_str!(
+        "../../../../../device-library/rules/342D-E479.json"
+    ))
+    .unwrap();
+    v["product"] = json!(OTHER);
+    v["name"] = json!("Independent keyboard");
+    v
+}
+
+fn proposed(id: &str, v: &Value) -> Value {
+    command("rulePreview", json!({"rule":id,"json":v.to_string()})).unwrap()
+}
+fn save(v: &Value) -> Value {
+    json!({"rule":v["id"],"revision":v["revision"],"file":v["imported"]})
+}
+
+#[test]
+fn preview_is_independent_of_registration_and_the_active_generation() {
+    for (id, input) in [(NEW, sample()), (OTHER, model())] {
+        let p = proposed(id, &input);
+        assert_eq!(p["adding"], true);
+        assert_eq!(p["id"], id);
+        assert!(p.get("current").is_none());
+        let copy = proposed(id, &p["imported"]);
+        assert_eq!(p["imported"], copy["imported"]);
+        assert!(!engine::snapshot().configs.contains_key(id));
+        assert!(!engine::BASE.configs.contains_key(id));
+        let mut entries = Files::new();
+        entries.insert(
+            id.into(),
+            Arc::new(Local::parse(id, &p["imported"]).unwrap()),
+        );
+        let layer = merge(base().unwrap().1.clone(), entries);
+        let s = layer.snapshot;
+        assert_eq!(s.configs.len(), engine::BASE.configs.len() + 1);
+        assert_eq!(s.protocols.len(), engine::BASE.protocols.len());
+        assert!(s.configs.contains_key(id));
+        assert!(Arc::ptr_eq(
+            s.configs.shared("35BB:A226").unwrap(),
+            engine::BASE.configs.shared("35BB:A226").unwrap()
+        ));
+        if id == NEW {
+            let flow = &s.configs.get(id).unwrap().flows[0];
+            let (sent, d) = flow.simulate(&[72, 19, 83, 1, 0, 0, 0, 0]).unwrap();
+            assert_eq!(&sent[..2], &[71, 3]);
+            assert_eq!((d.percent, d.charging), (83, true));
+            assert!(flow.simulate(&[72, 19, 255, 0, 0, 0, 0, 0]).is_none());
+            assert!(flow.simulate(&[72, 19]).is_none());
+        } else {
+            assert!(s.wire(id, "Sonix").is_some());
+            assert!(layer.models.contains_key(&models::pair(id).unwrap()));
+        }
+    }
+}
+
+#[test]
+fn file_targets_and_invalid_data_do_not_mutate_any_catalog() {
+    let valid = sample();
+    for id in ["", "1234:AB", "../etc", "E500:0001/..", "E500:*", OTHER] {
+        assert!(command("rulePreview", json!({"rule":id,"file":valid})).is_err());
+    }
+    let mut incomplete = valid.clone();
+    incomplete["config"]["flows"] = json!([]);
+    assert_eq!(Local::parse(NEW, &incomplete).err().unwrap(), INCOMPLETE);
+    let mut malformed = valid.clone();
+    malformed["config"]["flows"][0]["fields"][0]["from"] = json!([300, 220]);
+    assert!(Local::parse(NEW, &malformed).is_err());
+    assert!(
+        command(
+            "rulePreview",
+            json!({"rule":NEW,
+        "json":valid.to_string().replacen('{',r#"{"id":"DA3C:E107","#,1)})
+        )
+        .is_err()
+    );
+    let mut missing = model();
+    missing["templates"] = json!({});
+    assert!(Local::parse(OTHER, &missing).is_err());
+    assert!(!engine::snapshot().configs.contains_key(NEW));
+}
+
+#[test]
+fn every_usb_file_carries_its_reading_steps_without_the_bundled_index() {
+    let doc: Value = serde_json::from_slice(bundled()).unwrap();
+    for rule in doc["rules"].as_array().unwrap() {
+        let id = rule["id"]
+            .as_str()
+            .or_else(|| rule["product"].as_str())
+            .unwrap();
+        // OS providers and wildcard selectors are not per-device USB profiles.
+        if models::pair(id).is_none() {
+            continue;
+        }
+        let entry = Local::parse(id, rule).unwrap_or_else(|err| panic!("{id}: {err}"));
+        let bytes = entry.bytes().unwrap();
+        let mut file: Value = serde_json::from_slice(&bytes).unwrap();
+        let copy = Local::parse(id, &file).unwrap_or_else(|err| panic!("{id}: {err}"));
+        assert_eq!(entry.override_key, copy.override_key, "{id}");
+        file["id"] = json!(NEW);
+        let other = Local::parse(NEW, &file).unwrap_or_else(|err| panic!("{id} -> {NEW}: {err}"));
+        assert_eq!(other.file.id, NEW);
+    }
+}
+
+#[test]
+fn catalog_extensions_follow_the_transport_not_the_brand_or_adapter_label() {
+    // Simulate an older client with neither exact ID. Both recent support
+    // requests can ship as data to a client implementing these capabilities.
+    let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+    let existing = doc["rules"].as_array_mut().unwrap();
+    for (original, id) in [("3837:1015", NEW), ("35BB:A226", OTHER)] {
+        let mut extra = existing
+            .iter()
+            .find(|v| v["id"] == original)
+            .unwrap()
+            .clone();
+        extra["id"] = json!(id);
+        for flow in extra["config"]["flows"].as_array_mut().unwrap() {
+            flow["key"] = json!(format!("hid:{id}"));
+        }
+        existing.push(extra);
+    }
+    let mut dual = scheduled();
+    dual["poll"]["exclude"] = json!([]);
+    existing.push(dual);
+    let n = existing.len();
+    let Prepared((_, details)) = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    for id in [NEW, OTHER, STREAM] {
+        assert!(!engine::BASE.configs.contains_key(id));
+        assert!(details.snapshot.configs.contains_key(id));
+    }
+    let pair = models::pair(STREAM).unwrap();
+    assert!(details.snapshot.schedules().inputs.contains_key(&pair));
+    doc["rules"][n - 1]["poll"]["exclude"] = json!(["35BB:A226"]);
+    assert!(Prepared::parse(&serde_json::to_vec(&doc).unwrap()).is_err());
+}
+
+fn installed(id: &str) -> Value {
+    let v = command("ruleFile", json!({"rule":id})).unwrap();
+    serde_json::from_str(v["json"].as_str().unwrap()).unwrap()
+}
+fn writeable(id: &str) -> Value {
+    let mut v = command("ruleFile", json!({"rule":id})).unwrap();
+    v["file"] = serde_json::from_str(v["json"].as_str().unwrap()).unwrap();
+    v["rule"] = json!(id);
+    v
+}
+fn overview(id: &str) -> Value {
+    let rows = command("ruleIndex", json!({})).unwrap();
+    let matches: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["id"] == id)
+        .collect();
+    assert_eq!(matches.len(), 1);
+    matches[0].clone()
+}
+
+// Start independent processes to exercise cold loads, file writes and an update.
+// The workers use disposable storage and never enumerate or send to hardware.
+#[test]
+fn offline_install_reopen_edit_revert_and_adopt() {
+    let dir = std::env::temp_dir().join(format!(
+        "batteryhub-local-{}-{}",
+        std::process::id(),
+        new_id()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let root = dir.canonicalize().unwrap();
+    assert_eq!(
+        root.parent().unwrap(),
+        std::env::temp_dir().canonicalize().unwrap()
+    );
+    for stage in [
+        "install",
+        "restart",
+        "supplied",
+        "routes",
+        "routes-restart",
+        "personal",
+        "ownership",
+    ] {
+        fs::write(dir.join("phase"), stage).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "hid::custom::catalog::community::tests::isolated_file_worker",
+                "--nocapture",
+            ])
+            .env("LOCALAPPDATA", &dir)
+            .env("BATTERYHUB_LOCAL_RULE_FIXTURE", &dir)
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && output.contains("1 passed"),
+            "{stage}: {output} {}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+    assert_eq!(dir.canonicalize().unwrap(), root);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "started by the isolated local-file test"]
+fn isolated_file_worker() {
+    let Some(dir) = std::env::var_os("BATTERYHUB_LOCAL_RULE_FIXTURE").map(PathBuf::from) else {
+        return;
+    };
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("batteryhub-local-")
+    );
+    assert_eq!(
+        dir.parent().unwrap().canonicalize().unwrap(),
+        std::env::temp_dir().canonicalize().unwrap()
+    );
+    assert_eq!(crate::monitor::data_dir(), dir.join("BatteryHub-Rust"));
+    let phase = fs::read_to_string(dir.join("phase")).unwrap();
+    if phase == "personal" {
+        let p: Value = serde_json::from_str(include_str!(
+            "../../../../../docs/custom-device.example.json"
+        ))
+        .unwrap();
+        fs::write(
+            crate::monitor::data_dir().join("profiles.json"),
+            json!([{"id":"aa", "enabled":true,"profile":p}]).to_string(),
+        )
+        .unwrap();
+    }
+    refresh_local().unwrap();
+    if phase == "install" {
+        let first = proposed(NEW, &sample());
+        let old_model = proposed(OTHER, &model());
+        assert!(!directory().exists());
+        let mut stale = save(&first);
+        stale["revision"] = json!(u64::MAX);
+        assert!(command("ruleInstall", stale).is_err());
+        assert!(!directory().exists());
+        command("ruleInstall", save(&first)).unwrap();
+        assert!(command("ruleInstall", save(&first)).is_err());
+        assert!(command("ruleInstall", save(&old_model)).is_err());
+        let p = proposed(OTHER, &model());
+        command("ruleInstall", save(&p)).unwrap();
+        assert_eq!(proposed(NEW, &sample())["identical"], true);
+        assert_eq!(installed(OTHER), old_model["imported"]);
+        let mut change = writeable(NEW);
+        change["file"]["name"] = json!("Local sensor");
+        change["file"]["config"]["flows"][0]["fields"][0]["from"] = json!([0, 4]);
+        command("ruleEdit", change).unwrap();
+        command("ruleDelete", writeable(OTHER)).unwrap();
+        assert!(native::disabled(models::pair(OTHER).unwrap()));
+        assert_eq!(read_files(&directory()).unwrap().len(), 2);
+        fs::write(directory().join("CCCC-BBBB.json"), b"{").unwrap();
+        fs::write(directory().join("FFFF-FFFF.json"), sample().to_string()).unwrap();
+        fs::write(directory().join("broken.tmp"), b"not committed").unwrap();
+        return;
+    }
+    if phase == "restart" {
+        assert_eq!(engine::snapshot().local.len(), 2);
+        assert_eq!(overview(NEW)["local"], true);
+        assert_eq!(installed(NEW)["name"], "Local sensor");
+        assert_eq!(overview(OTHER)["deleted"], true);
+        command("ruleRestore", writeable(OTHER)).unwrap();
+        assert!(!native::disabled(models::pair(OTHER).unwrap()));
+        assert_eq!(
+            models::lookup(0x7CA9, 0x11B5).unwrap().name,
+            "Independent keyboard"
+        );
+        let (_, d) = engine::config(NEW).flows[0]
+            .simulate(&[72, 19, 83, 1, 65, 0, 0, 0])
+            .unwrap();
+        assert_eq!(d.percent, 65);
+        let before = writeable(NEW);
+        let mut official = sample();
+        official["adapter"] = json!("Vendor");
+        official["name"] = json!("Supplied sensor");
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+        doc["rules"].as_array_mut().unwrap().push(official);
+        let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let count = next.count();
+        assert_eq!(activate_library(next).unwrap(), count);
+        assert!(command("ruleEdit", before).is_err());
+        assert_eq!(overview(NEW)["alsoSupplied"], true);
+        assert_eq!(installed(NEW)["name"], "Local sensor");
+        command("ruleUseLibrary", writeable(NEW)).unwrap();
+        assert_eq!(installed(NEW)["name"], "Supplied sensor");
+        assert_eq!(
+            engine::config(NEW).flows[0]
+                .simulate(&[72, 19, 83, 1, 65, 0, 0, 0])
+                .unwrap()
+                .1
+                .percent,
+            83
+        );
+        assert_eq!(overview(NEW)["local"], Value::Null);
+        assert!(engine::snapshot().local.contains_key(OTHER));
+    } else if phase == "supplied" {
+        assert_eq!(read_files(&directory()).unwrap().len(), 1);
+        assert!(!engine::snapshot().local.contains_key(NEW));
+        assert_eq!(installed(OTHER)["name"], "Independent keyboard");
+        command("ruleReset", writeable(OTHER)).unwrap();
+        assert_eq!(overview(OTHER)["edited"], Value::Null);
+        let mut file = scheduled();
+        file["poll"]["length"] = json!(8);
+        assert!(
+            command(
+                "rulePreview",
+                json!({"rule":STREAM,"json":file.to_string()})
+            )
+            .is_err()
+        );
+        let plan = proposed(STREAM, &scheduled());
+        let locked = writer().unwrap();
+        assert!(command("ruleInstall", save(&plan)).is_err());
+        drop(locked);
+        command("ruleInstall", save(&plan)).unwrap();
+        let pair = models::pair(STREAM).unwrap();
+        let guard = profile_policy::pause(pair).unwrap().unwrap();
+        assert!(!profile_policy::excluded(models::pair(OTHER).unwrap()));
+        let mut file = sample();
+        file["id"] = json!("CCCC:BBBB");
+        file["config"]["flows"][0]["key"] = json!("hid:CCCC:BBBB");
+        command("ruleInstall", save(&proposed("CCCC:BBBB", &file))).unwrap();
+        assert!(profile_policy::pause(pair).is_err());
+        drop(guard);
+        assert!(profile_policy::pause(pair).unwrap().is_some());
+        assert!(
+            fs::read_dir(directory())
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|e| e == "bad"))
+        );
+    } else if phase == "routes" {
+        let pair = models::pair(STREAM).unwrap();
+        let input = profile_policy::shared(pair).unwrap();
+        assert_eq!(input.spec.identity, "local-schedule:DA3C:E110:sensor:stub:");
+        let key = format!("{}aabbccdd", input.spec.identity);
+        assert!(crate::hid::scheduled_key(&key));
+        assert!(!crate::hid::scheduled_key("sensor:stub:aabbccdd"));
+        assert_eq!(native::device_key(pair, &key), key);
+        assert!(!profile_policy::excluded(models::pair(OTHER).unwrap()));
+        let mut incoming = sample();
+        incoming["id"] = json!(STREAM);
+        incoming["config"]["flows"][0]["key"] = json!("hid:DA3C:E110");
+        let mut imported = proposed(STREAM, &incoming);
+        assert_eq!(imported["replaceRoute"], true);
+        assert_eq!(
+            imported["current"]["source"]["poll"]["identity"],
+            "sensor:stub:"
+        );
+        imported["imported"]["icon"] = json!("keyboard");
+        let mut data = save(&imported);
+        assert!(command("ruleInstall", data.clone()).is_err());
+        data["replaceRoute"] = json!(true);
+        command("ruleInstall", data).unwrap();
+        assert!(profile_policy::shared(pair).is_none());
+        assert_eq!(installed(STREAM)["icon"], "keyboard");
+        command("ruleDelete", writeable(STREAM)).unwrap();
+        command("ruleRestore", writeable(STREAM)).unwrap();
+        assert_eq!(installed(STREAM)["icon"], "keyboard");
+        let mut update = writeable(STREAM);
+        update["file"]["icon"] = Value::Null;
+        command("ruleEdit", update).unwrap();
+        assert!(installed(STREAM)["icon"].is_null());
+        // The same hardware number can switch between a preinstalled
+        // binding and a standalone flow, preserving both native and local edits.
+        let known = "342D:E479";
+        let base = installed(known);
+        incoming["id"] = json!(known);
+        incoming["config"]["flows"][0]["key"] = json!("hid:342D:E479");
+        let plan = proposed(known, &incoming);
+        assert_eq!(plan["replaceRoute"], true);
+        let mut install = save(&plan);
+        install["replaceRoute"] = json!(true);
+        command("ruleInstall", install).unwrap();
+        assert!(models::lookup(0x342D, 0xE479).is_none());
+        assert_eq!(overview(known)["alsoSupplied"], true);
+        command("ruleDelete", writeable(known)).unwrap();
+        command("ruleUseLibrary", writeable(known)).unwrap();
+        assert_eq!(installed(known), base);
+        let mut install = save(&proposed(known, &incoming));
+        install["replaceRoute"] = json!(true);
+        command("ruleInstall", install).unwrap();
+        assert!(!native::disabled((0x342D, 0xE479)));
+    } else if phase == "routes-restart" {
+        assert!(profile_policy::shared(models::pair(STREAM).unwrap()).is_none());
+        assert!(installed(STREAM)["icon"].is_null());
+        command("ruleReset", writeable(STREAM)).unwrap();
+        assert_eq!(installed(STREAM)["icon"], "keyboard");
+        assert_eq!(installed("342D:E479")["name"], "Desk sensor");
+        assert_eq!(installed("CCCC:BBBB")["name"], "Desk sensor");
+        let pair = models::pair(STREAM).unwrap();
+        for key in ["shared-model", "custom:aa", "hid:1234:1234", "lark:a2:1"] {
+            let make = |id| {
+                Device {
+                    key: key.into(),
+                    ..Default::default()
+                }
+                .with_product(id)
+            };
+            let a = make(pair);
+            let b = make((0xCCCC, 0xBBBB));
+            assert_ne!(a.key, b.key);
+            assert_eq!(native::device_key(pair, key), a.key);
+            assert_eq!(native::device_key(pair, &a.key), a.key);
+            assert_eq!(make((0x35BB, 0xA226)).key, key);
+            assert!(!crate::hid::scheduled_key(&a.key));
+            assert!(!a.key.starts_with("custom:"));
+        }
+        assert_eq!(native::device_key(pair, "hid:DA3C:E110"), "hid:DA3C:E110");
+    } else {
+        let pair = (0x1234, 0xABCD);
+        let id = engine::key(pair);
+        if phase == "personal" {
+            let mut incoming = sample();
+            incoming["id"] = json!(id);
+            incoming["config"]["flows"][0]["key"] = json!(format!("hid:{id}"));
+            let plan = proposed(&id, &incoming);
+            assert_eq!(plan["personal"], true);
+            command("ruleInstall", save(&plan)).unwrap();
+        }
+        let records = command("list", json!({})).unwrap();
+        let r = &records[0];
+        assert_eq!(r["id"], "aa");
+        assert_eq!(r["enabled"], true);
+        let profile: Profile = serde_json::from_value(r["profile"].clone()).unwrap();
+        assert_eq!(profile.layout().library_rule.as_ref(), Some(&id));
+        assert_eq!(profile.layout().usage_page, 0xff00);
+        assert_eq!(profile.layout().usage, 1);
+        assert_eq!(profile.decode("aa", &[1, 170, 63, 0]).unwrap().percent, 63);
+        assert!(crate::hid::custom::replaced(pair));
+        assert_eq!(overview(&id)["personal"], true);
+        if phase == "ownership" {
+            command(
+                "toggle",
+                json!({"id":"aa","enabled":false,"original":r["profile"]}),
+            )
+            .unwrap();
+            assert!(!crate::hid::custom::replaced(pair));
+            assert_eq!(overview(&id)["personal"], false);
+            assert_eq!(installed(&id)["config"]["flows"][0]["page"], 0xff10);
+        }
+    }
+}

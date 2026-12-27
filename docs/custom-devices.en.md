@@ -263,12 +263,12 @@ A post marked **[待实测]** or **[Unverified]** still needs a hardware check. 
 For a personal profile shared by another user, follow these steps.
 
 1. Search GitHub Discussions for the brand and exact model. Check the receiver revision, connection, VID:PID and report ID. Even the same model can send different data with another receiver.
-2. Download the .json attachment. Go to **Custom devices → Import profile → Choose file**, then **Validate and import**. For posts with a code block, paste the JSON directly into the import dialog.
-3. Check each part using the [import steps](#import-one-profile). Connect the device, select **Save and test** and compare the readings with the display or vendor app. When the level changes, select **Read once** again. If the profile includes a charging flag, test it with the cable plugged in and unplugged. [Enable monitoring](#save-and-verify) only if the readings agree. Otherwise, keep the rule disabled and reply to the original post with your model, connection and the discrepancy.
+2. Download the attachment. Go to **Device library → Import profile → Choose file**, then select **Open profile**. You can also paste JSON from a code block.
+3. Follow the [import steps](#import-one-profile) for the type of rule you received. Compare the level, charging status and each part with the device display or vendor app. Reply to the original post with the model, connection and outcome. Pause the rule if the readings are incorrect.
 
 ### Share your profile
 
-Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. Check the hardware and protocol before importing. The receiving PC needs compatible protocol support.
+Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. The exported file includes the device’s read procedure and settings.
 
 Open **USB capture**, follow the USBPcap installation prompt and choose your device. Capture runs until you stop it unless you select a 5, 15 or 30 second countdown. The live view keeps the latest 1,000 matching vendor HID reports. Sending works with or without capture. Select an Output or Feature channel and enter one complete hexadecimal report, including its report ID if present and every zero byte. For ID —, enter just the data. The report must match the channel. BatteryHub never pads, truncates, or splits it. Use the arrow beside a compatible outgoing report to load its bytes for review. Leave the separate control SETUP field out of the send box. Send only commands you understand. Unknown commands may change device settings.
 
@@ -279,13 +279,19 @@ Open **USB capture**, follow the USBPcap installation prompt and choose your dev
 ## Import one profile
 
 1. Check the **exact device model, receiver revision and connection type**. Models from the same brand can return very different data.
-2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 64 KiB. Try importing the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
+2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Open profile**. Import one device at a time. The file limit is 64 KiB. Try importing the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
 
-**Do I need to delete the existing rule first?** No. Check which editor opens after validation.
+**Is the VID:PID missing from your library?** Go to **Device library → Import profile**, choose the JSON file, then select **Open profile**. For a complete library rule, select **Add to device library**. You can add a rule offline, without a signature, a hardware test or an official listing. BatteryHub reads the battery when you connect a matching device.
+
+For an existing ID, check the interface and commands in **Changes** before replacing the rule. Only one reader runs for that device. An enabled personal rule takes priority. If an official update later adds the same ID, your local import stays selected. To switch, edit the rule in **Device library** and select **Use official rule**.
+
+Opening a file sends no commands to the device. Check the model, receiver revision and file source before adding it. Profiles marked as awaiting hardware tests still need confirmation on a real device. A new communication method may require an app update.
+
+**Do I need to delete the existing rule first?** No. Check which editor opens when you open the file.
 
 | Editor | Before you confirm | What happens next |
 | --- | --- | --- |
-| Library rule | Expand **Changes**. Export the local rule first if you want a backup. | The imported rule replaces the whole local rule. You can restore a deleted rule. An identical rule needs no replacement. |
+| Library rule with a matching ID | Expand **Changes**. Export the local rule first if you want a backup. | The imported rule replaces the whole local rule. You can restore a deleted rule. An identical rule needs no replacement. |
 | Personal rule | Check the model, receiver revision and query bytes. An exact match opens the existing record. | A new profile starts disabled. Only one personal rule per VID:PID can be active. Pause the old rule before testing and enabling the new one. |
 
 An active personal rule takes priority. Replacing a library rule leaves the personal rule active. If the library or a local rule changes during review, import the file again to see the latest comparison. If the model or protocol does not match, check the revision with the author. Leave the hardware IDs intact.
@@ -452,4 +458,4 @@ BatteryHub stores up to 64 personal rules in `%LOCALAPPDATA%\BatteryHub-Rust\pro
 
 You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields and notes. Keep the full data directory private. Full reports and vendor traffic stay in task memory and are excluded from paused task data. Fixed query bytes are saved with the profile.
 
-Profiles cannot run scripts. Importing and offline replay send no requests. Review a query in the desktop app before a live test. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Only the authorized recipient can access the selected replies through **Full reports**.
+Profiles cannot run scripts. Opening a file and replaying samples offline send no requests. Adding or replacing a complete library rule can start monitoring a matching device immediately. Review a personal rule’s queries in the desktop app before a live test. Saved personal rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Only the authorized recipient can access the selected replies through **Full reports**.

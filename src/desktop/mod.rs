@@ -1341,7 +1341,10 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
             // extra inventory or restart the deadlines of unrelated devices.
             return Ok(result);
         }
-        if matches!(action.as_str(), "ruleRestore" | "ruleReset" | "ruleEdit") {
+        if matches!(
+            action.as_str(),
+            "ruleRestore" | "ruleReset" | "ruleEdit" | "ruleInstall" | "ruleUseLibrary"
+        ) {
             for d in &mut state.guard().devices {
                 batteryhub::hid::custom::native::apply(d);
             }
@@ -1349,6 +1352,8 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         if matches!(
             action.as_str(),
             "ruleDelete"
+                | "ruleInstall"
+                | "ruleUseLibrary"
                 | "ruleRestore"
                 | "ruleEdit"
                 | "ruleReset"

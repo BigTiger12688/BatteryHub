@@ -197,6 +197,7 @@ fn load_catalog(migrate: bool) -> Result<Status, String> {
     } else {
         status()
     };
+    crate::hid::custom::refresh_local()?;
     let Some(key) = key() else {
         return Ok(base);
     };

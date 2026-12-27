@@ -135,13 +135,15 @@ impl Layout {
         self.query.as_ref().map(|q| q.timeout_ms.into())
     }
 
-    pub(super) fn shared_shape(&self) -> Option<&'static profile_policy::SharedInput> {
-        if self.library_rule.is_some() {
-            return None;
-        }
+    pub(super) fn shared_shape(&self) -> Option<std::sync::Arc<profile_policy::SharedInput>> {
         let driver = profile_policy::shared((self.vid, self.pid))?;
-        let q = self.query.as_ref()?;
-        ((self.usage_page, self.usage) == driver.collection
+        self.matches_shape(&driver).then_some(driver)
+    }
+
+    pub(super) fn matches_shape(&self, driver: &profile_policy::SharedInput) -> bool {
+        let Some(q) = &self.query else { return false };
+        self.library_rule.is_none()
+            && (self.usage_page, self.usage) == driver.collection
             && (self.report_id, self.length) == driver.report
             && self.reports.is_empty()
             && self
@@ -160,11 +162,10 @@ impl Layout {
             && q.checksum.is_none()
             && q.mode == SendMode::Output
             && q.bytes.len() == driver.output.len()
-            && q.bytes.first() == driver.output.first())
-        .then_some(driver)
+            && q.bytes.first() == driver.output.first()
     }
 
-    pub(super) fn shared_input(&self) -> Option<&'static profile_policy::SharedInput> {
+    pub(super) fn shared_input(&self) -> Option<std::sync::Arc<profile_policy::SharedInput>> {
         let driver = self.shared_shape()?;
         let q = self.query.as_ref()?;
         (q.bytes == driver.output
@@ -1232,12 +1233,12 @@ mod tests {
     }
 
     #[test]
-    fn m220_retired_trial_conflicts_with_native_and_mock_checks_both_echo_bytes() {
+    fn archived_trial_survives_new_flow_and_mock_checks_both_echo_bytes() {
         let raw = include_str!(
             "../../../tests/fixtures/device-trials/BatteryHub-7-b1c23d6acfab92d0.json"
         );
-        // Keep the archived owner-supplied file intact. Its real ID is now
-        // managed by the native mouse reader, so it cannot be issued again.
+        // Installing a flow for the same collection must not strand older
+        // personal files or change the receipt already shared on GitHub.
         let archived: Profile = serde_json::from_str(raw).unwrap();
         assert_eq!(archived.ids(), (0x17EF, 0x627F));
         assert!(
@@ -1245,7 +1246,26 @@ mod tests {
                 .unwrap()
                 .starts_with("b1c23d6acfab92d0")
         );
-        assert!(command("trialProfile", json!({"json":raw})).is_err());
+        let checked = command("trialProfile", json!({"json":raw})).unwrap();
+        assert_eq!(
+            checked["fingerprint"],
+            support_trial::fingerprint(&archived).unwrap()
+        );
+        assert_eq!(command("trialProfile", checked.clone()).unwrap(), checked);
+        let imported = parse_personal(&json!({"json":raw}), true).unwrap();
+        assert_eq!(imported.layout().library_rule.as_deref(), Some("17EF:627F"));
+        assert_eq!(json!(imported), checked["profile"]);
+        let state = decode_store(
+            json!([{"id":"ab","profile":archived,"enabled":true}])
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(state.records[0].profile, imported);
+        assert!(state.records[0].enabled);
+        let mut different = json!(archived);
+        different["source"]["usage"] = json!("0093");
+        assert!(parse_personal(&json!({"profile":different}), true).is_err());
         let mut mock: Value = serde_json::from_str(raw).unwrap();
         mock["source"]["pid"] = json!("6280");
         let checked = command("trialProfile", json!({"profile":mock})).unwrap();

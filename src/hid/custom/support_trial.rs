@@ -11,9 +11,25 @@ pub(super) fn fingerprint(profile: &Profile) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(&bytes)))
 }
 
+fn trial_fingerprint(profile: &Profile) -> Result<String> {
+    // A later catalog can supply an implicit target. It must not change the
+    // public receipt printed on an earlier trial, or change any request bytes.
+    if profile.layout().library_rule.is_some() {
+        let mut standalone = profile.clone();
+        let (Source::Input(layout) | Source::Feature(layout)) = &mut standalone.source;
+        layout.library_rule = None;
+        let mut rebound = standalone.clone();
+        rebound.match_new_binding(&super::super::engine::snapshot());
+        if &rebound == profile {
+            return fingerprint(&standalone);
+        }
+    }
+    fingerprint(profile)
+}
+
 pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
-    let profile = parse_profile(data)?;
-    let fingerprint = fingerprint(&profile)?;
+    let profile = parse_personal(data, true)?;
+    let fingerprint = trial_fingerprint(&profile)?;
     if action == "trialProfile" {
         return Ok(json!({"profile":profile,"fingerprint":fingerprint}));
     }

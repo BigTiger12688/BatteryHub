@@ -129,7 +129,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
     )
   const removed = all.filter((r) => r.deleted)
   // A local Windows override has one identity, even when visible in both filters.
-  const overrides = active.filter(localWindowsRule)
+  const overrides = active.filter(r => r.local || localWindowsRule(r))
   const list: (Row | NativeRule)[] = [
     ...(view < 2 ? mine : []),
     ...(view === 3 ? removed : view === 1 ? overrides : active),
@@ -287,7 +287,8 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                     }}
                   />
                   <div className="library-description">
-                    <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
+                    <strong>{(!r.edited && !r.local && known.get(r.id)) || r.name}</strong>
+                      {r.local && <p>{t("本机导入")}</p>}
                     {term && r.serialModels?.filter(model => matches(model, model.replace(":", "")))
                       .map(model => <p key={model}>{model}</p>)}
                       {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}

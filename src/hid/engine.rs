@@ -187,7 +187,7 @@ pub(super) struct Adapter {
 }
 /// The discovery index, adapters and hardware bindings refer to the same
 /// immutable settings. Keep callers borrowing Config, including on hot paths.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ConfigIndex {
     entries: BTreeMap<String, Arc<Config>>,
     // A template can be lazy even if the whole config is already present.
@@ -273,6 +273,13 @@ pub(super) struct WireSource {
 const CACHE_LIMIT: usize = 16;
 type CacheEntries<K, V> = VecDeque<(Arc<K>, V)>;
 struct Cache<K: ?Sized, V>(Mutex<CacheEntries<K, V>>);
+// A local import reuses the immutable plans and offsets, never decoded data
+// from another generation (a newly imported template can have the same key).
+impl<K: ?Sized, V> Clone for Cache<K, V> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 impl<K: ?Sized, V> Default for Cache<K, V> {
     fn default() -> Self {
         Self(Mutex::new(VecDeque::new()))
@@ -300,7 +307,7 @@ impl<K: ?Sized, V: Clone> Cache<K, V> {
         Some(value)
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct WireCache {
     // The same template name may represent different bytes on two devices.
     // Keys are interned per snapshot. No cache entry survives activation.
@@ -333,8 +340,18 @@ impl WireCache {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone)]
+pub(super) struct LocalOrigin {
+    pub name: String,
+    pub icon: Option<DeviceIcon>,
+    pub override_key: String,
+    pub also_supplied: bool,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Snapshot {
+    schedules: std::sync::OnceLock<Arc<super::profile_policy::Registry>>,
+    pub local: BTreeMap<String, LocalOrigin>,
     pub power_policies: BTreeMap<String, crate::energy::PowerPolicy>,
     pub adapters: BTreeMap<String, Adapter>,
     pub configs: ConfigIndex,
@@ -348,6 +365,58 @@ pub(super) struct Snapshot {
     wires: WireCache,
 }
 impl Snapshot {
+    pub(super) fn schedules(&self) -> &Arc<super::profile_policy::Registry> {
+        self.schedules
+            .get_or_init(|| Arc::new(super::profile_policy::Registry::build(self)))
+    }
+    pub fn override_key<'a>(&'a self, id: &'a str) -> &'a str {
+        self.local.get(id).map_or(id, |origin| &origin.override_key)
+    }
+
+    // A local rule only installs the selected ID. It must never become a
+    // fallback protocol or supply a global discovery route for another ID.
+    pub fn install_local(
+        &mut self,
+        id: &str,
+        origin: LocalOrigin,
+        config: Arc<Config>,
+        templates: &Protocols,
+        policy: Option<crate::energy::PowerPolicy>,
+        shared: Option<&String>,
+    ) {
+        self.schedules.take();
+        self.adapters.remove(id);
+        self.configs.files.remove(id);
+        self.configs.entries.insert(id.to_owned(), config);
+        self.power_policies.remove(id);
+        self.register_policy(id, policy);
+        self.shared.remove(id);
+        if let Some(group) = shared {
+            self.shared.insert(id.to_owned(), group.clone());
+        }
+        self.per_device.remove(id);
+        if !templates.is_empty() {
+            self.per_device.insert(
+                id.to_owned(),
+                templates
+                    .iter()
+                    .map(|(name, wire)| (name.clone(), self.wires.intern(wire.clone())))
+                    .collect(),
+            );
+        }
+        self.local.insert(id.to_owned(), origin);
+    }
+    pub fn declares_collection(&self, id: &str, collection: (u16, u16)) -> bool {
+        self.per_device
+            .get(id)
+            .is_some_and(|wires| wires.values().any(|w| w.collection == collection))
+            || (self.configs.get(id).is_some_and(|cfg| cfg.has_flows())
+                && self.configs.load(id).is_some_and(|cfg| {
+                    cfg.flows
+                        .iter()
+                        .any(|flow| flow.declares_collection(collection.0, collection.1))
+                }))
+    }
     pub fn register_policy(&mut self, id: &str, policy: Option<crate::energy::PowerPolicy>) {
         if let Some(value) = policy {
             self.power_policies.insert(id.to_owned(), value);
@@ -457,18 +526,29 @@ impl Snapshot {
             return false;
         }
         if let Some(a) = self.adapters.get(id) {
-            return matches!(
-                a.adapter.as_str(),
-                "Vendor" | "Receiver" | "Keyboard" | "Headset"
-            ) && !a.name.trim().is_empty()
-                && a.name.chars().count() <= 96
-                && !a.name.chars().any(char::is_control)
-                && a.shared.is_none()
-                && a.pair.is_none()
-                && a.poll.is_none()
-                && c.wireless.is_none()
-                && c.endpoints.is_empty()
-                && c.reports.is_empty()
+            // Admission follows the actual transport. An adapter label such as
+            // Board is metadata and must not require a new executable.
+            let valid_label = |s: &str| {
+                !s.trim().is_empty() && s.chars().count() <= 96 && !s.chars().any(char::is_control)
+            };
+            if !valid_label(&a.name)
+                || !valid_label(&a.adapter)
+                || a.shared.is_some()
+                || a.pair.is_some()
+                || c.wireless.is_some()
+                || !c.endpoints.is_empty()
+            {
+                return false;
+            }
+            if let Some(spec) = &a.poll {
+                return spec.exclude.is_empty()
+                    && c.flows.is_empty()
+                    && c.reports
+                        .first()
+                        .and_then(|key| self.wire(id, key))
+                        .is_some_and(|w| w.collection.0 >= 0xff00 && spec.fits(c, &w));
+            }
+            return c.reports.is_empty()
                 && !c.flows.is_empty()
                 && c.flows.iter().all(super::flow::Flow::exact_hid);
         }

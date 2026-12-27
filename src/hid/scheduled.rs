@@ -1,22 +1,27 @@
 //! Scheduled HID reads with configurable collection, validation and part layout.
+#[cfg(test)]
+use super::profile_policy::SHARED;
 use super::{
     Device, ignored, lengths, opaque,
-    profile_policy::{SHARED, SharedInput},
+    profile_policy::{self, SharedInput},
     query,
 };
 use crate::Component;
 use crate::idle::QueryPlan;
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
 pub(super) fn reserved(vid: u16, pid: u16) -> bool {
-    super::profile_policy::shared((vid, pid)).is_some()
-        || super::profile_policy::excluded((vid, pid))
+    profile_policy::scheduled_or_excluded((vid, pid))
 }
 pub(crate) fn scheduled_key(key: &str) -> bool {
-    SHARED.iter().any(|d| key.starts_with(&d.spec.identity))
+    profile_policy::active()
+        .inputs
+        .values()
+        .any(|d| key.starts_with(&d.spec.identity))
 }
 impl SharedInput {
     fn attach(&self, reading: Device, personal: bool) -> Device {
@@ -91,9 +96,10 @@ impl SharedInput {
     }
 }
 pub fn receiver_interval() -> Duration {
-    SHARED
-        .iter()
-        .map(super::custom::shared_interval)
+    profile_policy::active()
+        .inputs
+        .values()
+        .map(|d| super::custom::shared_interval(d))
         .min()
         .unwrap_or(Duration::from_secs(60))
 }
@@ -130,7 +136,7 @@ pub(super) fn levels(d: &Device) -> Levels {
 }
 struct Receiver {
     device: hidapi::HidDevice,
-    input: &'static SharedInput,
+    input: Arc<SharedInput>,
     api: std::sync::Weak<hidapi::HidApi>,
     revision: u64,
     epoch: u64,
@@ -163,7 +169,7 @@ impl Receiver {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let row = if self.personal {
-                        super::custom::override_for(self.input)
+                        super::custom::override_for(&self.input)
                             .and_then(|p| p.decode(&buf[..n], key))
                     } else {
                         self.input.decode(&buf[..n], key)
@@ -312,10 +318,11 @@ impl ReceiverSchedule {
         let mut out = vec![];
         // Walk the current inventory once. Unattached products need no
         // template, transaction lock or policy lookup.
+        let registry = profile_policy::active();
         let mut attached = BTreeMap::new();
         for info in api.device_list() {
             let pair = (info.vendor_id(), info.product_id());
-            let Some(input) = super::profile_policy::shared(pair) else {
+            let Some(input) = registry.inputs.get(&pair) else {
                 continue;
             };
             if (info.usage_page(), info.usage()) == input.collection
@@ -337,13 +344,14 @@ impl ReceiverSchedule {
         );
         if hardware != super::discovery::hotplug_revision()
             || inventory != super::discovery::generation()
+            || !Arc::ptr_eq(&registry, &profile_policy::active())
         {
             return self.unavailable();
         }
         let mut partial = BTreeSet::new();
         for entry in super::discovery::unavailable(&api) {
             let (vid, pid) = entry.product;
-            let Some(input) = super::profile_policy::shared(entry.product) else {
+            let Some(input) = registry.inputs.get(&entry.product) else {
                 continue;
             };
             if input.collection != entry.collection
@@ -376,7 +384,7 @@ impl ReceiverSchedule {
             if custom.is_none() && super::custom::native::disabled(input.product) {
                 continue;
             }
-            let guard = input.transaction.try_lock();
+            let guard = profile_policy::reserve(input.product);
             let interval = super::custom::selected_interval(input, custom.as_ref());
             let timeout = custom.as_ref().map_or_else(
                 || super::engine::timeout(input.product, 750),
@@ -487,7 +495,7 @@ impl ReceiverSchedule {
                         };
                         Receiver {
                             device,
-                            input,
+                            input: input.clone(),
                             api: std::sync::Arc::downgrade(&api),
                             revision: super::custom::native::revision(),
                             epoch: super::discovery::generation(),
@@ -587,9 +595,9 @@ mod tests {
     #[test]
     fn indexed_receivers_and_exclusions_match_all_schedules() {
         for item in SHARED.iter() {
-            assert!(std::ptr::eq(
+            assert!(Arc::ptr_eq(
                 item,
-                super::super::profile_policy::shared(item.product).unwrap()
+                &super::super::profile_policy::shared(item.product).unwrap()
             ));
             for pair in &item.spec.exclude {
                 assert!(super::super::profile_policy::excluded(
@@ -787,7 +795,7 @@ mod tests {
     const VID: u16 = 0x3547;
     const RX: u16 = 0x0411;
     const CAMERA: u16 = 0x0412;
-    fn target() -> &'static SharedInput {
+    fn target() -> Arc<SharedInput> {
         super::super::profile_policy::shared((VID, RX)).unwrap()
     }
     fn decode(r: &[u8], key: &str) -> Option<Device> {

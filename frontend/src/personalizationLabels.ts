@@ -1,4 +1,12 @@
 export const personalizationLabels = {
+  "打开配置": "Open profile",
+  "本机导入": "Imported locally",
+  "添加到设备库": "Add to device library",
+  "使用官方规则": "Use official rule",
+  "配置仅保存在本机。添加后，设备连接时将按配置读取电量。": "This profile stays on this PC. Once added, it reads the battery when the device connects.",
+  "此编号已有官方规则。切换后本机导入的规则将停用。": "An official rule is available for this ID. Switching turns off the imported rule.",
+  "请导入包含完整读取步骤的设备配置": "Import a device profile with all the steps needed to read the battery.",
+  "该配置需要系统级读取功能，无法作为单台 USB 设备导入": "This profile needs a system reader and cannot be imported for a single USB device.",
   "低电时常驻": "Stay on when low",
   "充电时常驻": "Stay on while charging",
   "仅所选设备满足条件时常驻。动态提醒仍按下方设置短暂显示。": "Stays visible while a selected device meets the condition. Alerts still appear briefly as set below.",

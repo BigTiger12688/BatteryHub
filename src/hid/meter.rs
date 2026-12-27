@@ -22,16 +22,18 @@ pub(super) fn result(info: &DeviceInfo, slot: u8, reply: Option<&Device>) {
     if let Some(d) = reply {
         super::traffic::classify(d);
     }
-    super::traffic::finish(reply.map(|d| d.key.as_str()), reply.is_some());
+    let key = reply
+        .map(|d| super::custom::native::device_key((info.vendor_id(), info.product_id()), &d.key));
+    super::traffic::finish(key.as_deref(), reply.is_some());
     let binding = (identity::cache_key(info), slot);
-    if let Some(d) = reply {
-        if d.key.is_empty() {
+    if let Some(key) = key {
+        if key.is_empty() {
             return;
         }
         if let Ok(mut keys) = KEYS.lock() {
-            keys.insert(binding, d.key.clone());
+            keys.insert(binding, key.to_string());
         }
-        observe(&d.key, Event::Query);
+        observe(&key, Event::Query);
     } else {
         let last = KEYS
             .lock()
@@ -97,7 +99,11 @@ pub(super) fn measured_flow(
                 && !d.replayed
                 && d.live()
             {
-                observe(&d.key, Event::Passive);
+                let key = super::custom::native::device_key(
+                    (info.vendor_id(), info.product_id()),
+                    &d.key,
+                );
+                observe(&key, Event::Passive);
             }
         }
         Transfer::None => {}

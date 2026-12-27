@@ -33,6 +33,7 @@ mod portable;
 pub(crate) mod sequence;
 mod support_trial;
 mod transaction;
+pub(crate) use catalog::community::refresh_local;
 pub use catalog::validate_library;
 pub(crate) use catalog::{Prepared, activate_library, prepare_index};
 use layout::{Battery, Connection, Flag};
@@ -206,20 +207,45 @@ impl Profile {
             || layout.usage_page < 0xff00
             || layout.usage == 0
             || profile_policy::reserved(pair)
-            || profile_policy::shared(pair).is_some()
+            || snapshot.schedules().inputs.contains_key(&pair)
         {
             return;
         }
         let key = super::engine::key(pair);
         if snapshot.configs.contains_key(&key)
-            && snapshot.per_device.get(&key).is_some_and(|wires| {
-                wires
-                    .values()
-                    .any(|w| w.collection == (layout.usage_page, layout.usage))
-            })
+            && snapshot.declares_collection(&key, (layout.usage_page, layout.usage))
         {
             layout.library_rule = Some(key);
         }
+    }
+
+    // A previously saved personal reader owns its own report, even when a
+    // new exact entry targets a sibling collection on the same receiver.
+    // Record the conflict for routing, preserving the original endpoint,
+    // command, enabled state and the user's device/history key.
+    fn retain_personal_target(&mut self, snapshot: &super::engine::Snapshot) {
+        let pair = self.ids();
+        let key = super::engine::key(pair);
+        let layout = self.layout();
+        if layout.library_rule.is_some()
+            || layout.usage_page < 0xff00
+            || layout.usage == 0
+            || !snapshot.configs.contains_key(&key)
+            || profile_policy::reserved(pair)
+        {
+            return;
+        }
+        if let Some(driver) = snapshot.schedules().inputs.get(&pair)
+            && layout.matches_shape(driver)
+            && layout
+                .query
+                .as_ref()
+                .is_some_and(|q| q.bytes == driver.output)
+        {
+            return;
+        }
+        let (Source::Input(layout) | Source::Feature(layout)) = &mut self.source;
+        layout.library_rule = Some(key);
     }
 
     // Never let restoring a factory template make a saved decoder invalid.
@@ -653,7 +679,7 @@ fn decode_store(bytes: &[u8]) -> Result<State> {
         .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
     let snapshot = super::engine::snapshot();
     for record in &mut records {
-        record.profile.match_new_binding(&snapshot);
+        record.profile.retain_personal_target(&snapshot);
         // An older saved request may no longer match the mutable library
         // template. Keep its original bytes and normal verification boundary.
         record.profile.pin_edited_request();
@@ -1164,7 +1190,20 @@ fn parse_personal(data: &Value, importing: bool) -> Result<Profile> {
         }
     })?;
     if importing {
-        p.match_new_binding(&super::engine::snapshot());
+        let snapshot = super::engine::snapshot();
+        let pair = p.ids();
+        let key = super::engine::key(pair);
+        // A standalone personal file exported on a PC with a newer library
+        // still carries its own complete layout. Drop only a redundant local
+        // ownership link; a mismatched target never changes the destination.
+        if p.layout().library_rule.as_deref() == Some(key.as_str())
+            && !snapshot.configs.contains_key(&key)
+            && accepts_product(pair.0, pair.1)
+        {
+            let (Source::Input(layout) | Source::Feature(layout)) = &mut p.source;
+            layout.library_rule = None;
+        }
+        p.match_new_binding(&snapshot);
     }
     // Validate before binding. An arbitrary imported request does not become
     // trusted just because its report ID and length happen to match.
@@ -1815,8 +1854,8 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
         "lab" => lab::run(data),
         "libraryInfo" => catalog::info(),
-        "ruleIndex" | "rulePreview" | "ruleEdit" | "ruleRestore" | "ruleDelete" | "ruleReset"
-        | "ruleFile" => native::command(action, &data),
+        "ruleIndex" | "rulePreview" | "ruleInstall" | "ruleUseLibrary" | "ruleEdit"
+        | "ruleRestore" | "ruleDelete" | "ruleReset" | "ruleFile" => native::command(action, &data),
         "official" => catalog::list(),
         "toggleOfficial" => catalog::toggle(&data),
         "export" => with_state(|s| {
@@ -2385,7 +2424,11 @@ mod tests {
     fn stored_binding_awaits_its_downloaded_catalog_without_breaking_other_records() {
         let mut waiting = json!(sample());
         waiting["source"]["libraryRule"] = json!("1234:ABCD");
-        assert!(parse_personal(&json!({"profile":waiting}), true).is_err());
+        let imported = parse_personal(&json!({"profile":waiting}), true).unwrap();
+        assert_eq!(imported, sample());
+        let mut retargeted = waiting.clone();
+        retargeted["source"]["libraryRule"] = json!("1234:ABCE");
+        assert!(parse_personal(&json!({"profile":retargeted}), true).is_err());
         let store = json!([
             {"profile":waiting,"id":"a","enabled":true},
             {"profile":sample(),"id":"b","enabled":false}

@@ -144,7 +144,7 @@ pub(super) struct Transport {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Frame {
-    length: u8,
+    pub(super) length: u8,
     pub percent: u8,
     mask: u8,
     when: Vec<Test>,
@@ -401,7 +401,11 @@ pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
         .read()
         .ok()
         .and_then(|e| e.get(&(v, p)).cloned())
-        .or_else(|| BASE.get(&(v, p)).cloned())
+        .or_else(|| {
+            let base = BASE.get(&(v, p))?;
+            let active = super::engine::snapshot();
+            (!active.local.contains_key(&super::engine::key((v, p)))).then(|| base.clone())
+        })
 }
 pub(super) fn sonix_vendor(vid: u16) -> bool {
     BASE.range((vid, 0)..=(vid, u16::MAX))
@@ -447,10 +451,13 @@ pub(super) fn validate(index: &Index) -> Result<(), String> {
                     }
                     _ => b.driver == other.driver,
                 });
+        // The signed package is independent of a caller's local selection.
+        let local = super::engine::snapshot().local.contains_key(&b.product);
         let existing = lookup(v, p);
         if !supported
             || super::profile_policy::reserved((v, p))
-            || existing.map_or_else(|| super::matched(v, p), |old| old.driver != b.driver)
+            || (!local
+                && existing.map_or_else(|| super::matched(v, p), |old| old.driver != b.driver))
         {
             return Err(format!("设备库驱动不匹配或冲突 {}", b.product));
         }

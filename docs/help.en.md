@@ -342,9 +342,15 @@ Use device notes for model, firmware or sanitized protocol details. Copying the 
 
 ### What if I already have a profile?
 
-Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have a 65,536-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
+**Is the VID:PID missing from your library?** Go to **Device library → Import profile**, choose the JSON file, then select **Open profile**. For a complete library rule, select **Add to device library**. You can add a rule offline, without a signature, a hardware test or an official listing. BatteryHub reads the battery when you connect a matching device.
 
-Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. Check the hardware and protocol before importing. The receiving PC needs compatible protocol support.
+For an existing ID, check the interface and commands in **Changes** before replacing the rule. Only one reader runs for that device. An enabled personal rule takes priority. If an official update later adds the same ID, your local import stays selected. To switch, edit the rule in **Device library** and select **Use official rule**.
+
+Opening a file sends no commands to the device. Check the model, receiver revision and file source before adding it. Profiles marked as awaiting hardware tests still need confirmation on a real device. A new communication method may require an app update.
+
+**Personal rules** — Import one JSON file of up to 64 KiB. Select **Save and test** or **Read once**. Check each part and its battery level before you select **Enable monitoring**.
+
+Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings.
 
 Open **USB capture**, follow the USBPcap installation prompt and choose your device. Capture runs until you stop it unless you select a 5, 15 or 30 second countdown. The live view keeps the latest 1,000 matching vendor HID reports. Sending works with or without capture. Select an Output or Feature channel and enter one complete hexadecimal report, including its report ID if present and every zero byte. For ID —, enter just the data. The report must match the channel. BatteryHub never pads, truncates, or splits it. Use the arrow beside a compatible outgoing report to load its bytes for review. Leave the separate control SETUP field out of the send box. Send only commands you understand. Unknown commands may change device settings.
 

@@ -3,6 +3,7 @@
 //! including every layout, and never merges it into personal profiles.
 use super::*;
 use crate::hid::{engine, models};
+pub(super) mod community;
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
@@ -48,6 +49,7 @@ pub(super) struct Review {
 
 #[derive(Default, Clone)]
 pub(super) struct Details {
+    local: Option<Arc<community::Layer>>,
     models: Arc<models::Index>,
     snapshot: Arc<engine::Snapshot>,
     meta: Value,
@@ -414,6 +416,11 @@ impl Catalog {
     fn active(&self, rule: &Rule) -> bool {
         let (vid, pid) = rule.profile.ids();
         !self.disabled.contains(&rule.id)
+            && !self
+                .details
+                .snapshot
+                .local
+                .contains_key(&engine::key((vid, pid)))
             && !super::native::deleted(&rule.id)
             && !super::super::ignored(vid, pid)
             && self.rule(&rule.id) == Some(rule)
@@ -428,6 +435,7 @@ impl Catalog {
         for r in &self.rules {
             let pair = r.profile.ids();
             if self.disabled.contains(&r.id)
+                || self.details.snapshot.local.contains_key(&engine::key(pair))
                 || super::native::deleted(&r.id)
                 || owned.contains(&pair)
                 || ignored(pair.0, pair.1)
@@ -561,43 +569,63 @@ fn locked<T>(f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
 
 /// Called only by the authenticated update path, never by a profile import.
 pub(crate) fn activate_library(prepared: Prepared) -> Result<usize> {
+    let count = prepared.count();
     let Prepared((parsed, details)) = prepared;
-    let n = with_state(|state| {
-        let current = engine::snapshot();
-        let mut records = state.records.clone();
-        for record in &mut records {
-            let profile = &mut record.profile;
-            profile.match_new_binding(&details.snapshot);
-            // Don't install an update that would leave a personal profile
-            // unbound or silently route it to a different HID interface.
-            let key = engine::key(profile.ids());
-            let bound = profile.layout().library_rule.is_some();
-            let available = details.snapshot.configs.contains_key(&key);
-            let lost_target = bound && current.configs.contains_key(&key) && !available;
-            let ambiguous = !bound && available && profile.layout().shared_input().is_none();
-            if lost_target || ambiguous {
-                return Err("设备型号、版本或规则状态已变化".into());
-            }
-        }
+    with_state(|state| {
         locked(|lib| {
             let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
-            if state.records != records {
-                state.rebind(records);
-                publish_overrides(&state.records);
-            }
-            models::activate(&details.models, &unbound_products(&state.records));
-            engine::install(details.snapshot.clone());
-            lib.details = details;
-            native::invalidate();
+            let details = community::merge(details, lib.details.locals());
+            let records = rebind_records(state, &details)?;
+            lib.publish(state, records, details);
             lib.rules = parsed;
             lib.sessions.clear();
             lib.cache.clear();
             lib.attempted.clear();
-            Ok(lib.rules.len() + lib.details.snapshot.configs.len())
+            Ok(())
         })
     })?;
     super::super::notify_change();
-    Ok(n)
+    Ok(count)
+}
+
+fn rebind_records(state: &State, details: &Details) -> Result<Vec<Record>> {
+    let current = engine::snapshot();
+    let mut records = state.records.clone();
+    for record in &mut records {
+        let profile = &mut record.profile;
+        profile.retain_personal_target(&details.snapshot);
+        // Don't strand a personal profile or silently route it to a different
+        // HID interface when either a local or a supplied entry appears.
+        let key = engine::key(profile.ids());
+        let bound = profile.layout().library_rule.is_some();
+        let available = details.snapshot.configs.contains_key(&key);
+        let lost_target = bound && current.configs.contains_key(&key) && !available;
+        let ambiguous = !bound
+            && available
+            && !details
+                .snapshot
+                .schedules()
+                .inputs
+                .contains_key(&profile.ids());
+        if lost_target || ambiguous {
+            return Err("设备型号、版本或规则状态已变化".into());
+        }
+    }
+    Ok(records)
+}
+
+impl Catalog {
+    fn publish(&mut self, state: &mut State, records: Vec<Record>, details: Details) {
+        if state.records != records {
+            state.rebind(records);
+        }
+        models::activate(&details.models, &unbound_products(&state.records));
+        engine::install(details.snapshot.clone());
+        // Shared transports belong to the newly published snapshot. Even
+        // unchanged personal records must see its current routing table.
+        publish_overrides(&state.records);
+        self.details = details;
+    }
 }
 
 pub(super) fn info() -> Result<Value> {

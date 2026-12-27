@@ -1429,6 +1429,17 @@ impl Flow {
             .as_ref()
             .is_some_and(|a| !a.exclude.iter().any(|&[x, y]| (x..=y).contains(&pid)))
     }
+    // For recovering a personal rule, never infer its collection from a
+    // wildcard, a system provider, or a different usage of the same receiver.
+    pub(super) fn declares_collection(&self, page: u16, usage: u16) -> bool {
+        self.source().is_none()
+            && !self.used_for_discovery()
+            && (self.page.is_some() || !self.pages.is_empty())
+            && self.page.is_none_or(|p| p == page)
+            && (self.pages.is_empty() || self.pages.contains(&page))
+            && (page >= self.min_page || self.extra_page == Some(page))
+            && self.usages.contains(&usage)
+    }
     fn matches_layout(&self, iface: i32, page: u16, usage: u16, sizes: [u16; 3]) -> bool {
         (self.equal_io.is_empty() || sizes[0] == sizes[1] && self.equal_io.contains(&sizes[0]))
             && (self.pages.is_empty() || self.pages.contains(&page))

@@ -1,5 +1,5 @@
-//! The local library is an overlay. An imported rule can customize an
-//! installed binding, never retarget a native protocol to arbitrary hardware.
+//! Per-rule editing and export. Standalone local rules own their own edits,
+//! even after a signed update supplies the same hardware ID.
 use super::*;
 use crate::{
     DeviceIcon,
@@ -38,10 +38,10 @@ pub(crate) fn registered(pair: Product) -> bool {
 }
 pub(in crate::hid) fn options(id: &str) -> Option<library::Config> {
     let changes = CHANGES.read().ok()?;
-    let patch = changes.as_ref().ok()?.get(id)?;
+    let snapshot = library::snapshot();
+    let patch = changes.as_ref().ok()?.get(snapshot.override_key(id))?;
     let mut cfg = patch.config.clone()?;
     if let Some(fields) = &patch.changed_fields {
-        let snapshot = library::snapshot();
         let base = snapshot.configs.load(id)?;
         cfg.restore_unmodified(&base, fields);
     }
@@ -53,7 +53,7 @@ pub(in crate::hid) fn report(id: &str, k: &str) -> Option<Wire> {
         .ok()?
         .as_ref()
         .ok()?
-        .get(id)?
+        .get(library::snapshot().override_key(id))?
         .templates
         .get(k)
         .cloned()
@@ -67,6 +67,33 @@ pub(crate) fn binding((v, p): Product) -> String {
         }
     }
     format!("{v:04X}:{p:04X}")
+}
+
+// Community files often start as a copy of another product. An old model
+// key in that file must not join two devices' history or hijack another feed.
+// Use the same mapping before accounting a transfer and before publication.
+pub(crate) fn device_key(pair: Product, key: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let snapshot = library::snapshot();
+    if key.is_empty() || snapshot.local.is_empty() {
+        return Cow::Borrowed(key);
+    }
+    let id = library::key(pair);
+    if !snapshot.local.contains_key(&id) || key.strip_prefix("hid:") == Some(id.as_str()) {
+        return Cow::Borrowed(key);
+    }
+    let prefix = format!("local-hid:{id}:");
+    if key.starts_with(&prefix)
+        || snapshot
+            .schedules()
+            .inputs
+            .get(&pair)
+            .is_some_and(|input| key.starts_with(&input.spec.identity))
+    {
+        Cow::Borrowed(key)
+    } else {
+        Cow::Owned(format!("{prefix}{key}"))
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
@@ -148,6 +175,20 @@ pub(crate) fn refresh_for_assistant() -> Result<()> {
     Ok(())
 }
 
+// Called with COMMIT held, before reinstalling an inactive local base.
+// An old edit must not silently override the file the user just reviewed.
+pub(super) fn forget_inactive(key: &str) -> Result<()> {
+    let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
+    let map = changes.as_mut().map_err(|e| e.clone())?;
+    if map.contains_key(key) {
+        let mut next = map.clone();
+        next.remove(key);
+        atomic_write(FILE, &serde_json::to_vec(&next).map_err(|e| e.to_string())?)?;
+        *map = next;
+    }
+    Ok(())
+}
+
 pub(crate) fn policy_info(id: &str) -> Result<Value> {
     let (_, mut rows) = view(Some(id))?;
     let row = rows.pop().ok_or("Unknown library rule")?;
@@ -157,17 +198,25 @@ pub(crate) fn policy_info(id: &str) -> Result<Value> {
 }
 
 pub(crate) fn power_policy(id: &str) -> Option<PowerPolicy> {
-    let personal = CHANGES
-        .read()
-        .ok()
-        .and_then(|c| c.as_ref().ok()?.get(id)?.power_policy);
-    personal.or_else(|| library::snapshot().power_policies.get(id).copied())
+    let snapshot = library::snapshot();
+    let personal = CHANGES.read().ok().and_then(|c| {
+        c.as_ref()
+            .ok()?
+            .get(snapshot.override_key(id))?
+            .power_policy
+    });
+    personal.or_else(|| snapshot.power_policies.get(id).copied())
 }
 pub(crate) fn deleted(id: &str) -> bool {
     CHANGES
         .read()
         .ok()
-        .and_then(|c| c.as_ref().ok()?.get(id).map(|p| p.deleted))
+        .and_then(|c| {
+            c.as_ref()
+                .ok()?
+                .get(library::snapshot().override_key(id))
+                .map(|p| p.deleted)
+        })
         .unwrap_or(false)
 }
 pub(crate) fn disabled(pair: Product) -> bool {
@@ -213,16 +262,24 @@ pub fn apply(d: &mut Device) {
     }
     let Some(id) = rule_id(d) else { return };
     let changes = CHANGES.read().unwrap_or_else(|e| e.into_inner());
-    let Some(patch) = changes.as_ref().ok().and_then(|m| m.get(id)) else {
+    let snapshot = library::snapshot();
+    let patch = changes
+        .as_ref()
+        .ok()
+        .and_then(|m| m.get(snapshot.override_key(id)));
+    let local = snapshot.local.get(id);
+    let name = patch
+        .and_then(|p| p.name.as_ref())
+        .or_else(|| local.map(|r| &r.name));
+    let icon = patch.map_or_else(|| local.and_then(|r| r.icon), |p| p.icon);
+    if name.is_none() && icon.is_none() {
         return;
-    };
-    if patch.name.is_some() || patch.icon.is_some() {
-        d.library_base = Some((d.name.clone(), d.icon));
     }
-    if let Some(name) = &patch.name {
+    d.library_base = Some((d.name.clone(), d.icon));
+    if let Some(name) = name {
         d.name.clone_from(name)
     }
-    if let Some(icon) = patch.icon {
+    if let Some(icon) = icon {
         d.icon = Some(icon)
     }
 }
@@ -278,14 +335,22 @@ fn build_rows(only: Option<&str>) -> Result<Vec<Value>> {
                 .unwrap_or_default()
         );
         row["baseName"] = row["name"].clone();
-        if let Some(p) = map.get(row["id"].as_str().unwrap()) {
+        let key = row["id"].as_str().unwrap();
+        let default_icon = snapshot.local.get(key).and_then(|local| local.icon);
+        if let Some(local) = snapshot.local.get(key) {
+            let also_supplied = local.also_supplied;
+            row["local"] = json!(true);
+            row["alsoSupplied"] = json!(also_supplied);
+            row["icon"] = json!(local.icon);
+        }
+        if let Some(p) = map.get(snapshot.override_key(row["id"].as_str().unwrap())) {
             if let Some(n) = &p.name {
                 row["name"] = n.clone().into()
             }
             row["icon"] = json!(p.icon);
             row["deleted"] = p.deleted.into();
             row["edited"] = (p.name.is_some()
-                || p.icon.is_some()
+                || p.icon != default_icon
                 || p.power_policy.is_some()
                 || p.config.is_some()
                 || !p.templates.is_empty())
@@ -295,22 +360,22 @@ fn build_rows(only: Option<&str>) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Portable {
+pub(super) struct Portable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    power_policy: Option<PowerPolicy>,
-    batteryhub_rule: u8,
-    id: String,
-    engine: String,
-    name: String,
-    icon: Option<DeviceIcon>,
+    pub(super) power_policy: Option<PowerPolicy>,
+    pub(super) batteryhub_rule: u8,
+    pub(super) id: String,
+    pub(super) engine: String,
+    pub(super) name: String,
+    pub(super) icon: Option<DeviceIcon>,
     #[serde(default)]
-    config: Option<library::Config>,
+    pub(super) config: Option<library::Config>,
     #[serde(default)]
-    templates: BTreeMap<String, Wire>,
+    pub(super) templates: BTreeMap<String, Wire>,
     #[serde(default)]
-    source: Option<Value>,
+    pub(super) source: Option<Value>,
 }
 fn source(id: &str) -> Option<Value> {
     let s = library::snapshot();
@@ -326,7 +391,7 @@ fn source(id: &str) -> Option<Value> {
 }
 // A JSON file taken directly from device-library/rules has no UI wrapper.
 // Normalize it through the same strongly typed decoder used at activation.
-fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
+pub(super) fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
     if file.get("batteryhubRule").is_some() {
         let mut portable: Portable =
             serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
@@ -342,31 +407,35 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         }
         return Ok(portable);
     }
-    let (key, name, power_policy, config, templates, origin) = if file.get("adapter").is_some() {
-        let a: library::Adapter =
-            serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
-        (
-            a.id,
-            a.name,
-            a.power_policy,
-            std::sync::Arc::unwrap_or_clone(a.config),
-            a.templates,
-            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}),
-        )
-    } else {
-        let mut b: crate::hid::models::Binding =
-            serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
-        b.resolve()?;
-        let source = b.portable_source();
-        (
-            b.product,
-            b.name,
-            b.power_policy,
-            std::sync::Arc::unwrap_or_clone(b.config),
-            b.templates,
-            source,
-        )
-    };
+    let (key, engine, name, power_policy, config, templates, origin) =
+        if file.get("adapter").is_some() {
+            let a: library::Adapter =
+                serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
+            (
+                a.id,
+                a.adapter.clone(),
+                a.name,
+                a.power_policy,
+                std::sync::Arc::unwrap_or_clone(a.config),
+                a.templates,
+                json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}),
+            )
+        } else {
+            let mut b: crate::hid::models::Binding =
+                serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
+            b.resolve()?;
+            let source = b.portable_source();
+            let engine = b.engine();
+            (
+                b.product,
+                engine,
+                b.name,
+                b.power_policy,
+                std::sync::Arc::unwrap_or_clone(b.config),
+                b.templates,
+                source,
+            )
+        };
     if id != key
         || templates.len() != config.reports.len()
         || !config.reports.iter().all(|k| templates.contains_key(k))
@@ -377,7 +446,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         batteryhub_rule: 1,
         id: key,
         power_policy,
-        engine: row["engine"].as_str().ok_or("配置格式错误")?.into(),
+        engine: row["engine"].as_str().unwrap_or(&engine).into(),
         name,
         icon: None,
         config: Some(config),
@@ -496,12 +565,49 @@ fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable>
         icon,
     })
 }
+pub(super) fn read_input(data: &Value) -> Result<Value> {
+    let raw = data.get("json").and_then(Value::as_str);
+    let file = if let Some(raw) = raw {
+        if raw.len() > MAX_IMPORT {
+            return Err("导入文件不能超过 64 KiB".into());
+        }
+        let raw = raw.trim_start_matches('\u{feff}');
+        let value: Value = serde_json::from_str(raw).map_err(|_| "配置格式错误")?;
+        // Reject duplicate structural fields before Value can collapse them.
+        if value.get("batteryhubRule").is_some() {
+            serde_json::from_str::<Portable>(raw).map_err(|_| "配置格式错误")?;
+        } else if value.get("adapter").is_some() {
+            serde_json::from_str::<library::Adapter>(raw).map_err(|_| "配置格式错误")?;
+        } else {
+            serde_json::from_str::<crate::hid::models::Binding>(raw).map_err(|_| "配置格式错误")?;
+        }
+        value
+    } else {
+        data["file"].clone()
+    };
+    Ok(file)
+}
+
 pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
+    if matches!(action, "ruleIndex" | "rulePreview") {
+        catalog::community::refresh_local()?;
+    }
     if action == "ruleIndex" {
         return Ok(Value::Array(rows()?));
     }
     let id = data["rule"].as_str().ok_or("请选择设备库规则")?;
-    let (version, row) = single_row(id)?;
+    if matches!(action, "ruleInstall" | "ruleUseLibrary") {
+        return catalog::community::change(action, id, data);
+    }
+    let (version, row) = if action == "rulePreview" {
+        let (version, mut rows) = view(Some(id))?;
+        let Some(row) = rows.pop() else {
+            return catalog::community::preview(id, &read_input(data)?, version);
+        };
+        (version, row)
+    } else {
+        single_row(id)?
+    };
     let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;
     if version != revision()
         || data
@@ -511,28 +617,25 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         return Err("设备型号、版本或规则状态已变化".into());
     }
     if action == "rulePreview" {
-        let raw = data.get("json").and_then(Value::as_str);
-        let file = if let Some(raw) = raw {
-            if raw.len() > MAX_IMPORT {
-                return Err("导入文件不能超过 64 KiB".into());
-            }
-            let raw = raw.trim_start_matches('\u{feff}');
-            let value: Value = serde_json::from_str(raw).map_err(|_| "配置格式错误")?;
-            // Reject duplicate structural fields before Value can collapse them.
-            if value.get("batteryhubRule").is_some() {
-                serde_json::from_str::<Portable>(raw).map_err(|_| "配置格式错误")?;
-            } else if value.get("adapter").is_some() {
-                serde_json::from_str::<library::Adapter>(raw).map_err(|_| "配置格式错误")?;
-            } else {
-                serde_json::from_str::<crate::hid::models::Binding>(raw)
-                    .map_err(|_| "配置格式错误")?;
-            }
-            value
-        } else {
-            data["file"].clone()
-        };
+        let file = read_input(data)?;
         let normalized = normalize(&row, id, &file)?;
-        let patch = validate(&row, normalized)?;
+        let patch = match validate(&row, normalized) {
+            Ok(patch) => patch,
+            Err(problem) if data["json"].is_string() && crate::hid::models::pair(id).is_some() => {
+                // A complete imported file may describe a different hardware
+                // revision with its own transport. Do not merge incompatible
+                // commands with the currently installed decoder.
+                let mut preview =
+                    catalog::community::preview_route(id, &file, version, row["personal"] == true)
+                        .map_err(|_| problem)?;
+                preview["adding"] = json!(false);
+                preview["replaceRoute"] = json!(true);
+                preview["deleted"] = row["deleted"].clone();
+                preview["current"] = json!(portable(&row, id, None)?);
+                return Ok(preview);
+            }
+            Err(problem) => return Err(problem),
+        };
         // Preview precisely the snapshot that will be applied, including
         // inherited base defaults. Never mix local templates into another file.
         let imported = portable(&row, id, Some(&patch))?;
@@ -567,12 +670,18 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
         let map = changes.as_mut().map_err(|e| e.clone())?;
         let mut next = map.clone();
-        let mut patch = next.remove(id).unwrap_or_default();
+        let snapshot = library::snapshot();
+        let key = snapshot.override_key(id);
+        let baseline = Patch {
+            icon: snapshot.local.get(id).and_then(|local| local.icon),
+            ..Patch::default()
+        };
+        let mut patch = next.remove(key).unwrap_or_else(|| baseline.clone());
         let deleted = patch.deleted;
         match action {
             "ruleDelete" => patch.deleted = true,
             "ruleRestore" => patch.deleted = false,
-            "ruleReset" => patch = Patch::default(),
+            "ruleReset" => patch = baseline.clone(),
             "ruleEdit" => {
                 patch = validate(&row, normalize(&row, id, &data["file"])?)?;
                 if serde_json::to_vec(&portable(&row, id, Some(&patch))?)
@@ -586,8 +695,8 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             _ => return Err("配置格式错误".into()),
         }
         let availability_changed = patch.deleted != deleted;
-        if patch != Patch::default() {
-            next.insert(id.into(), patch);
+        if patch != baseline {
+            next.insert(key.into(), patch);
         }
         if *map == next {
             return Ok(Value::Null);

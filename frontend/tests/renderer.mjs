@@ -387,6 +387,70 @@ async function checkEditorEntry(page, target) {
   await visiblePage()
 }
 
+async function checkStandaloneImport(page) {
+  // This receiver isn't in the installed library, nor attached to the PC.
+  const profile = {
+    id:"DA3C:E107", adapter:"DirectHid", name:"Desk sensor",
+    config:{ icon:"mouse", flows:[{
+      name:"Desk sensor", kind:"mouse", key:"hid:DA3C:E107", page:65296, usages:[17], sizes:[[0,8,8],[1,8,8]],
+      steps:[{ op:"output", request:[71,3], padOutput:true, min:4, timeout:300, accept:[[0,0,72,72,255]] }],
+      fields:[{ from:[0,2], charging:[[0,3,1,1,1]] }],
+    }] },
+  }
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__
+    const invoke = api.invoke
+    window.importActions = []
+    let installed
+    api.invoke = async function(cmd, args, ...rest) {
+      if (cmd !== "profiles") return invoke.call(this, cmd, args, ...rest)
+      const {action, data} = args
+      window.importActions.push({action, data})
+      if (action==="ruleIndex") return installed ? [installed] : []
+      if (action==="rulePreview") {
+        const {id, name, adapter:engine, config} = JSON.parse(data.json)
+        const flow = config.flows[0]
+        Object.assign(config, {reports:[], transactions:[]})
+        Object.assign(flow.steps[0], {attempts:1, delay:0, copy:[], ignore:[], waits:[], stale:[], stop:[]})
+        Object.assign(flow.fields[0], {when:[], full:[], mask:255, shift:0, scale:1, divide:1, add:0})
+        const imported = {batteryhubRule:1, id, engine, name, config, templates:{}, icon:null, source:{adapter:engine}}
+        return {id, name, engine, imported, product:id, local:true, adding:true, revision:7, formats:1}
+      }
+      if (action==="ruleInstall") {
+        const {id, engine, name} = data.file
+        installed = {id, name, product:id, engine, local:true}
+        return null
+      }
+      return invoke.call(this, cmd, args, ...rest)
+    }
+    window.restoreProfileBridge = () => { api.invoke = invoke }
+  })
+  const button = name => page.getByRole("button",{name, exact:true}).first()
+  try {
+    await button("导入配置").click()
+    const dialog=page.getByRole("dialog").last()
+    await dialog.locator('input[type=file]').setInputFiles({
+      name:"Desk.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(profile))
+    })
+    await button("打开配置").click()
+    await button("添加到设备库").waitFor()
+    assert.equal(await dialog.getByText("与本机规则相同").count(),0)
+    assert.equal(await dialog.getByText("替换本机规则").count(),0)
+    assert.equal(await page.evaluate(()=>window.importActions.filter(c=>/Install|Edit|Delete|^read$/.test(c.action)).length),0)
+    await dialog.getByRole("textbox").first().fill("Desk sensor · 2")
+    await button("添加到设备库").click()
+    await page.getByText("本机导入",{exact:true}).first().waitFor()
+    await page.getByText("Desk sensor · 2",{exact:true}).first().waitFor()
+    const calls=await page.evaluate(()=>window.importActions.filter(c=>c.action==="ruleInstall"))
+    assert.equal(calls.length,1)
+    assert.equal(calls[0].data.rule,profile.id)
+    assert.equal(calls[0].data.revision,7)
+    assert.deepEqual(calls[0].data.file.config.flows[0].steps[0].request,[71,3])
+  } finally {
+    await page.evaluate(()=>window.restoreProfileBridge())
+  }
+}
+
 function imageFixture(page) {
   // In-memory fixtures only. No file path or original encoded image should
   // reach the preferences sent to the native shell.
@@ -3367,6 +3431,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkCellLayers(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
+      await checkStandaloneImport(page)
       await checkStudioHelp(page)
       await checkDecorations(page)
       await checkPageRecovery(page)

@@ -63,7 +63,9 @@ If no manifest is available, BatteryHub continues using the bundled library. The
 
 Reviewed profiles can use read-only vendor queries, multiple reports, handshakes, fragmented replies, dynamic parameters and persistent sessions. Each query profile needs a unique `id`, an exact USB `release`, issue number, sample count and profile fingerprint. Follow the [device request and review process](../.github/DEVICE_REQUESTS.md) to inspect the commands and hardware observations. Importing a personal profile still requires local approval before sending commands.
 
-Increment `version` and update `updated`, `changes.zh` and `changes.en` for each publication. Ship complete snapshots that preserve the bundled hardware bindings and protocols. Independent updates can add compatible IDs for existing vendors and add, revise or withdraw profiles. Changes to bundled hardware mappings or low-level protocols require a matching app update. Release a compatible client first. Older clients reject unknown formats.
+Increment `version` and update `updated`, `changes.zh` and `changes.en` for each publication. Ship complete snapshots that preserve the bundled hardware bindings and protocols. Independent updates can add new vendors and IDs that use supported HID reading methods, extend compatible models, and add, revise or withdraw profiles. Release a compatible client first when introducing a new transport or file format or changing a bundled hardware mapping.
+
+Use **Device library → Import profile** to open an individual shared file offline. A complete rule can add a new VID:PID without a signature or a prior listing. Locally added rules are stored separately. If an official update adds the same ID, your local choice stays active. Select **Use official rule** on that entry to switch back.
 
 BatteryHub checks the signature, length, digest, rule structure and version order. If any check fails, it never uses the downloaded content to read devices. A different signed library cannot replace an existing one with the same version number.
 

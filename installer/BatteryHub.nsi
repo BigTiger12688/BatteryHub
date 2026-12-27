@@ -672,6 +672,7 @@ Function un.delete_user_data
   Delete "$R0\profiles.json"
   Delete "$R0\device-library.bin"
   Delete "$R0\library-overrides.json"
+  Delete "$R0\local-rules.lock"
   Delete "$R0\official-disabled.json"
   Delete "$R0\pending-device.json"
   Delete "$R0\hid-families.tsv"
@@ -692,6 +693,61 @@ Function un.delete_user_data
   Delete "$R0\profiles.json.*.tmp"
   Delete "$R0\official-disabled.json.*.tmp"
   IfErrors failed
+  ; Only the explicit Delete data option reaches this section. Never walk
+  ; a junction and never delete other files in the user's profile directory.
+  StrCpy $0 "$R0\local-rules"
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+  Pop $2
+  StrCmp $1 -1 0 check_rules
+  StrCmp $2 2 rules_done
+  StrCmp $2 3 rules_done failed
+  check_rules:
+    IntOp $2 $1 & 0x410
+    IntCmp $2 0x10 +1 failed failed
+    ClearErrors
+    FindFirst $1 $2 "$0\????-????.*"
+    IfErrors rules_close
+  rules_loop:
+    StrCpy $3 $2 1 4
+    StrCmp $3 "-" 0 rules_next
+    StrCpy $3 $2 4
+    StrCpy $4 $2 4 5
+    StrCpy $3 "$3$4"
+    System::Call 'shlwapi::StrSpnW(w r3, w "0123456789ABCDEF") i .r4'
+    StrCmp $4 8 0 rules_next
+    StrCpy $3 $2 "" 9
+    StrCmp $3 ".json" rules_delete
+    StrCmp $3 ".inactive" rules_delete
+    ; Backup after bad JSON or an interrupted atomic write.
+    StrCpy $4 $3 6
+    StrCmp $4 ".json." 0 rules_backup
+    StrCpy $4 $3 "" 22
+    StrCmp $4 ".tmp" 0 rules_next
+    StrCpy $3 $3 16 6
+    Goto rules_nonce
+  rules_backup:
+    StrCpy $4 $3 1
+    StrCmp $4 "." 0 rules_next
+    StrCpy $4 $3 "" 17
+    StrCmp $4 ".bad" 0 rules_next
+    StrCpy $3 $3 16 1
+  rules_nonce:
+    System::Call 'shlwapi::StrSpnW(w r3, w "0123456789abcdef") i .r4'
+    StrCmp $4 16 0 rules_next
+  rules_delete:
+    ClearErrors
+    Delete "$0\$2"
+    IfErrors 0 rules_next
+    FindClose $1
+    Goto failed
+  rules_next:
+    FindNext $1 $2
+    IfErrors rules_close
+    Goto rules_loop
+  rules_close:
+    FindClose $1
+    RMDir "$0"
+  rules_done:
   ; Retain exported files, custom translations and shared runtime caches.
   RMDir "$R0"
   done:
