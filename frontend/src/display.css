@@ -6,6 +6,15 @@
   .shell .sidebar nav button { height: clamp(32px, 7.5vh, 43px) }
   .shell .sidebar footer { flex-shrink: 0 }
 }
+/* Keep the last navigation button fully visible at the 360px window minimum.
+   A wide rail also has the version below the buttons. */
+@media (max-height: 407px) {
+  .shell .sidebar { padding-block: 6px }
+  .shell .sidebar nav { margin-block: 4px; gap: 2px }
+}
+@media (max-height: 375px) and (min-width: 1081px) {
+  .shell .sidebar nav button { height: 30px }
+}
 @media (max-width: 830px) {
   .shell .devices:not(.settings-page), .settings-page:is(.devices, .levels):not([hidden]) {
     grid-template-columns: minmax(0, 1fr);

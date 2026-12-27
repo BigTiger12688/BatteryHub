@@ -331,6 +331,18 @@ impl Overlay {
         self.changed = true;
     }
 
+    fn abandon_preview(&mut self, active: bool) {
+        // A placement or sample can fail during a display-mode change.
+        // The periodic paint path reuses these values without consulting
+        // the policy. Never let it resurrect a sample as a real warning.
+        self.cancel();
+        self.tiles.clear();
+        self.signal = Severity::Normal;
+        self.scanned = None;
+        self.next = None;
+        self.changed = active && (self.config.enabled || self.config.edge);
+    }
+
     fn drag_to(&mut self, app: &AppHandle) -> bool {
         let Some(drag) = self.drag.as_ref() else {
             return false;
@@ -516,18 +528,24 @@ impl Overlay {
             self.scanned = None;
             self.changed = true;
         }
-        self.changed |= self
-            .policy
-            .poll_release(now, &self.config, || self.hotkey.key_down());
+        self.changed |= self.policy.poll_release(now, || self.hotkey.key_down());
         if self.policy.expire(now) {
             self.drag = None;
             self.changed = true;
         }
-        if self.policy.editing() {
-            // SAFETY: checked only for the duration of explicit placement.
-            if unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0 {
+        if self.policy.testing() {
+            // Do not carry a sample warning or an interactive drag into the
+            // game. Real readings and configured game shortcuts stay active.
+            // SAFETY: Escape is checked only for explicit placement.
+            if !surface::app_in_foreground()
+                || (self.policy.editing() && unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0)
+            {
                 self.cancel();
             }
+        }
+        if !self.policy.editing() && self.window.as_ref().is_some_and(|w| w.interactive) {
+            // Release input before any subsequent layout or monitor work.
+            self.window = None;
         }
         if self.drag.is_some() {
             if self.drag_to(app) {
@@ -596,17 +614,24 @@ impl Overlay {
             if show && !self.paint(&mut status, now) {
                 status.failed = true;
             }
+            self.next = show.then_some(now + Duration::from_secs(1));
             if !status.visible {
                 self.window = None;
                 self.edge_windows.clear();
                 if self.policy.testing() {
-                    self.policy.request(Action::Cancel, now);
+                    self.abandon_preview(
+                        app.state::<Runtime>().game_active.load(Ordering::Acquire),
+                    );
                 }
             }
             status.preview = self.policy.testing();
             status.editing = self.policy.editing();
-            self.next = show.then_some(now + Duration::from_secs(1));
             shared.publish(app, status);
+            if self.changed {
+                // Re-evaluate the real HUD once, even if nothing else wakes
+                // this thread. Ordinary paint failures keep the 1 s cadence.
+                return 1;
+            }
         }
         let delay = self.next.map_or(u32::MAX, |t| {
             t.saturating_duration_since(now).as_millis().max(1) as u32
@@ -623,6 +648,42 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_samples_cannot_return_as_live_warnings_on_the_next_paint() {
+        let now = Instant::now();
+        for active in [false, true] {
+            for edge in [false, true] {
+                for enabled in [false, true] {
+                    let mut overlay = Overlay::default();
+                    overlay.config.enabled = enabled;
+                    overlay.config.edge = edge;
+                    overlay
+                        .policy
+                        .request(Action::TestEdge(Severity::Emergency), now);
+                    overlay.signal = Severity::Emergency;
+                    overlay.next = Some(now + Duration::from_secs(1));
+                    overlay.scanned = Some(now);
+                    overlay.abandon_preview(active);
+                    assert!(!overlay.policy.testing());
+                    assert_eq!(overlay.signal, Severity::Normal);
+                    assert!(overlay.scanned.is_none() && overlay.next.is_none());
+                    assert_eq!(overlay.changed, active && (enabled || edge));
+                    let current = overlay
+                        .policy
+                        .signal(&overlay.config, active, || Severity::Low);
+                    assert_eq!(
+                        current,
+                        if active && edge {
+                            Severity::Low
+                        } else {
+                            Severity::Normal
+                        }
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn game_filter_ignores_hidden_stale_and_charging_but_accepts_hardware_and_named_low() {

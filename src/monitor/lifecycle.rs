@@ -1587,7 +1587,7 @@ fn real_unplug_overrules_a_deferred_query_in_the_same_inventory() {
     m.accept(vec![d], START);
     for t in [1, 5] {
         let mut batch = vec![Device::deferred(key.to_owned())];
-        m.include_detached(&mut batch, |_| true);
+        m.include_detached(&mut batch, |_| crate::hid::Absence::Removed);
         m.accept(batch, START + t);
     }
     assert!(!m.devices[0].connected && !m.devices[0].live());
@@ -1810,7 +1810,7 @@ fn unsuccessful_hid_scan_cannot_confirm_loss_from_previous_inventory() {
         let mut batch = m.deferred_inventory(crate::InventorySource::Hid);
         assert_eq!(batch.len(), 1);
         batch[0].inventory_incomplete = true;
-        m.include_detached(&mut batch, |_| true);
+        m.include_detached(&mut batch, |_| crate::hid::Absence::Removed);
         assert_eq!(batch.len(), 1);
         batch.push(replay(KEYS[1]));
         m.accept(batch, START + i);
@@ -1820,7 +1820,7 @@ fn unsuccessful_hid_scan_cannot_confirm_loss_from_previous_inventory() {
     }
     for i in [241, 245] {
         let mut complete = vec![other.clone()];
-        m.include_detached(&mut complete, |_| true);
+        m.include_detached(&mut complete, |_| crate::hid::Absence::Removed);
         m.accept(complete, START + i);
     }
     assert!(

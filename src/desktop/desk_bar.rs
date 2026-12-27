@@ -14,7 +14,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -34,8 +34,7 @@ use windows_sys::Win32::{
 pub(super) struct Bar {
     hud: overlay::Shared,
     thread: AtomicU32,
-    reading: AtomicBool,
-    buttons: Mutex<Vec<(isize, Bounds)>>,
+    buttons: Mutex<ButtonScan>,
     status: Mutex<BTreeMap<String, Status>>,
 }
 
@@ -265,24 +264,78 @@ pub(super) fn sync(app: &AppHandle) {
     }
 }
 
-fn refresh_buttons(app: &AppHandle, screens: &[Screen]) {
+// A display mode change can move an existing HWND without replacing it.
+// Allow only one UIA call at a time and never publish its previous layout.
+#[derive(Default)]
+enum ButtonScan {
+    #[default]
+    Idle,
+    Reading,
+    Obsolete,
+    Ready(Vec<(isize, Bounds)>),
+}
+
+impl ButtonScan {
+    fn collect(&mut self, changed: bool, areas: &mut Vec<(isize, Bounds)>) {
+        if changed {
+            areas.clear();
+            *self = match self {
+                Self::Reading | Self::Obsolete => Self::Obsolete,
+                _ => Self::Idle,
+            };
+        } else if let Self::Ready(result) = self {
+            *areas = std::mem::take(result);
+            *self = Self::Idle;
+        }
+    }
+
+    fn start(&mut self) -> bool {
+        if !matches!(self, Self::Idle) {
+            return false;
+        }
+        *self = Self::Reading;
+        true
+    }
+
+    fn finish(&mut self, result: Vec<(isize, Bounds)>) {
+        *self = if matches!(self, Self::Reading) {
+            Self::Ready(result)
+        } else {
+            Self::Idle
+        };
+    }
+}
+
+fn refresh_buttons(app: &AppHandle, screens: &[Screen]) -> bool {
     let hosts: Vec<_> = screens
         .iter()
         .filter_map(|s| s.host.as_ref().map(|h| h.hwnd))
         .collect();
-    if hosts.is_empty() || app.state::<Bar>().reading.swap(true, Ordering::AcqRel) {
-        return;
+    if hosts.is_empty() {
+        return true;
+    }
+    if !app
+        .state::<Bar>()
+        .buttons
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .start()
+    {
+        return false;
     }
     // UIA providers may synchronously contact a taskbar child. Never wait on
     // the window thread, even if the accessibility service is unresponsive.
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = screens::buttons(&hosts);
+        let result = std::panic::catch_unwind(|| screens::buttons(&hosts)).unwrap_or_default();
         let bar = app.state::<Bar>();
-        *bar.buttons.lock().unwrap_or_else(|e| e.into_inner()) = result;
-        bar.reading.store(false, Ordering::Release);
+        bar.buttons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish(result);
         wake(&bar);
     });
+    true
 }
 
 struct Entry {
@@ -371,21 +424,22 @@ impl Desktop {
             .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme"))
             .map_or(self.light, |v| v != 0);
         let screens = screens::list(true);
-        if screens != self.screens
+        let changed = screens != self.screens;
+        app.state::<Bar>()
+            .buttons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .collect(changed, &mut self.buttons);
+        if changed
             || self
                 .scanned
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(12))
         {
-            refresh_buttons(app, &screens);
-            self.scanned = Some(Instant::now());
+            // If an older lookup is still running, its completion wakes this
+            // thread. Keep this scan due instead of waiting another 12 s.
+            self.scanned = refresh_buttons(app, &screens).then(Instant::now);
         }
         self.screens = screens;
-        self.buttons = app
-            .state::<Bar>()
-            .buttons
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
         // Retain allocation order on subsequent ticks. Sorting by the
         // device list again would undo collision resolution a second later.
         desired.sort_by_cached_key(|item| {
@@ -662,6 +716,10 @@ fn run(app: AppHandle) {
                 DISPLAYS_CHANGED | WM_DISPLAYCHANGE => {
                     desktop.drag = None;
                     desktop.scanned = None;
+                    bar.buttons
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .collect(true, &mut desktop.buttons);
                     hud.display_changed();
                     notified = true;
                 }
@@ -735,6 +793,54 @@ fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_changes_drop_late_and_already_queued_button_geometry() {
+        let mut scan = ButtonScan::default();
+        let old = vec![(
+            7,
+            Bounds {
+                x: -900,
+                y: 640,
+                w: 80,
+                h: 45,
+            },
+        )];
+        let current = vec![(
+            7,
+            Bounds {
+                x: 100,
+                y: 780,
+                w: 96,
+                h: 54,
+            },
+        )];
+        let mut areas = old.clone();
+        assert!(scan.start());
+        for _ in 0..20 {
+            scan.collect(true, &mut areas);
+            assert!(areas.is_empty());
+            assert!(!scan.start());
+        }
+        scan.finish(old.clone());
+        scan.collect(false, &mut areas);
+        assert!(areas.is_empty());
+        assert!(scan.start());
+        scan.finish(old);
+        scan.collect(true, &mut areas);
+        assert!(areas.is_empty());
+        assert!(scan.start());
+        scan.finish(current.clone());
+        assert!(!scan.start());
+        scan.collect(false, &mut areas);
+        assert_eq!(areas, current);
+        assert!(scan.start());
+        scan.collect(false, &mut areas);
+        assert_eq!(areas, current);
+        scan.finish(vec![]);
+        scan.collect(false, &mut areas);
+        assert!(areas.is_empty());
+    }
 
     #[test]
     fn dropping_uses_a_current_monitor_and_matching_dpi_and_work_area() {

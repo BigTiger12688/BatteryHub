@@ -89,8 +89,8 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
             let group = node.container(&path);
             inputs.add(&path, &group, id.copied());
             if let Some(id) = id {
-                // The all-zero root computer is shared by unrelated peripherals.
-                if group != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}" {
+                // Never group unrelated devices under a system or placeholder ID.
+                if crate::windows_devices::pnp::peripheral_container(&group) {
                     groups.entry(group).or_default().push(*id);
                 }
             }
@@ -104,24 +104,73 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
     inputs.install();
     skip
 }
-static PRESENT: RwLock<Option<BTreeSet<Product>>> = RwLock::new(None);
+struct Inventory {
+    hardware: u64,
+    listed: BTreeSet<Product>,
+    unavailable: BTreeSet<(Product, u64)>,
+}
+static PRESENT: RwLock<Option<Inventory>> = RwLock::new(None);
 
-pub(crate) fn detached(id: Product) -> bool {
-    PRESENT
-        .read()
-        .is_ok_and(|v| v.as_ref().is_some_and(|ids| !ids.contains(&id)))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Absence {
+    Unconfirmed,
+    Unavailable,
+    Removed,
+}
+impl Inventory {
+    fn absence(&self, id: Product, route: Option<u64>, hardware: u64) -> Absence {
+        if self.hardware != hardware {
+            Absence::Unconfirmed
+        } else if route.is_some_and(|token| self.unavailable.contains(&(id, token))) {
+            // The keyboard or audio sibling of a composite receiver can
+            // remain readable while its own gauge collection is busy.
+            Absence::Unavailable
+        } else if self.listed.is_empty()
+            || self.listed.contains(&id)
+            || self.unavailable.iter().any(|&(product, _)| product == id)
+        {
+            // A completely empty enumeration can also mean a service failure.
+            Absence::Unconfirmed
+        } else {
+            Absence::Removed
+        }
+    }
 }
 
-pub(super) fn inventory(api: &HidApi) -> BTreeSet<Product> {
+pub(crate) fn absence(d: &Device) -> Absence {
+    let Some(id) = d.usb_id.or(d.input_id) else {
+        return Absence::Unconfirmed;
+    };
+    PRESENT
+        .read()
+        .ok()
+        .and_then(|v| {
+            v.as_ref()
+                .map(|i| i.absence(id, d.hid_route, super::hotplug_revision()))
+        })
+        .unwrap_or(Absence::Unconfirmed)
+}
+
+pub(super) fn inventory(api: &HidApi, hardware: u64) -> BTreeSet<Product> {
+    let unavailable = super::discovery::unavailable(api)
+        .into_iter()
+        .map(|entry| (entry.product, entry.token))
+        .collect();
     if let Ok(mut present) = PRESENT.write() {
-        let ids: BTreeSet<_> = api
+        let listed = api
             .device_list()
             .map(|d| (d.vendor_id(), d.product_id()))
             .collect();
-        // An empty enumeration may mean the underlying service is unavailable.
-        *present = (!ids.is_empty()).then_some(ids);
+        *present = Some(Inventory {
+            hardware,
+            listed,
+            unavailable,
+        });
     }
     let excluded = sibling_exclusions(api);
+    if !super::traffic::refresh_inventory() {
+        return excluded;
+    }
     let mut entries = BTreeMap::new();
     for c in api.device_list() {
         let (vid, pid) = (c.vendor_id(), c.product_id());
@@ -144,6 +193,13 @@ pub(super) fn inventory(api: &HidApi) -> BTreeSet<Product> {
         }
     }
     if let Ok(mut list) = UNSUPPORTED.write() {
+        // On hotplug, entries outside the target set will not run detected()
+        // again. Retain their previous classification only while still present.
+        if super::traffic::focused() {
+            entries.retain(|&id, d| {
+                super::traffic::targeted(id) || list.iter().any(|old| old.key == d.key)
+            });
+        }
         *list = entries
             .into_values()
             .filter(|d| {
@@ -176,6 +232,25 @@ pub(super) fn detected(vid: u16, pid: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inaccessible_is_not_removed_and_old_enumerations_cannot_detach() {
+        let mut inventory = Inventory {
+            hardware: 7,
+            listed: [(1, 2)].into(),
+            unavailable: [((1, 2), 11), ((3, 4), 22)].into(),
+        };
+        assert_eq!(inventory.absence((1, 2), Some(11), 7), Absence::Unavailable);
+        assert_eq!(inventory.absence((1, 2), Some(12), 7), Absence::Unconfirmed);
+        assert_eq!(inventory.absence((3, 4), Some(22), 7), Absence::Unavailable);
+        assert_eq!(inventory.absence((3, 4), None, 7), Absence::Unconfirmed);
+        assert_eq!(inventory.absence((5, 6), None, 7), Absence::Removed);
+        for id in [(3, 4), (5, 6)] {
+            assert_eq!(inventory.absence(id, Some(22), 8), Absence::Unconfirmed);
+        }
+        inventory.listed.clear();
+        assert_eq!(inventory.absence((5, 6), None, 7), Absence::Unconfirmed);
+        assert_eq!(inventory.absence((3, 4), Some(22), 7), Absence::Unavailable);
+    }
     #[test]
     fn avoid_firmware_interfaces() {
         for name in [

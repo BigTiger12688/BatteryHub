@@ -8,7 +8,7 @@ import { Hover } from "./Devices"
 import type { CardMedia } from "./CardStudioLayout"
 import { refreshStudioMedia } from "./StudioMedia"
 import { prepare } from "./i18n"
-import { action, call, type Snapshot } from "./model"
+import { call, refreshShortcut, type Snapshot } from "./model"
 import { shareSnapshot } from "./snapshot"
 import "./styles.css"
 
@@ -75,12 +75,7 @@ function usePopupSnapshot(page: "hover") {
         setSnap(undefined)
       } else void update()
     }
-    function shortcut(event: KeyboardEvent) {
-      if (event.key !== "F5") return
-      event.preventDefault()
-      void action("refresh")
-    }
-    window.addEventListener("keydown", shortcut)
+    window.addEventListener("keydown", refreshShortcut)
     const subscription = listen("changed", () => schedule())
     const media = listen<CardMedia[]>("studio-media-restored", ({ payload }) => {
       if (!closed) refreshStudioMedia(payload)
@@ -102,7 +97,7 @@ function usePopupSnapshot(page: "hover") {
     return () => {
       closed = true
       cancelTimer()
-      window.removeEventListener("keydown", shortcut)
+      window.removeEventListener("keydown", refreshShortcut)
       document.removeEventListener("visibilitychange", visibility)
       void subscription.then(stop => stop())
       void target.then(stop => stop())

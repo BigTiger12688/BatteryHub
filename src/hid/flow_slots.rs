@@ -171,7 +171,7 @@ impl Table {
 pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     let snap = engine::snapshot();
     let mut ids = BTreeSet::new();
-    for c in api.device_list() {
+    for c in crate::hid::poll_targets(api) {
         let pair = (c.vendor_id(), c.product_id());
         let key = engine::key(pair);
         if let Some(table) = snap
@@ -207,16 +207,19 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         if matches.next().is_some() {
             continue;
         }
-        let Some(h) = Features::open(info) else {
-            continue;
-        };
         let Some(first) = f.steps.get(t.scan_step) else {
             continue;
         };
-        let scan_session = crate::hid::traffic::directory(info);
+        let handle = std::cell::OnceCell::new();
+        let open = || handle.get_or_init(|| Features::open(info)).as_ref();
         let mut reply = None;
         let slots = if t.scan.is_some() {
-            reply = t.read(&h, first, 0, &first.request);
+            let _scan_session = crate::hid::traffic::directory(info);
+            if !crate::hid::traffic::reserve() {
+                continue;
+            }
+            let Some(h) = open() else { continue };
+            reply = t.read(h, first, 0, &first.request);
             let Some(slots) = reply.as_ref().and_then(|r| t.children(r)) else {
                 continue;
             };
@@ -224,11 +227,14 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         } else {
             vec![(0, pair.1)]
         };
-        drop(scan_session);
         let mut occupied = BTreeSet::new();
         for (slot, child) in slots {
             let _batch = crate::hid::traffic::begin(info, slot, None, None);
             let duplicate = t.collides(&mut occupied, child);
+            if !crate::hid::traffic::reserve() {
+                continue;
+            }
+            let Some(h) = open() else { break };
             let result = f.execute(|s, q, a, accept| {
                 if a != 0 {
                     return None;
@@ -236,7 +242,7 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 let r = if std::ptr::eq(s, first) && t.scan.is_some() {
                     reply.clone()?
                 } else {
-                    t.read(&h, s, slot, q)?
+                    t.read(h, s, slot, q)?
                 };
                 accept(&r).then_some(r)
             });

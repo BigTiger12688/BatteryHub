@@ -261,7 +261,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
     let revision = super::custom::native::revision();
     let mut seen = BTreeMap::new();
     let snapshot = engine::snapshot();
-    for c in api.device_list() {
+    for c in super::poll_targets(api) {
         let id = (c.vendor_id(), c.product_id());
         let key = engine::key(id);
         if !snapshot
@@ -284,9 +284,6 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         let Some(w) = engine::report_by_id(&key, &s.report) else {
             continue;
         };
-        let Ok(d) = crate::hid::access::open(c, api) else {
-            continue;
-        };
         // All parts arrive in a single indivisible frame. As long as a
         // sibling needs it, keep the shared read and omit optional probes
         // for paused parts. Do not bind the receiver to the first reply.
@@ -300,6 +297,12 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         let chosen = super::traffic::shared_key(id, &keys, policy);
         let Some(chosen) = chosen else { continue };
         let _batch = super::traffic::known(id, chosen, policy);
+        if !super::traffic::reserve() {
+            continue;
+        }
+        let Ok(d) = crate::hid::access::open(c, api) else {
+            continue;
+        };
         let Some(r) = s.read(&d, len, &w.request) else {
             for slot in 0..s.parts.len() {
                 super::meter::result(c, slot as u8, None);

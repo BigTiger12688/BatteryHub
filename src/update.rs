@@ -30,6 +30,49 @@ pub mod library;
 mod sources;
 use sources::Source;
 
+/// Cooperatively yield a background transfer to the foreground. Once the
+/// caller cancels, a mirror retry must not restart that same transfer.
+pub struct TransferGuard<'a> {
+    pause: &'a dyn Fn() -> bool,
+    deferred: std::cell::Cell<bool>,
+}
+
+impl<'a> TransferGuard<'a> {
+    fn unrestricted() -> Self {
+        Self::new(&|| false)
+    }
+
+    pub fn new(pause: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            pause,
+            deferred: std::cell::Cell::new(false),
+        }
+    }
+
+    pub fn deferred(&self) -> bool {
+        self.deferred.get()
+    }
+
+    pub fn checkpoint(&self) -> Result<(), String> {
+        if self.deferred() || (self.pause)() {
+            self.deferred.set(true);
+            return Err("后台更新已暂缓。".into());
+        }
+        Ok(())
+    }
+
+    fn get(
+        &self,
+        host: &str,
+        path: &str,
+        max: usize,
+        redirect: bool,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let mut bytes = Vec::new();
+        transfer(host, path, max, redirect, &mut bytes, self).map(|found| found.then_some(bytes))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum SoftwareCheck {
     NoRelease,
@@ -180,12 +223,18 @@ impl Release {
     /// Cache one installer, never execute it. A later installation always
     /// checks against the currently selected release's signed digest again.
     pub fn predownload(&self) -> Result<(), String> {
+        self.predownload_with(&TransferGuard::unrestricted())
+    }
+
+    pub fn predownload_with(&self, guard: &TransferGuard<'_>) -> Result<(), String> {
+        guard.checkpoint()?;
         let (name, hash, size) = self.verified().ok_or("未验证更新签名，无法预下载。")?;
         let path = setup_path();
         if cached_setup(&path, size, &hash).is_some() {
             return Ok(());
         }
-        let bytes = setup_download(&self.tag, &name, size, &hash)?;
+        let bytes = setup_download(&self.tag, &name, size, &hash, guard)?;
+        guard.checkpoint()?;
         replace(&path, &bytes)
     }
 
@@ -197,7 +246,13 @@ impl Release {
             .ok_or("此版本没有可验证的更新签名，请前往 GitHub 发布页。")?;
         let bytes = match cached_setup(&setup_path(), size, &expected) {
             Some(bytes) => bytes,
-            None => setup_download(&self.tag, &name, size, &expected)?,
+            None => setup_download(
+                &self.tag,
+                &name,
+                size,
+                &expected,
+                &TransferGuard::unrestricted(),
+            )?,
         };
         if !valid_setup(&bytes, size, &expected) {
             return Err("安装包长度或 SHA-256 校验失败。".into());
@@ -320,7 +375,7 @@ fn io_error(e: io::Error) -> String {
     format!("更新失败，{e}")
 }
 
-fn proof(tag: &str, name: &str, assets: &[Asset]) -> Option<Proof> {
+fn proof(tag: &str, name: &str, assets: &[Asset], guard: &TransferGuard<'_>) -> Option<Proof> {
     key()?;
     let hash_name = format!("{name}.sha256");
     let sig_name = format!("{hash_name}.sig");
@@ -334,8 +389,8 @@ fn proof(tag: &str, name: &str, assets: &[Asset]) -> Option<Proof> {
     if size(&sig_name, 64)? != 64 {
         return None;
     }
-    let checksum = asset(tag, &hash_name, hash_len).ok()?;
-    let signature = Signature::from_slice(&asset(tag, &sig_name, 64).ok()?).ok()?;
+    let checksum = asset(tag, &hash_name, hash_len, guard).ok()?;
+    let signature = Signature::from_slice(&asset(tag, &sig_name, 64, guard).ok()?).ok()?;
     let proof = Proof {
         checksum,
         signature,
@@ -440,6 +495,14 @@ fn newest(a: Release, b: Release) -> Result<Release, String> {
 }
 
 pub fn check_channel(preview: bool) -> Result<SoftwareCheck, String> {
+    check_channel_with(preview, &TransferGuard::unrestricted())
+}
+
+pub fn check_channel_with(
+    preview: bool,
+    guard: &TransferGuard<'_>,
+) -> Result<SoftwareCheck, String> {
+    guard.checkpoint()?;
     if let Some(public) = key() {
         let static_result = sources::race(
             move |source| {
@@ -452,6 +515,9 @@ pub fn check_channel(preview: bool) -> Result<SoftwareCheck, String> {
             },
             newest,
         );
+        // The two small index requests may have started before a game.
+        // Don't start the larger legacy API fallback after a transition.
+        guard.checkpoint()?;
         if let Some(r) = static_result? {
             return Ok(if newer(&r.tag, CURRENT).is_some() {
                 SoftwareCheck::Available(r)
@@ -467,11 +533,15 @@ pub fn check_channel(preview: bool) -> Result<SoftwareCheck, String> {
         "releases/latest"
     };
     let api_path = format!("/repos/{REPO}/{path}");
-    let body = get("api.github.com", &api_path, 4 * 1024 * 1024, false)?;
-    interpret(body.as_deref(), preview)
+    let body = guard.get("api.github.com", &api_path, 4 * 1024 * 1024, false)?;
+    interpret(body.as_deref(), preview, guard)
 }
 
-fn interpret(body: Option<&[u8]>, preview: bool) -> Result<SoftwareCheck, String> {
+fn interpret(
+    body: Option<&[u8]>,
+    preview: bool,
+    guard: &TransferGuard<'_>,
+) -> Result<SoftwareCheck, String> {
     let Some(body) = body else {
         return Ok(SoftwareCheck::NoRelease);
     };
@@ -487,7 +557,9 @@ fn interpret(body: Option<&[u8]>, preview: bool) -> Result<SoftwareCheck, String
     let Some(version) = newer(&latest.tag_name, CURRENT) else {
         return Ok(SoftwareCheck::Current);
     };
-    let proof = installer(&version).and_then(|name| proof(&latest.tag_name, &name, &latest.assets));
+    let proof =
+        installer(&version).and_then(|name| proof(&latest.tag_name, &name, &latest.assets, guard));
+    guard.checkpoint()?;
     Ok(SoftwareCheck::Available(Release {
         version,
         tag: latest.tag_name,
@@ -503,15 +575,23 @@ pub fn open_downloads() {
     }
 }
 
-fn asset(tag: &str, name: &str, max: usize) -> Result<Vec<u8>, String> {
+fn asset(tag: &str, name: &str, max: usize, guard: &TransferGuard<'_>) -> Result<Vec<u8>, String> {
     let path = format!("/{REPO}/releases/download/{tag}/{name}");
-    get("github.com", &path, max, true)?.ok_or_else(|| "GitHub 上缺少安装包或校验文件。".into())
+    guard
+        .get("github.com", &path, max, true)?
+        .ok_or_else(|| "GitHub 上缺少安装包或校验文件。".into())
 }
 
-fn setup_download(tag: &str, name: &str, size: usize, hash: &[u8; 32]) -> Result<Vec<u8>, String> {
+fn setup_download(
+    tag: &str,
+    name: &str,
+    size: usize,
+    hash: &[u8; 32],
+    guard: &TransferGuard<'_>,
+) -> Result<Vec<u8>, String> {
     download_verified(size, hash, |source, bytes| {
         let (host, path, redirect) = source.endpoint("software", tag, name);
-        transfer(host, &path, size, redirect, bytes)
+        transfer(host, &path, size, redirect, bytes, guard)
     })
 }
 
@@ -599,8 +679,7 @@ impl Drop for Handle {
 }
 
 fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<u8>>, String> {
-    let mut bytes = Vec::new();
-    transfer(host, path, max, redirect, &mut bytes).map(|found| found.then_some(bytes))
+    TransferGuard::unrestricted().get(host, path, max, redirect)
 }
 
 fn transfer(
@@ -609,7 +688,9 @@ fn transfer(
     max: usize,
     redirect: bool,
     bytes: &mut Vec<u8>,
+    guard: &TransferGuard<'_>,
 ) -> Result<bool, String> {
+    guard.checkpoint()?;
     let agent = wide(concat!("BatteryHub/", env!("CARGO_PKG_VERSION")));
     let mirror = host == sources::MIRROR;
     let host = wide(host);
@@ -706,7 +787,7 @@ fn transfer(
                     .map_err(|_| "下载地址格式错误。")?;
                 let (host, path) =
                     asset_redirect(&location).ok_or("拒绝非 GitHub 发布资源的重定向。")?;
-                return transfer(host, path, max, false, bytes);
+                return transfer(host, path, max, false, bytes, guard);
             }
             416 => {
                 bytes.clear();
@@ -717,6 +798,7 @@ fn transfer(
         }
         let mut buf = [0u8; 32768];
         loop {
+            guard.checkpoint()?;
             if Instant::now() >= end {
                 return Err("更新下载超时。".into());
             }
@@ -744,6 +826,25 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
+    #[test]
+    fn background_transfer_cannot_restart_on_a_mirror_after_deferral() {
+        let playing = std::cell::Cell::new(false);
+        let pause = || playing.get();
+        let guard = TransferGuard::new(&pause);
+        assert!(guard.checkpoint().is_ok());
+        playing.set(true);
+        let mut bytes = b"MZpartial".to_vec();
+        assert!(transfer("", "", 32, false, &mut bytes, &guard).is_err());
+        playing.set(false);
+        assert!(guard.deferred());
+        assert!(guard.checkpoint().is_err());
+        assert!(check_channel_with(false, &guard).is_err());
+        assert!(library::check_with(true, &guard).is_err());
+        assert!(guard.get("", "", 32, false).is_err());
+        assert_eq!(bytes.as_slice(), b"MZpartial");
+        assert!(TransferGuard::new(&pause).checkpoint().is_ok());
+    }
+
     // An opt-in end-to-end check for maintainers. It never writes an
     // installer to disk or invokes setup, even for a newer release.
     #[test]
@@ -760,7 +861,17 @@ mod tests {
             let mut bytes = get(host, &path, proof.size, redirect).unwrap().unwrap();
             assert!(valid_setup(&bytes, proof.size, &digest));
             bytes.truncate(bytes.len() / 2);
-            assert!(transfer(host, &path, proof.size, redirect, &mut bytes).unwrap());
+            assert!(
+                transfer(
+                    host,
+                    &path,
+                    proof.size,
+                    redirect,
+                    &mut bytes,
+                    &TransferGuard::unrestricted()
+                )
+                .unwrap()
+            );
             assert!(valid_setup(&bytes, proof.size, &digest));
             println!("{host}: {} ({} bytes)", release.tag, proof.size);
             (release.tag, digest)
@@ -860,6 +971,8 @@ mod tests {
 
     #[test]
     fn no_release_is_distinct_from_current_and_invalid_responses() {
+        let guard = TransferGuard::unrestricted();
+        let interpret = |body: Option<&[u8]>, preview| super::interpret(body, preview, &guard);
         assert!(matches!(
             interpret(None, false),
             Ok(SoftwareCheck::NoRelease)

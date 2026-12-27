@@ -107,6 +107,15 @@ pub fn poll_scheduled() -> Vec<Device> {
 pub struct ReceiverSchedule {
     attempts: BTreeMap<String, (Instant, Duration)>,
     links: BTreeMap<String, Receiver>,
+    selected: BTreeMap<(u16, u16), Decoder>,
+}
+
+// Keep only the decoders for receivers in the last complete inventory. A
+// settings write or a different product's edit must not force a USB request.
+#[derive(PartialEq, Eq)]
+struct Decoder {
+    template: super::models::Wire,
+    custom: Option<super::custom::PollOverride>,
 }
 
 pub(super) type Levels = Vec<(bool, i32, bool, bool, bool)>;
@@ -172,6 +181,10 @@ impl Receiver {
     }
 }
 impl ReceiverSchedule {
+    fn refresh_rule(&self, pair: (u16, u16), refresh: &super::Refresh, decoder: &Decoder) -> bool {
+        refresh.includes(pair) || self.selected.get(&pair).is_some_and(|old| old != decoder)
+    }
+
     // The first ownership lookup loads personal profiles and may advance
     // the rules revision, even in a one-shot CLI scan. Do this before taking
     // the batch stamp, without loading the store for an empty inventory.
@@ -289,6 +302,7 @@ impl ReceiverSchedule {
     pub fn poll_changes(&mut self, plan: &QueryPlan, refresh: super::Refresh) -> Vec<Device> {
         let hardware = super::discovery::hotplug_revision();
         let mut present = BTreeSet::new();
+        let mut selected = BTreeMap::new();
         let Ok(api) = super::discovery::api() else {
             return self.unavailable();
         };
@@ -326,12 +340,33 @@ impl ReceiverSchedule {
         {
             return self.unavailable();
         }
+        let mut partial = BTreeSet::new();
+        for entry in super::discovery::unavailable(&api) {
+            let (vid, pid) = entry.product;
+            let Some(input) = super::profile_policy::shared(entry.product) else {
+                continue;
+            };
+            if input.collection != entry.collection
+                || ignored(vid, pid)
+                || super::custom::replaced(entry.product)
+            {
+                continue;
+            }
+            partial.insert(entry.product);
+            let key = format!("{}{:016x}", input.spec.identity, entry.token);
+            if self.attempts.contains_key(&key)
+                && (!super::custom::native::disabled(entry.product)
+                    || super::custom::override_for(input).is_some())
+            {
+                present.insert(key.clone());
+                out.push(Device::deferred(key));
+            }
+        }
         for ((vid, pid), (input, receivers)) in attached {
             if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
-            let force = refresh.includes(input.product);
-            let custom = if receivers.len() == 1 {
+            let custom = if receivers.len() == 1 && !partial.contains(&input.product) {
                 super::custom::override_for(input)
             } else {
                 None
@@ -352,10 +387,13 @@ impl ReceiverSchedule {
             else {
                 continue;
             };
+            let decoder = Decoder { template, custom };
+            let force = self.refresh_rule(input.product, &refresh, &decoder);
+            let custom = &decoder.custom;
             let request = custom
                 .as_ref()
                 .and_then(|rule| rule.request())
-                .unwrap_or(&template.request);
+                .unwrap_or(&decoder.template.request);
             for info in receivers {
                 if !stamp.current() {
                     return self.unavailable();
@@ -469,7 +507,7 @@ impl ReceiverSchedule {
                 receiver.wake = false;
                 crate::energy::observe(&key, crate::energy::Event::Query);
                 self.dispatched(&key, Instant::now());
-                let reply = query(&receiver.device, request, timeout, |r| match &custom {
+                let reply = query(&receiver.device, request, timeout, |r| match custom {
                     Some(rule) => rule.decode(r, &key).map(|mut d| {
                         input.detail(r, &mut d);
                         d
@@ -504,6 +542,7 @@ impl ReceiverSchedule {
                     crate::energy::observe(&key, crate::energy::Event::Failed);
                 }
             }
+            selected.insert(input.product, decoder);
         }
         if !stamp.current() {
             // A partial list is not evidence that the missing devices detached.
@@ -511,6 +550,7 @@ impl ReceiverSchedule {
         }
         self.attempts.retain(|k, _| present.contains(k));
         self.links.retain(|k, _| present.contains(k));
+        self.selected = selected;
         out
     }
 }
@@ -520,6 +560,30 @@ mod lifecycle;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_one_query_does_not_wake_other_scheduled_receivers() {
+        let mut schedule = ReceiverSchedule::default();
+        let background = super::super::Refresh::default();
+        let explicit = super::super::Refresh::from(true);
+        let a = (1, 2);
+        let b = (3, 4);
+        let decoder = |byte| Decoder {
+            template: super::super::models::Wire {
+                transport: None,
+                collection: (0xff00, 1),
+                request: vec![1, byte],
+                frames: Vec::new(),
+            },
+            custom: None,
+        };
+        schedule.selected.insert(a, decoder(4));
+        schedule.selected.insert(b, decoder(6));
+        assert!(!schedule.refresh_rule(a, &background, &decoder(4)));
+        assert!(schedule.refresh_rule(a, &background, &decoder(5)));
+        assert!(!schedule.refresh_rule(b, &background, &decoder(6)));
+        assert!(schedule.refresh_rule(b, &explicit, &decoder(6)));
+    }
     #[test]
     fn indexed_receivers_and_exclusions_match_all_schedules() {
         for item in SHARED.iter() {

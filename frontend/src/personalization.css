@@ -352,6 +352,8 @@
 .game-devices > div + div { border-top: 1px solid var(--separator) }
 .game-devices > div svg { flex: none; color: var(--accent-ink) }
 .game-devices strong { min-width: 3em; text-align: end }
+/* The standalone page no longer inherits the Settings tab container. */
+.shell[data-page="game"] .page-body { container-type: inline-size }
 @container (max-width: 775px) {
   .settings-page:is(.tray,.game):not([hidden]) { grid-template-columns: minmax(0,1fr) }
 }

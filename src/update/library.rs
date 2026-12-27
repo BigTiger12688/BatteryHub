@@ -2,7 +2,7 @@
 //! The fixed channel is independent of the app release feed.
 
 use super::sources::{self, Source};
-use super::{REPO, get, io_error, parse_key, replace, unhex};
+use super::{REPO, TransferGuard, io_error, parse_key, replace, transfer, unhex};
 use crate::hid::custom::{Prepared, activate_library};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -223,9 +223,8 @@ fn load_catalog(migrate: bool) -> Result<Status, String> {
     Ok(status())
 }
 
-fn fetch(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
-    let path = format!("/{REPO}/device-library/standalone/{file}");
-    get("raw.githubusercontent.com", &path, max, false)
+fn library_path(file: &str) -> String {
+    format!("/{REPO}/device-library/standalone/{file}")
 }
 
 #[derive(Deserialize)]
@@ -270,7 +269,8 @@ impl Signed {
     }
 }
 
-fn signed_index(key: VerifyingKey) -> Result<Option<Signed>, String> {
+fn signed_index(key: VerifyingKey, guard: &TransferGuard<'_>) -> Result<Option<Signed>, String> {
+    guard.checkpoint()?;
     let result = sources::race(
         move |source| {
             source
@@ -280,10 +280,12 @@ fn signed_index(key: VerifyingKey) -> Result<Option<Signed>, String> {
         },
         Signed::newest,
     );
+    guard.checkpoint()?;
     match result? {
         Some(index) => Ok(Some(index)),
         // Only use detached files from this same format-specific directory.
         None => {
+            let fetch = |file: &str, max| guard.get(sources::RAW, &library_path(file), max, false);
             let Some(raw) = fetch("manifest.json", MAX_MANIFEST)? else {
                 return Ok(None);
             };
@@ -305,12 +307,12 @@ fn download_document(
 
 /// Check metadata only. Version zero means no public manifest exists.
 pub fn check() -> Result<Status, String> {
-    remote(false)
+    check_with(false, &TransferGuard::unrestricted())
 }
 
 /// Verify one download, commit independent rule files and hot reload them.
 pub fn refresh() -> Result<Status, String> {
-    remote(true)
+    check_with(true, &TransferGuard::unrestricted())
 }
 
 // A new installer may ship before the signed feed catches up. Accept
@@ -341,9 +343,10 @@ fn already_bundled(
     Ok(true)
 }
 
-fn remote(install: bool) -> Result<Status, String> {
+pub fn check_with(install: bool, guard: &TransferGuard<'_>) -> Result<Status, String> {
+    guard.checkpoint()?;
     let key = key().ok_or("此构建未配置设备库验证公钥。")?;
-    let Some(Signed { manifest, proof }) = signed_index(key)? else {
+    let Some(Signed { manifest, proof }) = signed_index(key, guard)? else {
         return Ok(Status {
             version: 0,
             count: 0,
@@ -352,6 +355,7 @@ fn remote(install: bool) -> Result<Status, String> {
         });
     };
     let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
+    guard.checkpoint()?;
     let dir = directory();
     let cache = Cache::read(&dir, &key)?;
     let active = status();
@@ -378,9 +382,15 @@ fn remote(install: bool) -> Result<Status, String> {
         if manifest.version == active.version {
             return Ok(active);
         }
-        return activate(manifest.verify(&bytes)?);
+        let verified = manifest.verify(&bytes)?;
+        guard.checkpoint()?;
+        return activate(verified);
     }
-    let (bytes, next) = download_document(&manifest, |source| download_from(source, &manifest))?;
+    let (bytes, next) =
+        download_document(&manifest, |source| download_from(source, &manifest, guard))?;
+    // Never split a verified generation between persistent storage and live
+    // activation. Once the commit begins, let both parts finish.
+    guard.checkpoint()?;
     cache.store(&dir, &manifest, &proof, &bytes)?;
     activate(next)
 }
@@ -406,30 +416,42 @@ pub(crate) fn save_bootstrap(dir: &Path, hash: &str, bytes: &[u8]) -> Result<(),
 }
 
 pub(crate) fn fetch_bootstrap(hash: &str) -> Result<Vec<u8>, String> {
-    let signed =
-        signed_index(key().ok_or("Missing verification key")?)?.ok_or("Missing library")?;
+    let signed = signed_index(
+        key().ok_or("Missing verification key")?,
+        &TransferGuard::unrestricted(),
+    )?
+    .ok_or("Missing library")?;
     let manifest = signed.manifest;
     if !manifest.sha256.eq_ignore_ascii_case(hash) {
         return Err("Library does not match this build".into());
     }
     let read = |source| {
-        let bytes = download_from(source, &manifest)?;
+        let bytes = download_from(source, &manifest, &TransferGuard::unrestricted())?;
         manifest.check_digest(&bytes)?;
         Ok(bytes)
     };
     read(Source::R2).or_else(|_: String| read(Source::GitHub))
 }
 
-fn download_from(source: Source, manifest: &Manifest) -> Result<Vec<u8>, String> {
-    let data = match source {
+fn download_from(
+    source: Source,
+    manifest: &Manifest,
+    guard: &TransferGuard<'_>,
+) -> Result<Vec<u8>, String> {
+    let (host, path) = match source {
         Source::R2 => {
             let tag = format!("device-library-v{}", manifest.version);
             let (host, path, _) = source.endpoint("device-library", &tag, "library.json");
-            get(host, &path, manifest.length, false)?
+            (host, path)
         }
-        Source::GitHub => fetch("library.json", manifest.length)?,
+        Source::GitHub => (sources::RAW, library_path("library.json")),
     };
-    data.ok_or_else(|| "缺少设备库文件。".to_string())
+    let mut bytes = Vec::new();
+    if transfer(host, &path, manifest.length, false, &mut bytes, guard)? {
+        Ok(bytes)
+    } else {
+        Err("缺少设备库文件。".into())
+    }
 }
 
 #[cfg(test)]
@@ -451,7 +473,7 @@ mod tests {
         for source in [Source::GitHub, Source::R2] {
             let index = source.index(true).unwrap().expect("published index");
             let Signed { manifest, proof } = Signed::parse(&index, &key).unwrap();
-            let bytes = download_from(source, &manifest).unwrap();
+            let bytes = download_from(source, &manifest, &TransferGuard::unrestricted()).unwrap();
             let status = manifest.verify(&bytes).unwrap();
             assert_eq!(expected.get_or_insert_with(|| manifest.clone()), &manifest);
             manifest.ensure_current(None, status.version - 1).unwrap();
@@ -486,7 +508,9 @@ mod tests {
             );
             fs::remove_dir_all(&dir).unwrap();
         }
-        let signed = signed_index(key).unwrap().unwrap();
+        let signed = signed_index(key, &TransferGuard::unrestricted())
+            .unwrap()
+            .unwrap();
         assert_eq!(signed.manifest, expected.unwrap());
         let base = document(bundled()).unwrap();
         assert_eq!(

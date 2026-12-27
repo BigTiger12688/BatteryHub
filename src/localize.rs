@@ -470,6 +470,10 @@ mod tests {
         }
         for required in [
             "Dashboard",
+            "Game mode",
+            "Background polling",
+            "Waiting for full screen",
+            "Pre-game check",
             "Settings",
             "Battery history",
             "Custom devices",

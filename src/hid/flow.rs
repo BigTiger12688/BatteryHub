@@ -989,7 +989,7 @@ pub(crate) struct Flow {
     #[serde(default)]
     cleanup: bool,
     #[serde(default)]
-    power_peer: Option<[u16; 2]>,
+    pub(super) power_peer: Option<[u16; 2]>,
     #[serde(default)]
     full_text: Option<[String; 2]>,
     #[serde(default)]

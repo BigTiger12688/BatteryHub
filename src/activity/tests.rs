@@ -1,6 +1,98 @@
 use super::*;
 
 const GROUP: &str = "{12345678-1234-1234-1234-123456789ABC}";
+
+#[test]
+fn only_current_unambiguous_sources_can_narrow_a_session_wake() {
+    let mut tracker = Tracker::default();
+    let devices = [
+        Device {
+            key: "first".into(),
+            kind: "mouse".into(),
+            input_id: Some((7, 9)),
+            ..Default::default()
+        },
+        Device {
+            key: "second".into(),
+            kind: "keyboard".into(),
+            input_id: Some((7, 9)),
+            ..Default::default()
+        },
+    ];
+    tracker.inventory.add("a", GROUP, Some((7, 9)));
+    tracker.inventory.add("b", GROUP, Some((7, 9)));
+    let start = Instant::now();
+    let now = start + Duration::from_secs(3);
+    tracker.recent.insert(("a".into(), "mouse"), start);
+    assert!(tracker.wake_sources(&devices, now).is_none());
+    tracker.recent.insert(("b".into(), "keyboard"), now);
+    assert_eq!(
+        tracker.wake_sources(&devices, now),
+        Some(HashSet::from(["second".into()]))
+    );
+    assert_eq!(tracker.recent_keys(&devices, now).len(), 2);
+    let shared = [devices[1].clone(), devices[1].clone()];
+    assert!(tracker.wake_sources(&shared, now).is_none());
+    tracker.recent.insert(("a".into(), "mouse"), now);
+    assert_eq!(tracker.wake_sources(&devices, now).unwrap().len(), 2);
+    tracker.recent.insert(("unknown".into(), "mouse"), now);
+    assert!(tracker.wake_sources(&devices, now).is_none());
+}
+
+#[test]
+fn a_disappearing_high_rate_mouse_does_not_flood_lookups_or_suppress_a_keyboard() {
+    let mut sources = Sources::default();
+    let now = Instant::now();
+    let mut attempts = 0;
+    for i in 0..8000 {
+        let time = now + Duration::from_micros(i * 125);
+        assert!(
+            sources
+                .sampled_path(1, time, || {
+                    attempts += 1;
+                    None
+                })
+                .is_none()
+        );
+        if i == 1 {
+            assert_eq!(
+                sources.sampled_path(2, time, || Some("kbd".into())),
+                Some("kbd")
+            );
+        }
+    }
+    assert_eq!(attempts, 4);
+    let at = now + Duration::from_secs(1);
+    assert_eq!(
+        sources.sampled_path(1, at, || Some("mouse".into())),
+        Some("mouse")
+    );
+    assert_eq!(
+        sources.sampled_path(1, at + SAMPLE, || unreachable!()),
+        Some("mouse")
+    );
+    sources.remove(1);
+    assert_eq!(
+        sources.sampled_path(1, at + SAMPLE, || Some("new".into())),
+        Some("new")
+    );
+}
+
+#[test]
+fn system_containers_do_not_confer_activity_on_unrelated_receivers() {
+    for group in [
+        "{00000000-0000-0000-0000-000000000000}",
+        "{00000000-0000-0000-ffff-ffffffffffff}",
+        "{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}",
+        "{unknown}",
+    ] {
+        let mut inventory = Inventory::default();
+        inventory.add("mouse", group, Some((1, 2)));
+        assert!(inventory.paths.is_empty());
+        assert_eq!(inventory.products.get(&(1, 2)), Some(&None));
+    }
+}
+
 fn row(key: &str, kind: &str, id: Product) -> Device {
     Device {
         key: key.into(),

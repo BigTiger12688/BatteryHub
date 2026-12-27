@@ -175,7 +175,8 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
     for c in api.device_list() {
         let id = (c.vendor_id(), c.product_id());
         present.insert(id);
-        if never(id)
+        if !super::traffic::targeted(id)
+            || never(id)
             || excluded.contains(&id)
             || super::matched(id.0, id.1)
             || super::custom::configured(id.0, id.1)

@@ -1448,9 +1448,9 @@ mod tests {
         }
         assert!(traffic::backing_off(key));
         assert!(!traffic::backing_off("bt:other-session-test"));
-        traffic::priority(key, true, false, policy, 0);
+        traffic::priority(key, true, false, policy, None);
         assert!(!traffic::backing_off(key));
-        traffic::priority(key, false, false, policy, 0);
+        traffic::priority(key, false, false, policy, None);
         {
             let _scope = traffic::named(key, policy);
             assert!(traffic::io(false));

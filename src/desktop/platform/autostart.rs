@@ -1,6 +1,7 @@
 //! Only our own registered task or Run value is writable. Windows owns StartupApproved.
+use super::refresh_startup;
 use crate::desktop::login::{self, Action};
-use std::{io, path::Path, sync::Mutex};
+use std::{io, path::Path};
 use windows::{
     Win32::{
         Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE},
@@ -39,7 +40,6 @@ pub(in crate::desktop) fn setup_locked(exe: &str) -> bool {
         || shortcut(exe)
 }
 type Status = (&'static str, String);
-static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 
 fn optional<T>(value: io::Result<T>) -> io::Result<Option<T>> {
     match value {
@@ -334,23 +334,11 @@ fn executable() -> io::Result<String> {
         .map_err(|_| io::Error::other("无法识别程序路径"))
 }
 
-pub(in crate::desktop) fn startup_status() -> &'static str {
-    let mut cache = STATUS.lock().unwrap_or_else(|p| p.into_inner());
-    cache
-        .get_or_insert_with(|| {
-            executable()
-                .and_then(|exe| inspect(&exe, own_value()?.as_ref()))
-                .unwrap_or(("unknown", String::new()))
-        })
-        .0
-}
-pub(in crate::desktop) fn startup_path() -> Option<String> {
-    STATUS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .map(|(_, p)| p.clone())
-        .filter(|s| !s.is_empty())
+pub(super) fn read_status() -> super::StartupStatus {
+    let (status, path) = executable()
+        .and_then(|exe| inspect(&exe, own_value()?.as_ref()))
+        .unwrap_or(("unknown", String::new()));
+    (status, (!path.is_empty()).then_some(path))
 }
 
 // Explicit, confirmed switch. Retain the old entry until the new one
@@ -424,10 +412,6 @@ pub(in crate::desktop) fn switch_to_current(expected: &str, previous: &str) -> i
     }
     Ok(())
 }
-pub(in crate::desktop) fn refresh_startup() {
-    *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = None;
-}
-
 pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
     refresh_startup();
     let exe = executable()?;
@@ -500,10 +484,10 @@ mod tests {
     #[ignore = "Reads the current Windows user's startup entries"]
     fn live_startup_inspection() {
         refresh_startup();
-        let state = startup_status();
+        let (state, path) = super::super::startup_status();
         println!(
             "startup={state}, target matches installation={}",
-            startup_path().is_some_and(|p| Path::new(&p) == login::installed_target().unwrap())
+            path.is_some_and(|p| Path::new(&p) == login::installed_target().unwrap())
         );
         assert_ne!(state, "unknown");
     }

@@ -1,8 +1,8 @@
 //! Independent schedules for signed application installers and data-only rules.
 use super::*;
-use batteryhub::update::library;
 #[cfg(not(feature = "ms-store"))]
 use batteryhub::update::{self, SoftwareCheck};
+use batteryhub::update::{TransferGuard, library};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -23,6 +23,21 @@ pub(super) struct Checks {
     cache_error: Option<String>,
 }
 impl Checks {
+    fn started(&mut self, software: bool) -> &mut bool {
+        if software {
+            &mut self.software_started
+        } else {
+            &mut self.library_started
+        }
+    }
+
+    // A postponed startup check remains due. A timer retry still follows
+    // the user's current opt-in and interval, even if either changed in game.
+    fn postpone(&mut self, software: bool, started: bool) {
+        self.busy = false;
+        *self.started(software) = started;
+    }
+
     fn begin(
         &mut self,
         software: bool,
@@ -41,8 +56,7 @@ impl Checks {
             return Err("更新检查正在进行中".into());
         }
         self.busy = true;
-        self.software_started |= software;
-        self.library_started |= !software;
+        *self.started(software) = true;
         Ok(true)
     }
 
@@ -115,7 +129,12 @@ fn due(last: &Value, hours: u64, now: i64) -> bool {
     };
     !(0..interval).contains(&now.saturating_sub(t))
 }
-fn query(software: bool, apply: bool, settings: &Settings) -> Result<Value, String> {
+fn query(
+    software: bool,
+    apply: bool,
+    settings: &Settings,
+    guard: &TransferGuard<'_>,
+) -> Result<Value, String> {
     #[cfg(feature = "ms-store")]
     {
         let _ = settings;
@@ -125,28 +144,31 @@ fn query(software: bool, apply: bool, settings: &Settings) -> Result<Value, Stri
     }
     #[cfg(not(feature = "ms-store"))]
     if software {
-        return match update::check_channel(settings.preview_updates)? {
+        return match update::check_channel_with(settings.preview_updates, guard)? {
             SoftwareCheck::NoRelease => Ok(json!({"state":"unpublished"})),
             SoftwareCheck::Current => Ok(json!({"state":"current"})),
             SoftwareCheck::Available(release) => {
+                guard.checkpoint()?;
                 let mut row = json!({"state":"available","version":release.version,"trusted":release.trusted()});
-                if settings.download_update
-                    && release.trusted()
-                    && !release.downloaded()
-                    && let Err(e) = release.predownload()
-                {
-                    row["downloadError"] = json!(e);
-                }
-                row["downloaded"] = json!(release.downloaded());
+                // predownload_with verifies any existing file before returning.
+                // Avoid re-reading the entire installer for a second hash.
+                let downloaded = if settings.download_update && row["trusted"] == true {
+                    match release.predownload_with(guard) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            row["downloadError"] = json!(e);
+                            false
+                        }
+                    }
+                } else {
+                    release.downloaded()
+                };
+                row["downloaded"] = json!(downloaded);
                 Ok(row)
             }
         };
     }
-    let status = if apply {
-        library::refresh()?
-    } else {
-        library::check()?
-    };
+    let status = library::check_with(apply, guard)?;
     let state = if status.version == 0 {
         "unpublished"
     } else if !status.updated {
@@ -160,21 +182,43 @@ fn query(software: bool, apply: bool, settings: &Settings) -> Result<Value, Stri
 }
 pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Result<Value, String> {
     let rt = app.state::<Runtime>();
+    if automatic && (rt.stopped.load(Ordering::Acquire) || game::quiet(app)) {
+        return Ok(Value::Null);
+    }
     let settings = rt.guard().settings.clone();
-    {
+    let started = {
         let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
         if automatic
             && (rt.stopped.load(Ordering::Acquire) || rt.game_active.load(Ordering::Acquire))
         {
             return Ok(Value::Null);
         }
+        let started = *c.started(software);
         if !c.begin(software, automatic, &settings, Utc::now().timestamp())? {
             return Ok(Value::Null);
         }
-    }
+        started
+    };
     let _ = app.emit("changed", ());
     let apply = apply || (!software && automatic && settings.auto_apply_library);
-    let result = query(software, apply, &settings);
+    let pause = || {
+        automatic && (rt.stopped.load(Ordering::Acquire) || rt.game_active.load(Ordering::Acquire))
+    };
+    let guard = TransferGuard::new(&pause);
+    let result = query(software, apply, &settings, &guard);
+    // An interrupted transfer is neither a failed check nor a known version.
+    // Keep the last verified state and resume from the regular scheduler.
+    let installed = result
+        .as_ref()
+        .is_ok_and(|v| !software && v["state"] == "installed");
+    if !installed && (guard.deferred() || pause() || (automatic && game::quiet(app))) {
+        rt.checks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .postpone(software, started);
+        let _ = app.emit("changed", ());
+        return Ok(Value::Null);
+    }
     let mut row = match &result {
         Ok(v) => v.clone(),
         Err(e) => json!({"state":"error","error":e}),
@@ -200,7 +244,7 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
         );
         (c.save(), notify)
     };
-    if !software && row["state"] == "installed" {
+    if installed {
         rt.request();
         let _ = app.emit("device-arrival", ());
     }
@@ -303,10 +347,10 @@ pub fn schedule(app: AppHandle) {
                 thread::sleep(Duration::from_secs(8));
                 continue;
             }
-            let s = rt.guard().settings.clone();
             let (software, rules) = {
+                let m = rt.guard();
                 let c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
-                scheduled(&c, &s, Utc::now().timestamp())
+                scheduled(&c, &m.settings, Utc::now().timestamp())
             };
             if software {
                 let _ = run(&app, true, false, true);
@@ -322,6 +366,31 @@ pub fn schedule(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deferral_preserves_the_previous_check_and_does_not_opt_back_in() {
+        let mut s = Settings {
+            auto_library: false,
+            ..Settings::default()
+        };
+        let last = json!({"version": 9, "checked": 100, "state": "current"});
+        let mut c = Checks {
+            library: last.clone(),
+            ..Checks::default()
+        };
+        assert!(c.begin(false, true, &s, 120).unwrap());
+        c.postpone(false, false);
+        assert!(scheduled(&c, &s, 120).1);
+        assert!(c.begin(false, true, &s, 120).unwrap());
+        c.busy = false;
+        assert!(!scheduled(&c, &s, 120).1);
+        s.auto_library = true;
+        assert!(c.begin(false, true, &s, 1_000_000).unwrap());
+        s.auto_library = false;
+        c.postpone(false, true);
+        assert!(!scheduled(&c, &s, 1_000_000).1);
+        assert_eq!(c.library, last);
+        assert!(c.notified.is_empty());
+    }
     #[test]
     fn update_toasts_deduplicate_per_channel_across_restarts() {
         let mut c: Checks = serde_json::from_str("{}").unwrap();

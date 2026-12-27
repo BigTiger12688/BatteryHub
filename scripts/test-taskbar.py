@@ -258,6 +258,18 @@ def check_fullscreen(pid, main, positions, before):
                 time.sleep(.05)
             resize(0)
             wait(lambda: active() == ({}, []), "hide overlays on fullscreen", 5)
+            # A video mode change or short foreground interruption must not
+            # restore the pinned window and taskbar badges between samples.
+            resize(10)
+            deadline = time.monotonic() + .65
+            while time.monotonic() < deadline:
+                assert active() == ({}, []), "brief focus loss restored desktop widgets"
+                time.sleep(.05)
+            resize(0)
+            deadline = time.monotonic() + 1.25
+            while time.monotonic() < deadline:
+                assert active() == ({}, []), "transient exit leaked into the game"
+                time.sleep(.05)
             resize(10)
             wait(lambda: active() == before, "restore original placements on fullscreen exit", 5)
             print("Automatic fullscreen and restore", (left, top, right, bottom))
@@ -284,7 +296,7 @@ def check_game(pid, invoke, main, fullscreen):
     wait(lambda: len(positions()[1]) == 1, "pinned list")
     before = positions()
     assert set(before[0]) == {keyboard, pointer}, before
-    invoke("^(游戏模式|Game mode)$", tab=True)
+    invoke("^(游戏模式|Game mode)$")
     invoke("^(始终开启|Always on)$")
     wait(lambda: positions() == ({}, []), "suspend pinned list and taskbar badges")
     toggle = "^(收起桌面浮窗和任务栏图标|Hide desktop widget and taskbar icons)$"

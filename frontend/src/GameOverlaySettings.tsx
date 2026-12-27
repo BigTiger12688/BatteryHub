@@ -299,6 +299,17 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const selected = devices.filter(d => d.live && (!c.devices || c.devices.includes(d.key)))
   const [error, setError] = useState("")
+  // Only end temporary samples owned by this page. A real overlay and its
+  // low-battery strip keep running when the user leaves Game mode settings.
+  const previewRequested = useRef(false)
+  useLayoutEffect(() => {
+    if (!status?.preview) previewRequested.current = false
+  }, [status?.preview])
+  useLayoutEffect(() => () => {
+    if (previewRequested.current) {
+      void call("game_overlay_action", { action: "cancel" }).catch(() => {})
+    }
+  }, [])
   const patch = (game_overlay: Partial<GameOverlay>) => {
     setError("")
     const rollback = stage(game_overlay)
@@ -309,6 +320,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   }
   const action = (action: Action) => {
     setError("")
+    if (action !== "retry") previewRequested.current = action !== "cancel"
     void call("game_overlay_action", { action }).catch(e => setError(localizeMessage(e)))
   }
   const tabs = [

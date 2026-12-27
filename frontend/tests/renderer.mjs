@@ -253,7 +253,7 @@ function installMock() {
         const hoverKey = window.hoverKey
         window.snapshots.push(args)
         if (window.rejectNextSnapshot) {
-          window.rejectNextSnapshot = false
+          window.rejectNextSnapshot = Number(window.rejectNextSnapshot) - 1
           throw new Error("Temporary snapshot error")
         }
         if (window.blockNext) {
@@ -267,8 +267,8 @@ function installMock() {
             device_tray_style:"device", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
           gameActive:window.preferences.game_mode==="on",
-          gameOverlay:window.hud,
-          gameSession:window.demoSession,
+          gameOverlay:args.page==="game" ? window.hud : undefined,
+          gameSession:args.page==="game" ? window.demoSession : undefined,
           demo:!window.fakeCapture, version:"test", locale:window.testLocale||"zh-CN", languages:[], startupStatus:window.startupStatus??"off",
           startupPath:window.startupPath, startup:window.startupStatus==="other",
         }
@@ -1758,8 +1758,50 @@ async function checkDisplayMap(page,device,pref) {
   assert.equal((await pref()).dock_position,null)
 }
 
+async function checkPageRecovery(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  const reject = count => page.evaluate(count => { window.rejectNextSnapshot = count }, count)
+  const nav = name => page.locator(".sidebar nav").getByRole("button",{name,exact:true})
+  const calls = target => page.evaluate(target => window.snapshots.filter(s => s.page === target).length, target)
+  await reject(1)
+  await openGamePage(page)
+  assert.equal(await calls("game"),2)
+  await reject(2)
+  await nav("设置").click()
+  const retry = page.getByRole("button",{name:"重新加载",exact:true})
+  await retry.waitFor()
+  assert.equal(await calls("settings"),2)
+  await retry.click()
+  await page.locator(".settings-tabs").waitFor()
+  assert.equal(await calls("settings"),3)
+  assert.equal(await page.evaluate(()=>window.actions.some(a=>a.name==="refresh")),false)
+
+  // A late reply must never replace the page selected in the meantime.
+  await page.evaluate(()=>{window.blockNext=true})
+  await nav("游戏模式").click()
+  await page.waitForFunction(()=>!!window.resume)
+  await nav("设备总览").click()
+  await page.evaluate(()=>window.resume())
+  await page.waitForFunction(()=>window.snapshots.at(-1).page==="overview")
+  await page.locator(".tile-inner").first().waitFor()
+  assert.equal(await page.locator(".game-status").count(),0)
+}
+
+async function openGamePage(page) {
+  const nav = page.locator(".sidebar nav")
+  const game = nav.getByRole("button",{name:"游戏模式",exact:true})
+  assert.deepEqual(await nav.locator("button").evaluateAll(items =>
+    items.slice(0,3).map(item => item.getAttribute("aria-label"))), ["设备总览","游戏模式","电量历史"])
+  await game.click()
+  await page.locator(".game-status").waitFor()
+  assert.equal(await game.getAttribute("aria-current"),"page")
+  assert.equal(await page.evaluate(()=>window.snapshots.at(-1).page),"game")
+}
+
 async function alertSounds(page,tab,button) {
   await tab("提示声音")
+  assert.equal(await page.getByRole("tab",{name:"游戏模式",exact:true}).count(),0)
   const picker=button("导入声音")
   await picker.click()
   await page.waitForFunction(()=>window.pickedCount===1)
@@ -1906,7 +1948,7 @@ async function alertSounds(page,tab,button) {
   await page.evaluate(()=>window.delaySound=true)
   await page.locator(".sound-clip").last().click()
   await page.waitForFunction(()=>window.lastSound.id==="click" && window.completeSound)
-  await tab("游戏模式")
+  await openGamePage(page)
   await page.waitForFunction(()=>window.lastSound.id===null)
   await page.evaluate(()=>{window.delaySound=false; window.completeSound()})
   await button("游戏模式 · 设置提示声音").click()
@@ -2370,7 +2412,7 @@ async function personalization(page) {
   assert.deepEqual([clearDock.dock_style,clearDock.dock_icon,clearDock.dock_color,clearDock.dock_size,clearDock.dock_label],[null,null,null,null,null])
   assert.equal(clearDock.display_location,"both")
   await iconCanvas(page,device,pref)
-  await tab("游戏模式")
+  await openGamePage(page)
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()
   await page.evaluate(()=>{
@@ -2405,6 +2447,15 @@ async function personalization(page) {
   await edge.getByRole("button",{name:"试显指示条"}).click()
   await page.waitForFunction(()=>window.hud?.edge===true)
   await game.getByRole("button",{name:"结束试显"}).click()
+  for (const label of ["拖动定位","试显指示条"]) {
+    await button(label).click()
+    await page.waitForFunction(()=>window.hud?.preview===true)
+    await page.locator(".sidebar nav").getByRole("button",{name:"设备总览",exact:true}).click()
+    await page.waitForFunction(()=>window.hud?.preview===false)
+    await openGamePage(page)
+    assert.equal((await config()).enabled,true)
+    assert.equal((await config()).shortcut,"Ctrl+Alt+B")
+  }
   await tab("位置和外观")
   await button("左下角").click()
   await button("带名称").click()
@@ -2473,9 +2524,24 @@ async function personalization(page) {
       assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
     }
   }
-  for (const width of [480, 620, 875, 1120]) {
-    await page.setViewportSize({width, height: width===480 ? 360 : width===620 ? 430 : 758})
-    for (const name of ["托盘","主题","游戏模式","卡片设计"]) {
+  for (const [width,height] of [[480,360],[620,430],[875,758],[1120,360],[1120,758]]) {
+    await page.setViewportSize({width,height})
+    await openGamePage(page)
+    assert(await page.locator(".settings-page.game").evaluate(grid => {
+      const panels = grid.children
+      return (panels[0].offsetTop === panels[1].offsetTop) === (grid.clientWidth > 775)
+    }),"game panels follow available width at " + width)
+    assert(await page.locator(".sidebar").evaluate(sidebar => {
+      const {top,bottom} = sidebar.getBoundingClientRect()
+      return sidebar.scrollHeight <= sidebar.clientHeight + 1 &&
+        Array.from(sidebar.querySelectorAll("nav button")).every(button => {
+          const rect = button.getBoundingClientRect()
+          return rect.top >= top && rect.bottom <= bottom && rect.height >= 30
+        })
+    }),"navigation fits at " + width + "×" + height)
+    assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),"游戏模式 at "+width)
+    await page.locator(".sidebar nav").getByRole("button",{name:"设置",exact:true}).click()
+    for (const name of ["托盘","主题","卡片设计"]) {
       await tab(name)
       assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
     }
@@ -2884,7 +2950,10 @@ async function measure(folder, alert, check, previewScale=0) {
     await page.getByRole("button",{name:"打开主界面",exact:true}).click()
     await page.getByRole("button",{name:"刷新",exact:true}).click()
     assert.deepEqual(await page.evaluate(()=>window.actions.map(a=>a.name)),["inspect","pin","settings","open","refresh"])
-    await page.keyboard.press("F5")
+    await page.keyboard.down("F5")
+    await page.keyboard.down("F5")
+    await page.keyboard.down("F5")
+    await page.keyboard.up("F5")
     assert.deepEqual(await page.evaluate(()=>window.actions.slice(5).map(a=>a.name)),["refresh"])
     await page.evaluate(() => {
       window.preferences.card_layouts = JSON.stringify({version:1, byDevice:{k1:{tray:{height:86,items:[
@@ -3203,6 +3272,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkEditorEntry(page,"library")
       await checkStudioHelp(page)
       await checkDecorations(page)
+      await checkPageRecovery(page)
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
     }
   }

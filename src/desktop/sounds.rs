@@ -4,14 +4,11 @@ mod bank;
 #[cfg(test)]
 mod picker_test;
 mod voice;
-use super::Runtime;
+use super::{Runtime, battery_alerts::Notice};
 use bank::{Item, Library, RATE};
-use batteryhub::{
-    alerts::Alert,
-    monitor::{
-        Settings, data_dir,
-        sounds::{Playback, valid},
-    },
+use batteryhub::monitor::{
+    Settings, data_dir,
+    sounds::{Playback, valid},
 };
 use std::{
     collections::BTreeMap,
@@ -56,6 +53,18 @@ impl Output {
         self.recent
             .as_ref()
             .is_none_or(|(until, previous, _)| now >= *until || priority < *previous)
+    }
+    fn allow_preview(&self, now: Instant, audition: &AtomicU64, token: u64) -> bool {
+        self.recent
+            .as_ref()
+            .is_none_or(|(until, _, _)| now >= *until)
+            && audition.load(Ordering::Acquire) == token
+    }
+    fn started_alert(&mut self, audition: &AtomicU64, until: Instant, priority: u8, key: &str) {
+        // A preview decoding on another worker must not replace the alert,
+        // even if decoding takes longer than the alert itself.
+        audition.fetch_add(1, Ordering::AcqRel);
+        self.recent = Some((until, priority, key.to_owned()));
     }
 }
 pub(super) struct Sounds {
@@ -118,6 +127,7 @@ impl Sounds {
         playback: Playback,
         alert: Option<(u8, &str)>,
         token: u64,
+        still_current: impl FnOnce() -> bool,
     ) -> Result<u32, String> {
         if !valid(id) || volume > 100 || !playback.valid() {
             return Err("sound_invalid".into());
@@ -125,11 +135,16 @@ impl Sounds {
         let data = voice::sequence(self.samples(id)?, playback);
         let duration = (data.len() * 500 / RATE) as u32;
         let clip = voice::wave(&data, volume);
+        // Loading an imported clip may outlive its battery event. Check
+        // again before taking the output lock, never while holding it.
+        if !still_current() {
+            return Ok(0);
+        }
         let mut out = self.output.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let accepted = match alert {
             Some((priority, key)) => out.current(key, token) && out.accept(priority, now),
-            None => self.audition.load(Ordering::Acquire) == token,
+            None => out.allow_preview(now, &self.audition, token),
         };
         if !accepted {
             return Ok(0);
@@ -137,13 +152,12 @@ impl Sounds {
         if !out.player.play(clip) {
             return Err("sound_output".into());
         }
-        out.recent = alert.map(|(p, key)| {
-            (
-                now + Duration::from_millis(u64::from(duration.max(1250))),
-                p,
-                key.to_owned(),
-            )
-        });
+        if let Some((priority, key)) = alert {
+            let until = now + Duration::from_millis(u64::from(duration.max(1250)));
+            out.started_alert(&self.audition, until, priority, key);
+        } else {
+            out.recent = None;
+        }
         Ok(duration)
     }
 }
@@ -154,11 +168,7 @@ fn referenced(s: &Settings, id: &str) -> bool {
         || s.devices.values().any(|d| d.references_sound(id))
 }
 
-pub(super) fn on_alerts<'a>(
-    app: &AppHandle,
-    alerts: impl Iterator<Item = (&'a str, Alert)>,
-    game: bool,
-) {
+pub(super) fn on_alerts(app: &AppHandle, alerts: &[Notice], game: bool) {
     let rt = app.state::<Runtime>();
     let sounds = app.state::<Sounds>();
     let choice = {
@@ -170,7 +180,9 @@ pub(super) fn on_alerts<'a>(
             m.settings.normal_sound.playback
         };
         alerts
-            .filter_map(|(key, event)| {
+            .iter()
+            .filter_map(|notice| {
+                let (key, event) = notice.sound_event(&m)?;
                 m.settings
                     .alert_sound(key, event, game)
                     .map(|(id, volume)| {
@@ -181,12 +193,14 @@ pub(super) fn on_alerts<'a>(
                             key.to_owned(),
                             playback,
                             epoch,
+                            notice,
                         )
                     })
             })
             .min_by_key(|c| c.0)
     };
-    if let Some((priority, id, volume, key, playback, epoch)) = choice {
+    if let Some((priority, id, volume, key, playback, epoch, notice)) = choice {
+        let notice = notice.clone();
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let rt = handle.state::<Runtime>();
@@ -195,7 +209,11 @@ pub(super) fn on_alerts<'a>(
                 return;
             }
             let sounds = handle.state::<Sounds>();
-            let _ = sounds.play(&id, volume, playback, Some((priority, &key)), epoch);
+            let _ = sounds.play(&id, volume, playback, Some((priority, &key)), epoch, || {
+                !rt.stopped.load(Ordering::Acquire)
+                    && rt.game_active.load(Ordering::Acquire) == game
+                    && notice.sound_event(&rt.guard()).is_some()
+            });
         });
     }
 }
@@ -327,7 +345,14 @@ pub(super) async fn audition_sound(
     tauri::async_runtime::spawn_blocking(move || {
         let sounds = window.state::<Sounds>();
         if let Some(id) = id {
-            sounds.play(&id, volume, playback.unwrap_or_default(), None, token)
+            sounds.play(
+                &id,
+                volume,
+                playback.unwrap_or_default(),
+                None,
+                token,
+                || true,
+            )
         } else {
             sounds.stop_audition(token);
             Ok(0)
@@ -340,6 +365,43 @@ pub(super) async fn audition_sound(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use batteryhub::alerts::Alert;
+
+    #[test]
+    fn an_invalidated_alert_is_silent_after_preparing_its_clip() {
+        let sounds = Sounds::new(true);
+        let mut checked = false;
+        let result = sounds.play(
+            "glass",
+            35,
+            Playback::default(),
+            Some((Alert::Low.priority(), "radio")),
+            0,
+            || {
+                assert!(sounds.output.try_lock().is_ok());
+                checked = true;
+                false
+            },
+        );
+        assert!(checked);
+        assert_eq!(result.unwrap(), 0);
+        assert!(sounds.output.lock().unwrap().recent.is_none());
+    }
+    #[test]
+    fn an_alert_supersedes_pending_previews_but_new_previews_work_afterwards() {
+        let mut out = Output::default();
+        let sequence = AtomicU64::new(7);
+        let now = Instant::now();
+        let end = now + Duration::from_secs(8);
+        assert!(out.allow_preview(now, &sequence, 7));
+        out.started_alert(&sequence, end, Alert::Critical.priority(), "device");
+        assert!(!out.allow_preview(now, &sequence, 7));
+        assert!(!out.allow_preview(end, &sequence, 7));
+        let next = sequence.fetch_add(1, Ordering::AcqRel) + 1;
+        assert!(!out.allow_preview(end - Duration::from_millis(1), &sequence, next));
+        assert!(out.allow_preview(end, &sequence, next));
+        assert!(out.accept(Alert::Emergency.priority(), now));
+    }
     #[test]
     fn sound_bursts_are_coalesced_without_blocking_an_emergency() {
         let now = Instant::now();
@@ -362,7 +424,7 @@ mod tests {
         sounds.audition.store(2, Ordering::Release);
         assert_eq!(
             sounds
-                .play("glass", 35, Playback::default(), None, 1)
+                .play("glass", 35, Playback::default(), None, 1, || true)
                 .unwrap(),
             0
         );
@@ -377,13 +439,20 @@ mod tests {
         sounds.stop();
         assert_eq!(
             sounds
-                .play("wood", 35, Playback::default(), None, 2)
+                .play("wood", 35, Playback::default(), None, 2, || true)
                 .unwrap(),
             0
         );
         assert_eq!(
             sounds
-                .play("wood", 35, Playback::default(), Some((0, "mouse")), 0)
+                .play(
+                    "wood",
+                    35,
+                    Playback::default(),
+                    Some((0, "mouse")),
+                    0,
+                    || true
+                )
                 .unwrap(),
             0
         );

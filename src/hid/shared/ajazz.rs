@@ -4,7 +4,7 @@ use crate::hid::{blocked, matched, safety};
 use std::collections::BTreeSet;
 pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
     let mut seen = BTreeSet::new();
-    for c in api.device_list() {
+    for c in crate::hid::poll_targets(api) {
         let id = (c.vendor_id(), c.product_id());
         let Some(key) = mice::discovery(id, mice::Scope::Direct) else {
             continue;

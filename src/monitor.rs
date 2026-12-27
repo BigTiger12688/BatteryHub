@@ -15,6 +15,8 @@ pub use icon_layout::{
     valid_icon_image,
 };
 mod initial;
+mod links;
+pub use links::LinkSchedule;
 #[cfg(test)]
 mod lifecycle;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -1289,15 +1291,30 @@ impl Monitor {
         self.receive(Feed::Standard, rows, now)
     }
 
-    fn include_detached(&self, input: &mut Vec<Device>, missing: impl Fn((u16, u16)) -> bool) {
+    fn include_detached(
+        &self,
+        input: &mut Vec<Device>,
+        absence: impl Fn(&Device) -> crate::hid::Absence,
+    ) {
+        use crate::hid::Absence;
         for d in &self.devices {
             if d.connected
                 && Feed::of(&d.key) == Feed::Standard
                 // Non-input HID devices have no activity ID. Prefer the
                 // physical transport over a routed child or input identity.
-                && d.usb_id.or(d.input_id).is_some_and(&missing)
+                && d.usb_id.or(d.input_id).is_some()
                 && !input.iter().any(|row| row.key == d.key && (!row.poll_deferred || row.inventory_incomplete))
             {
+                match absence(d) {
+                    Absence::Unconfirmed => continue,
+                    Absence::Unavailable => {
+                        if !input.iter().any(|row| row.key == d.key) {
+                            input.push(Device::deferred(d.key.clone()));
+                        }
+                        continue;
+                    }
+                    Absence::Removed => (),
+                }
                 let mut gone = disconnect(d.clone());
                 gone.radio_silent = false;
                 gone.detail.clear();
@@ -1319,7 +1336,7 @@ impl Monitor {
             return vec![];
         }
         if feed == Feed::Standard {
-            self.include_detached(&mut input, crate::hid::detached);
+            self.include_detached(&mut input, crate::hid::absence);
         }
         let before = self.devices.clone();
         let known = Positions::new(&before);
@@ -1875,19 +1892,48 @@ impl Monitor {
         wake: bool,
         changes: &std::collections::BTreeSet<(u16, u16)>,
     ) -> crate::FollowUp {
-        let mut plan = crate::FollowUp::default();
+        self.follow_up_events(wake, changes, false)
+    }
+
+    /// A generic broadcast can discover new Windows devices even when the
+    /// HID inventory is unchanged. Preserve any independent radio deadlines.
+    pub fn follow_up_events(
+        &self,
+        wake: bool,
+        changes: &std::collections::BTreeSet<(u16, u16)>,
+        discover_windows: bool,
+    ) -> crate::FollowUp {
+        self.follow_up_matching(changes, discover_windows, |d| {
+            self.confirming(Feed::Standard, &d.key)
+                || (self.settings.visible(d)
+                    && (self.link_retries.contains(&d.key)
+                        || wake && !d.live() && self.observed_inputs.contains(&d.key)))
+        })
+    }
+
+    fn follow_up_matching(
+        &self,
+        changes: &std::collections::BTreeSet<(u16, u16)>,
+        discover_windows: bool,
+        due: impl Fn(&Device) -> bool,
+    ) -> crate::FollowUp {
+        let mut plan = crate::FollowUp {
+            discover_windows,
+            ..Default::default()
+        };
+        // A slot reporting for the first time may not have a Device row
+        // yet. Retain its physical receiver without querying all siblings.
+        plan.hid.pairs.extend(changes.iter().copied());
         for d in self
             .devices
             .iter()
             .filter(|d| Feed::of(&d.key) == Feed::Standard)
         {
-            if d.usb_id
-                .or(d.input_id)
-                .is_some_and(|id| changes.contains(&id))
-                || self.confirming(Feed::Standard, &d.key)
-                || (self.settings.visible(d)
-                    && (self.link_retries.contains(&d.key)
-                        || wake && !d.live() && self.observed_inputs.contains(&d.key)))
+            if (discover_windows && crate::InventorySource::Windows.owns(d))
+                || d.usb_id
+                    .or(d.input_id)
+                    .is_some_and(|id| changes.contains(&id))
+                || due(d)
             {
                 if let Some(pair) = d.usb_id.or(d.input_id) {
                     plan.hid.pairs.insert(pair);
@@ -2992,10 +3038,16 @@ mod tests {
             m.receive_power(vec![live.clone()], 114);
             assert!(m.devices[0].live());
             let mut detached = vec![];
-            m.include_detached(&mut detached, |id| id == (123, 456));
+            m.include_detached(&mut detached, |row| {
+                if row.usb_id.or(row.input_id) == Some((123, 456)) {
+                    crate::hid::Absence::Removed
+                } else {
+                    crate::hid::Absence::Unconfirmed
+                }
+            });
             m.accept(detached, 120);
             let mut detached = vec![];
-            m.include_detached(&mut detached, |_| true);
+            m.include_detached(&mut detached, |_| crate::hid::Absence::Removed);
             m.accept(detached, 123);
             assert!(!m.devices[0].connected && !m.devices[0].asleep);
             assert_eq!(m.devices[0].cached_at, Some(114));
@@ -3104,6 +3156,43 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_receiver_retires_the_gauge_but_not_its_connection_or_history() {
+        use crate::hid::Absence;
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "meter".into(),
+            usb_id: Some((31, 41)),
+            grace_sec: 0,
+            percent: 55,
+            charging: true,
+            ..Default::default()
+        };
+        m.accept(vec![d.clone()], 100);
+        for t in [101, 106, 117] {
+            let mut rows = vec![];
+            m.include_detached(&mut rows, |_| Absence::Unavailable);
+            m.include_detached(&mut rows, |_| Absence::Unavailable);
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].poll_deferred && rows[0].replayed);
+            assert!(m.accept(rows, t).is_empty());
+            let old = &m.devices[0];
+            assert!(old.connected && !old.live() && !old.charging);
+            assert_eq!((old.percent, old.cached_at), (55, Some(100)));
+            assert_eq!(m.minimum(), None);
+        }
+        let mut rows = vec![Device {
+            percent: 54,
+            charging: false,
+            ..d
+        }];
+        m.include_detached(&mut rows, |_| Absence::Unavailable);
+        assert_eq!(rows.len(), 1);
+        m.accept(rows, 121);
+        assert_eq!(m.minimum(), Some(54));
+        assert_eq!(m.last["meter"].time, Some(121));
+    }
+
+    #[test]
     fn detached_usb_without_input_id_cannot_survive_on_grace_cache() {
         let mut m = Monitor::default();
         let d = Device {
@@ -3116,11 +3205,14 @@ mod tests {
         };
         m.accept(vec![d.clone()], 100);
         let mut live = vec![d];
-        m.include_detached(&mut live, |_| true);
+        m.include_detached(&mut live, |_| crate::hid::Absence::Removed);
         assert_eq!(live.len(), 1);
         for t in [101, 104] {
             let mut rows = vec![];
-            m.include_detached(&mut rows, |pair| pair == (31, 41));
+            m.include_detached(&mut rows, |row| {
+                assert_eq!(row.usb_id, Some((31, 41)));
+                crate::hid::Absence::Removed
+            });
             assert_eq!(rows.len(), 1);
             assert!(!rows[0].connected && !rows[0].charging);
             m.accept(rows, t);
@@ -3345,6 +3437,49 @@ mod tests {
     }
 
     #[test]
+    fn windows_broadcast_discovers_devices_and_preserves_unrelated_receivers() {
+        let mut m = Monitor::default();
+        let empty = m.follow_up_events(false, &Default::default(), true);
+        assert!(empty.discover_windows && empty.windows.is_empty());
+        assert!(empty.hid.pairs.is_empty());
+        let row = |key: &str, usb_id| Device {
+            key: key.into(),
+            usb_id,
+            percent: 81,
+            ..Default::default()
+        };
+        m.accept(
+            vec![
+                row("receiver", Some((1, 2))),
+                row("another", Some((3, 4))),
+                row("bt:first", None),
+                row("hsc:external", None),
+            ],
+            100,
+        );
+        let scan = m.follow_up_events(false, &Default::default(), true);
+        assert!(scan.discover_windows && scan.hid.pairs.is_empty());
+        assert_eq!(scan.windows.len(), 1);
+        assert!(scan.windows.contains_key("bt:first"));
+        let simultaneous = m.follow_up_events(false, &[(1, 2)].into(), true);
+        assert!(simultaneous.discover_windows);
+        assert_eq!(simultaneous.hid.pairs, [(1, 2)].into());
+        assert!(simultaneous.hid.untouched.contains("another"));
+        let rows = scan.complete(vec![row("bt:first", None), row("bt:new", None)]);
+        assert_eq!(rows.iter().filter(|d| d.replayed).count(), 3);
+        m.accept(rows, 110);
+        for key in ["receiver", "another", "hsc:external"] {
+            assert!(
+                m.devices
+                    .iter()
+                    .any(|d| d.key == key && d.live() && d.percent == 81)
+            );
+        }
+        assert!(m.devices.iter().any(|d| d.key == "bt:new" && d.live()));
+        assert!(!m.needs_confirmation(Feed::Standard));
+    }
+
+    #[test]
     fn a_single_radio_change_does_not_query_sibling_products() {
         let mut m = Monitor::default();
         for (id, key) in [((1, 2), "first"), ((3, 4), "second")] {
@@ -3360,6 +3495,18 @@ mod tests {
         assert_eq!(retry.hid.pairs, [(1, 2)].into());
         assert!(retry.hid.untouched.contains("second"));
         assert!(!retry.hid.untouched.contains("first"));
+        let discovery = m.follow_up_links(false, &[(5, 6)].into());
+        assert_eq!(discovery.hid.pairs, [(5, 6)].into());
+        assert_eq!(discovery.hid.untouched.len(), 2);
+        let rows = discovery.complete(vec![Device {
+            key: "new".into(),
+            usb_id: Some((5, 6)),
+            percent: 71,
+            ..Default::default()
+        }]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.iter().filter(|d| d.replayed).count(), 2);
+        assert!(rows.iter().any(|d| d.key == "new" && d.live()));
     }
     #[test]
     fn link_confirmation_is_per_device_and_does_not_confuse_input_with_recovery() {

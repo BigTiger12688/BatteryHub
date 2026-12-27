@@ -1,9 +1,10 @@
-//! Admission and accounting for background HID transactions. We acquire on
-//! the first control transfer, never on open or interrupt input. No report
-//! contents, product names or OS paths are retained.
+//! Admission and accounting for background HID transactions. An active route
+//! can reserve before opening its handle. Only transfers count as I/O.
+//! Interrupt input remains passive. No report contents or names are retained.
 use super::{DeviceInfo, custom, identity};
 use crate::{
     energy::{Interaction, PowerPolicy},
+    idle::GamePerformance,
     monitor::Settings,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,7 @@ struct Stats {
     until: Option<Instant>,
     last_attempt: Option<Instant>,
     urgent: bool,
-    game_defer_ms: u32,
+    game: Option<GamePerformance>,
     recent: bool,
     skipped: bool,
     observed: bool,
@@ -76,7 +77,10 @@ impl Stats {
         match mode {
             Interaction::Passive => 0,
             Interaction::Gentle => policy.max_deferral_ms,
-            Interaction::Normal => self.game_defer_ms.min(policy.max_deferral_ms),
+            Interaction::Normal => self
+                .game
+                .map_or(0, GamePerformance::defer_ms)
+                .min(policy.max_deferral_ms),
         }
     }
     fn can_delay(&self, now: Instant, manual: Option<Instant>) -> bool {
@@ -205,32 +209,38 @@ pub fn manual_refresh() {
 }
 /// User, warning, charging and confirmation priorities supersede a stable run.
 pub(super) fn adaptive_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
-    if policy.mode != crate::energy::Mode::Adaptive {
-        return None;
+    stream_timing(key, policy).map(|(limit, _)| limit)
+}
+impl State {
+    fn timing(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<(Duration, Duration)> {
+        if policy.mode != crate::energy::Mode::Adaptive {
+            return None;
+        }
+        let limit = self.adaptive?;
+        let meter = self.stats.get(key);
+        if meter.is_some_and(|m| !m.can_delay(now, self.manual)) {
+            return None;
+        }
+        let normal = limit.min(policy.idle_interval_sec.into()).min(15);
+        let game = meter
+            .and_then(|m| m.game)
+            .map_or(0, GamePerformance::query_seconds);
+        Some((Duration::from_secs(normal), Duration::from_secs(game)))
     }
-    let st = state();
-    let limit = st.adaptive?;
-    if st
-        .stats
-        .get(key)
-        .is_some_and(|m| !m.can_delay(Instant::now(), st.manual))
-    {
-        return None;
-    }
-    Some(Duration::from_secs(
-        limit.min(policy.idle_interval_sec.into()).min(15),
-    ))
+}
+pub(super) fn stream_timing(key: &str, policy: PowerPolicy) -> Option<(Duration, Duration)> {
+    state().timing(key, policy, Instant::now())
 }
 pub(crate) fn priority(
     key: &str,
     urgent: bool,
     recent: bool,
     policy: PowerPolicy,
-    game_defer_ms: u32,
+    game: Option<GamePerformance>,
 ) {
     if let Some(m) = state().stats.get_mut(key) {
         m.urgent = urgent;
-        m.game_defer_ms = game_defer_ms;
+        m.game = game;
         m.recent = recent;
         m.policy = policy;
         if urgent || policy.backoff_sec == 0 {
@@ -348,6 +358,7 @@ struct Batch {
     key: Option<String>,
     policy: PowerPolicy,
     started: Option<Instant>,
+    transferred: bool,
     decision: Option<Admission>,
     retries: u64,
     sends: u64,
@@ -369,6 +380,7 @@ impl Batch {
             key,
             policy,
             started: None,
+            transferred: false,
             decision: None,
             retries: 0,
             sends: 0,
@@ -406,7 +418,45 @@ impl Batch {
         }
         (Admission::Ready, wait)
     }
-    fn io(&mut self, write: bool) -> bool {
+    // A lease can precede a slow open or an input-aware wait. Respect a
+    // pause selected during that gap. Once an exchange has started, allow
+    // its reply and protocol cleanup to finish as one transaction.
+    fn cancelled_before_io(&mut self, waited: bool) -> bool {
+        if self.transferred || self.key.is_none() {
+            return false;
+        }
+        let cancelled = self.recheck(&mut state(), waited);
+        if cancelled && let Some(key) = self.key.as_deref() {
+            crate::energy::observe(key, crate::energy::Event::Skipped);
+        }
+        cancelled
+    }
+    fn recheck(&mut self, st: &mut State, waited: bool) -> bool {
+        let Some(key) = self.key.as_deref() else {
+            return false;
+        };
+        if st.prefs.get(key) == Some(&Interaction::Passive) {
+            st.in_flight.remove(&(self.remote, self.pair));
+            self.decision = Some(Admission::Pause);
+            self.started = None;
+            if let Some(m) = st.meter(key) {
+                m.observed = true;
+                m.policy = self.policy;
+                m.bluetooth = self.remote;
+                m.skipped |= !self.supplement;
+                m.record(Kind::Pause, None);
+                m.deferred += 1;
+            }
+            return true;
+        }
+        if waited && let Some(m) = st.stats.get_mut(key) {
+            m.record(Kind::Defer, None);
+            m.deferred += 1;
+        }
+        false
+    }
+    fn io(&mut self, transfer: Option<bool>) -> bool {
+        let reserved = self.decision == Some(Admission::Ready);
         if self.decision.is_none() {
             let (decision, wait) = self.enter(&mut state(), Instant::now());
             self.decision = Some(decision);
@@ -445,17 +495,7 @@ impl Batch {
                 && let Some(k) = self.key.as_ref()
             {
                 let waited = wait_for_input(self.pair, wait, k);
-                let mut st = state();
-                if waited && let Some(m) = st.stats.get_mut(k) {
-                    m.record(Kind::Defer, None);
-                    m.deferred += 1;
-                }
-                if st.prefs.get(k) == Some(&Interaction::Passive) {
-                    st.in_flight.remove(&(self.remote, self.pair));
-                    self.decision = Some(Admission::Pause);
-                    if let Some(m) = st.stats.get_mut(k) {
-                        m.skipped = true;
-                    }
+                if self.cancelled_before_io(waited) {
                     return false;
                 }
             }
@@ -464,8 +504,29 @@ impl Batch {
         if self.decision != Some(Admission::Ready) {
             return false;
         }
-        self.sends += u64::from(write);
+        if let Some(write) = transfer {
+            if reserved && self.cancelled_before_io(false) {
+                return false;
+            }
+            self.transferred = true;
+            self.sends += u64::from(write);
+        }
         true
+    }
+    fn cancel_supplement(&mut self, st: &mut State) {
+        if !self.supplement || self.started.is_none() || self.done {
+            return;
+        }
+        // Keep real send counts. A discontinued stream supplies no timing,
+        // success or failure evidence for the next normal reading.
+        self.done = true;
+        if let Some(m) = self.key.as_deref().and_then(|key| st.meter(key)) {
+            m.observed = true;
+            m.policy = self.policy;
+            m.sends += self.sends;
+            m.deferred += 1;
+            m.record(Kind::Defer, None);
+        }
     }
     fn finish(&mut self, key: Option<&str>, ok: bool) {
         let Some(start) = self.started else { return };
@@ -582,12 +643,19 @@ fn wait_for_input(pair: Product, limit: u32, key: &str) -> bool {
 pub(crate) struct Focus {
     pub pairs: BTreeSet<Product>,
     pub untouched: BTreeSet<String>,
+    pub inventory: bool,
 }
 pub(super) fn focused() -> bool {
     FOCUS.with_borrow(Option::is_some)
 }
+pub(super) fn refresh_inventory() -> bool {
+    FOCUS.with_borrow(|f| f.as_ref().is_none_or(|f| f.inventory))
+}
 pub(super) fn focus(target: Option<Focus>) {
     FOCUS.replace(target);
+}
+pub(super) fn targeted(pair: Product) -> bool {
+    FOCUS.with_borrow(|f| f.as_ref().is_none_or(|f| f.pairs.contains(&pair)))
 }
 pub(super) fn due(pair: Product, key: &str) -> bool {
     FOCUS.with_borrow(|f| {
@@ -715,6 +783,13 @@ pub(super) fn supplement(pair: Product, key: &str, policy: PowerPolicy) -> Guard
     b.supplement = true;
     scope(b)
 }
+pub(super) fn cancel_supplement() {
+    CURRENT.with_borrow_mut(|batch| {
+        if let Some(b) = batch {
+            b.cancel_supplement(&mut state());
+        }
+    });
+}
 // An inventory command belongs to the receiver, not to slot zero.
 pub(super) fn directory(info: &DeviceInfo) -> Guard {
     let pair = (info.vendor_id(), info.product_id());
@@ -738,7 +813,7 @@ fn admit(transfer: Option<bool>) -> bool {
     }
     CURRENT.with_borrow_mut(|b| {
         b.as_mut().is_none_or(|x| {
-            if !x.io(write) || !super::access::still_allowed() {
+            if !x.io(transfer) || !super::access::still_allowed() {
                 return false;
             }
             if !x.remote && transfer.is_some() {
@@ -827,11 +902,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn interrupted_supplement_counts_only_the_command_already_sent() {
+        let mut st = State::default();
+        let mut b = Batch::new((10, 52), String::new(), Some("stream"), Default::default());
+        b.supplement = true;
+        b.started = Some(Instant::now());
+        b.sends = 1;
+        b.cancel_supplement(&mut st);
+        b.cancel_supplement(&mut st);
+        let meter = &st.stats["stream"];
+        assert!(b.done);
+        assert_eq!((meter.sends, meter.deferred), (1, 1));
+        assert_eq!((meter.bad, meter.successes, meter.failures), (0, 0, 0));
+        assert!(meter.last_attempt.is_none() && !meter.skipped);
+    }
+
+    #[test]
+    fn pausing_between_reservation_and_transfer_releases_the_receiver_without_a_failure() {
+        for waited in [false, true] {
+            let mut st = State::default();
+            let pair = (0xEA11, 0xC010);
+            let mut pending = Batch::new(pair, String::new(), Some("pending"), Default::default());
+            let mut sibling = Batch::new(pair, String::new(), Some("sibling"), Default::default());
+            let now = Instant::now();
+            let (decision, _) = pending.enter(&mut st, now);
+            assert!(matches!(decision, Admission::Ready));
+            pending.decision = Some(decision);
+            pending.started = Some(now);
+            assert!(matches!(sibling.enter(&mut st, now).0, Admission::Busy));
+            st.prefs.insert("pending".into(), Interaction::Passive);
+            assert!(pending.recheck(&mut st, waited));
+            assert!(pending.started.is_none());
+            assert!(!pending.io(Some(true)));
+            let m = &st.stats["pending"];
+            assert!(m.skipped);
+            assert_eq!((m.failures, m.sends, m.deferred, m.bad), (0, 0, 1, 0));
+            assert!(matches!(sibling.enter(&mut st, now).0, Admission::Ready));
+        }
+    }
+
+    #[test]
     fn follow_up_filters_unrelated_routes_before_sending() {
         let mut f = Focus::default();
         f.pairs.insert((10, 20));
         f.untouched.insert("sibling".into());
         focus(Some(f));
+        assert!(!refresh_inventory());
+        assert!(targeted((10, 20)));
+        assert!(!targeted((11, 20)));
+        assert!(!targeted((10, 21)));
         let keys = ["sibling".to_owned(), "target".to_owned()];
         assert_eq!(
             shared_key((10, 20), &keys, Default::default()),
@@ -850,8 +969,18 @@ mod tests {
             assert_eq!(denied(), !expected);
             finish(None, true);
         }
+        focus(Some(Focus {
+            pairs: [(10, 20)].into(),
+            inventory: true,
+            ..Default::default()
+        }));
+        assert!(focused() && refresh_inventory());
+        assert!(targeted((10, 20)));
+        assert!(!targeted((11, 20)));
         focus(None);
+        assert!(refresh_inventory());
         assert!(due((11, 20), "other"));
+        assert!(targeted((11, 20)));
     }
     #[test]
     fn valid_multi_step_queries_are_not_backoff_evidence() {
@@ -984,9 +1113,56 @@ mod tests {
         assert!(m.until.is_none());
     }
     #[test]
+    fn stable_streams_honor_game_minima_without_slowing_changes_or_urgent_readings() {
+        use super::super::session::Stability;
+        use GamePerformance::*;
+        let mut st = State {
+            adaptive: Some(60),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let seconds = Duration::from_secs;
+        let mut policy = PowerPolicy::default();
+        let mut stable = Stability::default();
+        let period = |st: &State, state: &Stability<i32>, policy| {
+            state.stream_gap(seconds(5), st.timing("stream", policy, now))
+        };
+        st.meter("stream").unwrap().game = Some(Quiet);
+        for expected in [5, 5, 30, 30, 30] {
+            stable.observe(80, false);
+            assert_eq!(period(&st, &stable, policy), seconds(expected));
+        }
+        for (mode, expected) in [(Some(Balanced), 15), (None, 15), (Some(Quiet), 30)] {
+            st.meter("stream").unwrap().game = mode;
+            assert_eq!(period(&st, &stable, policy), seconds(expected));
+        }
+        st.meter("stream").unwrap().urgent = true;
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        st.meter("stream").unwrap().urgent = false;
+        st.manual = Some(now);
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        st.manual = None;
+        policy.mode = crate::energy::Mode::Normal;
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        policy.mode = crate::energy::Mode::Adaptive;
+        assert_eq!(
+            stable.stream_gap(seconds(75), st.timing("stream", policy, now)),
+            seconds(75)
+        );
+        stable.observe(79, false);
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        for _ in 0..6 {
+            stable.observe(79, true);
+        }
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        st.adaptive = None;
+        assert!(st.timing("stream", policy, now).is_none());
+    }
+
+    #[test]
     fn game_deferral_never_overrides_passive_mode_manual_refresh_or_a_smaller_cap() {
         let mut meter = Stats {
-            game_defer_ms: 600,
+            game: Some(GamePerformance::Quiet),
             ..Default::default()
         };
         let mut policy = PowerPolicy::default();

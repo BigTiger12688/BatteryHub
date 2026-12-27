@@ -66,6 +66,19 @@ pub(super) struct Rule {
 }
 
 type Endpoint = ((u16, u16, u16, u16), u16);
+#[derive(Default)]
+struct Endpoints {
+    readable: BTreeSet<Endpoint>,
+    busy: BTreeSet<Endpoint>,
+}
+impl Endpoints {
+    fn blocked(&self, endpoint: Endpoint) -> bool {
+        // A skipped copy of the same collection cannot make a second
+        // receiver a unique target. A different usage does not block it.
+        self.busy.contains(&endpoint)
+            || (self.readable.contains(&endpoint) && self.busy.iter().any(|e| e.0 == endpoint.0))
+    }
+}
 impl Rule {
     fn endpoint(&self) -> Endpoint {
         let layout = self.profile.layout();
@@ -466,7 +479,7 @@ impl Catalog {
     fn due<'a>(
         &mut self,
         rules: &'a [Rule],
-        present: &BTreeSet<Endpoint>,
+        present: &Endpoints,
         started: Instant,
         plan: &QueryPlan,
         force: crate::hid::Refresh,
@@ -474,9 +487,20 @@ impl Catalog {
     ) -> Vec<(Option<Instant>, &'a Rule)> {
         let mut pending = Vec::new();
         for r in rules {
+            if present.blocked(r.endpoint()) {
+                if !self.superseded(&r.id, started) && self.active(r) {
+                    let seen = known_ids.contains(&r.id) || self.cache.contains_key(&r.id);
+                    self.forget_runtime(&r.id);
+                    if seen {
+                        self.cache
+                            .insert(r.id.clone(), (started, r.profile.deferred_row(&r.id, true)));
+                    }
+                }
+                continue;
+            }
             // The remaining vendor collections of a composite receiver are
             // not proof that its battery endpoint is still attached.
-            if !present.contains(&r.endpoint()) {
+            if !present.readable.contains(&r.endpoint()) {
                 self.detached(r, started, known_ids.contains(&r.id));
                 continue;
             }
@@ -835,10 +859,19 @@ pub(super) fn due_rules<'a>(
     if rules.is_empty() {
         return Vec::new();
     }
-    let present: BTreeSet<_> = candidates(api)
+    let readable = candidates(api)
         .into_iter()
         .map(|c| (identity(c), c.release_number()))
         .collect();
+    let busy = crate::hid::discovery::unavailable(api)
+        .into_iter()
+        .map(|e| {
+            let (vid, pid) = e.product;
+            let (page, usage) = e.collection;
+            ((vid, pid, page, usage), e.release)
+        })
+        .collect();
+    let present = Endpoints { readable, busy };
     locked(|lib| {
         if !current() {
             return Ok(Vec::new());
@@ -951,6 +984,52 @@ mod tests {
     }
 
     #[test]
+    fn missing_collection_defers_only_its_known_rule_until_recovery() {
+        let mut lib = example_catalog();
+        let rules = lib.rules.clone();
+        let r = &rules[0];
+        let (id, release) = r.endpoint();
+        let plan = QueryPlan::default();
+        let start = Instant::now();
+        let next = start + Duration::from_secs(1);
+        let mut ports = Endpoints {
+            busy: [r.endpoint()].into(),
+            ..Default::default()
+        };
+        assert!(
+            lib.due(&rules, &ports, start, &plan, true.into(), &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(!lib.cache.contains_key(&r.id));
+        let known = [r.id.clone()].into();
+        let d = r.profile.decode(&r.id, &[1, 170, 69, 0]).unwrap();
+        lib.record_poll(r, start, Some(d), false, false);
+        for readable in [false, true] {
+            if readable {
+                ports.readable.insert(r.endpoint());
+            }
+            assert!(
+                lib.due(&rules, &ports, next, &plan, true.into(), &known)
+                    .is_empty()
+            );
+            let row = &lib.cache[&r.id].1;
+            assert!(row.poll_deferred && row.replayed && !row.live());
+            assert!(!lib.attempted.contains_key(&r.id));
+        }
+        ports.busy = [(id, release ^ 1)].into();
+        assert!(
+            lib.due(&rules, &ports, next, &plan, false.into(), &known)
+                .is_empty()
+        );
+        ports.busy.clear();
+        assert_eq!(
+            lib.due(&rules, &ports, next, &plan, false.into(), &known)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn sibling_collection_cannot_hold_a_missing_library_endpoint_or_delay_its_return() {
         let mut lib = example_catalog();
         let rules = lib.rules.clone();
@@ -970,7 +1049,10 @@ mod tests {
         ] {
             lib.forget_runtime(&r.id);
             lib.record_poll(r, start, Some(reading.clone()), false, false);
-            let complete = BTreeSet::from([r.endpoint(), other]);
+            let complete = Endpoints {
+                readable: [r.endpoint(), other].into(),
+                ..Default::default()
+            };
             assert!(
                 lib.due(&rules, &complete, now, &plan, false.into(), &known)
                     .is_empty()
@@ -979,7 +1061,10 @@ mod tests {
             assert!(
                 lib.due(
                     &rules,
-                    &BTreeSet::from([other]),
+                    &Endpoints {
+                        readable: [other].into(),
+                        ..Default::default()
+                    },
                     now,
                     &plan,
                     true.into(),

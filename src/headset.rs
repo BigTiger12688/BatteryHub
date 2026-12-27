@@ -204,16 +204,34 @@ pub(crate) fn append_with_fallback(
     devices: &mut Vec<Device>,
     missing: impl FnOnce() -> Vec<Device>,
 ) {
+    if let Some(snapshot) = inventory() {
+        snapshot.append(devices, missing);
+    }
+}
+
+pub(crate) struct Inventory(Option<Vec<u8>>);
+
+impl Inventory {
+    pub(crate) fn append(self, devices: &mut Vec<Device>, missing: impl FnOnce() -> Vec<Device>) {
+        apply_inventory(devices, self.0.as_deref(), missing);
+    }
+}
+
+// The optional external helper discovers and deduplicates all devices at
+// once. It cannot safely be restricted to an individual hotplug event.
+pub(crate) fn configured() -> bool {
+    env::var_os("BATTERYHUB_HEADSETCONTROL").is_some()
+}
+
+pub(crate) fn inventory() -> Option<Inventory> {
     // An absent setting disables this source. A configured helper that
     // failed to run cannot tell us that any headset was removed.
-    let Some(path) = env::var_os("BATTERYHUB_HEADSETCONTROL") else {
-        return;
-    };
+    let path = env::var_os("BATTERYHUB_HEADSETCONTROL")?;
     let data = installed(PathBuf::from(path)).and_then(|exe| {
         let _guard = RUN.try_lock().ok()?;
         read_battery(&exe).ok()
     });
-    apply_inventory(devices, data.as_deref(), missing);
+    Some(Inventory(data))
 }
 
 fn apply_inventory(

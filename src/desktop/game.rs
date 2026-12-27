@@ -186,16 +186,62 @@ fn active(mode: &str, detect: impl FnOnce() -> bool) -> bool {
     mode == "on" || (mode == "auto" && detect())
 }
 
+// Losing the foreground for a single observation is common when a game
+// switches video modes or briefly raises a launcher. Enter immediately, but
+// require a second clear sample before resuming alerts and desktop widgets.
+#[derive(Default)]
+struct AutoExit {
+    first_clear: Option<Instant>,
+}
+
+impl AutoExit {
+    fn sample(&mut self, playing: bool, full: bool, now: Instant) -> bool {
+        if playing && !full {
+            let since = *self.first_clear.get_or_insert(now);
+            if now.saturating_duration_since(since) < Duration::from_secs(1) {
+                return true;
+            }
+        }
+        self.first_clear = None;
+        full
+    }
+}
+
 pub(super) fn refresh(app: &AppHandle) -> bool {
     let rt = app.state::<Runtime>();
     let mode = rt.guard().settings.game_mode.clone();
-    let enabled = active(&mode, fullscreen);
+    apply(app, &mode, active(&mode, fullscreen))
+}
+
+// The foreground can become full screen between two watcher ticks. Delivery
+// paths can enter quiet mode immediately, but only the watcher confirms exit.
+pub(super) fn quiet(app: &AppHandle) -> bool {
+    let Some(rt) = app.try_state::<Runtime>() else {
+        return false;
+    };
+    if rt.game_active.load(Ordering::Acquire) {
+        return true;
+    }
+    let auto = rt.guard().settings.game_mode == "auto";
+    if auto && fullscreen() && apply(app, "auto", true) {
+        present(app);
+    }
+    rt.game_active.load(Ordering::Acquire)
+}
+
+fn apply(app: &AppHandle, mode: &str, enabled: bool) -> bool {
+    let rt = app.state::<Runtime>();
     {
         let m = rt.guard();
-        if mode != m.settings.game_mode || rt.game_active.swap(enabled, Ordering::AcqRel) == enabled
+        if rt.stopped.load(Ordering::Acquire)
+            || mode != m.settings.game_mode
+            || rt.game_active.swap(enabled, Ordering::AcqRel) == enabled
         {
             return false;
         }
+        // Cancel in-flight idle timers on entry and start fresh on exit.
+        // Neither transition requires a device scan or another battery query.
+        super::update_idle(&rt, &m);
         record(&rt, &m, enabled);
     }
     rt.reschedule();
@@ -218,13 +264,19 @@ pub(super) fn watch(app: AppHandle) {
     }
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
+        let mut exit = AutoExit::default();
         loop {
             thread::sleep(Duration::from_secs(1));
             if rt.stopped.load(Ordering::Acquire) || rt.game_epoch.load(Ordering::Acquire) != epoch
             {
                 break;
             }
-            if refresh(&app) {
+            let playing = rt.game_active.load(Ordering::Acquire);
+            let enabled = exit.sample(playing, fullscreen(), Instant::now());
+            if playing != enabled
+                && rt.game_epoch.load(Ordering::Acquire) == epoch
+                && apply(&app, "auto", enabled)
+            {
                 present(&app);
             }
         }
@@ -314,6 +366,33 @@ mod tests {
         assert!(active("on", || panic!()));
         assert!(active("auto", || true));
         assert!(!active("auto", || false));
+    }
+
+    #[test]
+    fn a_transient_loss_of_fullscreen_does_not_end_the_session() {
+        let start = Instant::now();
+        let mut exit = AutoExit::default();
+        let mut playing = false;
+        let mut changes = Vec::new();
+        for (ms, full) in [
+            (0, false),
+            (1000, true),
+            (2000, false),
+            (3000, true),
+            (4000, false),
+            (4500, false),
+            (5000, false),
+            (6000, false),
+            (7000, true),
+            (8000, false),
+        ] {
+            let next = exit.sample(playing, full, start + Duration::from_millis(ms));
+            if playing != next {
+                changes.push((ms, next));
+            }
+            playing = next;
+        }
+        assert_eq!(changes, [(1000, true), (5000, false), (7000, true)]);
     }
 
     #[test]

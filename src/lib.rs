@@ -145,6 +145,10 @@ pub struct Device {
     pub battery_identity: Option<String>,
     #[serde(skip)]
     pub usb_id: Option<(u16, u16)>,
+    /// Session-only discriminator for unavailable collections on a
+    /// composite receiver. Never used to select or authorize a command.
+    #[serde(skip)]
+    pub hid_route: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,6 +211,7 @@ impl Default for Device {
             input_id: None,
             battery_identity: None,
             usb_id: None,
+            hid_route: None,
             library_id: None,
             library_base: None,
             library_grace_base: None,
@@ -595,11 +600,20 @@ pub struct FollowUp {
     hid: hid::traffic::Focus,
     hid_keys: Vec<String>,
     windows: windows_devices::Targets,
+    discover_windows: bool,
 }
 impl FollowUp {
+    /// A physical change must update all listener registrations and discovery
+    /// metadata even when only part of the inventory needs an active query.
+    pub fn on_hotplug(mut self) -> Self {
+        self.hid.inventory = true;
+        self
+    }
+
     pub fn scan(mut self) -> Vec<Device> {
         let mut devices = Vec::new();
-        let windows = (!self.windows.is_empty()).then(|| {
+        let discover = self.discover_windows;
+        let windows = (discover || !self.windows.is_empty()).then(|| {
             let mut targets = self.windows.clone();
             targets.retain(|key, _| !key.starts_with("hsc:"));
             let headset: Vec<_> = self
@@ -609,12 +623,16 @@ impl FollowUp {
                 .cloned()
                 .collect();
             std::thread::spawn(move || {
-                let mut rows = if targets.is_empty() {
+                let mut rows = if !discover && targets.is_empty() {
                     vec![]
                 } else {
                     let keys = targets.keys().cloned().collect::<Vec<_>>();
-                    windows_devices::scan_for(targets)
-                        .unwrap_or_else(|| keys.into_iter().map(Device::deferred).collect())
+                    let result = if discover {
+                        windows_devices::try_scan()
+                    } else {
+                        windows_devices::scan_for(targets)
+                    };
+                    result.unwrap_or_else(|| keys.into_iter().map(Device::deferred).collect())
                 };
                 if !headset.is_empty() {
                     headset::append_with_fallback(&mut rows, || {
@@ -624,20 +642,25 @@ impl FollowUp {
                 rows
             })
         });
-        if !self.hid.pairs.is_empty() {
+        let hid = (!self.hid.pairs.is_empty()).then(|| {
             let focus = hid::traffic::Focus {
                 pairs: std::mem::take(&mut self.hid.pairs),
                 untouched: self.hid.untouched.clone(),
+                inventory: self.hid.inventory,
             };
-            devices.extend(hid::scan_focused(Some(focus)).with_fallback(|| {
+            hid::scan_focused(Some(focus))
+        });
+        let rows = windows.map(|worker| worker.join());
+        if let Some(hid) = hid {
+            devices.extend(hid.with_fallback(|| {
                 std::mem::take(&mut self.hid_keys)
                     .into_iter()
                     .map(Device::deferred)
                     .collect()
             }));
         }
-        if let Some(worker) = windows {
-            match worker.join() {
+        if let Some(rows) = rows {
+            match rows {
                 Ok(rows) => devices.extend(rows),
                 Err(_) => devices.extend(self.windows.keys().cloned().map(Device::deferred)),
             }
@@ -682,12 +705,14 @@ fn collect(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Ve
         devices.extend(crate::hid::poll_scheduled());
         devices.extend(crate::hid::custom::poll());
     }
-    devices.extend(
-        hid.join()
-            .unwrap_or_default()
-            .with_fallback(|| on_failure(InventorySource::Hid)),
-    );
-    headset::append_with_fallback(&mut devices, || on_failure(InventorySource::Headset));
+    let hid = hid.join().unwrap_or_default();
+    // Finish potentially blocking I/O before validating the HID snapshot.
+    // Keep native readings ahead of the optional helper for deduplication.
+    let headsets = headset::inventory();
+    devices.extend(hid.with_fallback(|| on_failure(InventorySource::Hid)));
+    if let Some(headsets) = headsets {
+        headsets.append(&mut devices, || on_failure(InventorySource::Headset));
+    }
     let mut devices = monitor::normalize(devices);
     if all {
         // Keep the same transition handling across consecutive --watch scans.

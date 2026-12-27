@@ -11,9 +11,11 @@ static TRACKED: Mutex<BTreeMap<ProductId, Device>> = Mutex::new(BTreeMap::new())
 pub(super) fn track_disconnect(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     if let Ok(mut last) = TRACKED.lock() {
         last.retain(|&(vid, pid), device| {
-            if api
-                .device_list()
-                .any(|c| c.vendor_id() == vid && c.product_id() == pid && !super::blocked(c))
+            if !super::traffic::targeted((vid, pid))
+                || super::absence(device) == super::Absence::Unavailable
+                || api
+                    .device_list()
+                    .any(|c| c.vendor_id() == vid && c.product_id() == pid && !super::blocked(c))
             {
                 return true;
             }
@@ -828,7 +830,7 @@ impl Route {
             s.library_id = Some(id.into())
         }
         if let Some(scan) = scan {
-            scan.identify(&s.key, id);
+            scan.identify(&s, id);
         }
         super::meter::result(info, 0, Some(&s));
         Some(s)
@@ -1017,11 +1019,21 @@ fn keep_receiver_replies(off: &mut FamilyMap) {
     off.retain(|_, row| row.radio_silent && !row.connected && !row.replayed);
 }
 fn hide_silent(live: &FamilyMap, off: &mut FamilyMap, last: &mut FamilyMap) {
+    // A partial check of one receiver says nothing about other receivers.
+    // Preserve the previous inventory and emit only evidence from this pass.
+    if super::traffic::focused() {
+        keep_receiver_replies(off);
+        off.retain(|key, _| !live.contains_key(key));
+        return;
+    }
     if live.is_empty() {
         keep_receiver_replies(off);
         return;
     }
     for (key, s) in last.iter() {
+        if super::absence(s) == super::Absence::Unavailable {
+            continue;
+        }
         off.entry(key.clone()).or_insert_with(|| s.clone());
     }
     off.retain(|key, _| !live.contains_key(key));
@@ -1038,7 +1050,7 @@ fn hide_silent(live: &FamilyMap, off: &mut FamilyMap, last: &mut FamilyMap) {
 pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     static LAST: Mutex<FamilyMap> = Mutex::new(BTreeMap::new());
     let mut families: BTreeMap<ProductId, Vec<Collection<'_>>> = BTreeMap::new();
-    for c in api.device_list() {
+    for c in super::poll_targets(api) {
         let id = (c.vendor_id(), c.product_id());
         if !super::blocked(c)
             && family_candidate(id.0, id.1)
@@ -1227,6 +1239,35 @@ mod tests {
         assert!(off.is_empty());
         hide_silent(&FamilyMap::new(), &mut off, &mut last);
         assert!(off.is_empty());
+    }
+
+    #[test]
+    fn partial_family_read_cannot_disconnect_an_untouched_receiver() {
+        use crate::hid::traffic::{Focus, focus};
+        let old = Device {
+            key: "untouched".into(),
+            percent: 52,
+            usb_id: Some((1, 2)),
+            ..Default::default()
+        };
+        let mut last = FamilyMap::from([(old.key.clone(), old.clone())]);
+        let mut off = FamilyMap::new();
+        let woke = Device {
+            key: "woke".into(),
+            percent: 67,
+            usb_id: Some((1, 3)),
+            ..Default::default()
+        };
+        let live = FamilyMap::from([(woke.key.clone(), woke)]);
+        let mut plan = Focus::default();
+        plan.pairs.insert((1, 3));
+        plan.untouched.insert(old.key.clone());
+        focus(Some(plan));
+        hide_silent(&live, &mut off, &mut last);
+        focus(None);
+        assert!(off.is_empty());
+        assert_eq!(last.len(), 1);
+        assert_eq!(last["untouched"], old);
     }
 
     #[test]

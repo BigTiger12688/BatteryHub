@@ -22,7 +22,7 @@ mod usb_installer;
 mod window_lifecycle;
 use batteryhub::{
     Device,
-    monitor::{Feed, Monitor, Preference, Settings, data_dir},
+    monitor::{Feed, LinkSchedule, Monitor, Preference, Settings, data_dir},
 };
 use chrono::Utc;
 pub use platform::{quit, repair_library, request_support};
@@ -94,20 +94,24 @@ pub(crate) fn game_quiet(app: &AppHandle) -> bool {
 }
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let (tray, pinned, hover, locale) = {
+    let render_tray = {
         let m = rt.guard();
+        battery_alerts::revalidate(app, &m);
         let hidden = game::hide_overlays(&rt, &m.settings);
         if rt.game_active.load(Ordering::Acquire) {
             game::record(&rt, &m, true);
         }
-        (
+        crate::shell_tray::stage(
+            app,
             crate::shell_tray::TrayState::from_monitor(&m),
             m.settings.pinned && !hidden,
             m.settings.hover && !rt.game_active.load(Ordering::Acquire),
             language(&m.settings),
         )
     };
-    crate::shell_tray::update(app, tray, pinned, hover, locale);
+    if render_tray {
+        crate::shell_tray::update(app);
+    }
     desk_bar::sync(app);
     let _ = app.emit("changed", ());
 }
@@ -140,8 +144,18 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     }
 }
 
+fn idle_minutes(m: &Monitor, playing: bool) -> u32 {
+    if m.demo || playing {
+        0
+    } else {
+        m.settings.idle_minutes
+    }
+}
+
 fn update_idle(rt: &Runtime, m: &Monitor) {
-    let minutes = if m.demo { 0 } else { m.settings.idle_minutes };
+    // A controller-only game need not produce keyboard, mouse or audio
+    // activity. Do not count game time towards an automatic disconnection.
+    let minutes = idle_minutes(m, rt.game_active.load(Ordering::Acquire));
     let devices = m.devices.iter().filter(|d| {
         !m.settings
             .devices
@@ -152,6 +166,19 @@ fn update_idle(rt: &Runtime, m: &Monitor) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .configure(minutes, devices);
+}
+
+#[test]
+fn game_suspends_idle_disconnect_without_replacing_the_preference() {
+    let mut m = Monitor::default();
+    for minutes in [0, 10, 15, 30, 60] {
+        m.settings.idle_minutes = minutes;
+        assert_eq!(idle_minutes(&m, false), minutes);
+        assert_eq!(idle_minutes(&m, true), 0);
+        assert_eq!(idle_minutes(&m, false), minutes);
+    }
+    m.demo = true;
+    assert_eq!(idle_minutes(&m, false), 0);
 }
 
 fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool) {
@@ -187,43 +214,32 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
     }
 }
 
-// The idle floor applies to full discovery only. Link retries and disconnect
-// confirmations are targeted, and cannot postpone the regular inventory.
-fn standard_deadline(
-    inventory: Instant,
+// Only retime the full inventory. LinkSchedule owns independent deadlines,
+// including those that happened to coincide with the old scan.
+fn revise_inventory(
     now: Instant,
-    regular: Duration,
-    confirming: bool,
-    retrying: bool,
+    inventory: Instant,
+    candidate: Instant,
+    reschedule: bool,
 ) -> Instant {
-    if confirming {
-        inventory.min(now + Duration::from_secs(2))
-    } else if retrying {
-        inventory.min(now + regular.min(Duration::from_secs(15)))
+    if reschedule && inventory > now {
+        candidate
     } else {
-        inventory
+        inventory.min(candidate)
     }
 }
 
 #[test]
-fn idle_inventory_never_delays_or_restarts_targeted_link_checks() {
-    let now = Instant::now();
-    let sec = Duration::from_secs(1);
-    let due = |inventory, regular, confirming, retrying| {
-        standard_deadline(
-            now + sec * inventory,
-            now,
-            sec * regular,
-            confirming,
-            retrying,
-        )
-    };
-    assert_eq!(due(120, 60, false, false), now + sec * 120);
-    assert_eq!(due(120, 60, false, true), now + sec * 15);
-    assert_eq!(due(120, 5, false, true), now + sec * 5);
-    assert_eq!(due(120, 60, true, true), now + sec * 2);
-    assert_eq!(due(1, 60, true, true), now + sec);
-    assert_eq!(due(0, 60, false, true), now);
+fn retiming_from_last_scan_keeps_pending_work_and_does_not_restart_the_clock() {
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    let adjust =
+        |now, candidate, reschedule| revise_inventory(at(now), at(60), at(candidate), reschedule);
+    assert_eq!(adjust(20, 120, true), at(120));
+    assert_eq!(adjust(60, 120, true), at(60));
+    assert_eq!(adjust(12, 30, true), at(30));
+    assert_eq!(adjust(20, 120, false), at(60));
+    assert_eq!(adjust(20, 15, false), at(15));
 }
 
 fn poller(app: AppHandle, feed: Feed) {
@@ -236,9 +252,9 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut budget_revision = 0;
         let mut next = Instant::now();
         let mut normal_deadline = next;
-        let mut standard_anchor = None;
+        let mut standard_anchor: Option<Instant> = None;
         let mut inventory_due = next;
-        let mut wake_check = false;
+        let mut link_schedule = LinkSchedule::default();
         let mut revision = 0;
         let mut manual = 0;
         let mut hardware = batteryhub::hid::hotplug_revision();
@@ -260,52 +276,46 @@ fn poller(app: AppHandle, feed: Feed) {
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
                 let active = rt.game_active.load(Ordering::Acquire);
-                budget.update_game(now, &rt.guard(), feed, active);
-                if let Some((last, base)) = standard_anchor {
-                    // Only a game-policy change may lengthen a regular scan.
-                    // Keep earlier connection checks, hotplug and manual requests.
-                    let due = last + budget.delay(feed, base);
-                    if reschedule && next == inventory_due && active {
-                        inventory_due = due;
-                        next = due;
-                    } else {
-                        inventory_due = inventory_due.min(due);
-                        next = next.min(inventory_due);
-                    }
-                }
-                if (was && !budget.conserving) || (reschedule && !active) {
-                    // A passive charging notification restores normal cadence,
-                    // but is not itself a reason to wake other peripherals.
+                let m = rt.guard();
+                budget.update_game(now, &m, feed, active);
+                if let Some(last) = standard_anchor {
+                    let base = Duration::from_secs(m.settings.interval);
+                    inventory_due = revise_inventory(
+                        now,
+                        inventory_due,
+                        last + budget.delay(feed, base),
+                        reschedule,
+                    );
+                } else if (was && !budget.conserving) || reschedule {
+                    // Re-evaluate device-specific deadlines. Admission still
+                    // checks each receiver and never forces an early query.
                     next = next.min(normal_deadline)
                 }
             }
-            let (changed, retry) = if feed == Feed::Standard {
+            let changed = if feed == Feed::Standard {
+                let resumed = watch_input && wake.resumed();
                 let mut m = rt.guard();
                 let recovered = batteryhub::activity::changed() && m.reconcile_activity();
                 let expired = m.expire_sleep_holds(Utc::now().timestamp());
-                (recovered || expired, m.take_link_wake())
+                next = link_schedule.next(&mut m, Instant::now(), resumed, inventory_due);
+                recovered || expired
             } else {
-                (false, false)
+                false
             };
             if changed {
                 present(&app);
-            }
-            let resumed = watch_input && wake.resumed();
-            if resumed || retry {
-                // Global idle/resume is only a retry hint. Per-device activity
-                // can restore a link even when the PC was never idle.
-                wake_check |= resumed && !retry;
-                next = next.min(Instant::now() + Duration::from_millis(400));
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
             let requested = rt.manual.load(Ordering::Relaxed);
             let attached = batteryhub::hid::hotplug_revision();
             // Reconsider offline rules immediately on hotplug, but do not
             // grant manual-refresh priority to an automatic background scan.
-            let force = requested != manual || hardware != attached;
+            let manual_refresh = requested != manual;
+            let force = manual_refresh || hardware != attached;
             // Consume coalesced device events even when a refresh or a timer
             // already requires a scan. A short circuit here runs it twice.
             let device_changed = feed == Feed::Standard && batteryhub::hid::take_change();
+            let windows_changed = feed == Feed::Standard && batteryhub::hid::take_windows_change();
             let links = if feed == Feed::Standard {
                 batteryhub::hid::take_link_changes()
             } else {
@@ -316,6 +326,7 @@ fn poller(app: AppHandle, feed: Feed) {
                 && !force
                 && Instant::now() < next
                 && !device_changed
+                && !windows_changed
                 && links.is_empty()
                 && !hint
             {
@@ -347,11 +358,10 @@ fn poller(app: AppHandle, feed: Feed) {
                 );
                 continue;
             }
-            let triggers = batteryhub::hid::Refresh::since(
-                requested != manual || (feed == Feed::Scheduled && tick != revision),
-                hardware,
-                attached,
-            );
+            // Settings and rule edits invalidate selection, not every
+            // receiver's physical query deadline. Only the refresh button
+            // gives all devices immediate priority.
+            let triggers = batteryhub::hid::Refresh::since(manual_refresh, hardware, attached);
             manual = requested;
             hardware = attached;
             let reconfigured = tick != revision;
@@ -370,13 +380,29 @@ fn poller(app: AppHandle, feed: Feed) {
             } else {
                 budget.plan(&rt.guard(), feed)
             };
-            let early = feed == Feed::Standard
-                && !force
+            let between_scans = feed == Feed::Standard
+                && !manual_refresh
                 && !reconfigured
                 && !device_changed
                 && start < inventory_due;
-            let targets = early.then(|| rt.guard().follow_up_links(wake_check, &links));
-            wake_check = false;
+            let targets = if between_scans && force {
+                // Resolve receiver and cable relationships without holding the
+                // monitor lock. Unknown or missed changes require a full pass.
+                triggers.inventory_targets().map(|mut products| {
+                    products.extend(links.iter().copied());
+                    link_schedule
+                        .plan(&rt.guard(), start, &products, true)
+                        .on_hotplug()
+                })
+            } else if between_scans && (!windows_changed || batteryhub::hid::same_hid_inventory()) {
+                Some(link_schedule.plan(&rt.guard(), start, &links, windows_changed))
+            } else {
+                None
+            };
+            let early = targets.is_some();
+            if feed == Feed::Standard && !early {
+                link_schedule.inventory(start);
+            }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => targets.map_or_else(
                     || batteryhub::scan_inventory(|source| rt.guard().deferred_inventory(source)),
@@ -431,9 +457,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 // routes. It must not move the next normal scan in either direction.
                 let anchor = Instant::now();
                 if !early {
-                    standard_anchor = Some((anchor, regular));
+                    standard_anchor = Some(anchor);
                     inventory_due = anchor + period;
-                    normal_deadline = anchor + regular;
                 }
                 for d in m
                     .devices
@@ -442,13 +467,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 {
                     batteryhub::energy::cadence(&d.key, regular, period);
                 }
-                next = standard_deadline(
-                    inventory_due,
-                    anchor,
-                    regular,
-                    confirming,
-                    m.needs_link_retry(),
-                );
+                // Reconcile per-route timers at the top of the loop, including
+                // new hints received while the previous scan was in flight.
                 continue;
             }
             drop(m);
@@ -511,24 +531,28 @@ fn view_preference(settings: &Settings, key: &str, hover: bool) -> Value {
 }
 
 #[tauri::command]
-fn snapshot(
+async fn snapshot(
+    app: AppHandle,
+    detail_key: Option<String>,
+    page: Option<String>,
+) -> Result<Value, String> {
+    // Shell and Task Scheduler queries may block or pump COM messages.
+    // Keep those calls and snapshot serialization off the window thread.
+    background(move || Ok(snapshot_data(app.state(), app.state(), detail_key, page))).await
+}
+
+fn snapshot_data(
     state: State<'_, Runtime>,
     bar: State<'_, desk_bar::Bar>,
     detail_key: Option<String>,
     page: Option<String>,
 ) -> Value {
     let need_startup = page.as_deref().is_none_or(|p| p == "settings");
-    let startup = if !need_startup || state.guard().demo {
-        "off"
+    let (startup, startup_path) = if !need_startup || state.guard().demo {
+        ("off", None)
     } else {
         platform::startup_status()
     };
-    #[cfg(not(feature = "ms-store"))]
-    let startup_path = need_startup
-        .then(platform::autostart::startup_path)
-        .flatten();
-    #[cfg(feature = "ms-store")]
-    let startup_path: Option<String> = None;
     let m = state.guard();
     let locale = language(&m.settings);
     let now = if m.demo {
@@ -657,7 +681,7 @@ fn snapshot(
     if !hover && (need_startup || detail_key.as_deref().is_some_and(|key| !key.is_empty())) {
         result["taskbarLight"] = json!(crate::shell_tray::tray_light());
     }
-    if !hover && need_startup {
+    if page.as_deref().is_none_or(|p| p == "game") {
         result["gameSession"] = game::session(&state);
         result["gameOverlay"] = bar.game_status();
     }
@@ -1127,16 +1151,9 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
     if patch.get("language").is_some() {
         sponsor::language_changed(&app, &state.locale());
     }
-    if [
-        "experimental",
-        "playstation_full_reports",
-        "ignored",
-        "interval",
-        "idle_minutes",
-        "adaptive_poll",
-    ]
-    .iter()
-    .any(|k| patch.get(k).is_some())
+    if ["experimental", "playstation_full_reports", "ignored"]
+        .iter()
+        .any(|k| patch.get(k).is_some())
     {
         state.request()
     }
@@ -1144,7 +1161,10 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
         game::refresh(&app);
         game::watch(app.clone());
     }
-    if patch.get("game_performance").is_some() {
+    if ["game_performance", "interval", "adaptive_poll"]
+        .iter()
+        .any(|k| patch.get(k).is_some())
+    {
         state.reschedule();
     }
     let active_sound = if state.game_active.load(Ordering::Acquire) {
@@ -1232,7 +1252,7 @@ fn device(
     m.persist(true);
     let error = m.error.clone();
     drop(m);
-    if changed || patch.get("keep_connected").is_some() {
+    if changed {
         state.request()
     }
     present(&app);

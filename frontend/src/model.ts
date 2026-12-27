@@ -373,3 +373,11 @@ export async function call<T = void>(command: string, data: Record<string, unkno
 export function action<T = void>(name: string, data: Record<string, unknown> = {}): Promise<T> {
   return call<T>("action", { name, data })
 }
+
+// F5 refreshes hardware, not the WebView. A held key must not continuously
+// invalidate receiver sessions, even after the first scan has finished.
+export function refreshShortcut(event: KeyboardEvent) {
+  if (event.key !== "F5" || event.defaultPrevented) return
+  event.preventDefault()
+  if (!event.repeat && !event.isComposing && !document.hidden) void action("refresh")
+}

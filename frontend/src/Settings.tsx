@@ -6,7 +6,7 @@ import { CardStudio, type CardEntry } from "./CardStudio"
 import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { ThemePicker } from "./ThemePicker"
-import { TraySettings, GameSettings, type TrayView } from "./Personalization"
+import { TraySettings, type TrayView } from "./Personalization"
 import { SoundSettings, SoundShortcut } from "./SoundSettings"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
@@ -930,7 +930,7 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
   )
 }
 
-export type SettingsTarget = CardEntry | { key: string; target: "position" }
+export type SettingsTarget = CardEntry | { key: string; target: "position" } | { target: "game-sound" }
 
 export function SettingsPage({
   snap,
@@ -948,16 +948,23 @@ export function SettingsPage({
   save: (patch: Partial<Settings>) => Promise<void>
 }) {
   const [pending, setPending] = useState("")
-  const [tab, setTab] = useState(!entry ? "general" : entry.target === "position" ? "tray" : "cards")
+  const [tab, setTab] = useState(!entry ? "general" : entry.target === "game-sound" ? "sounds"
+    : entry.target === "position" ? "tray" : "cards")
+  const [soundFocus, setSoundFocus] = useState<"game_sound" | "normal_sound" | undefined>(
+    entry?.target === "game-sound" ? "game_sound" : undefined)
   const [trayView, setTrayView] = useState<TrayView>(() => entry?.target === "position"
     ? { section: "devices", focus: { key: entry.key, panel: "position" } }
     : { section: "icons" })
-  const [cardEntry, setCardEntry] = useState<CardEntry | undefined>(entry?.target === "position" ? undefined : entry)
+  const [cardEntry, setCardEntry] = useState<CardEntry | undefined>(
+    entry?.target === "position" || entry?.target === "game-sound" ? undefined : entry)
   useEffect(() => {
     if (entry?.target === "position") {
       setCardEntry(undefined)
       setTrayView({ section: "devices", focus: { key: entry.key, panel: "position" } })
       setTab("tray")
+    } else if (entry?.target === "game-sound") {
+      setSoundFocus("game_sound")
+      setTab("sounds")
     } else if (entry) {
       setCardEntry(entry)
       setTab("cards")
@@ -1000,15 +1007,16 @@ export function SettingsPage({
       hoverRules={<HoverRules snap={snap} change={change} />} />],
     ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
       snap={snap} session={cards} entry={cardEntry} />],
-    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} save={save}
-      soundLink={<SoundShortcut field="game_sound" settings={snap.settings} open={()=>setTab("sounds")} />} />],
-    ["sounds", t("提示声音"), <SoundSettings snap={snap} save={save} />],
+    ["sounds", t("提示声音"), <SoundSettings snap={snap} save={save} focusField={soundFocus} />],
     [
       "levels",
       t("低电提醒"),
       <LevelSettings
         quiet={!!snap.gameActive}
-        soundLink={<SoundShortcut field="normal_sound" settings={snap.settings} open={()=>setTab("sounds")} />}
+        soundLink={<SoundShortcut field="normal_sound" settings={snap.settings} open={() => {
+          setSoundFocus("normal_sound")
+          setTab("sounds")
+        }} />}
         settings={snap.settings}
         change={change}
         device={snap.devices.find((d) => !d.pref.hidden && d.live)}
@@ -1048,6 +1056,7 @@ export function SettingsPage({
       <Tabs variant="secondary" className="settings-tabs w-full min-w-0"
         selectedKey={tab} onSelectionChange={key => {
           setCardEntry(undefined)
+          setSoundFocus(undefined)
           setTab(String(key))
         }}>
         <Tabs.ListContainer className="max-w-full">

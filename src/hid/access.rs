@@ -331,6 +331,27 @@ mod tests {
         }
         assert!(live > 0);
         assert_eq!(diagnostics()["probes"], serde_json::json!([]));
+        // A confirmation for a different receiver must not open even a
+        // read-only handle or consume a pending frame on these devices.
+        let inventory_io = || {
+            api.device_list()
+                .map(product)
+                .map(|id| {
+                    let c = counters(id).unwrap_or_default();
+                    (id, (c.opens, c.reads, c.writes))
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let before = inventory_io();
+        let mut focus = super::super::traffic::Focus::default();
+        let absent = (1..=u16::MAX)
+            .map(|pid| (0xfffe, pid))
+            .find(|pair| !before.contains_key(pair))
+            .unwrap();
+        focus.pairs.insert(absent);
+        let pass = super::super::scan_focused(Some(focus));
+        assert!(pass.complete && pass.rows.is_empty());
+        assert_eq!(inventory_io(), before);
         safety::set_experimental(false);
         configure(&[]);
     }

@@ -1,6 +1,6 @@
 //! Serialize battery alerts from all polling threads. A separate, non-activating
 //! webview is created on demand and retired after a burst of alerts.
-use super::{Runtime, alert_placement, language, reveal};
+use super::{Runtime, alert_placement, game::quiet, language, reveal};
 use batteryhub::{
     Device,
     alerts::{Alert, Severity, fully_charged, part_reading},
@@ -105,7 +105,7 @@ impl Notice {
         if !device.live() || !settings.visible(device) {
             return false;
         }
-        let pref = settings.pref(&device.key);
+        let pref = settings.devices.get(&device.key);
         match self.event {
             Alert::LikelyFull => settings.full && device.inferred_full && !fully_charged(device),
             Alert::Full => settings.full && fully_charged(device),
@@ -113,14 +113,15 @@ impl Notice {
                 device.charging
                     && device.level.is_empty()
                     && !fully_charged(device)
-                    && (1..100).contains(&pref.charge_limit)
-                    && device.percent >= pref.charge_limit
+                    && pref.is_some_and(|p| {
+                        (1..100).contains(&p.charge_limit) && device.percent >= p.charge_limit
+                    })
             }
             event => {
                 if device.charging
                     || fully_charged(device)
                     || !settings.low_alerts
-                    || pref.levels == Some([0; 3])
+                    || pref.is_some_and(|p| p.levels == Some([0; 3]))
                 {
                     return false;
                 }
@@ -163,12 +164,23 @@ impl Notice {
         Some(notice)
     }
 
+    pub(super) fn sound_event(&self, m: &Monitor) -> Option<(&str, Alert)> {
+        if self.preview {
+            return None;
+        }
+        self.current(m)?;
+        Some((&self.key, self.event))
+    }
+
     fn native(self, app: &AppHandle) {
-        // This can be reached after a cold window has timed out, well after
-        // the initial policy check. Never turn suppression into a balloon.
-        if !self.preview
-            && let Some(notice) = defer(app, self)
-        {
+        if self.preview {
+            return;
+        }
+        // A cold window may have timed out after the device was plugged
+        // in, hidden or removed. Release the monitor before checking focus.
+        let rt = app.state::<Runtime>();
+        let current = self.current(&rt.guard());
+        if let Some(notice) = current.and_then(|notice| defer(app, notice)) {
             crate::shell_tray::battery_notification(app, &notice.title, &notice.fallback);
         }
     }
@@ -285,6 +297,30 @@ impl Pending {
         }
     }
 
+    fn dismiss(&mut self, preview_only: bool) {
+        if preview_only && !self.notice.preview {
+            return;
+        }
+        // A sample can still be loading when a real warning arrives. In
+        // that case there won't be a visible card to send Finished for.
+        if matches!(self.phase, Phase::Loading | Phase::Presenting) {
+            let _ = self.suppress();
+        } else {
+            self.finish(false);
+        }
+    }
+
+    fn revalidate(&mut self, m: &Monitor) {
+        // A device may start charging, disconnect, or be muted while the
+        // WebView is starting or the pointer is keeping this card open.
+        if !self.notice.preview
+            && !matches!(self.phase, Phase::Finished | Phase::Suppressed)
+            && self.notice.current(m).is_none()
+        {
+            self.dismiss(false);
+        }
+    }
+
     fn presented(&mut self, shown: bool) {
         // A game or dismissal can interrupt the nested Windows message loop.
         if self.phase == Phase::Presenting {
@@ -300,47 +336,48 @@ impl Pending {
     }
 }
 
-// The foreground can become full screen between two watcher ticks. Check
-// again on the delivery path, before creating a window or native notification.
-fn quiet(app: &AppHandle) -> bool {
-    let Some(rt) = app.try_state::<Runtime>() else {
-        return false;
-    };
-    if rt.game_active.load(Ordering::Acquire) {
-        return true;
+fn move_to_quiet_queue(held: &mut Vec<Notice>, interrupted: Option<Notice>, waiting: Vec<Notice>) {
+    // The card already on screen is oldest. A newer state of the same
+    // component may have arrived just as the game started.
+    let recent = std::mem::take(held);
+    for notice in interrupted.into_iter().chain(waiting).chain(recent) {
+        if !notice.preview {
+            hold(held, notice);
+        }
     }
-    let auto = rt.guard().settings.game_mode == "auto";
-    if auto && super::game::refresh(app) {
-        super::present(app);
-    }
-    rt.game_active.load(Ordering::Acquire)
 }
 
-fn suppress_pending(app: &AppHandle) {
+fn suppress_pending(app: &AppHandle, expected: Option<u32>) {
+    let queue = app.state::<Queue>();
+    // Resume must see the entire hand-off or leave it to the normal display
+    // worker. Never take cards out of the waiting queue and then drop them
+    // because game mode changed in the middle of the move.
+    let mut held = queue.deferred.lock().unwrap_or_else(|e| e.into_inner());
+    if !app.state::<Runtime>().game_active.load(Ordering::Acquire) {
+        return;
+    }
     let display = app.state::<Display>();
     let interrupted = display
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_mut()
+        .filter(|p| expected.is_none_or(|id| id == p.id))
         .and_then(Pending::suppress);
-    if let Some(notice) = interrupted {
-        let _ = defer(app, notice);
-    }
+    let waiting = if expected.is_none() {
+        std::mem::take(&mut *queue.waiting.lock().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        Vec::new()
+    };
+    move_to_quiet_queue(&mut held, interrupted, waiting);
 }
 
 pub(super) fn suspend(app: &AppHandle) {
     if !app.state::<Runtime>().game_active.load(Ordering::Acquire) {
         return;
     }
-    suppress_pending(app);
+    suppress_pending(app, None);
     crate::shell_tray::dismiss_notification(app);
-    // Dismiss samples and revalidate real warnings once the game ends.
-    let queue = app.state::<Queue>();
-    let waiting = std::mem::take(&mut *queue.waiting.lock().unwrap_or_else(|e| e.into_inner()));
-    for notice in waiting {
-        let _ = defer(app, notice);
-    }
 }
 
 fn defer(app: &AppHandle, notice: Notice) -> Option<Notice> {
@@ -375,10 +412,16 @@ fn hold(held: &mut Vec<Notice>, notice: Notice) {
 
 pub(super) fn resume(app: &AppHandle) {
     let queue = app.state::<Queue>();
-    let mut held = std::mem::take(&mut *queue.deferred.lock().unwrap_or_else(|e| e.into_inner()));
+    let rt = app.state::<Runtime>();
+    let mut held = {
+        let mut pending = queue.deferred.lock().unwrap_or_else(|e| e.into_inner());
+        if rt.game_active.load(Ordering::Acquire) {
+            return;
+        }
+        std::mem::take(&mut *pending)
+    };
     // Revalidate the most urgent notification using current readings. Don't
     // replay an entire session's alerts, or a warning for a removed device.
-    let rt = app.state::<Runtime>();
     let m = rt.guard();
     let next = held.drain(..).find_map(|n| n.current(&m));
     drop(m);
@@ -393,15 +436,7 @@ pub(super) fn play_new(app: &AppHandle, notices: &[Notice]) {
     if notices.is_empty() {
         return;
     }
-    let game = quiet(app);
-    super::sounds::on_alerts(
-        app,
-        notices
-            .iter()
-            .filter(|n| !n.preview)
-            .map(|n| (n.key.as_str(), n.event)),
-        game,
-    );
+    super::sounds::on_alerts(app, notices, quiet(app));
 }
 pub(super) fn submit(app: &AppHandle, notice: Notice) {
     let Some(notice) = defer(app, notice) else {
@@ -428,10 +463,18 @@ pub(super) fn submit(app: &AppHandle, notice: Notice) {
 pub(super) fn close_current(app: &AppHandle, preview_only: bool) {
     let display = app.state::<Display>();
     let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(current) = guard.as_mut()
-        && (!preview_only || current.notice.preview)
+    if let Some(current) = guard.as_mut() {
+        current.dismiss(preview_only);
+    }
+}
+
+// Always acquire the monitor before the display lock, as in take(). The
+// worker hides the window outside both locks after receiving the signal.
+pub(super) fn revalidate(app: &AppHandle, m: &Monitor) {
+    if let Some(display) = app.try_state::<Display>()
+        && let Some(current) = display.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
     {
-        current.finish(false);
+        current.revalidate(m);
     }
 }
 
@@ -477,7 +520,7 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             // A synchronous window call may re-enter an event handler. Check
             // permission on both sides and never hold Display across Win32.
             if quiet(window.app_handle()) {
-                suppress_pending(window.app_handle());
+                suppress_pending(window.app_handle(), Some(id));
             }
             let presenting = display
                 .0
@@ -491,7 +534,7 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             let shown = (90..=300).contains(&height)
                 && alert_placement::place(&window, WIDTH, height, true);
             if quiet(window.app_handle()) {
-                suppress_pending(window.app_handle());
+                suppress_pending(window.app_handle(), Some(id));
             }
             let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(current) = guard.as_mut().filter(|p| p.id == id) {
@@ -533,6 +576,16 @@ fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
     let state = app.state::<Display>();
     let (tx, rx) = mpsc::channel();
+    // Close the gap between removing a queued card and publishing it as
+    // pending. After publication, present() validates subsequent changes.
+    let rt = (!notice.preview).then(|| app.state::<Runtime>());
+    let monitor = rt.as_ref().map(|r| r.guard());
+    if let Some(m) = &monitor {
+        let Some(updated) = notice.current(m) else {
+            return false;
+        };
+        notice = updated;
+    }
     notice.card["id"] = id.into();
     *state.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
         id,
@@ -541,6 +594,7 @@ fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
         phase: Phase::Loading,
         height: 0,
     });
+    drop(monitor);
     let win = window(app).ok();
     let shown =
         win.is_some() && matches!(rx.recv_timeout(Duration::from_secs(8)), Ok(Signal::Shown));
@@ -568,14 +622,28 @@ fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
     shown
 }
 
-fn take(app: &AppHandle) -> Option<Notice> {
-    let queue = app.state::<Queue>();
-    let mut waiting = queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
-    if waiting.is_empty() {
-        None
-    } else {
-        Some(waiting.remove(0))
+fn next_valid(waiting: &mut Vec<Notice>, m: &Monitor) -> Option<Notice> {
+    while !waiting.is_empty() {
+        let notice = waiting.remove(0);
+        if notice.preview {
+            return Some(notice);
+        }
+        if let Some(current) = notice.current(m) {
+            // Only coalesce lower-priority cards from this same snapshot.
+            // Never erase a newer emergency arriving after validation.
+            waiting.retain(|n| n.key != current.key);
+            return Some(current);
+        }
     }
+    None
+}
+
+fn take(app: &AppHandle) -> Option<Notice> {
+    let rt = app.state::<Runtime>();
+    let queue = app.state::<Queue>();
+    let m = rt.guard();
+    let mut waiting = queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
+    next_valid(&mut waiting, &m)
 }
 
 pub(super) fn start(app: &AppHandle) {
@@ -591,26 +659,10 @@ pub(super) fn start(app: &AppHandle) {
         let mut id = 0u32;
         while rx.recv().is_ok() {
             loop {
-                while let Some(mut notice) = take(&app) {
+                while let Some(notice) = take(&app) {
                     let rt = app.state::<Runtime>();
                     if rt.stopped.load(std::sync::atomic::Ordering::Acquire) {
                         return;
-                    }
-                    if !notice.preview {
-                        // Another poll or a settings change may invalidate a queued warning.
-                        let m = rt.guard();
-                        let Some(current) = notice.current(&m) else {
-                            continue;
-                        };
-                        drop(m);
-                        notice = current;
-                        // The queue is priority-sorted. Merge lower-priority
-                        // pending events only after validating the winner.
-                        app.state::<Queue>()
-                            .waiting
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .retain(|n| n.key != notice.key);
                     }
                     let Some(notice) = defer(&app, notice) else {
                         continue;
@@ -653,6 +705,72 @@ mod tests {
     }
 
     #[test]
+    fn charging_removal_and_mute_withdraw_stale_cards_but_not_previews() {
+        for phase in [Phase::Loading, Phase::Presenting, Phase::Visible] {
+            for scenario in 0..4 {
+                let mut m = Monitor::default();
+                let d = Device {
+                    key: "radio".into(),
+                    connected: true,
+                    percent: 14,
+                    ..Default::default()
+                };
+                let (mut p, rx) = pending_card(Alert::Low, phase);
+                p.notice = Notice::new("en", &m.settings, &d, Alert::Low);
+                m.devices.push(d);
+                assert_eq!(p.notice.sound_event(&m), Some(("radio", Alert::Low)));
+                p.revalidate(&m);
+                m.devices[0].percent = 13;
+                p.revalidate(&m);
+                assert_eq!(p.phase, phase);
+                assert!(rx.try_recv().is_err());
+                match scenario {
+                    0 => m.devices[0].charging = true,
+                    1 => m.devices.clear(),
+                    2 => m.settings.edit("radio").hidden = true,
+                    _ => m.settings.low_alerts = false,
+                }
+                p.notice.preview = true;
+                p.revalidate(&m);
+                assert_eq!(p.phase, phase);
+                p.notice.preview = false;
+                assert!(p.notice.sound_event(&m).is_none());
+                p.revalidate(&m);
+                p.presented(true);
+                p.revalidate(&m);
+                let expected = if phase == Phase::Visible {
+                    Signal::Finished(false)
+                } else {
+                    Signal::Suppressed
+                };
+                assert_eq!(rx.try_recv().unwrap(), expected);
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn real_alert_dismisses_a_preview_even_before_the_webview_is_ready() {
+        for phase in [Phase::Loading, Phase::Presenting, Phase::Visible] {
+            let (mut p, rx) = pending_card(Alert::Low, phase);
+            p.dismiss(true);
+            assert_eq!(p.phase, phase);
+            assert!(rx.try_recv().is_err());
+            p.notice.preview = true;
+            p.dismiss(true);
+            p.presented(true);
+            p.dismiss(false);
+            let expected = if phase == Phase::Visible {
+                Signal::Finished(false)
+            } else {
+                Signal::Suppressed
+            };
+            assert_eq!(rx.try_recv().unwrap(), expected);
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn entering_game_interrupts_loading_presenting_and_visible_cards_once() {
         for phase in [Phase::Loading, Phase::Presenting, Phase::Visible] {
             let (mut p, rx) = pending_card(Alert::Low, phase);
@@ -680,6 +798,28 @@ mod tests {
             assert_eq!(rx.try_recv().unwrap(), Signal::Suppressed);
             assert!(rx.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn entering_game_keeps_the_newest_state_without_replaying_samples() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        let d = &mut m.devices[0];
+        d.percent = 2;
+        d.batteries.clear();
+        d.charging = false;
+        let notice = |event| Notice::new("en", &m.settings, d, event);
+        let mut preview = notice(Alert::Full);
+        preview.preview = true;
+        let mut held = vec![notice(Alert::Emergency)];
+        move_to_quiet_queue(
+            &mut held,
+            Some(notice(Alert::Low)),
+            vec![notice(Alert::Critical), preview],
+        );
+        assert_eq!(held.len(), 1);
+        assert_eq!(next_valid(&mut held, &m).unwrap().event, Alert::Emergency);
+        assert!(held.is_empty());
     }
 
     #[test]
@@ -924,6 +1064,11 @@ mod tests {
         d.batteries[0].online = false;
         assert!(waiting[0].refreshed(&settings, &d).is_none());
         assert!(waiting[1].refreshed(&settings, &d).is_some());
+        let mut m = Monitor::default();
+        m.devices.push(d);
+        let winner = next_valid(&mut waiting, &m).unwrap();
+        assert_eq!(winner.part.as_deref(), Some("TX2"));
+        assert!(waiting.is_empty());
     }
 
     #[test]

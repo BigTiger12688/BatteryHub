@@ -31,14 +31,7 @@ export function SoundShortcut({ field, settings, open }: {field:Field; settings:
   const Icon = config.enabled && config.volume ? Volume2 : VolumeX
   const label = t("提示声音") + " · " + (config.enabled ? config.volume + "%" : t("已关闭"))
   return <Button size="sm" variant="secondary" className="sound-shortcut"
-    aria-label={modeName(field) + " · " + t("设置提示声音")} onPress={() => {
-      open()
-      requestAnimationFrame(() => {
-        const panel = document.querySelector<HTMLElement>('.sound-profile[data-mode="' + field + '"]')
-        panel?.scrollIntoView({ block:"nearest" })
-        panel?.querySelector<HTMLElement>(".select__trigger")?.focus({preventScroll:true})
-      })
-    }}>
+    aria-label={modeName(field) + " · " + t("设置提示声音")} onPress={open}>
     <Icon size={15} aria-hidden />{label}<ChevronRight size={14} aria-hidden />
   </Button>
 }
@@ -320,7 +313,17 @@ function useSoundProfile(current:SoundProfile) {
   return [{...profile,event_tones},update] as const
 }
 
-export function SoundSettings({ snap, save }: Props) {
+export function SoundSettings({ snap, save, focusField }: Props & { focusField?: Field }) {
+  // Cross-page shortcuts can arrive before the settings snapshot and tabs mount.
+  useEffect(() => {
+    if (!focusField) return
+    const frame = requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>('.sound-profile[data-mode="' + focusField + '"]')
+      panel?.scrollIntoView({ block: "nearest" })
+      panel?.querySelector<HTMLElement>(".select__trigger")?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusField])
   const [library, show] = useState<Library>({folder:null,entries:[]})
   const [busy, wait] = useState(false)
   const [error, fail] = useState("")

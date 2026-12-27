@@ -14,10 +14,86 @@ use windows_sys::Win32::{
 pub(super) mod autostart;
 #[cfg(not(feature = "ms-store"))]
 pub(super) mod elevation;
-pub(super) use autostart::{refresh_startup, set_startup, startup_status};
+pub(super) use autostart::set_startup;
+
+// Keep the classification and its target together. A focus change or a
+// successful edit may invalidate an observation while Windows is resolving
+// a scheduled task, a shortcut, or a packaged startup registration.
+type StartupStatus = (&'static str, Option<String>);
+#[derive(Default)]
+struct StartupCache {
+    revision: u64,
+    status: Option<StartupStatus>,
+}
+
+impl StartupCache {
+    fn clear(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.status = None;
+    }
+
+    fn read(cache: &Mutex<Self>, inspect: impl Fn() -> StartupStatus) -> StartupStatus {
+        // Retry once if the window regained focus during the system call.
+        // A subsequent focus event already requests another view snapshot.
+        for _ in 0..2 {
+            let revision = {
+                let state = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(current) = &state.status {
+                    return current.clone();
+                }
+                state.revision
+            };
+            let status = inspect();
+            let mut state = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if revision == state.revision {
+                return state.status.get_or_insert(status).clone();
+            }
+        }
+        ("unknown", None)
+    }
+}
+
+static STARTUP: Mutex<StartupCache> = Mutex::new(StartupCache {
+    revision: 0,
+    status: None,
+});
+
+pub(super) fn refresh_startup() {
+    STARTUP.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+pub(super) fn startup_status() -> StartupStatus {
+    StartupCache::read(&STARTUP, autostart::read_status)
+}
+
+#[test]
+fn startup_invalidation_never_waits_for_a_probe_or_pairs_it_with_a_different_path() {
+    let cache = Mutex::new(StartupCache::default());
+    let probes = std::cell::Cell::new(0);
+    let current = StartupCache::read(&cache, || {
+        probes.set(probes.get() + 1);
+        if probes.get() == 1 {
+            cache.try_lock().unwrap().clear();
+            ("other", Some(String::from("old")))
+        } else {
+            ("on", Some(String::from("current")))
+        }
+    });
+    assert_eq!(current, ("on", Some(String::from("current"))));
+    assert_eq!(StartupCache::read(&cache, || panic!("cached")), current);
+    cache.lock().unwrap().clear();
+    let busy = StartupCache::read(&cache, || {
+        probes.set(probes.get() + 1);
+        cache.try_lock().unwrap().clear();
+        ("other", Some(String::from("stale")))
+    });
+    assert_eq!(busy, ("unknown", None));
+    assert_eq!(probes.get(), 4);
+    assert_eq!(StartupCache::read(&cache, || ("off", None)), ("off", None));
+}
+
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
-const REFRESH: u32 = WM_APP + 5;
 const DEVICES_CHANGED: u32 = WM_APP + 6;
 const DISPLAY_TIMER: usize = 0x42484450;
 /// Keep the whole window, including the drag and resize areas, in one
@@ -356,25 +432,62 @@ fn cold_starts_are_exclusive_before_webview_creation() {
 }
 
 pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
+    // SAFETY: FindWindowW only borrows the class name for this call.
+    let wnd = unsafe { FindWindowW(wide(class(demo)).as_ptr(), null()) };
+    activate_window(wnd, background, history)
+}
+
+fn activate_window(wnd: HWND, background: bool, history: bool) -> bool {
+    if wnd.is_null() {
+        return false;
+    }
+    // A second --tray (e.g. two logon entries) is already satisfied. It
+    // must not grant manual-refresh priority or invalidate live HID sessions.
+    if background {
+        return true;
+    }
+    // SAFETY: user32 checks the window handle and writes a process ID to
+    // the local integer. Only a page selector is sent to the other instance.
     unsafe {
-        let wnd = FindWindowW(wide(class(demo)).as_ptr(), null());
-        if wnd.is_null() {
-            return false;
+        // A shortcut can grant its foreground rights to the existing instance.
+        let mut pid = 0;
+        if GetWindowThreadProcessId(wnd, &mut pid) != 0 && pid != 0 {
+            AllowSetForegroundWindow(pid);
         }
-        if !background {
-            // A shortcut can grant its foreground rights to the existing instance.
-            let mut pid = 0;
-            if GetWindowThreadProcessId(wnd, &mut pid) != 0 && pid != 0 {
-                AllowSetForegroundWindow(pid);
-            }
-        }
-        let sent = PostMessageW(
-            wnd,
-            if background { REFRESH } else { ACTIVATE },
-            usize::from(history),
+        PostMessageW(wnd, ACTIVATE, usize::from(history), 0) != 0
+    }
+}
+
+#[test]
+fn repeated_tray_launch_sends_nothing_but_shortcuts_select_the_requested_page() {
+    assert!(!activate_window(null_mut(), true, false));
+    // SAFETY: this thread creates and destroys a private message-only window.
+    // No running desktop instance, Shell tray, or device is contacted.
+    unsafe {
+        let hwnd = CreateWindowExW(
             0,
+            wide("STATIC").as_ptr(),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
         );
-        background || sent != 0
+        assert!(!hwnd.is_null());
+        let mut msg = MSG::default();
+        for history in [false, true] {
+            assert!(activate_window(hwnd, true, history));
+            assert_eq!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
+            assert!(activate_window(hwnd, false, history));
+            assert_ne!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
+            assert_eq!((msg.message, msg.wParam), (ACTIVATE, usize::from(history)));
+        }
+        DestroyWindow(hwnd);
     }
 }
 
@@ -390,8 +503,7 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         unsafe { SetTimer(hwnd, DISPLAY_TIMER, 180, None) };
     }
     if msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize {
-        batteryhub::hid::invalidate_inventory();
-        batteryhub::hid::device_broadcast();
+        batteryhub::hid::resume_inventory();
         return 1;
     }
     // SendMessage bypasses GetMessage. Queue the installer's synchronous exit
@@ -618,11 +730,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     // Device broadcasts also cover unrelated Windows hardware.
                     // They must not override backoff or force a fresh HID sweep.
                     let _ = app.emit("device-arrival", ());
-                    batteryhub::hid::device_broadcast();
-                }
-                REFRESH => {
-                    let _ = app.emit("device-arrival", ());
-                    tray_action(&app, "refresh");
+                    batteryhub::hid::windows_broadcast();
                 }
                 _ => {
                     TranslateMessage(&msg);

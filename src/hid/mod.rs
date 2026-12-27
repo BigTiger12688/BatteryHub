@@ -8,7 +8,7 @@ pub mod custom;
 pub(crate) mod discovery;
 pub use discovery::{
     Refresh, device_broadcast, hotplug_revision, invalidate_inventory, inventory_ids,
-    watch_inventory,
+    resume_inventory, same_hid_inventory, take_windows_change, watch_inventory, windows_broadcast,
 };
 mod endpoints;
 mod engine;
@@ -56,7 +56,7 @@ fn blocked(info: &DeviceInfo) -> bool {
     let pair = (info.vendor_id(), info.product_id());
     safety::blocked(info) || custom::native::disabled(pair) || custom::replaced(pair)
 }
-pub(crate) use safety::detached;
+pub(crate) use safety::{Absence, absence};
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
     collections::BTreeMap,
@@ -197,11 +197,13 @@ fn lengths(info: &DeviceInfo) -> Option<(u16, u16, u16)> {
 }
 
 // Same non-secret FNV-1a identifier format as the generic Windows reader.
-fn opaque(bytes: &[u8]) -> String {
-    let hash = bytes.iter().fold(0xcbf29ce484222325_u64, |h, b| {
+fn path_token(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325_u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    });
-    format!("{hash:016x}")
+    })
+}
+fn opaque(bytes: &[u8]) -> String {
+    format!("{:016x}", path_token(bytes))
 }
 
 pub(crate) fn matched(vid: u16, pid: u16) -> bool {
@@ -280,18 +282,28 @@ fn sync_transports(api: &HidApi, hardware: u64) {
     flow::sync_receivers(api, present);
 }
 
+// A follow-up still needs the full list to resolve cable/receiver pairs and
+// siblings. Restrict only top-level polling, before opening a handle, starting
+// an experimental probe or waiting for an unrelated passive report.
+fn poll_targets(api: &HidApi) -> impl Iterator<Item = &DeviceInfo> {
+    api.device_list()
+        .filter(|d| traffic::targeted((d.vendor_id(), d.product_id())))
+}
+
 fn poll(tx: mpsc::Sender<Device>) -> bool {
     let hardware = hotplug_revision();
     let Ok(api) = discovery::api() else {
         return false;
     };
-    let excluded = safety::inventory(&api);
-    events::sync_receivers(&api);
-    power::sync(&api);
+    let excluded = safety::inventory(&api, hardware);
+    if traffic::refresh_inventory() {
+        events::sync_receivers(&api);
+        power::sync(&api);
+    }
     sync_transports(&api, hardware);
     mice::track_disconnect(&api, &tx);
     mice::poll_families(&api, &tx);
-    for info in api.device_list() {
+    for info in poll_targets(&api) {
         if !blocked(info)
             && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
             && let Some(device) = single(&api, info)
@@ -307,7 +319,7 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
     autodetect::poll(&api, &tx, &excluded);
     // Passive reports can arrive several seconds apart. Collect them last
     // so a sleeping Rapoo device cannot delay the active queries.
-    for info in api.device_list() {
+    for info in poll_targets(&api) {
         if !blocked(info)
             && rapoo::matched(info.vendor_id(), info.product_id())
             && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
@@ -323,11 +335,28 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
 pub(crate) struct ScanResult {
     rows: Vec<Device>,
     complete: bool,
+    hardware: u64,
 }
 impl ScanResult {
+    // The HID worker may have finished before another inventory source.
+    // A reply from a removed receiver must not become a fresh measurement
+    // for its replacement, even when Windows reuses the same path.
+    fn discard_changed(&mut self, changes: &Refresh) {
+        self.complete = false;
+        self.rows.retain(|d| {
+            d.usb_id
+                .or(d.input_id)
+                .is_some_and(|pair| !changes.includes(pair))
+        });
+    }
+
     // Only the desktop knows which rows belonged to this scan. Do not
     // consult its monitor until the worker stops delivering measurements.
     pub(crate) fn with_fallback(mut self, missing: impl FnOnce() -> Vec<Device>) -> Vec<Device> {
+        let current = hotplug_revision();
+        if self.hardware != current {
+            self.discard_changed(&Refresh::since(false, self.hardware, current));
+        }
         if !self.complete {
             for row in &mut self.rows {
                 if row.poll_deferred {
@@ -348,7 +377,7 @@ impl ScanResult {
 /// Bound total wait time, including synchronous feature reports inside the OS
 /// driver. If a driver stalls, return prior successes and never stack workers.
 pub fn scan() -> Vec<Device> {
-    scan_focused(None).rows
+    scan_focused(None).with_fallback(Vec::new)
 }
 pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
@@ -367,6 +396,7 @@ fn run_scan(
     if busy.swap(true, Ordering::AcqRel) {
         return ScanResult::default();
     }
+    let hardware = hotplug_revision();
     struct Guard(&'static AtomicBool);
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -405,6 +435,7 @@ fn run_scan(
     ScanResult {
         rows: devices.into_values().collect(),
         complete,
+        hardware,
     }
 }
 

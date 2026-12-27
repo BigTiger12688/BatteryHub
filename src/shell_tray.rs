@@ -16,6 +16,7 @@ pub(crate) use icons::symbol as device_symbol;
 pub(super) use slots::{TrayState, hover_target, popup_layouts};
 use std::{
     cell::{Cell, RefCell},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use tauri::{
@@ -1121,6 +1122,33 @@ struct TrayItems {
     handles: [MenuItem<tauri::Wry>; 6],
     menu: Menu<tauri::Wry>,
     demo: bool,
+    updates: Updates,
+}
+
+struct Frame {
+    state: TrayState,
+    pinned: bool,
+    show_hover: bool,
+    locale: String,
+}
+
+#[derive(Default)]
+struct Updates(Mutex<Option<Frame>>);
+
+impl Updates {
+    // The first writer schedules the GUI task. Later writers replace only
+    // its payload, so an old frame can't overwrite a newer user action.
+    fn stage(&self, frame: Frame) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(frame)
+            .is_none()
+    }
+
+    fn take(&self) -> Option<Frame> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
 }
 
 fn menu_labels(locale: &str, pinned: bool) -> [&'static str; 6] {
@@ -1255,15 +1283,41 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         handles: [open, refresh, settings, pin, support, exit],
         menu,
         demo,
+        updates: Updates::default(),
     });
     TRAY_LANGUAGE.set(locale.to_owned());
     Ok(())
 }
 
-pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool, locale: String) {
+// Call in monitor order. No window or tray operation runs under either lock.
+pub(super) fn stage(
+    app: &AppHandle,
+    state: TrayState,
+    pinned: bool,
+    show_hover: bool,
+    locale: String,
+) -> bool {
+    app.state::<TrayItems>().updates.stage(Frame {
+        state,
+        pinned,
+        show_hover,
+        locale,
+    })
+}
+
+pub(super) fn update(app: &AppHandle) {
     let app_handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    let dispatch = app.run_on_main_thread(move || {
         let app = &app_handle;
+        let Some(Frame {
+            state,
+            pinned,
+            show_hover,
+            locale,
+        }) = app.state::<TrayItems>().updates.take()
+        else {
+            return;
+        };
         let Some(tray) = app.tray_by_id(ID) else {
             return;
         };
@@ -1322,6 +1376,9 @@ pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool,
             Visibility::Keep => (),
         }
     });
+    if dispatch.is_err() {
+        app.state::<TrayItems>().updates.take();
+    }
 }
 
 // Reserve the trailing NUL and never split a UTF-16 surrogate pair.
@@ -1408,6 +1465,31 @@ mod native_test;
 mod tests {
     use super::PopupSize::{Canvas, Framed};
     use super::*;
+
+    #[test]
+    fn pending_tray_render_uses_latest_readings_and_game_state_as_one_frame() {
+        let updates = Updates::default();
+        let mut m = batteryhub::monitor::Monitor::open(true);
+        m.settings.pinned = true;
+        let frame = |playing: bool, locale: &str| Frame {
+            state: TrayState::from_monitor(&m),
+            pinned: !playing,
+            show_hover: !playing,
+            locale: locale.into(),
+        };
+        assert!(updates.stage(frame(false, "en")));
+        assert!(!updates.stage(frame(true, "zh-CN")));
+        let game = updates.take().unwrap();
+        assert!(game.state.pin_preference && !game.pinned && !game.show_hover);
+        assert_eq!(game.locale, "zh-CN");
+        assert!(updates.take().is_none());
+        assert!(updates.stage(frame(true, "zh-CN")));
+        assert!(!updates.stage(frame(false, "de")));
+        let restored = updates.take().unwrap();
+        assert!(restored.pinned && restored.show_hover);
+        assert_eq!(restored.locale, "de");
+        assert!(updates.take().is_none());
+    }
 
     fn bounds(left: i32, top: i32, right: i32, bottom: i32) -> Bounds {
         Bounds {

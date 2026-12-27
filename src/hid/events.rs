@@ -16,6 +16,7 @@ use std::{
 struct Listener {
     event: Option<Notification>,
     id: (u16, u16),
+    attachment: super::discovery::Attachment,
     identity: Option<String>,
     product: String,
     sample: Mutex<Reports>,
@@ -28,13 +29,25 @@ struct Reports {
     pending: bool,
     ttl: u64,
     needs_peer: bool,
+    waited_for_silent_source: bool,
     next_scan: Option<Instant>,
 }
 
 impl Reports {
+    fn missing(&self) -> bool {
+        self.frame
+            .as_ref()
+            .is_none_or(|frame| frame.expired(self.ttl))
+    }
+
+    fn should_wait(&self, async_delivery: bool) -> bool {
+        self.missing() && !(async_delivery && self.waited_for_silent_source)
+    }
+
     // A new report with identical contents is still a new measurement for the
     // next poll. Only changes or recovery after silence need an early delivery.
     fn push(&mut self, value: Device) -> bool {
+        self.waited_for_silent_source = false;
         let changed = self
             .frame
             .as_ref()
@@ -73,6 +86,7 @@ impl Reports {
             row.name
                 .clone_from(old.library_base.as_ref().map_or(&old.name, |v| &v.0));
             row.usb_id = old.usb_id;
+            row.hid_route = old.hid_route;
             row.input_id = old.input_id;
             row.library_id.clone_from(&old.library_id);
             row.battery_identity.clone_from(&old.battery_identity);
@@ -139,6 +153,9 @@ fn schedule(at: Instant) {
 }
 
 impl Listener {
+    fn running(&self) -> bool {
+        !self.stop.load(Ordering::Acquire) && self.attachment.current()
+    }
     fn owner<'a>(&self, devices: &'a [Device], value: &Device) -> Option<&'a Device> {
         let mut matches = devices.iter().filter(|d| d.key == value.key);
         let old = matches.next()?;
@@ -184,7 +201,7 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
         let Ok(mut reports) = w.sample.lock() else {
             continue;
         };
-        if !reports.pending || w.stop.load(Ordering::Acquire) {
+        if !reports.pending || !w.running() {
             continue;
         }
         // Multiple collections with indistinguishable hardware must go
@@ -193,7 +210,7 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
             !Arc::ptr_eq(w, other)
                 && other.id == w.id
                 && other.identity == w.identity
-                && !other.stop.load(Ordering::Acquire)
+                && other.running()
         });
         let known = reports
             .frame
@@ -204,7 +221,10 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => {}
             Err(at) if at > now => schedule(at),
-            Err(_) => notify_change(),
+            // Only an ambiguous or cross-product merge needs a full scan.
+            // An unseen slot can be discovered on its own receiver.
+            Err(_) if ambiguous || reports.needs_peer => notify_change(),
+            Err(_) => super::power::notify_link(w.id),
         }
     }
     rows
@@ -285,19 +305,23 @@ fn start(
     }
     let key = super::identity::cache_key(c);
     let mut watchers = WATCHERS.lock().ok()?;
-    if let Some(w) = watchers.get(&key)
-        && !w.stop.load(Ordering::Acquire)
-    {
-        if w.event == event {
+    if let Some(w) = watchers.get(&key) {
+        if w.running() && w.event == event {
             return Some(w.clone());
         }
         w.stop.store(true, Ordering::Release);
+        w.changed.notify_all();
     }
     let (v, p) = (c.vendor_id(), c.product_id());
+    let attachment = super::discovery::Attachment::capture((v, p));
     let d = crate::hid::access::open(c, api).ok()?;
+    if !attachment.current() {
+        return None;
+    }
     let watcher = Arc::new(Listener {
         event,
         id: (v, p),
+        attachment,
         identity: super::identity::signature(c),
         product: super::product(c, ""),
         ..Listener::default()
@@ -307,8 +331,11 @@ fn start(
     let initial_query = initial.map(|_| super::traffic::begin(c, 0, None, None));
     if let Some(id) = initial
         && let Some((n, _, _)) = super::lengths(c)
-        && n <= 1024
+        && (1..=1024).contains(&n)
+        && super::traffic::reserve()
+        && watcher.running()
         && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
+        && watcher.running()
         && let Some(d) = decode(&r)
     {
         super::meter::result(c, 0, Some(&d));
@@ -320,18 +347,18 @@ fn start(
         .name("battery-input".into())
         .spawn(move || {
             let mut frame = [0; 1024];
-            while !worker.stop.load(Ordering::Acquire) && !ignored(v, p) {
+            while worker.running() && !ignored(v, p) {
                 let n = match d.read_timeout(&mut frame, 300) {
                     Ok(0) => continue,
                     Ok(n) => n,
                     Err(_) => break,
                 };
-                if worker.stop.load(Ordering::Acquire) {
+                if !worker.running() {
                     break;
                 }
                 if let Some(value) = decode(&frame[..n])
                     && !value.replayed
-                    && !worker.stop.load(Ordering::Acquire)
+                    && worker.running()
                 {
                     if value.live() {
                         crate::energy::observe(&value.key, crate::energy::Event::Passive);
@@ -373,14 +400,20 @@ pub(super) fn configured(
     let mut sample = w.sample.lock().ok()?;
     sample.ttl = ttl;
     sample.needs_peer = peer.is_some();
-    let (mut sample, _) = w
-        .changed
-        .wait_timeout_while(sample, Duration::from_millis(first_ms), |value| {
-            !w.stop.load(Ordering::Acquire)
-                && value.frame.as_ref().is_none_or(|frame| frame.expired(ttl))
-        })
-        .ok()?;
-    if w.stop.load(Ordering::Acquire) {
+    // One configured wait per silent stretch is enough in the desktop:
+    // the existing listener will wake the event loop on the next frame.
+    // Standalone scans have no event loop and keep their normal wait.
+    if first_ms > 0 && sample.should_wait(super::power::async_delivery()) {
+        let (guard, outcome) = w
+            .changed
+            .wait_timeout_while(sample, Duration::from_millis(first_ms), |value| {
+                w.running() && value.missing()
+            })
+            .ok()?;
+        sample = guard;
+        sample.waited_for_silent_source = outcome.timed_out() && sample.missing();
+    }
+    if !w.running() {
         return None;
     }
     sample.full(peer)
@@ -395,10 +428,12 @@ pub(super) fn sync_receivers(api: &HidApi) {
     super::meter::retain(&present);
     if let Ok(mut watchers) = WATCHERS.lock() {
         watchers.retain(|path, w| {
-            if !present.contains(path) {
+            if !present.contains(path) || !w.running() {
                 w.stop.store(true, Ordering::Release);
+                w.changed.notify_all();
+                return false;
             }
-            !w.stop.load(Ordering::Acquire)
+            true
         });
     }
     let library = super::engine::snapshot();
@@ -431,10 +466,11 @@ pub(super) fn sync_receivers(api: &HidApi) {
         };
         active.insert(super::identity::cache_key(c));
         let mut slots = [None; 256];
+        let pair = (c.vendor_id(), c.product_id());
         start(api, c, None, Some(policy.clone()), move |r| {
             let (idx, up) = policy.decode(r)?;
             if slots[idx as usize].replace(up) != Some(up) {
-                notify_change();
+                super::power::notify_link(pair);
             }
             None
         });
@@ -462,6 +498,34 @@ mod tests {
             percent,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_silent_listener_cannot_hold_up_every_desktop_scan() {
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        assert!(reports.should_wait(true));
+        reports.waited_for_silent_source = true;
+        assert!(!reports.should_wait(true));
+        assert!(reports.should_wait(false));
+        let row = sample_row(83);
+        assert!(reports.push(row.clone()));
+        assert!(!reports.should_wait(true) && !reports.should_wait(false));
+        assert_eq!(
+            reports
+                .partial(Some(&row), Instant::now())
+                .unwrap()
+                .unwrap()
+                .percent,
+            83
+        );
+        reports.frame.as_mut().unwrap().received -= Duration::from_secs(36);
+        assert!(reports.should_wait(true));
+        reports.waited_for_silent_source = true;
+        assert!(reports.push(row.clone()));
+        assert_eq!(reports.full(None).unwrap().percent, 83);
     }
 
     #[test]

@@ -215,7 +215,7 @@ Use **Export style** to share tray, taskbar and card designs. Card styles includ
 
 **Settings → Alert sounds** provides separate default sounds and volume controls for normal and game modes. Each device can be muted, use one of six built-in sounds or use **Import and use** to assign a file. BatteryHub keeps a complete copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds` so you can move the original file.
 
-**Settings → Game mode** is off by default. Automatic mode also detects full-screen videos. BatteryHub stops all pop-ups, hover details and automatic update checks during a game. A small strip at the screen edge signals low batteries. You can enable in-game sounds or a click-through overlay, choose a shortcut and monitor, reduce polling and check battery changes for the session. The desktop layout returns afterwards and at most one pending alert is shown, the most urgent one that still applies.
+**Game mode** is in the sidebar, just below **Dashboard**. It is off by default. Automatic mode also detects full-screen videos. BatteryHub stops all pop-ups, hover details and automatic update checks during a game. A small strip at the screen edge signals low batteries. You can enable in-game sounds or a click-through overlay, choose a shortcut and monitor, reduce polling and check battery changes for the session. The desktop layout returns afterwards and at most one pending alert is shown, the most urgent one that still applies.
 
 ## 🚀 Getting started
 

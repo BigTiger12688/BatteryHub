@@ -352,7 +352,7 @@ fn configured(lib: &engine::Snapshot, vid: u16, pid: u16) -> Option<&Directory> 
 pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     let mut seen = BTreeSet::new();
     let lib = engine::snapshot();
-    for info in api.device_list() {
+    for info in crate::hid::poll_targets(api) {
         let pair = (info.vendor_id(), info.product_id());
         let (vid, pid) = pair;
         let Some(base) = configured(&lib, vid, pid) else {

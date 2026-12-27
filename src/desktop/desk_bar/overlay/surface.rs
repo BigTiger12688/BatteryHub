@@ -1,5 +1,5 @@
 //! A top-level, no-focus layered window. Its input-transparent style is removed
-//! only for an explicit, time-limited placement operation from Settings.
+//! only for an explicit, time-limited placement operation from Game mode.
 use super::{Bounds, layout::Frame};
 use std::ptr::{null, null_mut};
 use windows_sys::{
@@ -13,12 +13,26 @@ use windows_sys::{
 
 const CLASS: *const u16 = w!("BatteryHub.GameOverlay");
 
+pub(super) fn app_in_foreground() -> bool {
+    let mut owner = 0;
+    // SAFETY: query the foreground HWND only. No window is activated, and
+    // the local process ID is the only identity we compare against.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        !foreground.is_null()
+            && GetWindowThreadProcessId(foreground, &mut owner) != 0
+            && owner == std::process::id()
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match message {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => {
             // SAFETY: Windows is dispatching a message for this live window.
-            if unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT != 0 {
+            if unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT != 0
+                || !app_in_foreground()
+            {
                 HTTRANSPARENT as LRESULT
             } else {
                 HTCLIENT as LRESULT

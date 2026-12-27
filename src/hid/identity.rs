@@ -104,6 +104,7 @@ impl Device {
         self
     }
     pub(in crate::hid) fn with_hid_identity(mut self, info: &DeviceInfo) -> Self {
+        self.hid_route = Some(super::path_token(info.path().to_bytes()));
         self.battery_identity = signature(info);
         self
     }

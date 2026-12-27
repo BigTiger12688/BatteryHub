@@ -31,7 +31,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { type Settings, type Snapshot, call, action } from "./model"
+import { type Settings, type Snapshot, call, action, refreshShortcut } from "./model"
 import { t, prepare, localizeMessage } from "./i18n"
 import { Overview } from "./Devices"
 import { CapturePage as CaptureView } from "./DeviceCapture"
@@ -42,6 +42,8 @@ import { DeviceRequest } from "./DeviceRequest"
 import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
 import { SettingsPage, type SettingsTarget } from "./Settings"
+import { GameSettings } from "./Personalization"
+import { SoundShortcut } from "./SoundSettings"
 import { useCardSession } from "./CardStudioSession"
 import { NativeNavigation, NavigationContext } from "./NativeNavigation"
 import { Analysis } from "./Analysis"
@@ -59,6 +61,7 @@ const win = isTauri() ? getCurrentWindow() : undefined
 const save = (patch: Partial<Settings>) => call("settings", { patch })
 const pages = [
   ["overview", "设备总览", LayoutGrid],
+  ["game", "游戏模式", Gamepad2],
   ["history", "电量历史", ChartNoAxesCombined],
   ["profiles", "自定义设备", Cable],
   ["capture", "USB 抓包", Usb],
@@ -124,7 +127,7 @@ function App() {
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>()
-  const [startupReady, setStartupReady] = useState(false)
+  const [readyPage, setReadyPage] = useState<"game" | "settings" | "failed">()
   const [study, analyze] = useState("")
   const [inspect, setInspect] = useState("")
   const [selected, select] = useState("")
@@ -171,6 +174,11 @@ function App() {
     const key = to.startsWith("device:") ? to.slice(7) : ""
     analyze("")
     setInspect(key)
+    if (to === "game-sound") {
+      setSettingsTarget({ target: "game-sound" })
+      show("settings")
+      return
+    }
     if (to.startsWith("taskbar:") || to.startsWith("card:")) {
       setSettingsTarget(to.startsWith("taskbar:") ? { key: to.slice(8), target: "position" }
         : { key: to.slice(5), target: "overview" })
@@ -188,8 +196,8 @@ function App() {
   useLayoutEffect(() => {
     const detailKey = inspect || study
     if (scope.current.detailKey === detailKey && scope.current.page === page) return
-    const refresh = scope.current.detailKey !== detailKey || page === "settings"
-    if (page !== "settings") setStartupReady(false)
+    const refresh = scope.current.detailKey !== detailKey || page === "settings" || page === "game"
+    if (scope.current.page !== page) setReadyPage(undefined)
     scope.current = { detailKey, page }
     if (refresh) reload.current()
   }, [inspect, study, page])
@@ -204,6 +212,7 @@ function App() {
       loading = false,
       pending = false
     let timer: number | undefined
+    let lastRequest: typeof scope.current | undefined
     async function update() {
       window.clearTimeout(timer)
       timer = undefined
@@ -217,22 +226,33 @@ function App() {
         do {
           pending = false
           const request = scope.current
-          const value = await call<Snapshot>("snapshot", request).catch(error => {
-            if (request !== scope.current) return undefined
+          const needsPageData = request.page === "settings" || request.page === "game"
+          const opening = needsPageData && !request.detailKey && request !== lastRequest
+          lastRequest = request
+          let value: Snapshot
+          try {
+            value = await call<Snapshot>("snapshot", request)
+            if (stop) return
+            if (request === scope.current) await prepare(value.locale)
+          } catch (error) {
+            if (stop) return
+            // Retry the view snapshot once on entry. Refreshing the hardware
+            // here would interrupt games and does not repair a failed IPC.
+            if (request !== scope.current || (opening && !document.hidden)) {
+              pending = true
+              continue
+            }
+            if (needsPageData) {
+              setReadyPage(current => current === request.page ? current : "failed")
+            }
             throw error
-          })
-          if (stop) return
-          if (!value || request !== scope.current) {
-            pending = true
-            continue
           }
-          await prepare(value.locale)
           if (stop) return
           if (request !== scope.current) {
             pending = true
             continue
           }
-          if (request.page === "settings") setStartupReady(true)
+          if (request.page === "settings" || request.page === "game") setReadyPage(request.page)
           if (first && value.history && !routed) show("history")
           first = false
           setSnap(old => shareSnapshot(old, value, request.page === "settings"))
@@ -250,13 +270,7 @@ function App() {
     function visibility() {
       void update()
     }
-    const shortcut = (e: KeyboardEvent) => {
-      if (e.key === "F5") {
-        e.preventDefault()
-        void action("refresh")
-      }
-    }
-    window.addEventListener("keydown", shortcut)
+    window.addEventListener("keydown", refreshShortcut)
     document.addEventListener("visibilitychange", visibility)
     const hooks = [
       listen("changed", changed),
@@ -280,7 +294,7 @@ function App() {
       stop = true
       window.clearTimeout(timer)
       document.removeEventListener("visibilitychange", visibility)
-      window.removeEventListener("keydown", shortcut)
+      window.removeEventListener("keydown", refreshShortcut)
       hooks.forEach((p) => void p.then((un) => un()))
       window.removeEventListener("unhandledrejection", failed)
     }
@@ -397,6 +411,21 @@ function App() {
           >
             {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
               updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
+            {(page === "game" || page === "settings") && readyPage === "failed" && (
+              <Button variant="secondary" onPress={() => {
+                setReadyPage(undefined)
+                reload.current()
+              }}>
+                <RefreshCw size={16} />{t("重新加载")}
+              </Button>
+            )}
+            {page === "game" && readyPage === "game" && (
+              <div className="settings-page game w-full min-w-0">
+                <GameSettings snap={snap} save={save}
+                  change={patch => void save(patch).catch(error => tell(String(error)))}
+                  soundLink={<SoundShortcut field="game_sound" settings={snap.settings} open={() => route("game-sound")} />} />
+              </div>
+            )}
             {page === "profiles" && (
               <>
                 <Onboarding demo={snap.demo} help={help} request={setRequest} />
@@ -412,7 +441,7 @@ function App() {
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} cards={cards} library={library}
+            {page === "settings" && readyPage === "settings" && <SettingsPage snap={snap} save={save} cards={cards} library={library}
               entry={settingsTarget} inspect={setInspect} />}
           </motion.div>
         </div>

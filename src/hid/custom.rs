@@ -1516,6 +1516,7 @@ pub(super) fn selected_interval(
 
 // Preserve the receiver's path key and history. A confirmed personal
 // rule can reinterpret the same response without polling the device twice.
+#[derive(PartialEq, Eq)]
 pub(super) struct PollOverride(Profile);
 
 impl PollOverride {
@@ -1718,6 +1719,7 @@ pub fn poll_changes(
                     &known_for_worker,
                     || stamp.current() && Instant::now() < deadline,
                 );
+                let unavailable = super::discovery::unavailable(api);
                 for job in work_order(&due, library) {
                     if !stamp.current() || Instant::now() >= deadline {
                         break;
@@ -1745,11 +1747,21 @@ pub fn poll_changes(
                         &format!("custom:{}", r.id),
                         r.profile.power_policy.unwrap_or_default(),
                     );
-                    let result =
-                        transaction::measured(&r.id, || read_one(api, r, deadline, true)).ok();
+                    // Unique selection cannot be inferred from a partial list.
+                    // Denial expires the old session without claiming a disconnect.
+                    let layout = r.profile.layout();
+                    let busy = unavailable.iter().any(|e| {
+                        e.product == r.profile.ids()
+                            && e.collection == (layout.usage_page, layout.usage)
+                    });
+                    let result = if busy {
+                        None
+                    } else {
+                        transaction::measured(&r.id, || read_one(api, r, deadline, true)).ok()
+                    };
                     let (result, denied) = batch_result(
                         result,
-                        crate::hid::traffic::denied(),
+                        busy || crate::hid::traffic::denied(),
                         Instant::now(),
                         deadline,
                     );

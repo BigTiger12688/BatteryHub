@@ -93,7 +93,9 @@ pub(super) enum Action {
 #[derive(Default)]
 pub(super) struct Policy {
     manual: Option<(bool, Instant)>,
-    peek: Option<Instant>,
+    // Start and expiry belong to one key press. A concurrent settings
+    // change must not reclassify a tap as a hold or underflow an Instant.
+    peek: Option<(Instant, Instant)>,
     sample_edge: Option<Severity>,
     held: bool,
     pub suppressed: bool,
@@ -120,7 +122,7 @@ impl Policy {
             self.suppressed = !self.suppressed;
         } else if self.peek.take().is_none() {
             self.held = false;
-            self.peek = Some(now + Duration::from_secs(c.seconds.into()));
+            self.peek = Some((now, now + Duration::from_secs(c.seconds.into())));
         }
     }
 
@@ -150,7 +152,7 @@ impl Policy {
             self.manual = None;
             changed = true;
         }
-        if self.peek.is_some_and(|end| end <= now) {
+        if self.peek.is_some_and(|(_, end)| end <= now) {
             self.peek = None;
             changed = true;
         }
@@ -160,7 +162,7 @@ impl Policy {
     pub fn deadline_ms(&self, now: Instant) -> u32 {
         self.manual
             .map(|(_, end)| end)
-            .or(self.peek)
+            .or(self.peek.map(|(_, end)| end))
             .map_or(u32::MAX, |end| {
                 end.saturating_duration_since(now).as_millis().max(1) as u32
             })
@@ -168,16 +170,10 @@ impl Policy {
 
     // A tap peeks for the configured time. A deliberate hold can be released
     // early. Only check the registered key while the peek is visible.
-    pub fn poll_release(
-        &mut self,
-        now: Instant,
-        c: &GameOverlay,
-        down: impl FnOnce() -> bool,
-    ) -> bool {
-        let Some(end) = self.peek else {
+    pub fn poll_release(&mut self, now: Instant, down: impl FnOnce() -> bool) -> bool {
+        let Some((start, _)) = self.peek else {
             return false;
         };
-        let start = end - Duration::from_secs(c.seconds.into());
         if now.saturating_duration_since(start) < Duration::from_millis(350) {
             return false;
         }
@@ -290,11 +286,31 @@ mod tests {
         c.mode = "shortcut".into();
         c.enabled = true;
         p.key(&c, now);
-        assert!(!p.poll_release(now + Duration::from_millis(400), &c, || false));
+        assert!(!p.poll_release(now + Duration::from_millis(400), || false));
         assert!(p.peeking());
-        assert!(!p.poll_release(now + Duration::from_millis(450), &c, || true));
-        assert!(p.poll_release(now + Duration::from_millis(500), &c, || false));
+        assert!(!p.poll_release(now + Duration::from_millis(450), || true));
+        assert!(p.poll_release(now + Duration::from_millis(500), || false));
         assert_eq!(p.content(&c, true), Content::Edge);
+    }
+
+    #[test]
+    fn changing_duration_applies_to_the_next_press_only() {
+        let mut p = Policy::default();
+        let now = Instant::now();
+        let mut c = GameOverlay {
+            enabled: true,
+            mode: "shortcut".into(),
+            seconds: 2,
+            ..Default::default()
+        };
+        p.key(&c, now);
+        c.seconds = 30;
+        assert!(!p.poll_release(now + Duration::from_millis(200), || panic!()));
+        assert_eq!(p.deadline_ms(now), 2000);
+        assert!(p.expire(now + Duration::from_secs(2)));
+        let later = now + Duration::from_secs(3);
+        p.key(&c, later);
+        assert_eq!(p.deadline_ms(later), 30000);
     }
 
     #[test]

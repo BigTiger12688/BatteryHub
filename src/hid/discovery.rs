@@ -8,8 +8,9 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::Devices::{
     DeviceAndDriverInstallation::*, HumanInterfaceDevice::GUID_DEVINTERFACE_HID,
@@ -22,19 +23,99 @@ struct Entry {
     index: usize,
     unit: String,
     sizes: OnceLock<Sizes>,
+    descriptor: Arc<Descriptor>,
+}
+
+/// Descriptor facts belong to this particular inventory, not to a VID/PID
+/// or a path which can be reused after a hotplug. Never cache a battery value,
+/// a denied read, or a failed descriptor lookup as an absent usage.
+#[derive(Default)]
+pub(crate) struct Descriptor {
+    pub product: Product,
+    pub usage: (u16, u16),
+    absent: OnceLock<Box<[[u16; 2]]>>,
+}
+
+impl Descriptor {
+    pub fn excludes(&self, usages: &[[u16; 2]]) -> bool {
+        self.absent.get().is_some_and(|v| v.as_ref() == usages)
+    }
+
+    pub fn remember_absent(&self, usages: &[[u16; 2]]) {
+        if !usages.is_empty() {
+            self.absent.get_or_init(|| usages.into());
+        }
+    }
 }
 struct Inventory {
     epoch: u64,
     api: Arc<HidApi>,
     entries: BTreeMap<String, Entry>,
     paths: Paths,
+    missing: BTreeMap<String, Unavailable>,
+    retry: Mutex<Retry>,
     sessions: super::session::Pool,
+}
+
+/// Windows still lists this exact path, but the zero-access open used by
+/// hidapi failed. Previous metadata can only veto a read or a disconnect.
+/// It must never authorize opening a device, reusing a handle or a reading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Unavailable {
+    pub product: Product,
+    pub collection: (u16, u16),
+    pub release: u16,
+    pub token: u64,
+}
+
+impl Inventory {
+    fn hints(&self) -> BTreeMap<String, Unavailable> {
+        let mut hints = self.missing.clone();
+        for d in self.api.device_list() {
+            hints.insert(
+                d.path().to_string_lossy().to_ascii_lowercase(),
+                Unavailable {
+                    product: (d.vendor_id(), d.product_id()),
+                    collection: (d.usage_page(), d.usage()),
+                    release: d.release_number(),
+                    token: super::path_token(d.path().to_bytes()),
+                },
+            );
+        }
+        hints
+    }
+}
+
+pub(super) fn unavailable(api: &HidApi) -> Vec<Unavailable> {
+    current()
+        .filter(|c| std::ptr::eq(api, &*c.api))
+        .map(|c| c.missing.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+// Multiple pollers can share a discovery pass. Do not repeat a failed
+// CreateFile for each of them. No timer or extra scan is started here.
+#[derive(Default)]
+struct Retry {
+    after: Option<Instant>,
+    failures: u32,
+}
+impl Retry {
+    fn due(&mut self, now: Instant) -> bool {
+        if self.after.is_some_and(|deadline| now < deadline) {
+            return false;
+        }
+        self.after = Some(now + Duration::from_millis(250 << self.failures.min(3)));
+        self.failures = self.failures.saturating_add(1);
+        true
+    }
 }
 static CURRENT: RwLock<Option<Arc<Inventory>>> = RwLock::new(None);
 static REBUILD: Mutex<()> = Mutex::new(());
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static WATCHERS: AtomicUsize = AtomicUsize::new(0);
 static HOTPLUG: AtomicU64 = AtomicU64::new(0);
+static WINDOWS_CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// Only real interface changes wake independent schedules. Configuration
 /// Manager callbacks can arrive several times for a composite receiver.
@@ -50,8 +131,41 @@ pub fn device_broadcast() {
     super::notify_change();
 }
 
+/// A generic Windows device message can also mean a display, an audio
+/// endpoint or a Bluetooth change. The independent HID callback remains
+/// authoritative, including a replacement reusing the very same path.
+pub fn windows_broadcast() {
+    if WATCHERS.load(Ordering::Acquire) == 0 {
+        device_broadcast();
+    } else {
+        WINDOWS_CHANGED.store(true, Ordering::Release);
+    }
+}
+
+pub fn take_windows_change() -> bool {
+    WINDOWS_CHANGED.swap(false, Ordering::AcqRel)
+}
+
+/// Called only on the poll thread, outside the monitor lock. If a
+/// collection was inaccessible last time, let normal discovery retry it.
+pub fn same_hid_inventory() -> bool {
+    let Some(c) = current() else { return false };
+    c.entries.len() == c.paths.len()
+        && paths().is_some_and(|now| c.paths == now)
+        && c.epoch == EPOCH.load(Ordering::Acquire)
+        && WATCHERS.load(Ordering::Acquire) != 0
+}
+
 pub fn invalidate_inventory() {
     EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
+/// An automatic resume can reset the USB transport without a path change.
+/// Leave a gap in the change journal so readers discard pre-suspend handles
+/// and replies. A manual refresh alone is not a physical disconnect.
+pub fn resume_inventory() {
+    invalidate_inventory();
+    HOTPLUG.fetch_add(1, Ordering::AcqRel);
 }
 
 type Product = (u16, u16);
@@ -84,6 +198,66 @@ impl Refresh {
     pub(super) fn includes(&self, pair: Product) -> bool {
         self.all || self.products.contains(&pair)
     }
+    // Called on the standard worker, without the monitor lock. Full discovery
+    // still owns the interface inventory. Only the set of queried receivers
+    // is restricted, and only between two regular inventory deadlines.
+    pub fn inventory_targets(&self) -> Option<BTreeSet<Product>> {
+        if self.all
+            || self.products.is_empty()
+            || WATCHERS.load(Ordering::Acquire) == 0
+            || crate::headset::configured()
+        {
+            return None;
+        }
+        let known: BTreeSet<_> = {
+            // The previous inventory may already have been invalidated by the
+            // callback. Use it for dependency expansion only, never for I/O.
+            let cache = CURRENT.read().ok()?;
+            let inventory = cache.as_ref()?;
+            if inventory.entries.len() != inventory.paths.len() {
+                return None;
+            }
+            inventory
+                .entries
+                .values()
+                .map(|e| e.descriptor.product)
+                .collect()
+        };
+        self.related(
+            &known,
+            |id| {
+                let name = super::custom::native::binding(id);
+                super::engine::with_config(&name, |c| {
+                    c.flows
+                        .iter()
+                        .any(|f| f.power_peer.is_some_and(|[v, p]| self.includes((v, p))))
+                })
+            },
+            |(v, p)| super::mice::family_candidate(v, p),
+        )
+    }
+    fn related(
+        &self,
+        known: &BTreeSet<Product>,
+        depends: impl Fn(Product) -> bool,
+        grouped: impl Fn(Product) -> bool,
+    ) -> Option<BTreeSet<Product>> {
+        if self.all || self.products.is_empty() {
+            return None;
+        }
+        // A cable and its radio can share one logical device across different
+        // product IDs. Also include explicit charging peers across vendors.
+        let vendors: BTreeSet<_> = self.products.iter().map(|p| p.0).collect();
+        let mut targets = self.products.clone();
+        for &pair in known {
+            if vendors.contains(&pair.0) || depends(pair) {
+                targets.insert(pair);
+            }
+        }
+        // Grouped reports may be combined by name across physical IDs. Keep
+        // their existing full-pass merge whenever that group could change.
+        (!targets.iter().copied().any(grouped)).then_some(targets)
+    }
     pub(super) fn stable_transports(
         &self,
         current: impl Iterator<Item = (Product, String)>,
@@ -92,6 +266,38 @@ impl Refresh {
             .filter(|(pair, _)| !self.includes(*pair))
             .map(|(_, key)| key)
             .collect()
+    }
+}
+
+/// Long-lived input handles may outlast a rapid removal and reinsertion.
+/// Most checks need only two atomic loads. Unrelated hardware notifications
+/// advance the checkpoint without reopening other receivers.
+#[derive(Default)]
+pub(super) struct Attachment {
+    product: Product,
+    checked: AtomicU64,
+}
+impl Attachment {
+    pub(super) fn capture(product: Product) -> Self {
+        Self {
+            product,
+            checked: AtomicU64::new(hotplug_revision()),
+        }
+    }
+    pub(super) fn current(&self) -> bool {
+        let before = self.checked.load(Ordering::Acquire);
+        let after = hotplug_revision();
+        before == after || self.advance(before, after, &Refresh::since(false, before, after))
+    }
+    fn advance(&self, before: u64, after: u64, changes: &Refresh) -> bool {
+        if changes.includes(self.product) {
+            return false;
+        }
+        // A slower reader must never roll back a newer checkpoint.
+        let _ = self
+            .checked
+            .compare_exchange(before, after, Ordering::AcqRel, Ordering::Acquire);
+        true
     }
 }
 impl Changes {
@@ -172,7 +378,8 @@ unsafe extern "system" fn changed(
     } else {
         HOTPLUG.fetch_add(1, Ordering::Release);
     }
-    super::notify_change();
+    // The revision wakes every feed. A second, unscoped CHANGED signal
+    // would promote this targeted event to a full poll (sometimes twice).
     0
 }
 
@@ -284,7 +491,7 @@ fn containers() -> BTreeMap<String, String> {
     list.interfaces(class)
         .filter_map(|(path, node)| {
             let id = node.container(&path);
-            (id.starts_with('{') && id != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}")
+            crate::windows_devices::pnp::peripheral_container(&id)
                 .then(|| (path.to_ascii_lowercase(), super::opaque(id.as_bytes())))
         })
         .collect()
@@ -330,14 +537,24 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
         return enumerate();
     };
     if let Some(c) = current()
-        && valid(&c.paths, &now, &c.entries, |path| {
-            crate::windows_devices::pnp::open(path, 0).is_some()
-        })
+        && c.paths == now
+        && (c.entries.len() == now.len()
+            || !c
+                .retry
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .due(Instant::now())
+            || valid(&c.paths, &now, &c.entries, |path| {
+                crate::windows_devices::pnp::open(path, 0).is_some()
+            }))
         && epoch == EPOCH.load(Ordering::Acquire)
     {
         return Ok(c.api.clone());
     }
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = None;
+    // Drop the old session pool before opening anything. Retain just enough
+    // metadata to tell an unavailable collection from a removed one.
+    let previous = CURRENT.write().unwrap_or_else(|e| e.into_inner()).take();
+    let mut missing = previous.map(|c| c.hints()).unwrap_or_default();
     let api = enumerate()?;
     let containers = containers();
     let entries: BTreeMap<_, _> = api
@@ -356,17 +573,25 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
                     unit,
                     index,
                     sizes: OnceLock::new(),
+                    descriptor: Arc::new(Descriptor {
+                        product: (d.vendor_id(), d.product_id()),
+                        usage: (d.usage_page(), d.usage()),
+                        ..Default::default()
+                    }),
                 },
             )
         })
         .collect();
     if entries.keys().all(|p| now.contains(p)) && epoch == EPOCH.load(Ordering::Acquire) {
+        missing.retain(|path, _| now.contains(path) && !entries.contains_key(path));
         let snapshot = Inventory {
             sessions: Default::default(),
             epoch,
             api: api.clone(),
             entries,
             paths: now,
+            missing,
+            retry: Default::default(),
         };
         *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(snapshot));
     }
@@ -441,14 +666,14 @@ pub(super) fn lengths(info: &DeviceInfo) -> Option<Sizes> {
     crate::windows_devices::hid_lengths(path)
 }
 
-pub(crate) fn identity(path: &str) -> Option<((u16, u16), (u16, u16))> {
+pub(crate) fn descriptor(path: &str) -> Option<Arc<Descriptor>> {
     let c = current()?;
-    let entry = c.entries.get(&path.to_ascii_lowercase())?;
-    let d = c.api.device_list().nth(entry.index)?;
-    if d.usage_page() == 0 || d.vendor_id() == 0 {
-        return None;
-    }
-    Some(((d.vendor_id(), d.product_id()), (d.usage_page(), d.usage())))
+    let d = &c.entries.get(&path.to_ascii_lowercase())?.descriptor;
+    (d.usage.0 != 0 && d.product.0 != 0).then(|| Arc::clone(d))
+}
+
+pub(crate) fn identity(path: &str) -> Option<((u16, u16), (u16, u16))> {
+    descriptor(path).map(|d| (d.product, d.usage))
 }
 
 #[cfg(test)]
@@ -532,6 +757,27 @@ mod tests {
         assert!(!events.since(70, 74).all);
         assert!(Refresh::since(true, 3, 3).all);
     }
+
+    #[test]
+    fn physical_changes_include_cable_variants_but_not_independent_peripherals() {
+        let mut events = Changes::default();
+        events.record(1, Some((1, 10)));
+        events.record(2, Some((1, 10)));
+        events.record(3, Some((4, 40)));
+        let known = [(1, 11), (2, 10), (3, 30), (4, 41)].into();
+        let peers = |p| p == (3, 30);
+        let plain = |_| false;
+        let scope = events.since(0, 3);
+        assert_eq!(
+            scope.related(&known, peers, plain),
+            Some([(1, 10), (1, 11), (3, 30), (4, 40), (4, 41)].into())
+        );
+        assert!(scope.related(&known, peers, |p| p == (1, 11)).is_none());
+        assert!(scope.related(&known, peers, |p| p == (3, 30)).is_none());
+        assert!(events.since(0, 4).related(&known, peers, plain).is_none());
+        assert!(events.since(3, 3).related(&known, peers, plain).is_none());
+        assert!(Refresh::from(true).related(&known, peers, plain).is_none());
+    }
     #[test]
     fn rapid_reattach_discards_reused_transport_paths_only_for_changed_products() {
         let mut events = Changes::default();
@@ -546,6 +792,75 @@ mod tests {
         assert_eq!(events.since(2, 2).stable_transports(current()).len(), 2);
         assert!(events.since(2, 3).stable_transports(current()).is_empty());
     }
+
+    #[test]
+    fn listener_survives_unrelated_churn_but_not_rapid_reuse_or_resume() {
+        let mut events = Changes::default();
+        let watch = Attachment::default();
+        for seq in 1..=200 {
+            events.record(seq, Some((7, 9)));
+            assert!(watch.advance(seq - 1, seq, &events.since(seq - 1, seq)));
+        }
+        assert!(watch.advance(198, 199, &events.since(198, 199)));
+        assert_eq!(watch.checked.load(Ordering::Acquire), 200);
+        events.record(201, Some(watch.product));
+        events.record(202, Some(watch.product));
+        assert!(!watch.advance(200, 202, &events.since(200, 202)));
+        assert_eq!(watch.checked.load(Ordering::Acquire), 200);
+        // A resume, journal overflow or an unknown interface loses continuity.
+        assert!(!watch.advance(202, 203, &events.since(202, 203)));
+        assert!(!watch.advance(0, 198, &events.since(0, 198)));
+    }
+
+    #[test]
+    fn queued_hid_measurements_are_checked_after_the_other_sources_finish() {
+        use crate::{Device, hid::ScanResult};
+        let mut events = Changes::default();
+        for seq in [1, 2] {
+            events.record(seq, Some((1, 2)));
+        }
+        let batch = || ScanResult {
+            hardware: hotplug_revision(),
+            complete: true,
+            rows: vec![
+                Device {
+                    key: "removed".into(),
+                    usb_id: Some((1, 2)),
+                    percent: 0,
+                    ..Device::default()
+                },
+                Device {
+                    key: "sibling".into(),
+                    input_id: Some((1, 3)),
+                    percent: 0,
+                    ..Device::default()
+                },
+                Device {
+                    key: "unknown".into(),
+                    percent: 100,
+                    full: true,
+                    ..Device::default()
+                },
+            ],
+        };
+        assert_eq!(batch().with_fallback(Vec::new).len(), 3);
+        let mut ready = batch();
+        ready.discard_changed(&events.since(0, 2));
+        let rows = ready.with_fallback(|| {
+            ["removed", "sibling"]
+                .map(|key| Device::deferred(key.into()))
+                .into()
+        });
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].key, "sibling");
+        assert!(rows[0].live() && rows[0].percent == 0 && !rows[0].replayed);
+        assert_eq!(rows[1].key, "removed");
+        assert!(rows[1].inventory_incomplete && rows[1].poll_deferred && !rows[1].live());
+        let mut gap = batch();
+        gap.discard_changed(&events.since(0, 3));
+        assert!(gap.with_fallback(Vec::new).is_empty());
+    }
+
     fn known(paths: &Paths) -> BTreeMap<String, Entry> {
         paths
             .iter()
@@ -557,10 +872,28 @@ mod tests {
                         index,
                         unit: String::new(),
                         sizes: OnceLock::new(),
+                        descriptor: Default::default(),
                     },
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn negative_usage_evidence_cannot_cross_an_interface_rule_or_reattachment() {
+        let paths: Paths = ["control", "meter"].map(String::from).into();
+        let old = known(&paths);
+        let d = &old["control"].descriptor;
+        let wanted = [[6, 32], [133, 101]];
+        d.remember_absent(&[]);
+        assert!(!d.excludes(&[]));
+        assert!(!d.excludes(&wanted));
+        d.remember_absent(&wanted);
+        assert!(d.excludes(&wanted));
+        assert!(!d.excludes(&[[6, 32], [133, 105]]));
+        assert!(!old["meter"].descriptor.excludes(&wanted));
+        let replacement = known(&paths);
+        assert!(!replacement["control"].descriptor.excludes(&wanted));
     }
 
     #[test]
@@ -577,6 +910,22 @@ mod tests {
         assert!(!valid(&now, &changed, &devices, |_| false));
         assert!(!valid(&now, &Paths::new(), &devices, |_| false));
         assert!(!valid(&Paths::new(), &now, &BTreeMap::new(), |_| false));
+    }
+
+    #[test]
+    fn concurrent_pollers_do_not_hammer_an_unreadable_interface() {
+        let now = Instant::now();
+        let mut gate = Retry::default();
+        let mut touches = Vec::new();
+        for ms in (0..=6000).step_by(10) {
+            for _ in 0..3 {
+                if gate.due(now + Duration::from_millis(ms)) {
+                    touches.push(ms);
+                }
+            }
+        }
+        assert_eq!(touches, [0, 250, 750, 1750, 3750, 5750]);
+        assert!(Retry::default().due(now));
     }
 
     #[test]

@@ -122,7 +122,9 @@ The library includes six short sounds. Import WAV, MP3, FLAC, OGG and other supp
 
 ### Low battery during a game
 
-**Settings → Game mode** is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
+**Game mode** is in the sidebar, just below **Dashboard**. It is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
+
+When you switch windows briefly, BatteryHub waits for two consecutive checks outside full screen before restoring desktop alerts. Turning off game mode manually takes effect immediately. If you use **Disconnect idle Bluetooth devices**, the idle timer pauses during play and starts over when game mode ends. Switching to another app while positioning the overlay cancels the drag so the overlay won't intercept clicks.
 
 - **Low-battery strip** is on by default. Choose which devices trigger it independently of the overlay. Muted devices are excluded. Place it on any screen edge and adjust its position, length and thickness. The three alert levels default to yellow, orange and red. Change each color separately and use **Test strip** to check the result.
 - **Edge indicator displays** controls where the low-battery strip appears. Choose **Follow game overlay** to use the same screen as the overlay, or **All displays** to show it on every screen. To show it only on two secondary monitors, choose **Select displays**, select both and deselect any others. If all selected displays are disconnected, the strip appears on the primary display until a selected display reconnects.

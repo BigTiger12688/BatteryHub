@@ -63,6 +63,7 @@ pub struct Watcher {
 struct Job {
     cancel: Arc<AtomicBool>,
     thread: JoinHandle<()>,
+    retry_after: Instant,
 }
 
 impl Drop for Job {
@@ -90,8 +91,12 @@ impl Watcher {
             .filter_map(target)
             .take(16)
             .collect();
-        self.jobs
-            .retain(|key, job| keys.contains(key) && !job.thread.is_finished());
+        // An unsupported report or a sharing violation can end the watch at
+        // once. Don't reopen that interface on every battery or link update.
+        let now = Instant::now();
+        self.jobs.retain(|key, job| {
+            keys.contains(key) && (now < job.retry_after || !job.thread.is_finished())
+        });
         for key in keys {
             if self.jobs.contains_key(&key) {
                 continue;
@@ -103,6 +108,9 @@ impl Watcher {
                 thread::Builder::new()
                     .name("bluetooth-idle".into())
                     .spawn(move || {
+                        if signal.load(Ordering::Acquire) {
+                            return;
+                        }
                         let interval = Duration::from_secs(u64::from(minutes) * 60);
                         if kind == Kind::Gamepad {
                             let _ = watch(&id, interval, &signal);
@@ -111,27 +119,22 @@ impl Watcher {
                         }
                     })
             {
-                self.jobs.insert(key, Job { cancel, thread });
+                self.jobs.insert(
+                    key,
+                    Job {
+                        cancel,
+                        thread,
+                        retry_after: now + Duration::from_secs(60),
+                    },
+                );
             }
         }
     }
 }
 
 pub(crate) fn container(key: &str) -> Option<String> {
-    let id = key.strip_prefix("bt:{")?.strip_suffix('}')?;
-    if id.len() != 36
-        || !id.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
-        || id == "00000000-0000-0000-0000-000000000000"
-    {
-        return None;
-    }
-    Some(format!("{{{}}}", id.to_ascii_uppercase()))
+    let group = key.strip_prefix("bt:")?;
+    crate::windows_devices::pnp::peripheral_container(group).then(|| group.to_ascii_uppercase())
 }
 
 fn bluetooth_address(instance: &str) -> Option<u64> {
@@ -238,6 +241,8 @@ struct Axis {
     min: i32,
     max: i32,
     bits: u16,
+    absolute: bool,
+    rest: Option<i32>,
 }
 
 impl Axis {
@@ -258,6 +263,37 @@ impl Axis {
             i64::from(old.abs_diff(new)) * 100 >= range * 8
         }
     }
+
+    // A constant deflection is still input even if the controller sends no
+    // further changes. Never learn an arbitrary held position as a resting one.
+    fn engaged(&mut self, value: i32) -> bool {
+        if !self.absolute {
+            return value != 0;
+        }
+        if (self.page, self.usage) == (1, 0x39) {
+            return (self.min..=self.max).contains(&value);
+        }
+        if !(self.min..=self.max).contains(&value) || self.min >= self.max {
+            return true;
+        }
+        let middle = self.min.midpoint(self.max);
+        let neutral = match (self.page, self.usage) {
+            (1, 0x30 | 0x31) => middle,
+            // Simulation controls: throttle, accelerator and brake.
+            (2, 0xbb | 0xc4 | 0xc5) => self.min,
+            _ if self.min < 0 => middle,
+            // Unsigned secondary axes may represent either a centered
+            // stick or a trigger. Once observed, keep the same neutral
+            // until this watch ends, including across long button holds.
+            _ => match self.rest {
+                Some(rest) => rest,
+                None if !self.moved(middle, value) => *self.rest.insert(middle),
+                None if !self.moved(self.min, value) => *self.rest.insert(self.min),
+                None => return true,
+            },
+        };
+        self.moved(neutral, value)
+    }
 }
 
 #[derive(Default)]
@@ -269,16 +305,22 @@ struct Controls {
 }
 
 impl Controls {
-    fn observe(&mut self, values: Vec<i32>, held: bool) -> bool {
+    fn observe(&mut self, values: &[i32], held: bool) -> bool {
+        let mut held = held;
+        for (axis, &value) in self.axes.iter_mut().zip(values) {
+            held |= axis.engaged(value);
+        }
         let movement = self.previous.as_ref().is_none_or(|old| {
             self.axes
                 .iter()
-                .zip(old.iter().zip(&values))
+                .zip(old.iter().zip(values))
                 .any(|(axis, (&a, &b))| axis.moved(a, b))
         });
         let active = movement || held || self.held;
         if active {
-            self.previous = Some(values);
+            let previous = self.previous.get_or_insert_with(Vec::new);
+            previous.clear();
+            previous.extend_from_slice(values);
         }
         self.held = held;
         active
@@ -294,7 +336,29 @@ struct Reader {
     event: OwnedHandle,
     descriptor: Descriptor,
     buffer: Vec<u8>,
+    values: Vec<i32>,
     reports: BTreeMap<u8, Controls>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PadInput {
+    NoReport,
+    Neutral,
+    Active,
+}
+
+// The identity check can take long enough to queue several reports. A
+// single neutral frame followed by a button press is not proof of inactivity.
+// A continuously busy queue is inconclusive, so defer disconnection.
+fn drained_idle(mut read: impl FnMut() -> Option<PadInput>) -> Option<bool> {
+    for _ in 0..32 {
+        match read()? {
+            PadInput::NoReport => return Some(true),
+            PadInput::Neutral => {}
+            PadInput::Active => return Some(false),
+        }
+    }
+    Some(false)
 }
 
 impl Reader {
@@ -337,25 +401,41 @@ impl Reader {
                 return None;
             }
             for cap in values.iter().take(n as usize) {
-                if cap.ReportCount > 1 {
-                    continue;
-                }
                 let (lo, hi) = if cap.IsRange {
                     (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
                 } else {
                     (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
                 };
-                for usage in (lo..=hi).take(32) {
-                    if !matches!((cap.UsagePage, usage), (1, 0x30..=0x39) | (2 | 5, _)) {
-                        continue;
-                    }
-                    reports.entry(cap.ReportID).or_default().axes.push(Axis {
+                let (lo, hi) = match cap.UsagePage {
+                    1 if hi >= 0x30 && lo <= 0x39 => (lo.max(0x30), hi.min(0x39)),
+                    2 | 5 => (lo, hi),
+                    _ => continue,
+                };
+                // A range contains separately addressable axes. In contrast
+                // a repeated single usage needs HidP_GetUsageValueArray.
+                // A partial picture must never authorize disconnection.
+                if lo > hi
+                    || hi - lo >= 128
+                    || !(1..=32).contains(&cap.BitSize)
+                    || cap.ReportCount == 0
+                    || (!cap.IsRange && cap.ReportCount > 1)
+                {
+                    return None;
+                }
+                let axes = &mut reports.entry(cap.ReportID).or_default().axes;
+                if axes.len() + usize::from(hi - lo) + 1 > 128 {
+                    return None;
+                }
+                for usage in lo..=hi {
+                    axes.push(Axis {
                         page: cap.UsagePage,
                         usage,
                         link: cap.LinkCollection,
                         min: cap.LogicalMin,
                         max: cap.LogicalMax,
                         bits: cap.BitSize,
+                        absolute: cap.IsAbsolute,
+                        rest: None,
                     });
                 }
             }
@@ -372,13 +452,14 @@ impl Reader {
             event: unsafe { OwnedHandle::from_raw_handle(event) },
             descriptor,
             buffer: vec![0; caps.InputReportByteLength as usize],
+            values: Vec::new(),
             reports,
         })
     }
 
     /// None means the watch is unreliable and must end without a disconnect.
     /// A timeout is a successful wait with no new input.
-    fn read(&mut self, timeout_ms: u32) -> Option<bool> {
+    fn read(&mut self, timeout_ms: u32) -> Option<PadInput> {
         let file = self.file.as_raw_handle();
         let mut ov = OVERLAPPED {
             hEvent: self.event.as_raw_handle(),
@@ -398,7 +479,7 @@ impl Reader {
                     CancelIoEx(file, &ov);
                     if GetOverlappedResult(file, &ov, &mut bytes, 1) == 0 {
                         return (timeout && GetLastError() == ERROR_OPERATION_ABORTED)
-                            .then_some(false);
+                            .then_some(PadInput::NoReport);
                     }
                 }
             }
@@ -433,7 +514,7 @@ impl Reader {
                     .take(count as usize)
                     .any(|p| input_page(p.UsagePage));
             }
-            let mut values = Vec::with_capacity(report.axes.len());
+            self.values.clear();
             for axis in &report.axes {
                 let mut raw = 0;
                 if HidP_GetUsageValue(
@@ -449,13 +530,13 @@ impl Reader {
                 {
                     return None;
                 }
-                let value = axis.decode(raw);
-                if axis.page == 1 && axis.usage == 0x39 && (axis.min..=axis.max).contains(&value) {
-                    held = true;
-                }
-                values.push(value);
+                self.values.push(axis.decode(raw));
             }
-            Some(report.observe(values, held))
+            Some(if report.observe(&self.values, held) {
+                PadInput::Active
+            } else {
+                PadInput::Neutral
+            })
         }
     }
 
@@ -522,16 +603,21 @@ pub enum GamePerformance {
     Quiet,
 }
 impl GamePerformance {
-    fn minimum(self, feed: crate::monitor::Feed) -> u64 {
-        match (self, feed) {
-            (Self::Normal, _) => 0,
-            (Self::Balanced, crate::monitor::Feed::Standard) => 90,
-            (Self::Quiet, crate::monitor::Feed::Standard) => 120,
-            (Self::Balanced, _) => 15,
-            (Self::Quiet, _) => 30,
+    pub(crate) fn query_seconds(self) -> u64 {
+        match self {
+            Self::Normal => 0,
+            Self::Balanced => 15,
+            Self::Quiet => 30,
         }
     }
-    fn defer_ms(self) -> u32 {
+    fn minimum(self, feed: crate::monitor::Feed) -> u64 {
+        match (self, feed) {
+            (Self::Balanced, crate::monitor::Feed::Standard) => 90,
+            (Self::Quiet, crate::monitor::Feed::Standard) => 120,
+            _ => self.query_seconds(),
+        }
+    }
+    pub(crate) fn defer_ms(self) -> u32 {
         match self {
             Self::Normal => 0,
             Self::Balanced => 240,
@@ -596,17 +682,13 @@ impl PollBudget {
             let recent = crate::activity::recent_keys(&m.devices);
             for d in &m.devices {
                 let policy = crate::hid::custom::power_policy(d);
-                let defer = if self.can_slow(m, d, policy) {
-                    self.game.defer_ms()
-                } else {
-                    0
-                };
+                let game = self.can_slow(m, d, policy).then_some(self.game);
                 crate::hid::traffic::priority(
                     &d.key,
                     Self::urgent(m, d) || Self::targeted(m, d),
                     recent.contains(&d.key),
                     policy,
-                    defer,
+                    game,
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
@@ -961,7 +1043,7 @@ fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
     let mut last = Instant::now();
     let mut tick = last;
     while !cancel.load(Ordering::Acquire) {
-        let active = reader.read(500)?;
+        let active = reader.read(500)? == PadInput::Active;
         let now = Instant::now();
         // Do not count sleep, resume or a long scheduling pause as idle time.
         if active || now.duration_since(tick) > Duration::from_secs(2) {
@@ -975,7 +1057,13 @@ fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
         if peer(id)? != address || gamepad_path(id)? != path {
             return None;
         }
-        if reader.read(0)? || !reader.observed() {
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        if !drained_idle(|| reader.read(0))?
+            || !reader.observed()
+            || tick.elapsed() > Duration::from_secs(2)
+        {
             last = Instant::now();
             continue;
         }
@@ -1027,6 +1115,26 @@ fn disconnect(address: u64, cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_idle_check_drains_queued_input_and_fails_closed_on_uncertainty() {
+        use PadInput::*;
+        let mut reports = [Neutral, Neutral, Active].into_iter();
+        assert_eq!(drained_idle(|| reports.next()), Some(false));
+        let mut reports = [Neutral, NoReport].into_iter();
+        assert_eq!(drained_idle(|| reports.next()), Some(true));
+        assert_eq!(drained_idle(|| Some(NoReport)), Some(true));
+        assert_eq!(drained_idle(|| None), None);
+        let mut reads = 0;
+        assert_eq!(
+            drained_idle(|| {
+                reads += 1;
+                Some(Neutral)
+            }),
+            Some(false)
+        );
+        assert_eq!(reads, 32);
+    }
 
     #[test]
     fn extra_reads_follow_the_specific_endpoint_without_changing_connectivity() {
@@ -1433,6 +1541,8 @@ mod tests {
         );
         assert!(container("bt:abcdef1234").is_none());
         assert!(container("bt:{00000000-0000-0000-0000-000000000000}").is_none());
+        assert!(container("bt:{00000000-0000-0000-ffff-ffffffffffff}").is_none());
+        assert!(container("bt:{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}").is_none());
         assert!(container("xinput:0:0").is_none());
         assert!(bluetooth_hid(r"HID#{00001812-0000-1000-8000-00805F9B34FB}"));
         assert!(!bluetooth_hid("HID#VID_0000&PID_0000"));
@@ -1531,6 +1641,8 @@ mod tests {
             max: 127,
             bits: 8,
             link: 0,
+            absolute: true,
+            rest: None,
         };
         assert_eq!(axis.decode(255), -1);
         assert_eq!(axis.decode(128), -128);
@@ -1538,12 +1650,81 @@ mod tests {
             axes: vec![axis],
             ..Default::default()
         };
-        assert!(controls.observe(vec![0], false));
-        assert!(!controls.observe(vec![12], false));
-        assert!(!controls.observe(vec![20], false));
-        assert!(controls.observe(vec![21], false));
-        assert!(controls.observe(vec![21], true));
-        assert!(controls.observe(vec![21], false));
-        assert!(!controls.observe(vec![21], false));
+        assert!(controls.observe(&[0], false));
+        assert!(!controls.observe(&[12], false));
+        assert!(!controls.observe(&[20], false));
+        assert!(controls.observe(&[21], false));
+        assert!(controls.observe(&[21], true));
+        assert!(controls.observe(&[21], false));
+        assert!(controls.observe(&[21], false));
+        assert!(controls.held);
+        assert!(controls.observe(&[0], false));
+        assert!(!controls.held);
+        assert!(!controls.observe(&[0], false));
+        assert!(controls.observe(&[0], true));
+        assert!(controls.observe(&[0], false));
+        assert!(!controls.observe(&[0], false));
+    }
+
+    #[test]
+    fn held_sticks_triggers_and_hats_block_idle_even_at_a_constant_value() {
+        let stick = Axis {
+            page: 1,
+            usage: 0x30,
+            min: 0,
+            max: 255,
+            bits: 8,
+            link: 0,
+            absolute: true,
+            rest: None,
+        };
+        let secondary = Axis {
+            usage: 0x32,
+            ..stick
+        };
+        let mut controls = Controls {
+            axes: vec![
+                stick,
+                secondary,
+                Axis {
+                    usage: 0x35,
+                    ..stick
+                },
+                Axis {
+                    page: 2,
+                    usage: 0xc5,
+                    ..stick
+                },
+                Axis {
+                    usage: 0x39,
+                    max: 7,
+                    ..stick
+                },
+                Axis {
+                    usage: 0x38,
+                    absolute: false,
+                    ..stick
+                },
+            ],
+            ..Controls::default()
+        };
+        let rest = [128, 0, 127, 0, 8, 0];
+        assert!(controls.observe(&rest, false));
+        assert!(!controls.observe(&rest, false));
+        for (i, v) in [(0, 0), (0, 255), (1, 127), (2, 0), (3, 145), (4, 0), (5, 1)] {
+            let mut held = rest;
+            held[i] = v;
+            for _ in 0..128 {
+                assert!(controls.observe(&held, false));
+                assert!(controls.held);
+            }
+            assert!(controls.observe(&rest, false));
+            assert!(!controls.observe(&rest, false));
+        }
+        let mut held_at_startup = secondary;
+        assert!(held_at_startup.engaged(255));
+        assert!(held_at_startup.engaged(202));
+        assert!(!held_at_startup.engaged(0));
+        assert!(held_at_startup.engaged(128));
     }
 }

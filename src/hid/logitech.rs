@@ -255,6 +255,9 @@ impl Indexed {
     fn supports_calls(&self, reply: Option<&Reply>) -> bool {
         matches!(reply,Some(Reply::Data(p)) if p.get(self.version_offset as usize).is_some_and(|&v|v>=self.min_version))
     }
+    fn needs_route_probe(&self, bt: bool, receiver: bool) -> bool {
+        !bt && !receiver && !self.fixed_slots && !self.assume_direct
+    }
     fn slots(&self, bt: bool, receiver: bool, ping: Option<&Reply>) -> &[u8] {
         if self.fixed_slots {
             return &self.slots;
@@ -517,7 +520,7 @@ pub(super) fn invalidate() {
 pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
     let library = engine::snapshot();
     let mut groups: BTreeMap<String, BTreeMap<usize, &DeviceInfo>> = BTreeMap::new();
-    for info in api.device_list() {
+    for info in super::poll_targets(api) {
         let Some((id, _)) = select(info) else {
             continue;
         };
@@ -571,14 +574,19 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 now + Duration::from_secs(p.discovery_retry_sec.into()),
             );
         }
-        let session = Session {
-            policy: p,
-            endpoints: group
-                .iter()
-                .filter_map(|(&i, d)| {
-                    Some((p.endpoints.get(i)?, crate::hid::access::open(d, api).ok()?))
-                })
-                .collect(),
+        // Opening every collection can itself disturb a busy peripheral.
+        // Keep one lazy session, shared only by the admitted slots.
+        let session = std::cell::OnceCell::new();
+        let open = || {
+            session.get_or_init(|| Session {
+                policy: p,
+                endpoints: group
+                    .iter()
+                    .filter_map(|(&i, d)| {
+                        Some((p.endpoints.get(i)?, crate::hid::access::open(d, api).ok()?))
+                    })
+                    .collect(),
+            })
         };
         let path = info.path().to_string_lossy();
         let bt = matches!(info.bus_type(), BusType::Bluetooth)
@@ -588,15 +596,29 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             || product(info, "")
                 .to_ascii_lowercase()
                 .contains(&p.receiver_name);
-        let mut direct_ping = if !receiver && !bt {
-            let _batch = super::traffic::begin(info, p.direct, None, Some(&id));
-            session.ping(p.direct)
-        } else {
-            None
-        };
+        // A denied probe supplies no evidence that this is a receiver.
+        // Keep an accepted probe inside the same transaction as its gauge:
+        // dropping it here would count a failure on every successful poll.
+        let mut direct_ping = None;
+        if p.needs_route_probe(bt, receiver) {
+            let batch = super::traffic::begin(info, p.direct, None, Some(&id));
+            if !super::traffic::reserve() {
+                continue;
+            }
+            let ping = open().ping(p.direct);
+            if super::traffic::denied() {
+                continue;
+            }
+            if let Some(reply) = ping.filter(|r| p.supports_calls(Some(r))) {
+                direct_ping = Some((batch, reply));
+            }
+        }
         let mut retry = p.retry_ping;
-        for &slot in p.slots(bt, receiver, direct_ping.as_ref()) {
-            let _batch = super::traffic::begin(info, slot, None, Some(&id));
+        let mut visited = [false; 256];
+        for &slot in p.slots(bt, receiver, direct_ping.as_ref().map(|(_, r)| r)) {
+            if std::mem::replace(&mut visited[usize::from(slot)], true) {
+                continue;
+            }
             if select(info)
                 .as_ref()
                 .is_none_or(|(current, _)| *current != id)
@@ -604,6 +626,14 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 break;
             }
             let direct = slot == p.direct;
+            let (_batch, initial) = match direct_ping.take() {
+                Some((guard, reply)) => (guard, Some(reply)),
+                None => (super::traffic::begin(info, slot, None, Some(&id)), None),
+            };
+            if !super::traffic::reserve() {
+                continue;
+            }
+            let session = open();
             let mut d = Device {
                 key: format!("{}:{pid:04X}:{key}:{slot}", p.key),
                 name: if direct {
@@ -633,12 +663,10 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 },
                 ..Device::default()
             };
-            let mut ping = direct_ping
-                .take()
-                .filter(|_| direct)
-                .or_else(|| session.ping(slot));
-            if ping.is_none() && retry {
+            let mut ping = initial.or_else(|| session.ping(slot));
+            if ping.is_none() && retry && !super::traffic::denied() {
                 retry = false;
+                super::traffic::retry();
                 ping = session.ping(slot)
             }
             let register = if p.supports_calls(ping.as_ref()) {
@@ -699,6 +727,26 @@ mod tests {
     fn proto() -> &'static Indexed {
         indexed(&engine::BASE.configs["046D:C547"]).unwrap()
     }
+    #[test]
+    fn only_ambiguous_routes_need_an_extra_slot_probe() {
+        let mut p = proto().clone();
+        p.slots = vec![3, 6];
+        p.direct = 255;
+        let valid = Reply::Data(vec![255; p.version_offset as usize + 1]);
+        for flags in 0..16 {
+            let bt = flags & 1 != 0;
+            let receiver = flags & 2 != 0;
+            p.fixed_slots = flags & 4 != 0;
+            p.assume_direct = flags & 8 != 0;
+            let initial = p.slots(bt, receiver, None);
+            let after = p.slots(bt, receiver, Some(&valid));
+            assert_eq!(p.needs_route_probe(bt, receiver), initial != after);
+            if initial != after {
+                assert_eq!(after, [p.direct]);
+            }
+        }
+    }
+
     #[test]
     fn local_commands_change_both_payload_and_slot_selection() {
         let mut p = proto().clone();

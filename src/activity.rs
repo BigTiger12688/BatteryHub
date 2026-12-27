@@ -12,6 +12,7 @@ use std::{
 
 type Product = (u16, u16);
 const FRESH: Duration = Duration::from_secs(5);
+const SAMPLE: Duration = Duration::from_millis(250);
 static CHANGED: AtomicBool = AtomicBool::new(false);
 static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
 
@@ -30,7 +31,7 @@ fn path_key(path: &str) -> String {
 
 impl Inventory {
     pub(crate) fn add(&mut self, path: &str, group: &str, product: Option<Product>) {
-        let valid = group.starts_with('{') && group != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}";
+        let valid = crate::windows_devices::pnp::peripheral_container(group);
         if valid {
             self.paths.insert(path_key(path), group.to_owned());
         }
@@ -85,27 +86,38 @@ impl Tracker {
         active.retain(|k| devices.iter().any(|d| d.key == *k && !d.live()));
         active
     }
+    fn resolve<'a>(&self, devices: &'a [Device], path: &str, kind: &str) -> Option<&'a str> {
+        let group = self.inventory.paths.get(path)?;
+        let mut matched = devices
+            .iter()
+            .filter(|d| d.kind == kind && self.inventory.group(d) == Some(group.as_str()));
+        // A receiver may have several slots. Even a live sibling counts.
+        let d = matched.next()?;
+        matched.next().is_none().then_some(d.key.as_str())
+    }
     fn recent_keys(&self, devices: &[Device], now: Instant) -> HashSet<String> {
-        let mut active = HashSet::new();
+        self.recent
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) < FRESH)
+            .filter_map(|((path, kind), _)| self.resolve(devices, path, kind).map(str::to_owned))
+            .collect()
+    }
+    // WakeScan only fires after a gap of at least 3 s. A previous input may
+    // still be valid link evidence for 5 s but cannot identify this wake.
+    fn wake_sources(&self, devices: &[Device], now: Instant) -> Option<HashSet<String>> {
+        let mut keys = HashSet::new();
         for ((path, kind), at) in &self.recent {
-            if now.saturating_duration_since(*at) >= FRESH {
-                continue;
-            }
-            let Some(group) = self.inventory.paths.get(path) else {
-                continue;
-            };
-            let mut matched = devices
-                .iter()
-                .filter(|d| d.kind == *kind && self.inventory.group(d) == Some(group.as_str()));
-            // A receiver may have several slots. Even a live sibling counts.
-            if let Some(d) = matched.next()
-                && matched.next().is_none()
-            {
-                active.insert(d.key.clone());
+            if now.saturating_duration_since(*at) < Duration::from_secs(2) {
+                // If any source is ambiguous, keep the ordinary fallback.
+                keys.insert(self.resolve(devices, path, kind)?.to_owned());
             }
         }
-        active
+        (!keys.is_empty()).then_some(keys)
     }
+}
+
+pub(crate) fn wake_sources(devices: &[Device]) -> Option<HashSet<String>> {
+    TRACKER.lock().ok()?.wake_sources(devices, Instant::now())
 }
 
 pub(crate) fn active(devices: &[Device]) -> HashSet<String> {
@@ -122,8 +134,8 @@ pub(crate) fn recent_keys(devices: &[Device]) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-/// Check input on this particular physical group. Input headers
-/// are sampled at most once per 250 ms. No mouse coordinates or keys are read.
+/// Input activity is recorded at most once per handle every 250 ms.
+/// No mouse coordinates or keys are read.
 pub(crate) fn busy(pair: Product) -> bool {
     TRACKER.lock().is_ok_and(|t| {
         let Some(Some(group)) = t.inventory.products.get(&pair) else {
@@ -141,15 +153,41 @@ pub fn changed() -> bool {
 /// Only used by the desktop control window. Never request RID_INPUT.
 #[derive(Default)]
 pub struct Sources {
-    handles: HashMap<usize, (String, Instant)>,
+    handles: HashMap<usize, (Option<String>, Instant)>,
 }
 impl Sources {
     pub fn remove(&mut self, handle: usize) {
-        if let Some((path, _)) = self.handles.remove(&handle)
+        if let Some((Some(path), _)) = self.handles.remove(&handle)
             && let Ok(mut t) = TRACKER.lock()
         {
             t.recent.retain(|(p, _), _| p != &path);
         }
+    }
+
+    // A device can disappear between reading its header and resolving the
+    // interface name. Throttle failed lookups too, independently per handle.
+    fn sampled_path(
+        &mut self,
+        handle: usize,
+        now: Instant,
+        resolve: impl FnOnce() -> Option<String>,
+    ) -> Option<&str> {
+        use std::collections::hash_map::Entry;
+        let path = match self.handles.entry(handle) {
+            Entry::Occupied(e) => {
+                let (path, at) = e.into_mut();
+                if now.saturating_duration_since(*at) < SAMPLE {
+                    return None;
+                }
+                *at = now;
+                path
+            }
+            Entry::Vacant(e) => &mut e.insert((None, now)).0,
+        };
+        if path.is_none() {
+            *path = resolve().filter(|s| !s.is_empty());
+        }
+        path.as_deref()
     }
 
     pub fn observe(&mut self, message: isize) {
@@ -179,39 +217,29 @@ impl Sources {
         };
         let now = Instant::now();
         let handle = header.hDevice as usize;
-        use std::collections::hash_map::Entry;
-        let path = match self.handles.entry(handle) {
-            Entry::Occupied(e) => {
-                let (path, at) = e.into_mut();
-                if now.duration_since(*at) < Duration::from_millis(250) {
-                    return;
-                }
-                *at = now;
-                path
-            }
-            Entry::Vacant(e) => {
-                let mut buf = [0u16; 1024];
-                let mut n = buf.len() as u32;
-                // SAFETY: RIDI_DEVICENAME sizes are in UTF-16 code units.
-                let len = unsafe {
-                    GetRawInputDeviceInfoW(
-                        header.hDevice,
-                        RIDI_DEVICENAME,
-                        buf.as_mut_ptr().cast(),
-                        &mut n,
-                    )
-                };
-                let Some(name) = buf.get(..len as usize) else {
-                    return;
-                };
-                let path = path_key(String::from_utf16_lossy(name).trim_end_matches('\0'));
-                &mut e.insert((path, now)).0
-            }
+        let Some(path) = self.sampled_path(handle, now, || {
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            // SAFETY: RIDI_DEVICENAME sizes are in UTF-16 code units.
+            let len = unsafe {
+                GetRawInputDeviceInfoW(
+                    header.hDevice,
+                    RIDI_DEVICENAME,
+                    buf.as_mut_ptr().cast(),
+                    &mut n,
+                )
+            };
+            let name = buf.get(..len as usize)?;
+            Some(path_key(
+                String::from_utf16_lossy(name).trim_end_matches('\0'),
+            ))
+        }) else {
+            return;
         };
         if let Ok(mut t) = TRACKER.lock() {
             t.recent
                 .retain(|_, at| now.saturating_duration_since(*at) < FRESH);
-            t.recent.insert((path.clone(), kind), now);
+            t.recent.insert((path.to_owned(), kind), now);
             CHANGED.store(true, Ordering::Release);
         }
     }

@@ -67,6 +67,23 @@ impl<T: PartialEq> Stability<T> {
             .min(limit)
             .max(base)
     }
+    // The background listener remains live at all times. Apply the game
+    // minimum only to extra requests after two independent repeats.
+    pub(super) fn stream_gap(
+        &self,
+        base: Duration,
+        timing: Option<(Duration, Duration)>,
+    ) -> Duration {
+        let Some((limit, floor)) = timing else {
+            return base;
+        };
+        let normal = self.gap(base, Some(limit));
+        if self.repeats >= 2 {
+            normal.max(floor)
+        } else {
+            normal
+        }
+    }
 }
 
 impl Handles {

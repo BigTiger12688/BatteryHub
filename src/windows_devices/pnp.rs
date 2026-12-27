@@ -9,6 +9,25 @@ use windows_sys::Win32::{
 };
 use windows_sys::core::GUID;
 
+/// A missing ID, a sentinel, or the computer's own shared container cannot
+/// identify one peripheral. Treat all three as ambiguous for link decisions.
+pub(crate) fn peripheral_container(group: &str) -> bool {
+    let Some(id) = group.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+        && id != "00000000-0000-0000-0000-000000000000"
+        && !id.eq_ignore_ascii_case("00000000-0000-0000-FFFF-FFFFFFFFFFFF")
+        && !id.eq_ignore_ascii_case("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")
+}
+
 pub(super) fn wide_str(buf: &[u16]) -> String {
     let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])

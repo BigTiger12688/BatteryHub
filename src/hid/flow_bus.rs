@@ -124,24 +124,38 @@ impl Port<'_> {
         }
         None
     }
-    fn scan(&mut self, flow: &Flow, info: &DeviceInfo, mut send: impl FnMut(Device)) {
+    fn scan(
+        &mut self,
+        flow: &Flow,
+        info: &DeviceInfo,
+        scan_session: crate::hid::traffic::Guard,
+        mut send: impl FnMut(Device),
+    ) {
         let first = &flow.steps[self.bus.scan_step];
-        let scan_session = crate::hid::traffic::directory(info);
         let slots = self
             .get(first, &first.request, self.bus.base)
             .filter(|v| first.accepts(v));
+        if crate::hid::traffic::denied() {
+            return;
+        }
         drop(scan_session);
-        let mut found = false;
+        let mut allow_root_fallback = true;
         let pid = info.product_id();
         let bus = self.bus;
         for target in bus
             .targets(slots.as_ref().and_then(|v| v.get(bus.mask_at).copied()))
             .chain([bus.base])
         {
-            if found && target == bus.base {
+            if !allow_root_fallback && target == bus.base {
                 break;
             }
             let _batch = crate::hid::traffic::begin(info, target, None, None);
+            if !crate::hid::traffic::reserve() {
+                // A paused, busy or non-targeted child is not evidence that
+                // the device should instead be queried as a standalone unit.
+                allow_root_fallback = false;
+                continue;
+            }
             let mut child = 0;
             let Some(mut d) = flow.execute(|s, q, attempt, accept| {
                 let is = |n: usize| std::ptr::eq(s, &flow.steps[n]);
@@ -167,10 +181,11 @@ impl Port<'_> {
                 }
                 Some(v)
             }) else {
+                allow_root_fallback &= !crate::hid::traffic::denied();
                 crate::hid::meter::result(info, target, None);
                 continue;
             };
-            found = true;
+            allow_root_fallback = false;
             d.key.push_str(&target.to_string());
             bus.identity(&mut d, child, pid, super::super::product(info, &flow.name));
             if target == bus.base {
@@ -184,7 +199,7 @@ impl Port<'_> {
 pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     let snapshot = engine::snapshot();
     let mut seen = BTreeSet::new();
-    for c in api.device_list() {
+    for c in crate::hid::poll_targets(api) {
         let id = (c.vendor_id(), c.product_id());
         let key = engine::key(id);
         if seen.contains(&id)
@@ -205,6 +220,10 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             if !flow.accepts(api, c, [i, o, f]) {
                 continue;
             }
+            let scan_session = crate::hid::traffic::directory(c);
+            if !crate::hid::traffic::reserve() {
+                break;
+            }
             let Ok(dev) = crate::hid::access::open(c, api) else {
                 continue;
             };
@@ -214,7 +233,7 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 numbered: o == bus.numbered_size,
                 prefixed: None,
             };
-            port.scan(flow, c, |d| {
+            port.scan(flow, c, scan_session, |d| {
                 seen.insert(id);
                 let _ = tx.send(d);
             });

@@ -6,12 +6,14 @@ use super::{
 };
 use crate::Device;
 use crate::energy::{Event, observe};
+use crate::hid::discovery::Descriptor;
 use crate::hid::system::{Provider, Source, provider};
 use crate::hid::traffic;
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::windows::io::{AsRawHandle, OwnedHandle},
     ptr::{from_ref, null_mut},
+    sync::Arc,
 };
 use windows_sys::Win32::{
     Devices::HumanInterfaceDevice::*,
@@ -23,6 +25,7 @@ struct Collection {
     handle: OwnedHandle,
     data: PHIDP_PREPARSED_DATA,
     caps: HIDP_CAPS,
+    descriptor: Option<Arc<Descriptor>>,
 }
 
 impl Drop for Collection {
@@ -43,6 +46,7 @@ impl Collection {
             handle,
             data,
             caps: HIDP_CAPS::default(),
+            descriptor: None,
         };
         let ok = unsafe { HidP_GetCaps(data, &mut collection.caps) };
         (ok == HIDP_STATUS_SUCCESS).then_some(collection)
@@ -83,6 +87,7 @@ impl Collection {
     ) -> Option<(i32, bool)> {
         let caps = &self.caps;
         let usages = &cfg.usages;
+        let mut absent = true;
         for (ty, mut count, len) in [
             (
                 HidP_Feature,
@@ -95,24 +100,29 @@ impl Collection {
                 caps.InputReportByteLength,
             ),
         ] {
-            if count == 0 || len == 0 {
+            if count == 0 {
+                continue;
+            }
+            if len == 0 {
+                absent = false;
                 continue;
             }
             let mut values = vec![HIDP_VALUE_CAPS::default(); count as usize];
             let result =
                 unsafe { HidP_GetValueCaps(ty, values.as_mut_ptr(), &mut count, self.data) };
             if result != HIDP_STATUS_SUCCESS {
+                absent = false;
                 continue;
             }
+            absent &= count as usize == values.len();
             values.truncate(count as usize);
             for cap in &values {
-                let Some([_, usage]) = usages.iter().copied().find(|v| v[0] == cap.UsagePage)
-                else {
+                let Some(usage) = battery_usage(cap, usages) else {
                     continue;
                 };
-                if !contains_usage(cap, usage) {
-                    continue;
-                }
+                // Access failures, empty levels and charging transitions
+                // still prove that the battery field exists.
+                absent = false;
                 let mut bytes = vec![0_u8; len as usize];
                 bytes[0] = cap.ReportID;
                 let read = if ty == HidP_Feature {
@@ -157,6 +167,9 @@ impl Collection {
                 }
             }
         }
+        if absent && let Some(d) = &self.descriptor {
+            d.remember_absent(usages);
+        }
         None
     }
 }
@@ -180,6 +193,12 @@ fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
             cap.Anonymous.NotRange.Usage == usage
         }
     }
+}
+
+fn battery_usage(cap: &HIDP_VALUE_CAPS, usages: &[[u16; 2]]) -> Option<u16> {
+    usages.iter().find_map(|&[page, usage]| {
+        (page == cap.UsagePage && contains_usage(cap, usage)).then_some(usage)
+    })
 }
 
 fn apple_bt_input(vid: u16, bluetooth_input: bool, report: u8) -> bool {
@@ -301,6 +320,14 @@ impl Collections {
     }
 }
 
+fn battery_key(rule: &str, bluetooth: bool, id: &str, vid: u16, pid: u16) -> String {
+    if bluetooth {
+        format!("bt:{id}")
+    } else {
+        format!("{rule}:{vid:04x}:{pid:04x}:{id}")
+    }
+}
+
 pub(super) fn scan(
     bluetooth: &mut BTreeMap<String, Group>,
     monitor: bool,
@@ -334,22 +361,37 @@ pub(super) fn scan(
             // Preserve group classification and digitizer exclusions even when
             // the vendor reader owns the device. No generic GET is allowed for
             // these collections, so avoid reopening them just to read the caps.
-            if monitor && let Some(((vid, pid), usage)) = crate::hid::discovery::identity(&path) {
+            let descriptor = monitor
+                .then(|| crate::hid::discovery::descriptor(&path))
+                .flatten();
+            let id = node.container(&path);
+            if let Some(d) = &descriptor {
+                let (vid, pid) = d.product;
                 if crate::hid::ignored(vid, pid) {
                     continue;
                 }
-                if crate::hid::matched(vid, pid) {
-                    if usage.0 == 0x0d {
+                if crate::hid::matched(vid, pid)
+                    || hid.as_ref().is_none_or(|rule| {
+                        d.excludes(&rule.src.usages)
+                            || targets.is_some_and(|keys| {
+                                !keys.contains_key(&battery_key(
+                                    rule.id,
+                                    bluetooth.contains_key(&id),
+                                    &id,
+                                    vid,
+                                    pid,
+                                ))
+                            })
+                    })
+                {
+                    if d.usage.0 == 0x0d {
                         digitizers.insert((vid, pid));
                     }
-                    groups
-                        .entry(node.container(&path))
-                        .or_default()
-                        .classify(usage);
+                    groups.entry(id).or_default().classify(d.usage);
                     continue;
                 }
             }
-            let Some(item) = Collection::new(&path) else {
+            let Some(mut item) = Collection::new(&path) else {
                 continue;
             };
             let Some((vid, pid)) = item.ids() else {
@@ -361,10 +403,17 @@ pub(super) fn scan(
             if item.caps.UsagePage == 0x0d {
                 digitizers.insert((vid, pid));
             }
-            groups
-                .entry(node.container(&path))
-                .or_default()
-                .add(item, vid, pid);
+            item.descriptor = descriptor.filter(|d| {
+                d.product == (vid, pid) && d.usage == (item.caps.UsagePage, item.caps.Usage)
+            });
+            if item.caps.NumberFeatureValueCaps == 0
+                && item.caps.NumberInputValueCaps == 0
+                && let Some(d) = &item.descriptor
+                && let Some(rule) = &hid
+            {
+                d.remember_absent(&rule.src.usages);
+            }
+            groups.entry(id).or_default().add(item, vid, pid);
         }
     }
     for (id, group) in groups {
@@ -386,11 +435,7 @@ pub(super) fn scan(
                 continue;
             }
             let bt = bluetooth.contains_key(&id);
-            let key = if bt {
-                format!("bt:{id}")
-            } else {
-                format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id)
-            };
+            let key = battery_key(rule.id, bt, &id, vid, pid);
             if targets.is_some_and(|keys| !keys.contains_key(&key)) {
                 continue;
             }
@@ -526,6 +571,31 @@ unsafe fn ioctl<I, O: Default>(handle: &OwnedHandle, code: u32, input: &I) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_battery_usage_on_the_same_page_is_not_negative_evidence() {
+        let usages = [[6, 32], [133, 100], [133, 101]];
+        let mut cap = HIDP_VALUE_CAPS {
+            UsagePage: 133,
+            ..Default::default()
+        };
+        cap.Anonymous.NotRange.Usage = 101;
+        assert_eq!(battery_usage(&cap, &usages), Some(101));
+        cap.Anonymous.NotRange.Usage = 32;
+        assert_eq!(battery_usage(&cap, &usages), None);
+        cap.IsRange = true;
+        cap.Anonymous.Range.UsageMin = 101;
+        cap.Anonymous.Range.UsageMax = 109;
+        assert_eq!(battery_usage(&cap, &usages), Some(101));
+        cap.UsagePage = 1;
+        assert_eq!(battery_usage(&cap, &usages), None);
+    }
+
+    #[test]
+    fn targeted_open_filter_and_reading_use_the_same_device_key() {
+        assert_eq!(battery_key("hid", true, "A", 1, 2), "bt:A");
+        assert_eq!(battery_key("hid", false, "A", 0x1a, 2), "hid:001a:0002:A");
+    }
 
     #[test]
     fn hid_levels_respect_declared_ranges_and_apple_quirk() {

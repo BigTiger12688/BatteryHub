@@ -15,6 +15,11 @@ use std::{
 type Pair = (u16, u16);
 static LINK_CHANGES: Mutex<std::collections::BTreeSet<Pair>> =
     Mutex::new(std::collections::BTreeSet::new());
+pub(super) fn notify_link(id: Pair) {
+    if let Ok(mut changes) = LINK_CHANGES.lock() {
+        changes.insert(id);
+    }
+}
 pub fn take_link_changes() -> std::collections::BTreeSet<Pair> {
     LINK_CHANGES
         .lock()
@@ -52,8 +57,13 @@ pub fn enable_power_events() {
     ENABLED.store(true, Ordering::Release);
 }
 
+pub(super) fn async_delivery() -> bool {
+    ENABLED.load(Ordering::Acquire)
+}
+
 struct Channel {
     path: String,
+    attachment: super::discovery::Attachment,
     identity: Option<String>,
     plan: Plan,
     passive: AtomicBool,
@@ -70,6 +80,7 @@ struct Traffic {
     rule: String,
     scanning: bool,
     finished: Option<Instant>,
+    delivered: Option<Reading>,
 }
 pub(super) struct Scan(Arc<Channel>, Instant);
 pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
@@ -78,15 +89,21 @@ pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
     if channel.path != super::identity::cache_key(info) || !channel.running() {
         return None;
     }
-    channel.traffic.lock().ok()?.scanning = true;
+    {
+        let mut traffic = channel.traffic.lock().ok()?;
+        traffic.scanning = true;
+        traffic.delivered = None;
+    }
     Some(Scan(channel, Instant::now()))
 }
 impl Scan {
-    pub(super) fn identify(&self, key: &str, rule: &str) {
+    pub(super) fn identify(&self, device: &Device, rule: &str) {
+        let key = device.key.as_str();
         let Ok(mut traffic) = self.0.traffic.lock() else {
             return;
         };
         rule.clone_into(&mut traffic.rule);
+        traffic.delivered = raw_report(device);
         // identify() runs only after a validated foreground response.
         // Discard mail predating that scan, or addressed to a former peer.
         let rebound = traffic.key.as_deref().is_some_and(|old| old != key);
@@ -110,6 +127,26 @@ impl Drop for Scan {
     }
 }
 impl Channel {
+    fn take_report(&self) -> Option<(Instant, Reading)> {
+        let mut traffic = self.traffic.lock().ok()?;
+        if traffic.scanning {
+            return None;
+        }
+        let (time, value) = self.sample.lock().ok()?.take()?;
+        // Both handles can see one USB reply. Compare the raw fields,
+        // not the displayed (possibly calibrated) percentage. A changed
+        // voltage or status must get through even on the same tick.
+        if traffic.delivered.take() == Some(value)
+            && traffic.finished.is_some_and(|end| {
+                time.saturating_duration_since(end)
+                    <= Duration::from_millis(self.plan.stream.read_ms.into())
+            })
+        {
+            return None;
+        }
+        Some((time, value))
+    }
+
     fn independent(&self, now: Instant) -> Option<String> {
         let traffic = self.traffic.lock().ok()?;
         if traffic.scanning
@@ -123,8 +160,23 @@ impl Channel {
         traffic.key.clone()
     }
     fn running(&self) -> bool {
-        !self.stop.load(Ordering::Acquire) && self.plan.revision == custom::native::revision()
+        !self.stop.load(Ordering::Acquire)
+            && self.plan.revision == custom::native::revision()
+            && self.attachment.current()
     }
+}
+
+fn raw_report(d: &Device) -> Option<Reading> {
+    if !d.live() || !d.level.is_empty() || !d.batteries.is_empty() || d.voltage_only {
+        return None;
+    }
+    Some(Reading {
+        percent: d.percent.try_into().ok()?,
+        charging: d.charging,
+        full: d.full_signal.then_some(d.full),
+        low: d.low_signal,
+        mv: d.millivolts.try_into().ok()?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,10 +284,7 @@ impl Stream {
         if !d.connected || d.asleep {
             return None;
         }
-        let mut reading = Reading::new(d.percent.try_into().ok()?, d.charging)?
-            .voltage(d.millivolts.try_into().ok()?);
-        reading.low = d.low_signal;
-        reading.full = d.full_signal.then_some(d.full);
+        let reading = raw_report(&d)?;
         self.stable.observe(
             (reading.percent, reading.charging, reading.low, reading.full),
             reading.charging || reading.low,
@@ -300,9 +349,14 @@ fn watch(
     plan: Plan,
     path: String,
 ) -> Option<Arc<Channel>> {
+    let attachment = super::discovery::Attachment::capture(id);
     let device = crate::hid::access::open(info, api).ok()?;
+    if !attachment.current() {
+        return None;
+    }
     let channel = Arc::new(Channel {
         path,
+        attachment,
         identity: super::identity::signature(info),
         plan: plan.clone(),
         passive: AtomicBool::new(false),
@@ -351,11 +405,13 @@ fn watch(
                         && previous.is_some_and(|(_, up)| !up)
                         && state.link == Some((now, true))
                         && worker.independent(now).is_some()
-                        && let Ok(mut changes) = LINK_CHANGES.lock()
                     {
-                        changes.insert(id);
+                        notify_link(id);
                     }
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
+                        if let Ok(mut traffic) = worker.traffic.lock() {
+                            traffic.delivered = None;
+                        }
                         if let Ok(mut pending) = worker.sample.lock() {
                             pending.take();
                         }
@@ -365,9 +421,7 @@ fn watch(
                             && !rejected
                             && worker.independent(now).is_some()
                         {
-                            if let Ok(mut changes) = LINK_CHANGES.lock() {
-                                changes.insert(id);
-                            }
+                            notify_link(id);
                             rejected = true;
                         }
                     }
@@ -377,6 +431,13 @@ fn watch(
                         rejected = false;
                         *pending = Some((now, value));
                     }
+                }
+                let passive = worker.passive.load(Ordering::Acquire);
+                if passive && state.waiting.take().is_some() && pending_query.take().is_some() {
+                    // A policy change cancelled the second command. Retain
+                    // the first send, but do not report a hardware failure.
+                    super::traffic::cancel_supplement();
+                    drop(batch.take());
                 }
                 if let Some((key, _)) = pending_query.take_if(|(_, deadline)| now > *deadline) {
                     drop(batch.take());
@@ -388,11 +449,11 @@ fn watch(
                     && let Some(key) = traffic.key.as_ref()
                 {
                     let base = Duration::from_millis(state.plan.stream.period_ms.into());
-                    let limit = super::traffic::adaptive_limit(key, state.plan.policy);
-                    state.period = state.stable.gap(base, limit);
+                    let timing = super::traffic::stream_timing(key, state.plan.policy);
+                    state.period = state.stable.stream_gap(base, timing);
                     traffic.period = Some(state.period.as_millis() as u16);
                 }
-                if worker.passive.load(Ordering::Acquire) {
+                if passive {
                     if state.skip(now)
                         && let Some(key) = worker.independent(now)
                     {
@@ -430,7 +491,8 @@ fn watch(
                     && worker.running()
                 {
                     // Link and battery are one logical query, even on two writes.
-                    let key = if command == Request::Link || !receiver {
+                    let first = command == Request::Link || !receiver;
+                    let key = if first {
                         let source = worker
                             .traffic
                             .lock()
@@ -440,17 +502,26 @@ fn watch(
                         drop(batch.take());
                         let policy = custom::policy_for_id(&rule).unwrap_or_default();
                         batch = Some(super::traffic::supplement(id, &key, policy));
-                        if !super::traffic::reserve() {
-                            drop(batch.take());
-                            continue;
-                        }
-                        observe(&key, Event::Query);
                         Some(key)
                     } else {
                         pending_query.take().map(|(key, _)| key)
                     };
-                    if batch.is_none() || key.is_none() {
+                    let Some(key) = key.filter(|_| batch.is_some()) else {
                         continue;
+                    };
+                    if !worker.running() {
+                        super::traffic::cancel_supplement();
+                        break;
+                    }
+                    if !super::traffic::io(true) {
+                        // Denial is not a write error. Leave this listener
+                        // alive so unsolicited battery updates still arrive.
+                        state.waiting = None;
+                        drop(batch.take());
+                        continue;
+                    }
+                    if first {
+                        observe(&key, Event::Query);
                     }
                     let timeout = if command == Request::Link {
                         Duration::from_millis(state.plan.stream.wait_ms.into())
@@ -459,11 +530,9 @@ fn watch(
                     };
                     if state
                         .request(command)
-                        .is_none_or(|q| !super::traffic::io(true) || device.write(q).is_err())
+                        .is_none_or(|q| device.write(q).is_err())
                     {
-                        if let Some(key) = key {
-                            observe(&key, Event::Failed);
-                        }
+                        observe(&key, Event::Failed);
                         pending_query = None;
                         break;
                     }
@@ -471,14 +540,15 @@ fn watch(
                     if command == Request::Link {
                         state.waiting = Some(sent);
                     }
-                    pending_query = key.map(|k| (k, sent + timeout));
+                    pending_query = Some((key, sent + timeout));
                 }
             }
-            if worker.running()
-                && !ignored(id.0, id.1)
-                && let Some((key, _)) = pending_query
-            {
-                observe(&key, Event::Failed);
+            if let Some((key, _)) = pending_query {
+                if worker.running() && !ignored(id.0, id.1) {
+                    observe(&key, Event::Failed);
+                } else {
+                    super::traffic::cancel_supplement();
+                }
             }
             worker.stop.store(true, Ordering::Release);
         })
@@ -487,7 +557,7 @@ fn watch(
 }
 
 pub(super) fn sync(api: &HidApi) {
-    if !ENABLED.load(Ordering::Acquire) {
+    if !async_delivery() {
         return;
     }
     let mut targets = BTreeMap::new();
@@ -553,13 +623,18 @@ pub(super) fn sync(api: &HidApi) {
     }
 }
 
-// A fresh report must replace *all* charge flags. In particular, a prior
-// inferred full or hardware low signal cannot be copied into the new sample.
+// Keep identity and calibration, but never carry an earlier source's
+// timestamps, cache state, link failure or charge flags into a new frame.
 fn refresh(d: &Device, reading: Reading) -> Device {
     Device {
         connected: true,
         asleep: false,
         radio_silent: false,
+        no_response: false,
+        inventory_incomplete: false,
+        cached_property: false,
+        reception: None,
+        voltage_only: false,
         cached_at: None,
         sleep_hold_until: None,
         pending_until: None,
@@ -580,7 +655,9 @@ fn refresh(d: &Device, reading: Reading) -> Device {
 /// Only update a unique, already identified standard device. Never turn a
 /// cached radio frame or a different slot on the same receiver into a sample.
 pub fn power_events(devices: &[Device]) -> Vec<Device> {
-    let Ok(channels) = CHANNELS.lock() else {
+    // The caller holds the desktop monitor lock. If sync() is opening a
+    // device, leave the sample in its mailbox for the next event pass.
+    let Ok(channels) = CHANNELS.try_lock() else {
         return vec![];
     };
     let mut rows = vec![];
@@ -588,7 +665,7 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
         if !w.running() || ignored(id.0, id.1) {
             continue;
         }
-        let Some((time, reading)) = w.sample.lock().ok().and_then(|mut x| x.take()) else {
+        let Some((time, reading)) = w.take_report() else {
             continue;
         };
         if time.elapsed() > w.plan.fresh() || custom::configured(id.0, id.1) {
@@ -805,6 +882,14 @@ mod tests {
     #[test]
     fn passive_frames_replace_prior_alarm_and_completion_flags() {
         let prev = Device {
+            cached_at: Some(3),
+            cached_property: true,
+            inventory_incomplete: true,
+            no_response: true,
+            radio_silent: true,
+            reception: Some(Default::default()),
+            voltage_only: true,
+            battery_identity: Some("same-receiver".into()),
             full: true,
             full_signal: true,
             inferred_full: true,
@@ -819,6 +904,9 @@ mod tests {
         assert!(!normal.full && !normal.inferred_full && !normal.full_signal && !normal.low_signal);
         assert!(normal.live() && normal.sleep_hold_until.is_none() && !normal.replayed);
         assert!(!normal.poll_deferred && normal.pending_until.is_none());
+        assert!(!normal.inventory_incomplete && !normal.no_response && !normal.radio_silent);
+        assert!(!normal.voltage_only && normal.reception.is_none());
+        assert_eq!(normal.battery_identity, prev.battery_identity);
         let mut low = Reading::new(6, false).unwrap();
         low.low = true;
         let d = refresh(&normal, low);
@@ -892,6 +980,7 @@ mod tests {
         plan.revision = custom::native::revision().wrapping_sub(1);
         let old = Channel {
             plan,
+            attachment: Default::default(),
             identity: None,
             path: String::new(),
             passive: AtomicBool::new(false),
@@ -1034,6 +1123,7 @@ mod tests {
     fn listener_distinguishes_own_query_from_external_report() {
         let channel = Arc::new(Channel {
             plan: sample_stream().plan,
+            attachment: Default::default(),
             identity: None,
             path: String::new(),
             passive: AtomicBool::new(false),
@@ -1049,17 +1139,42 @@ mod tests {
         let put =
             |time| *channel.sample.lock().unwrap() = Some((time, Reading::new(70, false).unwrap()));
         put(now - Duration::from_millis(5));
-        scan.identify("final:key", "test");
+        let mut d = Device {
+            key: "final:key".into(),
+            percent: 70,
+            ..Default::default()
+        };
+        scan.identify(&d, "test");
         assert!(channel.sample.lock().unwrap().is_none());
         put(now + Duration::from_millis(5));
-        scan.identify("final:key", "test");
+        scan.identify(&d, "test");
+        assert!(channel.take_report().is_none());
         assert!(channel.sample.lock().unwrap().is_some());
-        scan.identify("next:key", "test");
+        d.key = "next:key".into();
+        scan.identify(&d, "test");
         assert!(channel.sample.lock().unwrap().is_none());
         assert!(channel.independent(Instant::now()).is_none());
         drop(scan);
         let t = channel.traffic.lock().unwrap().finished.unwrap();
         assert!(channel.independent(t).is_none());
+        put(t);
+        assert!(channel.take_report().is_none());
+        for changed in [
+            Reading::new(70, true).unwrap(),
+            Reading::new(70, false).unwrap().voltage(3950),
+            Reading::new(69, false).unwrap(),
+            Reading::new(70, false).unwrap().completed(),
+        ] {
+            channel.traffic.lock().unwrap().delivered = raw_report(&d);
+            *channel.sample.lock().unwrap() = Some((t, changed));
+            assert_eq!(channel.take_report(), Some((t, changed)));
+            // A quick change back is not the original echo.
+            put(t);
+            assert!(channel.take_report().is_some());
+        }
+        channel.traffic.lock().unwrap().delivered = raw_report(&d);
+        put(t + Duration::from_secs(1));
+        assert!(channel.take_report().is_some());
         assert_eq!(
             channel.independent(t + Duration::from_secs(66)).as_deref(),
             Some("next:key")
