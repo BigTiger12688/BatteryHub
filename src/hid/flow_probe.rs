@@ -40,10 +40,10 @@ impl Probe {
         let info = [read(&first.steps[0])?];
         let route = flows.iter().skip(1).find(|v| matches(&info, &v.branch))?;
         let trigger = route.steps[0].op == Op::Feature;
+        let receiver = crate::hid::discovery::Receiver::new(api, c);
         let inputs = api.device_list().filter(|i| {
-            i.vendor_id() == c.vendor_id()
-                && i.product_id() == c.product_id()
-                && i.usage_page() == self.page
+            i.usage_page() == self.page
+                && receiver.contains(i)
                 && !super::super::blocked(i)
                 && lengths(i).is_some_and(|v| v.0 >= self.min_input)
         });

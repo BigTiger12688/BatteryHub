@@ -54,12 +54,12 @@ impl Merge {
     }
     pub(super) fn multi(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let [preferred, min_page, min_read] = self.channels?;
+        let receiver = crate::hid::discovery::Receiver::new(api, c);
         let mut siblings = api
             .device_list()
             .filter(|i| {
-                i.vendor_id() == c.vendor_id()
-                    && i.product_id() == c.product_id()
-                    && i.interface_number() == c.interface_number()
+                i.interface_number() == c.interface_number()
+                    && receiver.contains(i)
                     && !super::super::blocked(i)
             })
             .peekable();

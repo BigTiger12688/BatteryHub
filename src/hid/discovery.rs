@@ -16,6 +16,9 @@ use windows_sys::Win32::Devices::{
     DeviceAndDriverInstallation::*, HumanInterfaceDevice::GUID_DEVINTERFACE_HID,
 };
 
+mod receiver;
+pub(super) use receiver::Receiver;
+
 type Sizes = (u16, u16, u16);
 type Paths = BTreeSet<String>;
 
@@ -54,6 +57,7 @@ struct Inventory {
     entries: BTreeMap<String, Entry>,
     paths: Paths,
     missing: BTreeMap<String, Unavailable>,
+    unseen: Vec<(Product, Option<String>)>,
     retry: Mutex<Retry>,
     sessions: super::session::Pool,
 }
@@ -617,6 +621,7 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
         .collect();
     if entries.keys().all(|p| now.contains(p)) && epoch == EPOCH.load(Ordering::Acquire) {
         missing.retain(|path, _| now.contains(path) && !entries.contains_key(path));
+        let unseen = receiver::unseen(&now, &entries, &missing, &containers);
         let snapshot = Inventory {
             sessions: Default::default(),
             epoch,
@@ -624,6 +629,7 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
             entries,
             paths: now,
             missing,
+            unseen,
             retry: Default::default(),
         };
         *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(snapshot));

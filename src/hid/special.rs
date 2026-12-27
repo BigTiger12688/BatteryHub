@@ -34,11 +34,11 @@ pub(super) fn sibling<'a>(
     page: u16,
     usage: Option<u16>,
 ) -> Option<&'a DeviceInfo> {
+    let receiver = super::discovery::Receiver::new(api, c);
     let mut set = api.device_list().filter(|i| {
-        i.vendor_id() == c.vendor_id()
-            && i.product_id() == c.product_id()
-            && i.usage_page() == page
+        i.usage_page() == page
             && usage.is_none_or(|u| u == i.usage())
+            && receiver.contains(i)
             && !super::blocked(i)
     });
     let s = set.next()?;

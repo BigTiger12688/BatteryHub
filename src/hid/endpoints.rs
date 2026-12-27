@@ -572,9 +572,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
             && (e.brand.is_none() || candidate(info))
             && !e.exclude.iter().any(|v| raw.eq_ignore_ascii_case(v))
             && e.require.is_none_or(|(iface, page, u, i, o, f)| {
+                let receiver = super::discovery::Receiver::new(api, info);
                 api.device_list().any(|c| {
-                    (c.vendor_id(), c.product_id()) == id
-                        && (c.interface_number(), c.usage_page(), c.usage()) == (iface, page, u)
+                    (c.interface_number(), c.usage_page(), c.usage()) == (iface, page, u)
+                        && receiver.contains(c)
                         && !super::blocked(c)
                         && lengths(c) == Some((i, o, f))
                 })

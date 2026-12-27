@@ -33,10 +33,10 @@ impl Directory {
 
     pub(super) fn run(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let id = super::super::special::receiver_key(c.path().to_str().ok()?)?;
+        let receiver = crate::hid::discovery::Receiver::new(api, c);
         let ctrl = api.device_list().find(|v| {
-            v.vendor_id() == c.vendor_id()
-                && v.product_id() == c.product_id()
-                && v.interface_number() == c.interface_number()
+            v.interface_number() == c.interface_number()
+                && receiver.contains(v)
                 && !super::super::blocked(v)
                 && v.path()
                     .to_string_lossy()

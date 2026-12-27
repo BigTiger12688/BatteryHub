@@ -1561,14 +1561,13 @@ impl Flow {
             return false;
         }
         if let Some(keyboard) = self.keyboard {
-            let has = |u| {
-                api.device_list().any(|c| {
-                    c.vendor_id() == info.vendor_id()
-                        && c.product_id() == info.product_id()
-                        && c.usage_page() == 1
-                        && c.usage() == u
-                })
+            let receiver = super::discovery::Receiver::new(api, info);
+            let Some(inputs) =
+                receiver.inputs(|pair| pair == (1, 6) || keyboard && matches!(pair, (1, 4 | 5)))
+            else {
+                return false;
             };
+            let has = |u| inputs.contains(&(1, u));
             if has(6) != keyboard || keyboard && (has(4) || has(5)) {
                 return false;
             }
@@ -2447,11 +2446,11 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         if let Some([page, usage, iface, min, max]) = flow.steps.iter().find_map(|s| s.send_on) {
             let peer = if flow.steps.iter().any(|s| s.same_instance) {
                 let key = super::special::receiver_key(info.path().to_str().ok()?)?;
+                let receiver = super::discovery::Receiver::new(api, info);
                 api.device_list().find(|v| {
-                    v.vendor_id() == info.vendor_id()
-                        && v.product_id() == info.product_id()
-                        && v.usage_page() == page
+                    v.usage_page() == page
                         && v.usage() == usage
+                        && receiver.contains(v)
                         && !super::blocked(v)
                         && v.path()
                             .to_str()
@@ -2741,13 +2740,9 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         d.via = super::CABLE.into();
     }
     if flow.detect_keyboard
-        && keyboard_only(
-            api.device_list()
-                .filter(|c| {
-                    c.vendor_id() == info.vendor_id() && c.product_id() == info.product_id()
-                })
-                .map(|c| (c.usage_page(), c.usage())),
-        )
+        && super::discovery::Receiver::new(api, info)
+            .inputs(|pair| matches!(pair, (1, 2 | 4 | 5 | 6) | (0x0d, 5)))
+            .is_some_and(|inputs| keyboard_only(inputs.into_iter()))
     {
         d.kind = "keyboard".into();
     }
