@@ -55,7 +55,10 @@ const advice = {
     "No rule matched. Identify the vendor app and battery source. If available, compare two levels locally in Custom devices and test a charging change separately. Share only sanitized field changes, protocol documentation or a verified profile. Tell us if no reading is available."
   ]
 }
-advice.vendor = advice["auto-detect"]
+advice.vendor = [
+  "接口与同厂商的一条规则相符。还需核对产品名和实际回包，暂时无法确认型号支持情况。请注明接收器产品名，以及 Windows 或厂商软件能否显示电量。",
+  "The interface matches a rule from the same vendor. The model and battery reports still need verification. Include the receiver name and whether Windows or the vendor app shows a battery level."
+]
 
 function section(text, heading) {
   return text.split(/^### /m).slice(1).find(s => heading.test(s.split("\n")[0]))?.split("\n").slice(1).join("\n").trim() || ""
@@ -68,7 +71,8 @@ export function parse(body) {
   const types = [...info.matchAll(/^(?:Device type|Type):[ \t]*([a-z]+)[ \t]*$/gim)]
   const type = types[0]?.[1].toLowerCase()
   const revisions = info.match(/^HID release:[^\n]*/gim) || []
-  const ambiguous = types.length > 1 || revisions.length > 1 || revisions.some(line => !/^HID release: [a-f0-9]{4}$/i.test(line))
+  const products = [...info.matchAll(/^(?:HID|USB) product:[ \t]*(.*)$/gim)].map(m=>m[1].trim()).filter(Boolean)
+  const ambiguous = types.length > 1 || products.length > 1 || revisions.length > 1 || revisions.some(line => !/^HID release: [a-f0-9]{4}$/i.test(line))
   const ids = info.match(/^[ \t]*(?:VID:PID|IDs)\b[^\n]*/gim) || []
   const key = ids.length===1 ? ids[0].trim().match(/^(?:VID:PID|IDs)\s+([a-f0-9]{4}:[a-f0-9]{4})$/i)?.[1].toUpperCase() || "" : ""
   const [vid,pid] = key.split(":").map(x => parseInt(x,16))
@@ -82,8 +86,8 @@ export function parse(body) {
   }
   if ((info.match(/\bif(?:-?\d+|\?)(?=\s)/gi)||[]).length!==layouts.length) incomplete=true
   const release = revisions.length === 1 && !ambiguous ? parseInt(revisions[0].slice(-4),16) : undefined
-  const productProvided = /(?:HID product|USB product|product string|产品串|产品名称|接收器产品名)\s*(?:[：:]|是|为|is)\s*\S/i.test(text)
-  const product = info.match(/^HID product:\s*(.+)$/im)?.[1] || ""
+  const productProvided = /(?:HID product|USB product|product string|产品串|产品名称|接收器产品名)[ \t]*(?:[：:]|是|为|is)[ \t]*\S/i.test(text)
+  const product = products[0] || ""
   const singleForm = [/^(Brand and exact model|品牌和完整型号)/i,/^(Connection|连接方式)/i,
     /^(BatteryHub device info|Device info|设备信息)/i,/^Can you test on the device\?/i,
     /^Where can you see the battery level\?/i].every(pattern=>
@@ -162,6 +166,15 @@ function replyIdentifiesProduct(binding) {
     f.identityFrom!=null || f.identityNames?.length || f.bus || f.slotTable)
 }
 
+const templates = {SONiX:"342D:E479", BY:"41E4:2001"}
+// Only a complete product name can rule out a receiver. Never echo it,
+// use it to opt in to a query, or let it enter a generated patch.
+function excludedProduct(binding, product) {
+  const cfg=binding?.config
+  if (!product || !cfg?.endpoints?.length || cfg.flows?.length || cfg.wireless || cfg.radio) return false
+  return cfg.endpoints.every(e=>e.exclude?.some(value=>value.toLowerCase()===product.toLowerCase()))
+}
+
 let cachedRules
 function protocol(body) {
   const data = parse(body)
@@ -188,6 +201,8 @@ function protocol(body) {
   }
   if (profileStatus && result.status!=="needs-review") return {key,status:profileStatus,drivers:[]}
   if (incomplete && ["layout-match","layout-mismatch","id-only"].includes(result.status)) result.status="needs-info"
+  if (["layout-match","id-only"].includes(result.status) && excludedProduct(binding,data.product))
+    return {key,status:"model-review",drivers:[],excluded:true}
   if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,binding,kind))
     result.status="model-review"
   if (result.status==="id-only" && binding?.config?.flows?.some(f=>f.descriptor))
@@ -200,6 +215,10 @@ function protocol(body) {
       return {key,status:"model-review",drivers:[],typeConflict:true}
   }
   if (result.status==="pid-add") {
+    const template=rules.find(r=>(r.product ?? r.id)===templates[result.drivers[0]])
+    if (!template) return {key,status:"needs-review",drivers:[]}
+    if (excludedProduct(template,data.product))
+      return {key,status:"model-review",drivers:[],excluded:true}
     const matches=layouts.filter(x=>candidate(result.drivers[0],x))
     if ((data.type && !["keyboard","other"].includes(data.type)) || matches.length!==1 || matches[0].iface<0 || matches[0].iface>255) result.status="needs-review"
   }
@@ -220,7 +239,7 @@ export function candidatePatch(body) {
   const {iface,page,sizes}=parse(body).layouts.find(c=>candidate(driver,c))
   const path="device-library/rules/"+key.replace(":","-")+".json"
   // Clone the reviewed transaction, never interpolate issue text into code.
-  const base=driver==="SONiX"?"342D-E479":"41E4-2001"
+  const base=templates[driver].replace(":","-")
   const rule=JSON.parse(readFileSync("device-library/rules/"+base+".json","utf8"))
   if(driver==="SONiX"){
     rule.product=key
@@ -251,6 +270,10 @@ export function response(result, related=[]) {
   const labels=["device-request","status:"+next,label].filter(Boolean)
   const {noReading,limited,unavailable,vendor}=result
   let guidance=advice[status]
+  if (result.excluded) guidance=[
+    "这条规则已排除你填写的接收器产品名。维护者会单独核对这一硬件版本，暂不建议套用同接口的配置。无需重复提交。",
+    "The receiver name you supplied is excluded by the rule. A maintainer will check this revision separately. Please leave the existing profile unchanged. No need to resubmit."
+  ]
   if (status==="id-only" && result.reportCheck) guidance=[
     "已收到型号和接口信息。设备库中的候选规则还需核对收发报告编号，单凭接口表无法确认能否读取电量。维护者会先核对适用版本和试读方式，无需重复提交。",
     "We have the model and interface details. The candidate rule also checks input and output report IDs. The interface list alone cannot confirm a battery reading. A maintainer will check which build and test steps apply. No need to resubmit."

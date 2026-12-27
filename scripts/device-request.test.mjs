@@ -78,13 +78,42 @@ test("classifier uses actual lookup tables, vendor rules and transport exclusion
   for(const [id,layout,want] of [
     ["3547:0411","if1 FF90:0001 64/64/0","model-review"],
     ["3547:0412","if1 FF90:0001 64/64/0","needs-review"],
-    ["046D:C542",keyboard,"vendor"],
+    ["046D:C542",keyboard,"needs-capture"],
+    ["046D:C542","if1 FF00:0001 7/7/0","vendor"],
     ["1234:5678","if1 FF02:0002 17/17/0","auto-detect"],
     ["1234:5678",sonix,"needs-capture"],
     ["342D:BEEF",sonix+"\nif3 FF60:0061 33/33/0","needs-review"],
     ["342D:BEEF",sonix+"\n+ 3 more","needs-review"],
     ["342D:BEEF",sonix,"pid-add"],["41E4:BEEF",by,"pid-add"]
   ]) assert.equal(classify(body(id,layout)).status,want,id)
+})
+test("a vendor match requires the actual collection, direction and report size",()=>{
+  const receiver="if1 0001:0002 8/0/0\nif1 0001:0080 2/0/0\nif1 000C:0001 3/0/0\nif1 FF00:000E 32/32/0"
+  for(const [id,layout,status] of [
+    ["3151:3020",receiver,"needs-capture"],
+    ["3151:3020","if1 FFFF:0002 0/0/64","needs-capture"],
+    ["3151:3020","if1 FFFF:0002 0/0/65","auto-detect"],
+    ["046D:C542","if1 FF00:0002 20/0/20","needs-capture"],
+    ["046D:C542","if1 FF00:0001 7/7/0\nif1 FF00:0002 20/20/0","vendor"],
+    ["046D:C542","if1 FF00:0001 7/7/0\nif2 FF00:0001 7/7/0","needs-review"],
+    ["046D:C534","if1 FF00:0002 20/0/0","layout-mismatch"],
+    ["046D:C534","if1 FF00:0002 20/20/0","shared-id"],
+    ["5253:1020","if1 FF01:0001 65/65/65","vendor"],
+    ["5253:1020","if1 FF01:0001 65/65/64","needs-capture"],
+    ["5253:1020","if1 FF01:0001 65/65/65\nif2 FF01:0001 65/65/65","needs-review"],
+    ["0B0E:2E51","if2 FF00:0001 64/64/0\nif2 FF00:0005 64/64/0","vendor"],
+    ["0B0E:1000","if1 FF00:0005 64/64/0","needs-capture"],
+    ["3434:D027",sonix,"vendor"],
+    ["3434:D027",sonix+"\n"+sonix,"needs-review"]
+  ]) {
+    const request=body(id,layout), result=classify(request)
+    assert.equal(result.status,status,id+" "+layout)
+    const reply=response(result)
+    assert.doesNotMatch(reply.body,/已支持|already supported/i)
+    if(status!=="auto-detect") assert.doesNotMatch(reply.body,/实验性探测|experimental detection/i)
+    if(status==="vendor") assert.match(reply.body,/同厂商|same vendor/)
+    assert.throws(()=>candidatePatch(request))
+  }
 })
 test("a receiver layout cannot identify a child selected by its reply (issue #22)",()=>{
   const hid="HID release: 0032\nif2 FF80:0001 64/64/0\nif3 FF70:0071 65/65/0\nif4 FF81:0001 64/64/0\nDevice type: keyboard"
@@ -205,6 +234,22 @@ test("the native M220 rule takes precedence over EVision keyboard detection (iss
     assert.equal(classify(changed).status,"auto-detect")
   }
   assert.equal(classify(unknown.replace("64/64/0","64/63/0")).status,"needs-capture")
+})
+test("an explicit receiver name exclusion blocks both matched and proposed endpoints",()=>{
+  for(const id of ["342D:E479","342D:BEEF"]) {
+    for(const product of ["F99 MAX Dongle","f99 max dongle","  F99 MAX Dongle   "]) {
+      const request=body(id,sonix+"\nHID product: "+product)
+      const result=classify(request)
+      assert.equal(result.status,"model-review",id)
+      assert.throws(()=>candidatePatch(request))
+      const reply=response(result).body
+      assert.doesNotMatch(reply,/F99|Try a proposed profile|test device/i)
+      assert.match(reply,/excluded by the rule/)
+    }
+  }
+  assert.equal(classify(body("342D:BEEF",sonix+"\nHID product: F99 MAX Dongle Pro")).status,"pid-add")
+  assert.equal(classify(body("342D:BEEF",sonix+"\nHID product: A\nHID product: B")).status,"needs-review")
+  assert.equal(parse(body("342D:BEEF","HID product: \n"+sonix)).product,"")
 })
 test("only unambiguous candidates produce applicable numeric patches",()=>{
   for(const [id,layout] of [["342D:BEEF",sonix],["41E4:BEEF",by]]) {

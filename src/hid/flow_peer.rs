@@ -122,6 +122,12 @@ impl Flow {
     }
 }
 impl Address {
+    pub(super) fn allows(&self, pid: u16) -> bool {
+        !self.exclude.iter().any(|&[a, b]| (a..=b).contains(&pid))
+    }
+    pub(super) fn selects(&self, pid: u16, usage: u16, present: impl FnOnce(u16) -> bool) -> bool {
+        self.allows(pid) && (usage == self.prefer || !present(self.prefer))
+    }
     pub(super) fn valid(&self, steps: &[Step]) -> bool {
         let Some(name) = self.name_step else {
             return false;
@@ -170,18 +176,15 @@ impl Address {
     }
     pub(super) fn run(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let pid = c.product_id();
-        if self.exclude.iter().any(|&[a, b]| (a..=b).contains(&pid)) {
-            return None;
-        }
-        if c.usage() != self.prefer
-            && api.device_list().any(|i| {
+        if !self.selects(pid, c.usage(), |preferred| {
+            api.device_list().any(|i| {
                 i.vendor_id() == c.vendor_id()
                     && i.product_id() == pid
-                    && i.usage() == self.prefer
+                    && i.usage() == preferred
                     && !super::super::blocked(i)
                     && lengths(i).is_some_and(|(a, b, n)| f.accepts(api, i, [a, b, n]))
             })
-        {
+        }) {
             return None;
         }
         static PEERS: Mutex<BTreeMap<String, Peer>> = Mutex::new(BTreeMap::new());

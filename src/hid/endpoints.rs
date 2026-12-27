@@ -251,16 +251,6 @@ fn candidate_key(c: &DeviceInfo) -> Option<String> {
 pub(super) fn candidate(c: &DeviceInfo) -> bool {
     candidate_key(c).is_some()
 }
-pub(super) fn accepts_layout(
-    id: Pair,
-    iface: i32,
-    usage: Pair,
-    sizes: (u16, u16, u16),
-) -> Option<bool> {
-    let cfg = engine::config(&engine::key(id));
-    (!cfg.endpoints.is_empty())
-        .then(|| cfg.endpoints.iter().any(|e| e.matches(iface, usage, sizes)))
-}
 // Only a declared child with a matching report envelope may supply a
 // template. Explicit personal changes beat either installed definition.
 fn routed_wire(
@@ -341,6 +331,17 @@ impl Endpoint {
                 .sizes
                 .iter()
                 .all(|&[k, a, b]| (a..=b).contains(&[i, o, f][k as usize]))
+    }
+    pub(super) fn request_matches(
+        &self,
+        c: &super::RequestInterface,
+        all: &[super::RequestInterface],
+    ) -> bool {
+        self.matches(c.iface, (c.page, c.usage), c.sizes)
+            && self.require.is_none_or(|(iface, page, usage, i, o, f)| {
+                all.iter()
+                    .any(|p| (p.iface, p.page, p.usage, p.sizes) == (iface, page, usage, (i, o, f)))
+            })
     }
     fn display(&self, pid: u16, raw: &str) -> String {
         if let Some((_, n)) = self.names.iter().find(|(i, _)| *i == pid) {
@@ -1014,7 +1015,19 @@ mod tests {
             (0xd038, (0xff0a, 1), (64, 65, 0), false),
             (0xd038, (0xffc1, 1), (65, 65, 0), false),
         ] {
-            assert_eq!(accepts_layout((0x3434, pid), 0, u, size), Some(ok))
+            let cfg = engine::config(&engine::key((0x3434, pid)));
+            let c = crate::hid::RequestInterface {
+                iface: 0,
+                page: u.0,
+                usage: u.1,
+                sizes: size,
+            };
+            assert_eq!(
+                cfg.endpoints
+                    .iter()
+                    .any(|e| e.request_matches(&c, std::slice::from_ref(&c))),
+                ok
+            )
         }
     }
     #[test]

@@ -150,7 +150,7 @@ $body = @{
 
 BatteryHub uses standard battery readings when Windows provides them. Device library profiles define vendor queries and decoding rules. You can edit and reset bundled profiles separately from **My rules**. The model, USB device revision, interface, report type, ID and length must all match. If the device is busy, returns an invalid value or exposes duplicate interfaces, BatteryHub leaves the reading unavailable. You can disable individual library rules.
 
-BatteryHub uses the bundled library until it installs a signed update. A personal rule takes priority over a library rule for the same model. You can run **Auto-detect** again for the same model while the personal rule is paused. To resume automatic monitoring from the library, back up and remove the model’s personal rules.
+BatteryHub uses the bundled library until it installs a signed update. An enabled personal rule takes priority. When you pause it, a matching enabled library rule can resume reading. You can also run **Auto-detect** again. You can keep the personal rule as a backup. Experimental probing continues to skip devices with saved personal rules.
 
 For devices without a known rule, the local assistant checks the value ranges in the device's report descriptor. Without a reference reading, only an individually declared 8-bit vendor-defined value with a range of 0–100 can qualify as a candidate. **Verify that the percentage actually represents battery charge.** Signal strength and volume can also use percentages. Check the reading against the manufacturer's app or the device display before enabling monitoring.
 

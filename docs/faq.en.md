@@ -180,7 +180,7 @@ The bundled profile monitors the LARK A2 PC receiver. Custom device sessions do 
 
 ### Why is a personal rule still active after a library update?
 
-Personal rules take priority. Pausing one allows Auto-detect to run again but still reserves the model against library use. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in **Device library**, refresh and verify the reading.
+An enabled personal rule takes priority. In **Device library**, check the ID, receiver revision and interface, then make sure the matching official rule is enabled. Open **My rules → Edit → Advanced**, choose **Pause monitoring**, then refresh the dashboard and verify the reading. You can keep the personal rule. If you imported a complete library rule with the same ID, edit that rule, compare the changes and select **Use official rule** to switch back.
 
 ### Why does the Japanese interface copy an English prompt?
 

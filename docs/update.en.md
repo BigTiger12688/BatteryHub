@@ -59,7 +59,7 @@ If no manifest is available, BatteryHub continues using the bundled library. The
 | Hardware binding | Each rule contains its matching criteria, report templates and query parameters. An uppercase hexadecimal ID such as `1234:ABCD` corresponds to `rules/1234-ABCD.json`. |
 | Protocol adapter | An `adapter` entry connects a hardware ID or Windows provider to the installed transport code. A shared receiver can use different channels for its paired devices. |
 | Per-rule settings | `config.reports` selects report templates. A frame defines the battery byte, bit mask and state tests. Other rules can define raw scales, transaction IDs or battery learning parameters. |
-| Tested profile | Uses the [custom device engine](custom-devices.en.md) with an exact hardware revision, collection and report match. You can disable individual profiles. A personal rule reserves the device even when disabled, preventing duplicate queries. |
+| Tested profile | Uses the [custom device engine](custom-devices.en.md) to match hardware IDs, revisions, interfaces and reports. Enabled personal rules take priority. When you pause a personal rule, a matching enabled library rule can resume reading. To pause both, disable the corresponding official rule in the library too. |
 
 Reviewed profiles can use read-only vendor queries, multiple reports, handshakes, fragmented replies, dynamic parameters and persistent sessions. Each query profile needs a unique `id`, an exact USB `release`, issue number, sample count and profile fingerprint. Follow the [device request and review process](../.github/DEVICE_REQUESTS.md) to inspect the commands and hardware observations. Importing a personal profile still requires local approval before sending commands.
 

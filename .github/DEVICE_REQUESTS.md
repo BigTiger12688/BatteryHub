@@ -20,7 +20,7 @@
 
 ## 需要补测时
 
-机器人只检查你提交的文字，不会连接你的电脑。请在原帖补充情况。修改申请正文会重新分类。一个 VID:PID 可能由多个型号共用，请先核对型号、连接方式和接口。
+机器人只根据申请内容核对设备库。它会检查接口用途、报告长度和规则要求的配套接口，也会核对已提供的接收器产品名。多个型号可能共用同一个 VID:PID，接口吻合后仍需实测。请在原帖补充情况，修改申请正文会重新分类。
 
 | 初审结果 | 下一步 |
 | --- | --- |
@@ -32,8 +32,9 @@
 | `model-review` | 型号或设备类型有出入。请核对实际型号，接收器名称可另写在 `HID product: …` 一行。 |
 | `layout-mismatch` | 编号相同，但接口或硬件版本不符。请确认选对接收器，并保留该连接方式下的完整接口表。 |
 | `layout-match` | 接口符合已知规则，仍需实测。请在同一连接方式下对照电量和充电状态。 |
-| `vendor` / `auto-detect` | 有相近的厂商或协议规则。按提示在本机对照测试，异常时关闭实验性探测。 |
-| `pid-add` | 有复用现有驱动的线索。等维护者核对后试读，不代表已经支持。 |
+| `vendor` | 同厂商的规则与接口相符。请提供接收器产品名，以及 Windows 或厂商软件能否显示电量。 |
+| `auto-detect` | 接口符合实验性探测条件。如愿意试用，请在「设置 → 设备识别」开启探测，遇到异常立即关闭，并在原帖反馈。 |
+| `pid-add` | 可能可以复用已有键盘规则。请核实接收器版本和无线模式，等维护者提供候选配置后再试读。 |
 | `needs-review` | 多种协议可能共用接口，或存在特殊限制。请提供产品与软件的公开链接。 |
 | `needs-capture` | 尚无匹配规则。按下方方法补充对照信息。 |
 | `needs-reference` | 缺少独立读数。可补充产品资料或指示灯含义，暂时不用抓包。 |
@@ -79,7 +80,7 @@
 2. 核对型号、VID:PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
 3. 在「参考电量」填写同一时刻的厂商读数，如 `72%`、`3/4` 或「电量低」。单独核对充电等状态，再选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
 4. **试完请回到原申请留言，成功和失败都很有用。** 展开「测试反馈」检查记录，点「复制并打开申请」，在原帖粘贴并核对后提交。无法生成报告时，写下卡在哪一步即可。试用已内置规则的版本时，请告诉我们软件版本、电量和充电状态是否与同一时刻的对照一致。不要发序列号、完整抓包或日志。
-5. 关闭弹窗会清空试测记录，请先复制。只协助测试时无需保存。想提前使用可点「仅保存」，稍后在「自定义设备 → 高级管理」试读并启用。个人配置即使停用也会优先占用设备。确认官方设备库已收录相同接收器和硬件版本后，先用「复制配置」备份，再删除对应的个人配置，切换到官方规则。
+5. 关闭窗口前先复制试测报告。只协助试读无需保存。若选「仅保存」，可在「设备库 → 个人规则」找到配置，点「编辑 → 高级设置」，试读正确后再启用监测。官方收录相同接收器和硬件版本后，先暂停这条个人规则的监测，确认对应的设备库规则已启用，再核对读数。个人配置可以保留作备份。
 
 ## English
 
@@ -87,15 +88,31 @@
 
 Right-click the tray icon, select **Request device support** and choose the device. Check the device type even if Windows reports a keyboard interface. Keep the HID release line to identify possible hardware variants. Check the exact model, receiver revision, firmware if known, and connection mode. Keep the VID:PID and HID lines. If these are missing, give the device type and describe detection. Include a reference reading, its source, the BatteryHub result and whether you can help test. No capture driver is needed to file a request.
 
-The bot compares public metadata with the Windows drivers. It cannot access your computer. An ID or layout match is a lead, not a hardware test. Edit the original issue to rerun the check. Related IDs can cover different hardware.
+The bot checks the details in your issue against the device library. It checks the interface usage, report lengths, any required companion interface and the receiver product name when supplied. Different models can share a VID:PID. Even a matching layout needs hardware verification. Edit the original issue to rerun the check.
 
 | Review label | What to check |
 | --- | --- |
+| `needs-info` | Select your device and use **Copy info** to include the interface table. |
+| `standard` | Check whether Windows shows a battery level for the device. |
+| `bluetooth` | Compare Windows and vendor readings. Include the Bluetooth mode if known. You can skip USB capture. |
 | `shared-id` | One receiver can pair with different devices. Add only missing details. Maintainers check the interface and name before a query, then the paired model and battery format in the reply. |
 | `id-only` | The ID matches but no automatic layout check is available. Describe missing devices, components or incorrect readings. |
 | `model-review` | Check the exact model and device type. You can add the Windows receiver name on a separate `HID product: …` line. |
 | `layout-mismatch` | Interfaces or hardware revision differ. Check the selected receiver and include all interfaces in this connection mode. |
 | `layout-match` | The interface matches a known rule. Compare battery levels and charging states on real hardware using the same connection mode. |
+| `vendor` | A rule for this vendor matches the interface. Include the receiver name and whether Windows or the vendor app shows a battery level. |
+| `auto-detect` | The interface meets the criteria for experimental detection. If you try it, turn it off at the first sign of trouble and reply in the issue. |
+| `pid-add` | An existing keyboard rule may fit. Confirm the receiver revision and wireless mode, then wait for a candidate profile. |
+| `needs-review` | The interface is ambiguous or subject to additional checks. Link the product page or vendor software. |
+| `needs-capture` | No matching rule yet. Check the reference readings described below first. |
+| `needs-reference` | Explain the battery indicator or link its manual. You can skip capture for now. |
+| `awaiting-tester` | Another owner with suitable hardware can help test. |
+| `duplicate-review` | Update your earlier request or explain how the two devices differ. |
+| `awaiting-hardware-test` | Follow the instructions for the candidate profile in your issue. |
+| `needs-more-tests` | Add the missing readings or states in the same issue using the same version and profile. |
+| `trial-failed` | Stop using this profile and check the reported mismatch. |
+| `awaiting-merge` | A change is waiting for review or merge. |
+| `awaiting-release` | The change has merged. Check the release notes for availability. |
 
 The same receiver and interface can serve more than one model. When a reply matches a verified battery format, an unlisted model may appear under a generic name. Incompatible formats, failed checksums and offline reports do not establish a battery reading. You only need to provide the model and interface table once.
 
@@ -113,7 +130,7 @@ If you opt in and can compare an independent reading, eligible requests get a pi
 2. Connect only the target device. Check the model, VID:PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
 3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
 4. **After testing, please return to the original issue, whether it worked or not.** Review **Test report**, select **Copy and open issue**, then paste and submit the report. If you couldn't generate one, tell us where you got stuck. For a build with a bundled rule, share the version and whether the battery level and charging state matched a simultaneous reference. Keep serial numbers, logs and captures private.
-5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
+5. Copy your report before closing the window. You can skip saving if you only want to help test. If you choose **Save only**, open **Device library → My rules → Edit → Advanced**. Test the reading before enabling monitoring. Once the official library covers the same receiver and hardware revision, pause monitoring for that personal rule. Check that the matching library rule is enabled and compare its readings. You can keep the personal rule as a backup.
 
 ## 维护者 · Maintainers
 

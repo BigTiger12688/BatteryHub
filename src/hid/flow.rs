@@ -1427,9 +1427,30 @@ impl Flow {
                 .all(|&[i, a, b]| sizes.get(i as usize).is_some_and(|v| (a..=b).contains(v)))
     }
     pub(super) fn address_matches(&self, pid: u16) -> bool {
-        self.address
-            .as_ref()
-            .is_some_and(|a| !a.exclude.iter().any(|&[x, y]| (x..=y).contains(&pid)))
+        self.address.as_ref().is_some_and(|a| a.allows(pid))
+    }
+    /// A vendor-wide flow can suggest a protocol, never a specific product.
+    /// Keep the report bounds and preferred-collection policy of the reader.
+    pub(super) fn family_candidate(
+        &self,
+        pid: u16,
+        c: &super::RequestInterface,
+        all: &[super::RequestInterface],
+    ) -> bool {
+        let matches = |row: &super::RequestInterface| {
+            let (i, o, f) = row.sizes;
+            self.matches_layout(row.iface, row.page, row.usage, [i, o, f])
+        };
+        self.page.is_some_and(|page| page >= 0xff00)
+            && !self.usages.is_empty()
+            && self.sizes.iter().any(|&[_, min, _]| min > 0)
+            && !self.external()
+            && matches(c)
+            && self.address.as_ref().is_none_or(|address| {
+                address.selects(pid, c.usage, |preferred| {
+                    all.iter().any(|row| row.usage == preferred && matches(row))
+                })
+            })
     }
     // For recovering a personal rule, never infer its collection from a
     // wildcard, a system provider, or a different usage of the same receiver.

@@ -124,6 +124,26 @@ enum Reply {
 }
 
 impl Indexed {
+    // Share the exact collection and length checks with offline intake.
+    // Query Windows for lengths only after a matching vendor collection.
+    pub(super) fn channel(
+        &self,
+        usage: [u16; 2],
+        sizes: impl FnOnce() -> Option<(u16, u16, u16)>,
+    ) -> Option<usize> {
+        let i = self
+            .endpoints
+            .iter()
+            .position(|e| e.usages.contains(&usage))?;
+        let expected = self.endpoints[i].length;
+        let (input, output, _) = sizes()?;
+        (output == expected && input >= expected).then_some(i)
+    }
+
+    pub(super) fn receiver_id(&self, pid: u16) -> bool {
+        (self.receiver_range[0]..=self.receiver_range[1]).contains(&pid)
+    }
+
     pub(super) fn valid(&self) -> bool {
         let [slot, index, op, start] = self.header;
         let curve = |c: &[[i32; 2]]| {
@@ -528,16 +548,9 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let usage = [info.usage_page(), info.usage()];
-        let Some(i) = p.endpoints.iter().position(|e| e.usages.contains(&usage)) else {
+        let Some(i) = p.channel(usage, || lengths(info)) else {
             continue;
         };
-        let expected = p.endpoints[i].length;
-        let Some((input, output, _)) = lengths(info) else {
-            continue;
-        };
-        if output != expected || input < expected {
-            continue;
-        }
         let key = physical_key(&info.path().to_string_lossy());
         groups.entry(key).or_default().insert(i, info);
     }
@@ -592,7 +605,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
         let bt = matches!(info.bus_type(), BusType::Bluetooth)
             || path.contains("{00001812-")
             || path.contains("{00001124-");
-        let receiver = (p.receiver_range[0]..=p.receiver_range[1]).contains(&pid)
+        let receiver = p.receiver_id(pid)
             || product(info, "")
                 .to_ascii_lowercase()
                 .contains(&p.receiver_name);

@@ -274,7 +274,8 @@ fn known_layout(
     if let Some(w) = cfg.wireless.as_ref().filter(|w| !w.routes.is_empty()) {
         return Some(w.routes.iter().any(|r| route_matches(r, pid, c, all)));
     }
-    let endpoint = super::endpoints::accepts_layout((vid, pid), c.iface, usage, c.sizes);
+    let endpoint = (!cfg.endpoints.is_empty())
+        .then(|| cfg.endpoints.iter().any(|e| e.request_matches(c, all)));
     if endpoint == Some(true) || cfg.flows.is_empty() {
         return endpoint;
     }
@@ -291,6 +292,35 @@ fn known_layout(
     result.or(endpoint)
 }
 
+// Distinct channels may belong to a single receiver. Two collections
+// claiming the same channel cannot be grouped using a numeric table alone.
+enum Channels {
+    Missing,
+    Matched,
+    Ambiguous,
+}
+
+fn channels(
+    layouts: &[RequestInterface],
+    index: impl Fn(&RequestInterface) -> Option<usize>,
+) -> Channels {
+    let mut seen = BTreeSet::new();
+    for i in layouts.iter().filter_map(index) {
+        if !seen.insert(i) {
+            return Channels::Ambiguous;
+        }
+    }
+    if seen.is_empty() {
+        Channels::Missing
+    } else {
+        Channels::Matched
+    }
+}
+
+fn indexed_channels(p: &super::logitech::Indexed, layouts: &[RequestInterface]) -> Channels {
+    channels(layouts, |c| p.channel([c.page, c.usage], || Some(c.sizes)))
+}
+
 fn known_request(
     vid: u16,
     pid: u16,
@@ -302,6 +332,15 @@ fn known_request(
     }
     if layouts.iter().any(|c| !(0..=255).contains(&c.iface)) {
         return ("needs-info", vec![]);
+    }
+    if let Some(policy) = super::logitech::indexed(&cfg) {
+        let status = match indexed_channels(policy, layouts) {
+            Channels::Missing => "layout-mismatch",
+            Channels::Ambiguous => "needs-review",
+            Channels::Matched if policy.receiver_id(pid) => "shared-id",
+            Channels::Matched => "layout-match",
+        };
+        return (status, vec![]);
     }
     let mut matched = false;
     for c in layouts {
@@ -372,29 +411,38 @@ fn keyboard_candidates(vid: u16, layouts: &[RequestInterface]) -> (BTreeSet<&'st
     (tables, matching.len())
 }
 
-fn wildcard(vid: u16, layouts: &[RequestInterface]) -> Option<&'static str> {
+fn wildcard(vid: u16, pid: u16, layouts: &[RequestInterface]) -> Option<(&'static str, Channels)> {
     let id = format!("{vid:04X}:*");
     if super::custom::native::deleted(&id) {
         return None;
     }
     let cfg = engine::config(&id);
     let base = engine::BASE.adapters.get(&id)?;
-    if matches!(cfg.radio.as_deref(), Some(super::vendor::Radio::Indexed(_))) {
-        return Some(
+    if let Some(policy) = super::logitech::indexed(&cfg) {
+        return Some((
             base.name
                 .strip_suffix(" (experimental)")
                 .unwrap_or(&base.name),
-        );
+            indexed_channels(policy, layouts),
+        ));
     }
-    cfg.endpoints
-        .iter()
-        .any(|s| {
-            s.brand.is_some()
-                && layouts
+    let matches = channels(layouts, |c| {
+        cfg.endpoints
+            .iter()
+            .position(|s| s.brand.is_some() && s.request_matches(c, layouts))
+            .or_else(|| {
+                cfg.flows
                     .iter()
-                    .any(|c| s.matches(c.iface, (c.page, c.usage), c.sizes))
-        })
-        .then_some(base.adapter.as_str())
+                    .position(|f| f.family_candidate(pid, c, layouts))
+                    .map(|i| i + cfg.endpoints.len())
+            })
+    });
+    let label = if cfg.endpoints.is_empty() {
+        base.name.as_str()
+    } else {
+        base.adapter.as_str()
+    };
+    Some((label, matches))
 }
 
 fn discover_routes(
@@ -433,7 +481,8 @@ pub fn request_match(
     if super::profile_policy::reserved((vid, pid)) {
         return plain("needs-review");
     }
-    if super::matched(vid, pid) {
+    let reserved = super::matched(vid, pid);
+    if reserved && !super::custom::native::binding((vid, pid)).ends_with(":*") {
         return known_request(vid, pid, layouts);
     }
     // A standard power collection does not justify a vendor query. Metadata
@@ -454,11 +503,20 @@ pub fn request_match(
             families.insert(name);
         }
     }
+    let candidate = match wildcard(vid, pid, layouts) {
+        Some((_, Channels::Ambiguous)) => return plain("needs-review"),
+        Some((name, Channels::Matched)) => Some(name),
+        // The regular reader claims this family before experimental probes.
+        // An incompatible family layout must not suggest an unreachable probe.
+        _ if reserved => return plain("needs-capture"),
+        _ => None,
+    };
     if !tables.is_empty() {
         let status = if keyboard
             && tables.len() == 1
             && count == 1
             && families.is_empty()
+            && candidate.is_none()
             && layouts.iter().all(|l| (0..=255).contains(&l.iface))
         {
             "pid-add"
@@ -467,7 +525,10 @@ pub fn request_match(
         };
         return (status, tables.into_iter().chain(families).collect());
     }
-    if let Some(name) = wildcard(vid, layouts) {
+    if let Some(name) = candidate {
+        if !families.is_empty() || layouts.iter().any(|c| !(0..=255).contains(&c.iface)) {
+            return plain("needs-review");
+        }
         return ("vendor", vec![name]);
     }
     let status = match families.len() {
@@ -658,12 +719,103 @@ mod tests {
             "vendor"
         );
         assert_eq!(
-            request_match(0x046d, 0xc542, &[keyboard()]),
+            request_match(
+                0x046d,
+                0xc542,
+                &[keyboard(), iface(1, 0xff00, 1, (7, 7, 0))]
+            ),
             ("vendor", vec!["Logitech HID++"])
         );
         assert_eq!(
             request_match(0x1234, id, &[keyboard(), iface(1, 0xff02, 2, (17, 17, 0))]).0,
             "auto-detect"
+        );
+    }
+    #[test]
+    fn wildcard_flow_never_claims_an_exact_id_or_ignores_receiver_requirements() {
+        let receiver = |i, o, f| iface(2, 0xff01, 1, (i, o, f));
+        let audio = |usage, i, o| iface(3, 0xff00, usage, (i, o, 0));
+        for (v, p, layouts, status) in [
+            (0x5253, 0x1020, vec![receiver(65, 65, 65)], "vendor"),
+            (0x5253, 0x1019, vec![receiver(0, 0, 1024)], "vendor"),
+            (0x5253, 0x1020, vec![receiver(65, 65, 64)], "needs-capture"),
+            (
+                0x5253,
+                0x1020,
+                vec![receiver(65, 65, 1025)],
+                "needs-capture",
+            ),
+            (0x5253, 0x1020, vec![audio(1, 65, 65)], "needs-capture"),
+            (
+                0x5253,
+                0x1020,
+                vec![receiver(65, 65, 65), receiver(65, 65, 65)],
+                "needs-review",
+            ),
+            (0x0b0e, 0x2e51, vec![audio(5, 64, 64)], "vendor"),
+            (
+                0x0b0e,
+                0x2e51,
+                vec![audio(1, 64, 64), audio(5, 65, 65)],
+                "vendor",
+            ),
+            (0x0b0e, 0x2e51, vec![audio(1, 64, 0)], "needs-capture"),
+            (0x0b0e, 0x1000, vec![audio(5, 64, 64)], "needs-capture"),
+        ] {
+            assert_eq!(request_match(v, p, &layouts).0, status, "{v:04X}:{p:04X}");
+        }
+    }
+
+    #[test]
+    fn indexed_request_uses_the_reader_layout_and_distinguishes_receiver_channels() {
+        let mouse = || iface(0, 1, 2, (8, 0, 0));
+        let short = || iface(1, 0xff00, 1, (7, 7, 0));
+        let long = || iface(1, 0xff00, 2, (20, 20, 0));
+        for (pid, ok, wrong) in [
+            (0xc542, "vendor", "needs-capture"),
+            (0xc534, "shared-id", "layout-mismatch"),
+        ] {
+            for layouts in [
+                vec![mouse()],
+                vec![iface(1, 0xff00, 1, (6, 7, 0))],
+                vec![iface(1, 0xff00, 2, (20, 19, 0))],
+                vec![iface(1, 0xff00, 2, (20, 21, 0))],
+                vec![iface(1, 0xff00, 1, (7, 0, 7))],
+                vec![iface(1, 0xff00, 3, (20, 20, 0))],
+            ] {
+                assert_eq!(request_match(0x046d, pid, &layouts).0, wrong);
+            }
+            for layouts in [
+                vec![mouse(), short()],
+                vec![long()],
+                vec![short(), long()],
+                vec![iface(2, 0xff00, 2, (32, 20, 0))],
+            ] {
+                assert_eq!(request_match(0x046d, pid, &layouts).0, ok);
+            }
+            assert_eq!(
+                request_match(0x046d, pid, &[short(), short()]).0,
+                "needs-review"
+            );
+        }
+    }
+    #[test]
+    fn request_checks_all_required_sibling_descriptors() {
+        let primary = || iface(2, 0xff60, 97, (33, 33, 0));
+        assert_eq!(request_match(0x388d, 2, &[primary()]).0, "layout-mismatch");
+        for peer in [
+            iface(0, 1, 0, (64, 63, 0)),
+            iface(1, 1, 0, (64, 64, 0)),
+            iface(0, 1, 1, (64, 64, 0)),
+        ] {
+            assert_eq!(
+                request_match(0x388d, 2, &[primary(), peer]).0,
+                "layout-mismatch"
+            );
+        }
+        assert_eq!(
+            request_match(0x388d, 2, &[primary(), iface(0, 1, 0, (64, 64, 0))]).0,
+            "layout-match"
         );
     }
     #[test]
