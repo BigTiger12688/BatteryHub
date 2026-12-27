@@ -6,12 +6,19 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from verify import devices
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 
 def render():
+    # Keep original README line numbers at c46ba83. Only parse the Devices
+    # column: the protocol notes mention other products for comparison.
+    table = devices((HERE / "device-requests.md").read_text(encoding="utf-8"), first_line=312)
+    if len(table) != 457:
+        raise ValueError(f"Expected 457 unique device IDs in the source table, found {len(table)}")
     bindings = {}
     for path in sorted((ROOT / "device-library/rules").glob("*.json")):
         row = json.loads(path.read_text(encoding="utf-8"))
@@ -39,6 +46,10 @@ def render():
             key = audit["VID:PID"]
             assert key not in seen, key
             seen.add(key)
+            source = table.pop(key, None)
+            line = audit["上游README行"]
+            if source != ((int(line), audit["设备组"]) if line else None):
+                raise ValueError(f"{key}: source row or device group differs from devices.csv")
             path, name, adapter, config = bindings[key]
             assert any(config.get(k) for k in ("flows", "endpoints", "wireless", "notification", "radio")), key
             flows = config.get("flows", [])
@@ -54,11 +65,15 @@ def render():
                              "仅识别未配对" if offline else "电量读取路径",
                              path.relative_to(ROOT).as_posix(), audit["上游驱动"], audit["上游PR或提交"],
                              audit["申请表标注确认"], "未验证"])
+    if table:
+        raise ValueError(f"IDs missing from devices.csv: {', '.join(table)}")
     assert len(seen) == 487 and counts == {"已有": 22, "新增": 465}, counts
     return out.getvalue()
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit('Please run without -O to enable the audit checks.')
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true", help="regenerate the reviewed CSV")
     target = HERE / "coverage-v9.csv"

@@ -6,6 +6,8 @@
 
 [逐项绑定表](coverage-v9.csv)列出每个编号的规则路径、读取方式、证据来源及验证状态。接收器、线缆和复用编号会影响计数，同一型号可以占多个编号。本表按唯一 VID:PID 计数。
 
+`coverage.py` 会离线核对[设备申请原表](device-requests.md)中 457 个编号的分组和行号，再检查全部 487 个编号的规则绑定。原表摘自 [WDBM README 第 312–369 行](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/c46ba83205b33097d26b7e22fb43f7fad679c5ec/README.md#L312-L369)，保留了原文对实测范围的说明。
+
 | 范围 | 编号数 | v8 已有精确绑定 | v9 新增精确绑定 |
 | --- | ---: | ---: | ---: |
 | 两批申请 | 456 | 21 | 435 |

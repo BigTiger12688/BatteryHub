@@ -28,11 +28,11 @@ def show(repo, rev, filename):
                                    encoding='utf-8')
 
 
-def devices(text):
+def devices(text, first_line=1):
     """Only Devices cells. The How column also contains a reference PID."""
     active = False
     result = {}
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), first_line):
         if line.startswith('**Added from device requests:'):
             active = True
         if line.startswith('**Tested on real hardware:') and active:
