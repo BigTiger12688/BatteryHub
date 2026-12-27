@@ -84,8 +84,7 @@ impl Stats {
         }
     }
     fn can_delay(&self, now: Instant, manual: Option<Instant>) -> bool {
-        !self.urgent
-            && !manual.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+        !self.urgent && !manual_active(now, manual)
     }
     fn record(&mut self, kind: Kind, duration: Option<Duration>) {
         if self.events.len() == TIMELINE {
@@ -204,34 +203,53 @@ pub(crate) fn cadence(key: &str, d: Duration) {
         m.cadence = Some(d);
     }
 }
+fn manual_active(now: Instant, last: Option<Instant>) -> bool {
+    last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+}
 pub(super) fn manual_pending(now: Instant) -> bool {
-    state()
-        .manual
-        .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+    manual_active(now, state().manual)
 }
 pub fn manual_refresh() {
     state().manual = Some(Instant::now());
 }
+pub(super) const STABLE_LIMIT: Duration = Duration::from_secs(15);
 /// User, warning, charging and confirmation priorities supersede a stable run.
 pub(super) fn adaptive_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
     stream_timing(key, policy).map(|(limit, _)| limit)
 }
 impl State {
     fn timing(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<(Duration, Duration)> {
-        if policy.mode != crate::energy::Mode::Adaptive {
+        let normal = self.limit(key, policy, now, STABLE_LIMIT.as_secs())?;
+        let game = self
+            .stats
+            .get(key)
+            .and_then(|m| m.game)
+            .map_or(0, GamePerformance::query_seconds);
+        Some((normal, Duration::from_secs(game)))
+    }
+
+    fn limit(
+        &self,
+        key: &str,
+        policy: PowerPolicy,
+        now: Instant,
+        ceiling: u64,
+    ) -> Option<Duration> {
+        // A fresh attachment or a statistics reset can leave no meter yet.
+        if policy.mode != crate::energy::Mode::Adaptive || manual_active(now, self.manual) {
             return None;
         }
         let limit = self.adaptive?;
-        let meter = self.stats.get(key);
-        if meter.is_some_and(|m| !m.can_delay(now, self.manual)) {
+        if self.stats.get(key).is_some_and(|m| m.urgent) {
             return None;
         }
-        let normal = limit.min(policy.idle_interval_sec.into()).min(15);
-        let game = meter
-            .and_then(|m| m.game)
-            .map_or(0, GamePerformance::query_seconds);
-        Some((Duration::from_secs(normal), Duration::from_secs(game)))
+        Some(Duration::from_secs(
+            limit.min(policy.idle_interval_sec.into()).min(ceiling),
+        ))
     }
+}
+pub(super) fn offline_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
+    state().limit(key, policy, Instant::now(), 30)
 }
 pub(super) fn stream_timing(key: &str, policy: PowerPolicy) -> Option<(Duration, Duration)> {
     state().timing(key, policy, Instant::now())
@@ -270,9 +288,7 @@ pub(super) fn observe_profile(key: &str, sample: Option<&crate::Device>) {
     }
     if let Some(d) = sample.filter(|d| !d.replayed && (d.live() || !d.batteries.is_empty())) {
         let stats = super::scheduled::levels(d);
-        let urgent = stats
-            .iter()
-            .any(|&(on, level, charge, low, _)| on && (charge || low || level < 0));
+        let urgent = super::scheduled::urgent(&stats);
         m.cadence_samples.observe(stats, urgent);
     } else {
         m.cadence_samples = Default::default();
@@ -1135,6 +1151,53 @@ mod tests {
         assert_eq!(m.bad, 0);
         assert!(m.until.is_none());
     }
+    #[test]
+    fn proven_reconnects_still_obey_user_intervals_and_priority() {
+        let mut state = State {
+            adaptive: Some(60),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let mut policy = PowerPolicy::default();
+        let cap = |s: &State, p| s.limit("receiver", p, now, 30).map(|d| d.as_secs());
+        assert_eq!(cap(&state, policy), Some(30));
+        assert_eq!(
+            state.timing("receiver", policy, now).unwrap().0,
+            STABLE_LIMIT
+        );
+        state.adaptive = Some(9);
+        assert_eq!(cap(&state, policy), Some(9));
+        state.adaptive = Some(120);
+        policy.idle_interval_sec = 20;
+        assert_eq!(cap(&state, policy), Some(20));
+        state.manual = Some(now);
+        assert_eq!(cap(&state, policy), None);
+        assert!(
+            state
+                .timing("new", policy, now + Duration::from_millis(1999))
+                .is_none()
+        );
+        assert!(
+            state
+                .timing("new", policy, now + Duration::from_secs(2))
+                .is_some()
+        );
+        state.meter("known").unwrap();
+        assert!(state.timing("known", policy, now).is_none());
+        state.stats.clear();
+        assert!(state.timing("known", policy, now).is_none());
+        state.manual = None;
+        state.meter("receiver").unwrap().urgent = true;
+        assert_eq!(cap(&state, policy), None);
+        state.meter("receiver").unwrap().urgent = false;
+        for mode in [crate::energy::Mode::Normal, crate::energy::Mode::Fixed] {
+            policy.mode = mode;
+            assert_eq!(cap(&state, policy), None);
+        }
+        state.adaptive = None;
+        assert_eq!(cap(&state, PowerPolicy::default()), None);
+    }
+
     #[test]
     fn stable_streams_honor_game_minima_without_slowing_changes_or_urgent_readings() {
         use super::super::session::Stability;

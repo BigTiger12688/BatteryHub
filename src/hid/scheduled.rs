@@ -1,4 +1,5 @@
 //! Scheduled HID reads with configurable collection, validation and part layout.
+mod reconnect;
 #[cfg(test)]
 use super::profile_policy::SHARED;
 use super::{
@@ -171,15 +172,59 @@ struct Decoder {
     custom: Option<super::custom::PollOverride>,
 }
 
-pub(super) type Levels = Vec<(bool, i32, bool, bool, bool)>;
+// Capture independent state changes as well as the minimum percentage.
+// A small voltage fluctuation is not a new link or charge state.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Signal {
+    online: bool,
+    percent: i32,
+    charging: bool,
+    low: bool,
+    full: bool,
+    full_signal: bool,
+    muted: bool,
+    status: String,
+    level: String,
+}
+pub(super) type Levels = Vec<Signal>;
 pub(super) fn levels(d: &Device) -> Levels {
-    std::iter::once((d.connected, d.percent, d.charging, d.low_signal, d.full))
-        .chain(
-            d.batteries
-                .iter()
-                .map(|b| (b.online, b.percent, b.charging, b.low_signal, b.full)),
-        )
-        .collect()
+    std::iter::once(Signal {
+        online: d.connected,
+        percent: d.percent,
+        charging: d.charging,
+        low: d.low_signal,
+        full: d.full,
+        full_signal: d.full_signal,
+        muted: false,
+        status: if d.asleep {
+            "sleeping".into()
+        } else {
+            String::new()
+        },
+        level: d.level.clone(),
+    })
+    .chain(d.batteries.iter().map(|b| Signal {
+        online: b.online,
+        percent: b.percent,
+        charging: b.charging,
+        low: b.low_signal,
+        full: b.full,
+        full_signal: b.full_signal,
+        muted: b.muted,
+        status: b.status.clone(),
+        level: b.level.clone(),
+    }))
+    .collect()
+}
+
+pub(super) fn urgent(levels: &[Signal]) -> bool {
+    levels.iter().any(|s| {
+        s.online
+            && (s.charging
+                || s.low
+                || matches!(s.status.as_str(), "unknown" | "error")
+                || (s.status != "sleeping" && !(0..=100).contains(&s.percent)))
+    })
 }
 struct Receiver {
     device: hidapi::HidDevice,
@@ -188,6 +233,7 @@ struct Receiver {
     revision: u64,
     epoch: u64,
     last: Levels,
+    reconnect: reconnect::Reconnect,
     stable: super::session::Stability<Levels>,
     gap: Duration,
     wake: bool,
@@ -206,14 +252,22 @@ impl Receiver {
         if !self.current() || !self.adaptive || self.wake {
             return false;
         }
-        if !self.last.first().is_some_and(|t| t.0) && crate::activity::busy(self.input.product) {
+        if !self.last.iter().any(|s| s.online) && crate::activity::busy(self.input.product) {
             self.wake = true;
             return true;
         }
         let mut buf = [0; 1024];
         for _ in 0..8 {
             match self.device.read_timeout(&mut buf, 0) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => {
+                    self.reconnect.drained(Instant::now());
+                    break;
+                }
+                Err(_) => {
+                    self.reconnect = Default::default();
+                    self.gap = self.gap.min(super::traffic::STABLE_LIMIT);
+                    break;
+                }
                 Ok(n) => {
                     let row = if self.personal {
                         super::custom::override_for(&self.input)
@@ -221,9 +275,10 @@ impl Receiver {
                     } else {
                         self.input.decode(&buf[..n], key)
                     };
-                    if let Some(row) = row
-                        && levels(&row) != self.last
+                    if let Some(next) = row.map(|r| levels(&r))
+                        && next != self.last
                     {
+                        self.reconnect.hint(&next);
                         self.wake = true;
                         return true;
                     }
@@ -529,7 +584,11 @@ impl ReceiverSchedule {
                 if let Some(link) = self.links.get_mut(&key) {
                     hinted =
                         Self::wake_due(link.current(), link.wake, self.attempts.get(&key), start);
-                    if !adaptive || force || hinted || link.personal != custom.is_some() {
+                    let reset = !adaptive || force || link.personal != custom.is_some();
+                    if reset {
+                        link.reconnect = Default::default();
+                    }
+                    if reset || hinted {
                         link.gap = interval;
                         link.stable = Default::default();
                     }
@@ -605,6 +664,7 @@ impl ReceiverSchedule {
                             revision: super::custom::native::revision(),
                             epoch: super::discovery::generation(),
                             last: vec![],
+                            reconnect: Default::default(),
                             stable: Default::default(),
                             gap: interval,
                             wake: false,
@@ -634,14 +694,22 @@ impl ReceiverSchedule {
                 if let Some(reading) = reply {
                     super::traffic::finish(Some(&key), true);
                     receiver.last = levels(&reading);
-                    let urgent = receiver
-                        .last
-                        .iter()
-                        .any(|&(online, level, charging, low, _)| {
-                            online && (level < 0 || charging || low)
-                        });
-                    receiver.stable.observe(receiver.last.clone(), urgent);
-                    receiver.gap = receiver.stable.gap(interval, limit);
+                    receiver
+                        .stable
+                        .observe(receiver.last.clone(), urgent(&receiver.last));
+                    // Keep the ordinary safety net until independent wake
+                    // reports have been confirmed for every component.
+                    let covered = receiver.reconnect.confirmed(
+                        &receiver.last,
+                        Instant::now(),
+                        Duration::from_millis(timeout),
+                    );
+                    let ceiling = if adaptive && covered {
+                        super::traffic::offline_limit(&key, policy)
+                    } else {
+                        limit
+                    };
+                    receiver.gap = receiver.stable.gap(interval, ceiling);
                     if receiver.current() {
                         self.links.insert(key.clone(), receiver);
                     }
@@ -777,6 +845,91 @@ mod tests {
             m.receive(Feed::Scheduled, vec![], t);
         }
         assert!(!m.devices[0].connected);
+    }
+
+    #[test]
+    fn individual_status_changes_wake_a_stable_receiver_without_resetting_on_voltage_noise() {
+        let mut d = Device {
+            percent: 75,
+            batteries: vec![
+                Component {
+                    percent: 75,
+                    ..Default::default()
+                },
+                Component {
+                    percent: 89,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let same = levels(&d);
+        d.batteries[1].millivolts += 1;
+        assert!(same == levels(&d));
+        for mut part in [
+            Component {
+                muted: true,
+                ..Default::default()
+            },
+            Component {
+                status: "sleeping".into(),
+                ..Default::default()
+            },
+            Component {
+                status: "error".into(),
+                ..Default::default()
+            },
+            Component {
+                full_signal: true,
+                ..Default::default()
+            },
+            Component {
+                full: true,
+                ..Default::default()
+            },
+            Component {
+                low_signal: true,
+                ..Default::default()
+            },
+            Component {
+                level: "coarse".into(),
+                ..Default::default()
+            },
+        ] {
+            part.percent = 89;
+            d.batteries[1] = part;
+            assert!(same != levels(&d));
+        }
+    }
+
+    #[test]
+    fn a_sleeping_slot_is_not_a_missing_live_reading() {
+        let mut d = Device {
+            percent: 54,
+            batteries: vec![
+                Component {
+                    percent: 54,
+                    ..Default::default()
+                },
+                Component {
+                    percent: -1,
+                    status: "sleeping".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(!urgent(&levels(&d)));
+        for status in ["error", "unknown", "normal", ""] {
+            d.batteries[1].status = status.into();
+            assert!(urgent(&levels(&d)));
+        }
+        d.batteries[1].status = "sleeping".into();
+        d.batteries[0].charging = true;
+        assert!(urgent(&levels(&d)));
+        d.batteries[0].charging = false;
+        d.batteries[0].low_signal = true;
+        assert!(urgent(&levels(&d)));
     }
 
     #[test]
