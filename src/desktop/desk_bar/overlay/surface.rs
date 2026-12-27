@@ -26,6 +26,9 @@ pub(super) fn app_in_foreground() -> bool {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if super::super::defer_metrics(message) {
+        return 0;
+    }
     match message {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => {

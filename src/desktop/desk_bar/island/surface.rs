@@ -1,6 +1,6 @@
 //! A single layered window owned by the existing taskbar thread. It has
 //! no activation, keyboard hook, timer or independent message pump.
-use super::super::{Bounds, DISPLAYS_CHANGED, game, window};
+use super::super::{Bounds, WAKE, game, window};
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
@@ -17,6 +17,9 @@ use windows_sys::{
 const CLASS: *const u16 = w!("BatteryHub.DesktopIsland");
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if super::super::defer_metrics(message) {
+        return 0;
+    }
     match message {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => {
@@ -28,11 +31,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 HTCLIENT as LRESULT
             }
         }
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
-            // SAFETY: broadcasts can arrive via SendMessage, outside the
-            // queue loop. Re-evaluate placement after this callback returns.
+        WM_SETTINGCHANGE if wp == SPI_SETCLIENTAREAANIMATION as usize => {
+            // SAFETY: re-read the motion preference without dismissing an
+            // active alert or resetting unrelated windows.
             unsafe {
-                PostThreadMessageW(GetCurrentThreadId(), DISPLAYS_CHANGED, 0, 0);
+                PostThreadMessageW(GetCurrentThreadId(), WAKE, 0, 0);
             }
             0
         }

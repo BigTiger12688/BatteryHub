@@ -273,9 +273,13 @@ pub(super) struct Overlay {
 
 impl Overlay {
     pub fn display_changed(&mut self) {
+        self.metrics_changed();
+        self.drag = None;
+    }
+
+    pub fn metrics_changed(&mut self) {
         self.scanned = None;
         self.changed = true;
-        self.drag = None;
     }
 
     pub fn handle(&mut self, msg: &MSG) -> bool {
@@ -284,13 +288,6 @@ impl Overlay {
             self.drag = None;
             self.changed = true;
             return true;
-        }
-        if matches!(msg.message, WM_DISPLAYCHANGE | WM_DPICHANGED)
-            && self.edge_windows.values().any(|w| w.handle == msg.hwnd)
-        {
-            self.scanned = None;
-            self.changed = true;
-            return false;
         }
         let Some(w) = self.window.as_ref().filter(|w| w.handle == msg.hwnd) else {
             return false;
@@ -365,6 +362,11 @@ impl Overlay {
                 GetAsyncKeyState(key as i32) < 0
             }
         };
+        let refresh = self.scanned.is_none();
+        if refresh {
+            self.screens = screens::list(false);
+            self.scanned = Some(Instant::now());
+        }
         let Some(index) = self.screens.iter().position(|s| s.area.contains(point)) else {
             return down;
         };
@@ -373,7 +375,7 @@ impl Overlay {
             return false;
         };
         let mut size = (window.rect.w, window.rect.h);
-        let new_frame = if index != self.display {
+        let new_frame = if refresh || index != self.display {
             let Some(frame) = Frame::build(&self.config, &self.tiles, s.dpi, s.area, true) else {
                 return false;
             };
@@ -887,6 +889,24 @@ mod tests {
     }
 
     #[test]
+    fn moving_between_scales_does_not_abort_placement_but_detaching_does() {
+        let mut overlay = Overlay {
+            scanned: Some(Instant::now()),
+            drag: Some(Drag {
+                grab: (0.2, 0.7),
+                origin: 1,
+                release: None,
+            }),
+            ..Default::default()
+        };
+        overlay.metrics_changed();
+        assert!(overlay.changed && overlay.scanned.is_none());
+        assert_eq!(overlay.drag.as_ref().unwrap().grab, (0.2, 0.7));
+        overlay.display_changed();
+        assert!(overlay.drag.is_none());
+    }
+
+    #[test]
     #[ignore = "requires an interactive Windows session with an isolated desktop"]
     fn native_surfaces_fit_every_attached_monitor() {
         use windows_sys::Win32::{
@@ -967,6 +987,7 @@ mod tests {
                 assert_eq!(status.display, Some(s.number(i)));
                 assert_eq!(status.edge_displays.len(), outputs.len());
                 let hud = check(overlay.window.as_ref().unwrap(), s);
+                super::super::tests::expect_dpi_refresh(overlay.window.as_ref().unwrap().handle);
                 eprintln!(
                     "{} primary={} dpi={} area={:?} work={:?} HUD={hud:?}",
                     s.name, s.primary, s.dpi, s.area, s.work
@@ -980,6 +1001,7 @@ mod tests {
                 assert_eq!(overlay.edge_windows.len(), outputs.len());
                 for s in &outputs {
                     let r = check(&overlay.edge_windows[&s.id], s);
+                    super::super::tests::expect_dpi_refresh(overlay.edge_windows[&s.id].handle);
                     let frame =
                         Frame::signal(&overlay.config, s.dpi, s.area, overlay.signal).unwrap();
                     assert!(

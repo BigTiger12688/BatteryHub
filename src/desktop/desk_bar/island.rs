@@ -111,6 +111,15 @@ impl Island {
         self.reset_interaction();
     }
 
+    pub fn metrics_changed(&mut self) {
+        self.screen = None;
+        self.geometry = None;
+        self.check = None;
+        self.pending = None;
+        self.hover(None);
+        self.invalidate_page();
+    }
+
     fn target_at(&self, pt: POINT) -> Option<Hit> {
         let s = self.surface.as_ref()?;
         if !s.rect.contains(pt) {
@@ -483,6 +492,21 @@ impl Island {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpi_reflow_keeps_the_open_panel_and_running_alert() {
+        let mut island = Island::default();
+        let now = Instant::now();
+        island.ui.set_open(now, true, false);
+        island.metrics_changed();
+        assert!(island.ui.open);
+        island.ui.set_open(now, false, false);
+        island.ui.show(now, now + Duration::from_secs(10), false);
+        island.metrics_changed();
+        assert!(island.ui.pulsing());
+        island.display_changed();
+        assert!(!island.ui.pulsing());
+    }
 
     #[test]
     fn detached_display_uses_primary_and_returns_to_the_same_physical_screen() {

@@ -70,6 +70,9 @@ fn exercise() {
                         continue;
                     }
                     let win = controller.surface.as_ref().unwrap();
+                    if t == 0.5 {
+                        super::super::tests::expect_dpi_refresh(win.handle);
+                    }
                     let expected = absolute(desktop, g.at(t));
                     let mut bounds = RECT::default();
                     assert_ne!(GetWindowRect(win.handle, &mut bounds), 0);

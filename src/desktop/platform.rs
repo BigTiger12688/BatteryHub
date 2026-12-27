@@ -97,6 +97,11 @@ const ACTIVATE: u32 = WM_APP + 2;
 const DEVICES_CHANGED: u32 = WM_APP + 6;
 const POWER_CHANGED: u32 = WM_APP + 7;
 const DISPLAY_TIMER: usize = 0x42484450;
+thread_local! {
+    // One controller per GUI thread. Preserve an unplug/resume across the
+    // work-area and DPI messages in the same Explorer notification burst.
+    static RESET_DISPLAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// Keep the whole window, including the drag and resize areas, in one
 /// native clipping region. Older Windows versions ignore these DWM hints.
 pub(super) fn style_frame(window: &tauri::WebviewWindow) {
@@ -532,10 +537,12 @@ fn probe_local_windows_power_registration() {
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Display broadcasts arrive synchronously, often in a burst while Explorer
     // is rebuilding taskbars. Coalesce them on our existing control window.
-    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED)
-        || (msg == WM_SETTINGCHANGE && w == SPI_SETWORKAREA as usize)
-        || (msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize)
-    {
+    let reset = msg == WM_DISPLAYCHANGE
+        || (msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize);
+    if reset || msg == WM_DPICHANGED || (msg == WM_SETTINGCHANGE && w == SPI_SETWORKAREA as usize) {
+        if reset {
+            RESET_DISPLAYS.set(true);
+        }
         // SAFETY: an HWND-scoped timer carries no borrowed pointer or callback.
         unsafe { SetTimer(hwnd, DISPLAY_TIMER, 180, None) };
     }
@@ -765,7 +772,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 WM_TIMER if msg.hwnd == window && msg.wParam == DISPLAY_TIMER => {
                     KillTimer(window, DISPLAY_TIMER);
                     // Recalculate only presentation. No HID scan or window creation.
-                    desk_bar::display_changed(&app);
+                    desk_bar::display_changed(&app, RESET_DISPLAYS.replace(false));
                     let handle = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         if let Some(main) = handle.get_webview_window("main") {

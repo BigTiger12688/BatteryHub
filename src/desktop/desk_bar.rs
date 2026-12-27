@@ -275,6 +275,19 @@ pub(super) async fn preview_game_overlay(
 const WAKE: u32 = WM_APP + 81;
 const DISPLAYS_CHANGED: u32 = WM_APP + 82;
 const RETRY_SHORTCUTS: u32 = WM_APP + 83;
+const METRICS_CHANGED: u32 = WM_APP + 84;
+
+// A per-window DPI change is sent directly to the window procedure. It may
+// never appear in PeekMessage, and the hidden controller may be on another
+// monitor. Defer work until after SetWindowPos finishes, without forwarding
+// the borrowed suggested RECT. The controller coalesces topology broadcasts.
+fn defer_metrics(message: u32) -> bool {
+    if !matches!(message, WM_DPICHANGED | WM_DPICHANGED_AFTERPARENT) {
+        return false;
+    }
+    // SAFETY: the owner thread already has a message queue. No pointers.
+    unsafe { PostThreadMessageW(GetCurrentThreadId(), METRICS_CHANGED, 0, 0) != 0 }
+}
 
 #[tauri::command]
 pub(super) fn retry_shortcuts(app: AppHandle) {
@@ -310,8 +323,15 @@ pub(super) fn notify_island(
     wake(&bar);
 }
 
-pub(super) fn display_changed(app: &AppHandle) {
-    post(&app.state::<Bar>(), DISPLAYS_CHANGED);
+pub(super) fn display_changed(app: &AppHandle, reset: bool) {
+    post(
+        &app.state::<Bar>(),
+        if reset {
+            DISPLAYS_CHANGED
+        } else {
+            METRICS_CHANGED
+        },
+    );
 }
 
 fn post(bar: &Bar, message: u32) {
@@ -820,12 +840,17 @@ fn run(app: AppHandle) {
     while !rt.stopped.load(Ordering::Acquire) {
         let mut notified = false;
         quick.check_release(&keys);
-        let mut shortcut = None;
+        let mut topology = false;
+        let mut metrics = false;
         let mut retry = false;
         let mut released = None;
         // SAFETY: messages are dispatched only on this GUI thread. No monitor
         // lock or UIA call is held while calling window procedures.
-        while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+        let shortcut = loop {
+            // SAFETY: this GUI thread owns the queue and the MSG buffer.
+            if unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } == 0 {
+                break None;
+            }
             if hud.handle(&msg) || island.handle(&msg) {
                 continue;
             }
@@ -833,26 +858,14 @@ fn run(app: AppHandle) {
                 RETRY_SHORTCUTS => retry = true,
                 WM_HOTKEY => {
                     if let Some(key) = keys.event(&msg) {
-                        shortcut = Some(key)
+                        // Process one action before accepting the next. The
+                        // wait below also wakes for input already queued.
+                        break Some(key);
                     }
                 }
-                DISPLAYS_CHANGED | WM_DISPLAYCHANGE => {
-                    desktop.drag = None;
-                    desktop.scanned = None;
-                    bar.buttons
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .collect(true, &mut desktop.buttons);
-                    hud.display_changed();
-                    island.display_changed();
-                    quick.display_changed();
-                    notified = true;
-                }
-                WM_SETTINGCHANGE | WM_DPICHANGED => {
-                    island.display_changed();
-                    quick.display_changed();
-                    notified = true;
-                }
+                DISPLAYS_CHANGED | WM_DISPLAYCHANGE => topology = true,
+                METRICS_CHANGED | WM_DPICHANGED | WM_DPICHANGED_AFTERPARENT => metrics = true,
+                WM_SETTINGCHANGE if msg.wParam == SPI_SETWORKAREA as usize => metrics = true,
                 WAKE => notified = true,
                 WM_QUIT => return,
                 WM_LBUTTONDOWN if desktop.drag.is_none() => {
@@ -861,7 +874,7 @@ fn run(app: AppHandle) {
                 WM_LBUTTONUP if desktop.drag.is_some() => {
                     released = Some(msg.pt);
                     // Finish this gesture before another queued button-down.
-                    break;
+                    break None;
                 }
                 WM_RBUTTONDOWN if desktop.drag.is_none() => desktop.press(&app, msg.hwnd, None),
                 WM_RBUTTONUP => {
@@ -875,6 +888,26 @@ fn run(app: AppHandle) {
                     DispatchMessageW(&msg);
                 },
             }
+        };
+        if topology {
+            desktop.drag = None;
+            desktop.scanned = None;
+            bar.buttons
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .collect(true, &mut desktop.buttons);
+            hud.display_changed();
+            island.display_changed();
+            notified = true;
+        } else if metrics {
+            // Keep the current gesture, alert and held shortcut. Desktop
+            // geometry is compared on update before requesting a UIA scan.
+            hud.metrics_changed();
+            island.metrics_changed();
+            dirty = true;
+        }
+        if topology || metrics {
+            quick.display_changed();
         }
         // A deferred refresh stays dirty while dragging. Check settings only
         // on a new notification, never on every movement tick.
@@ -932,6 +965,72 @@ fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only called on isolated Win32 desktops. A queued DPI message would
+    // exercise the pump, not the synchronous notification used by Windows.
+    pub(super) fn expect_dpi_refresh(hwnd: windows_sys::Win32::Foundation::HWND) {
+        let mut msg = MSG::default();
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: this thread owns the test HWND. The suggested rectangle
+        // remains valid for the entire synchronous call.
+        unsafe {
+            let mut take = || {
+                PeekMessageW(
+                    &mut msg,
+                    null_mut(),
+                    METRICS_CHANGED,
+                    METRICS_CHANGED,
+                    PM_REMOVE,
+                ) != 0
+            };
+            while take() {}
+            assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+            let focus = GetForegroundWindow();
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                144 | (144 << 16),
+                (&raw mut rect) as isize,
+            );
+            assert!(take());
+            assert!(!take());
+            assert_eq!(GetForegroundWindow(), focus);
+        }
+    }
+
+    #[test]
+    fn per_monitor_dpi_notifications_use_the_owning_thread_without_input() {
+        std::thread::spawn(|| {
+            let mut msg = MSG::default();
+            // SAFETY: create a queue on this dedicated thread. Nothing is
+            // registered with the system or posted to any other thread.
+            unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE) };
+            assert!(!defer_metrics(WM_SETTINGCHANGE));
+            assert!(!defer_metrics(WM_DISPLAYCHANGE));
+            for event in [WM_DPICHANGED, WM_DPICHANGED_AFTERPARENT] {
+                assert!(defer_metrics(event));
+                // SAFETY: read the pointer-free message from the same queue.
+                assert_ne!(
+                    unsafe {
+                        PeekMessageW(
+                            &mut msg,
+                            null_mut(),
+                            METRICS_CHANGED,
+                            METRICS_CHANGED,
+                            PM_REMOVE,
+                        )
+                    },
+                    0
+                );
+                assert_eq!(
+                    (msg.message, msg.wParam, msg.lParam),
+                    (METRICS_CHANGED, 0, 0)
+                );
+            }
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn display_changes_drop_late_and_already_queued_button_geometry() {

@@ -16,6 +16,9 @@ use windows_sys::{
 const CLASS: *const u16 = w!("BatteryHub.DeviceMeter");
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if super::defer_metrics(msg) {
+        return 0;
+    }
     match msg {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => HTCLIENT as LRESULT,
