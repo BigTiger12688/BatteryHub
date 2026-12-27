@@ -388,6 +388,7 @@ struct Batch {
     policy: PowerPolicy,
     started: Option<Instant>,
     transferred: bool,
+    retry_pending: bool,
     decision: Option<Admission>,
     retries: u64,
     sends: u64,
@@ -410,6 +411,7 @@ impl Batch {
             policy,
             started: None,
             transferred: false,
+            retry_pending: false,
             decision: None,
             retries: 0,
             sends: 0,
@@ -566,6 +568,7 @@ impl Batch {
                 return false;
             }
             self.transferred = true;
+            self.retries += u64::from(std::mem::take(&mut self.retry_pending));
             self.sends += u64::from(write);
         }
         true
@@ -581,6 +584,7 @@ impl Batch {
             m.observed = true;
             m.policy = self.policy;
             m.sends += self.sends;
+            m.retries += self.retries;
             m.deferred += 1;
             m.record(Kind::Defer, None);
         }
@@ -963,6 +967,30 @@ pub(crate) fn passive(key: &str) {
         m.record(Kind::Passive, None);
     }
 }
+// A decoder can revisit buffered input without touching the device. Count
+// one retry only when the attempt actually reached a monitored HID call.
+// Nested framing retries and multi-command handshakes must not count twice.
+pub(super) fn attempt<T>(repeated: bool, call: impl FnOnce() -> T) -> T {
+    if !repeated {
+        return call();
+    }
+    struct Pending(bool);
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            CURRENT.with_borrow_mut(|b| {
+                if let Some(x) = b {
+                    // Restore an outer retry only if neither scope used it.
+                    x.retry_pending &= self.0;
+                }
+            });
+        }
+    }
+    let _pending = CURRENT.with_borrow_mut(|b| {
+        b.as_mut()
+            .map(|x| Pending(std::mem::replace(&mut x.retry_pending, true)))
+    });
+    call()
+}
 pub(crate) fn retry() {
     CURRENT.with_borrow_mut(|b| {
         if let Some(x) = b
@@ -1020,12 +1048,13 @@ mod tests {
         let mut b = Batch::new((10, 52), String::new(), Some("stream"), Default::default());
         b.supplement = true;
         b.started = Some(Instant::now());
-        b.sends = 1;
+        b.sends = 2;
+        b.retries = 1;
         b.cancel_supplement(&mut st);
         b.cancel_supplement(&mut st);
         let meter = &st.stats["stream"];
         assert!(b.done);
-        assert_eq!((meter.sends, meter.deferred), (1, 1));
+        assert_eq!((meter.sends, meter.retries, meter.deferred), (2, 1, 1));
         assert_eq!((meter.bad, meter.successes, meter.failures), (0, 0, 0));
         assert!(meter.last_attempt.is_none() && !meter.skipped);
     }
@@ -1109,6 +1138,30 @@ mod tests {
         assert_eq!(m.last_success, Some(Duration::from_secs(4)));
         assert!(m.until.is_none());
     }
+    #[test]
+    fn retries_require_a_transfer_and_count_nested_handshakes_once() {
+        let key = "test:traffic:handshake-retries";
+        let _guard = known((84, 953), key, Default::default());
+        assert!(io(true));
+        attempt(true, || assert!(reserve()));
+        attempt(true, || ());
+        attempt(false, || assert!(io(true)));
+        attempt(true, || {
+            attempt(true, || assert!(io(true)));
+            assert!(io(false));
+        });
+        attempt(true, || assert!(io(false)));
+        attempt(true, || {
+            attempt(true, || ());
+            assert!(io(true));
+            attempt(true, || assert!(io(true)));
+        });
+        finish(Some(key), Report::Gauge);
+        let d = snapshot(key).unwrap();
+        assert_eq!((d.sends, d.retries), (5, 4));
+        forget(Some(key));
+    }
+
     #[test]
     fn policy_precedence_and_handshake_accounting() {
         use Interaction::*;

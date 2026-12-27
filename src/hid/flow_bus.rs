@@ -29,13 +29,19 @@ impl Bus {
     }
 
     pub(super) fn valid(&self, steps: &[Step]) -> bool {
-        self.address > 0
+        // Both leading bytes can be removed by report framing. The root
+        // and every enabled child must have distinct, reversible addresses.
+        self.address > 1
+            && self.slot_mask & 1 == 0
+            && (1u8..8).all(|i| self.slot_mask & (1 << i) == 0 || i & self.base == 0)
+            && self.range[0] <= self.range[1]
             && self.header.len() <= 64
             && self.scan_step < steps.len()
             && self.mask_at < std::mem::size_of::<u32>()
             && self.identity_step < steps.len()
             && self.scan_step != self.identity_step
             && self.scan_step != self.level_step
+            && self.identity_step != self.level_step
             && self.level_step < steps.len()
             && steps
                 .iter()
@@ -110,12 +116,13 @@ impl Port<'_> {
             } else if self.numbered {
                 command.remove(0);
             }
-            if step.delay != 0 {
-                thread::sleep(Duration::from_millis(step.delay.into()))
-            }
+            // Trying another frame is a new request, not a pending reply.
+            crate::hid::traffic::wait_for_retry(step.delay.into())?;
             if let Some(value) =
-                super::super::query(self.device, &command, step.timeout.into(), |r| {
-                    self.bus.parse(r, target, prefix)
+                crate::hid::traffic::attempt(!prefix && self.prefixed.is_none(), || {
+                    super::super::query(self.device, &command, step.timeout.into(), |r| {
+                        self.bus.parse(r, target, prefix)
+                    })
                 })
             {
                 self.prefixed = Some(prefix);
@@ -208,6 +215,9 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     let snapshot = engine::snapshot();
     let mut seen = BTreeSet::new();
     for c in crate::hid::poll_targets(api) {
+        if !crate::hid::traffic::inventory_live() {
+            break;
+        }
         let id = (c.vendor_id(), c.product_id());
         let key = engine::key(id);
         if seen.contains(&id)
@@ -250,6 +260,22 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn enabled_addresses_must_survive_framing_and_select_one_child() {
+        let cfg = engine::config("1B1C:0A3D");
+        let f = &cfg.flows[0];
+        let mut b = f.bus.clone().unwrap();
+        assert!(b.valid(&f.steps));
+        b.address = 1;
+        assert!(!b.valid(&f.steps));
+        b.address = 2;
+        b.base |= 1;
+        assert!(!b.valid(&f.steps));
+        b.slot_mask = 1 << 2;
+        assert!(b.valid(&f.steps));
+        b.slot_mask |= 1;
+        assert!(!b.valid(&f.steps));
+    }
     #[test]
     fn bragi_headset_prefix_on_child_or_standalone() {
         let cfg = engine::config("1B1C:2A08");

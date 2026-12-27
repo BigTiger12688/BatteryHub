@@ -87,6 +87,7 @@ impl Table {
             && address < 65
             && shift < 8
             && max > 0
+            && max <= u8::MAX >> shift
             && u16::from(start) + u16::from(stride) * u16::from(max) <= 65
             && flag < stride
             && hi < stride
@@ -140,15 +141,30 @@ impl Table {
     fn collides(&self, seen: &mut BTreeSet<Option<u16>>, child: u16) -> bool {
         !seen.insert(self.stable.map(|_| child))
     }
-    fn read(&self, h: &Features, s: &Step, slot: u8, q: &[u8]) -> Option<Vec<u8>> {
+    fn command(&self, slot: u8, q: &[u8]) -> Option<Report> {
         let mut cmd = [0; 65];
         cmd.get_mut(..q.len())?.copy_from_slice(q);
-        if let Some([_, _, _, _, addr, shift]) = self.scan {
-            *cmd.get_mut(addr as usize)? = slot.checked_shl(shift.into())?;
+        if let Some([_, _, _, max, addr, shift]) = self.scan {
+            if slot > max {
+                return None;
+            }
+            // checked_shl only checks the shift count. Never discard high
+            // bits and accidentally query a different child or the root.
+            *cmd.get_mut(addr as usize)? = slot.checked_mul(1u8.checked_shl(shift.into())?)?;
         }
+        Some(cmd)
+    }
+    fn read(&self, h: &Features, s: &Step, slot: u8, q: &[u8]) -> Option<Vec<u8>> {
+        let cmd = self.command(slot, q)?;
+        crate::hid::traffic::check_deadline()?;
         h.send(cmd)?;
         for n in 0..s.reads.unwrap_or(s.attempts) {
-            thread::sleep(Duration::from_millis(s.delay.into()));
+            if n == 0 {
+                // Finish the submitted SET/GET pair even if the scan expired.
+                thread::sleep(Duration::from_millis(s.delay.into()));
+            } else {
+                crate::hid::traffic::wait_for_retry(s.delay.into())?;
+            }
             let Some(r) = h.get(cmd[0]) else {
                 if s.discard > 0 {
                     continue;
@@ -185,26 +201,32 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     }
     let mut found = BTreeSet::new();
     for (_, pair) in ids {
+        if !crate::hid::traffic::inventory_live() {
+            break;
+        }
         let cfg = engine::config(&engine::key(pair));
         let Some(f) = cfg.flows.first() else { continue };
         let Some(t) = &f.slot_table else { continue };
         if t.prefer.is_some_and(|p| found.contains(&(pair.0, p))) {
             continue;
         }
-        let mut matches = api.device_list().filter(|d| {
-            (d.vendor_id(), d.product_id()) == pair
-                && !super::super::blocked(d)
-                && t.instance.is_none_or(|n| {
-                    d.interface_number() == i32::from(n)
-                        || d.path()
-                            .to_string_lossy()
-                            .to_ascii_lowercase()
-                            .contains(&format!("mi_{n:02x}"))
-                })
-                && lengths(d).is_some_and(|(i, o, z)| f.accepts(api, d, [i, o, z]))
-        });
+        let mut matches = api
+            .device_list()
+            .take_while(|_| crate::hid::traffic::inventory_live())
+            .filter(|d| {
+                (d.vendor_id(), d.product_id()) == pair
+                    && !super::super::blocked(d)
+                    && t.instance.is_none_or(|n| {
+                        d.interface_number() == i32::from(n)
+                            || d.path()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .contains(&format!("mi_{n:02x}"))
+                    })
+                    && lengths(d).is_some_and(|(i, o, z)| f.accepts(api, d, [i, o, z]))
+            });
         let Some(info) = matches.next() else { continue };
-        if matches.next().is_some() {
+        if matches.next().is_some() || !crate::hid::traffic::inventory_live() {
             continue;
         }
         let Some(first) = f.steps.get(t.scan_step) else {
@@ -269,6 +291,21 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slot_addresses_fit_on_the_wire_without_wrapping_to_another_device() {
+        let cfg = engine::config("260D:1131");
+        let flow = &cfg.flows[0];
+        let mut table = flow.slot_table.clone().unwrap();
+        for shift in 0..=8 {
+            for max in 1..=19 {
+                table.scan = Some([7, 8, 3, max, 1, shift]);
+                let expected = u8::try_from(u16::from(max) << shift).ok();
+                assert_eq!(table.valid(&flow.steps), expected.is_some());
+                assert_eq!(table.command(max, &[10, 0]).map(|cmd| cmd[1]), expected);
+                assert!(table.command(max + 1, &[10, 0]).is_none());
+            }
+        }
+    }
     #[test]
     fn duplicate_model_slots_do_not_depend_on_read_order_or_success() {
         let mut table = Table {

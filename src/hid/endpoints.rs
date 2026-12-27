@@ -632,10 +632,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
                 let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
                 let mut send = |wait| {
                     super::meter::active();
-                    d.monitor_write(q).ok()?;
-                    if retry {
-                        super::traffic::retry();
-                    }
+                    super::traffic::attempt(retry, || d.monitor_write(q)).ok()?;
                     let value = super::read_until(d, wait, decode);
                     if value.is_none() {
                         unanswered = Some(q.to_vec());

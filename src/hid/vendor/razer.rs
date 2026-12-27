@@ -300,11 +300,17 @@ impl<'a> Queries<'a> {
         };
         let mut send = true;
         let mut r = vec![0; req.len()];
-        for _ in 0..self.policy.attempts {
+        for attempt in 0..self.policy.attempts {
             crate::hid::traffic::check_deadline()?;
             r.fill(0);
             r[0] = req[0];
-            if transfer(send.then_some(req.as_slice()), delay, &mut r)? != req.len() {
+            let size = crate::hid::traffic::attempt(attempt > 0 && send, || {
+                transfer(send.then_some(req.as_slice()), delay, &mut r)
+            })?;
+            if size != req.len() {
+                // A short frame is invalid regardless of whether the previous
+                // reply asked us to wait or retransmit.
+                send = self.policy.resend_invalid;
                 continue;
             }
             match self.policy.response(w, &req, &r) {
@@ -565,6 +571,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn short_replies_use_the_invalid_policy_after_send_or_busy() {
+        for busy_first in [false, true] {
+            for resend in [false, true] {
+                let mut cfg = config();
+                let Radio::Directory(d) = cfg.radio.as_deref_mut().unwrap() else {
+                    panic!()
+                };
+                d.resend_busy = !resend;
+                d.resend_invalid = resend;
+                d.attempts = 3;
+                let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+                let mut sent = vec![];
+                let result = q.exchange_with(
+                    &q.level,
+                    Some(0x9f),
+                    |cmd, _, r| {
+                        sent.push(cmd.is_some());
+                        if busy_first && sent.len() == 1 {
+                            r.copy_from_slice(cmd.unwrap());
+                            r[1] = 1;
+                            return Some(r.len());
+                        }
+                        Some(r.len() - 1)
+                    },
+                    |_| Some(()),
+                );
+                assert!(result.is_none());
+                assert_eq!(
+                    sent,
+                    [true, if busy_first { !resend } else { resend }, resend]
+                );
+            }
+        }
+    }
     #[test]
     fn busy_retry_waits_without_sending_and_rejects_foreign_frames() {
         let mut cfg = config();

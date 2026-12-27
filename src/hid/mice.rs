@@ -628,10 +628,7 @@ impl Route {
         let mut buf = vec![0; len];
         for attempt in 0..f.attempts {
             super::traffic::check_deadline()?;
-            if attempt > 0 {
-                super::traffic::retry();
-            }
-            if d.monitor_set(&request).is_err() {
+            if super::traffic::attempt(attempt > 0, || d.monitor_set(&request)).is_err() {
                 if f.stop_on_mismatch == Some(true) {
                     return None;
                 }
@@ -714,15 +711,14 @@ impl Route {
                 let decode = |r: &[u8]| self.decode(w, r, wired);
                 let send = |wait| {
                     super::traffic::check_deadline()?;
-                    if i > 0 {
-                        super::traffic::retry();
-                    }
-                    if self.feature_send == Some(true) {
-                        d.monitor_set(req).ok()?;
-                        read_until(d, wait, decode)
-                    } else {
-                        query(d, req, wait, decode)
-                    }
+                    super::traffic::attempt(i > 0, || {
+                        if self.feature_send == Some(true) {
+                            d.monitor_set(req).ok()?;
+                            read_until(d, wait, decode)
+                        } else {
+                            query(d, req, wait, decode)
+                        }
+                    })
                 };
                 if i > 0 && (i > 1 || req == &w.request) {
                     super::endpoints::retry_window(

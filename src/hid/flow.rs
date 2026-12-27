@@ -1731,9 +1731,6 @@ impl Flow {
                     if !super::traffic::inventory_live() || crate::hid::traffic::denied() {
                         return None;
                     }
-                    if a > 0 {
-                        crate::hid::traffic::retry();
-                    }
                     // A renewed request ID must also be the one checked by the echo gate.
                     let revised;
                     let sent = if step.renew_sequence && a > 0 {
@@ -1742,7 +1739,9 @@ impl Flow {
                     } else {
                         packet
                     };
-                    match exchange(step, sent, a, &|r| retry(r) || accept(sent, r)) {
+                    match super::traffic::attempt(a > 0, || {
+                        exchange(step, sent, a, &|r| retry(r) || accept(sent, r))
+                    }) {
                         Some(r) if !retry(&r) => return Some(r),
                         // An explicit retry predicate permits only matching replies.
                         None if !step.retry_on.is_empty() => return None,
@@ -2404,15 +2403,8 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     if let Some(queue) = &flow.queue {
         super::meter::active();
         return queue.run(flow, &dev).or_else(|| {
-            Some(Device {
-                key: flow.key.clone(),
-                name: flow.name.clone(),
-                kind: flow.kind.clone(),
-                via: super::WIRELESS.into(),
-                asleep: true,
-                grace_sec: flow.grace.unwrap_or(1800),
-                ..Device::default()
-            })
+            (!super::traffic::denied() && super::traffic::inventory_live())
+                .then(|| flow.probe_state(true))
         });
     }
     if flow.steps.iter().any(|s| s.packets.is_some()) {
@@ -2600,7 +2592,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                         return None;
                     }
                     if send {
-                        dev.monitor_set(q).ok()?
+                        super::traffic::attempt(attempt > 0, || dev.monitor_set(q)).ok()?
                     }
                     thread::sleep(Duration::from_millis(step.delay.into()));
                     let mut r = vec![0; usize::from(step.size)];

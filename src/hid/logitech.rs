@@ -687,8 +687,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 && super::traffic::inventory_live()
             {
                 retry = false;
-                super::traffic::retry();
-                ping = session.ping(slot)
+                ping = super::traffic::attempt(true, || session.ping(slot))
             }
             let register = if p.supports_calls(ping.as_ref()) {
                 false

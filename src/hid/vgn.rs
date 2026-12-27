@@ -108,11 +108,10 @@ impl Link {
         let state = self.exchange(
             resting,
             |timeout| {
-                if attempts > 0 {
-                    super::traffic::retry();
-                }
                 attempts += 1;
-                query(d, &self.request, timeout.into(), |r| self.online(r))
+                super::traffic::attempt(attempts > 1, || {
+                    query(d, &self.request, timeout.into(), |r| self.online(r))
+                })
             },
             |delay, unanswered| {
                 let gap = Duration::from_millis(delay);

@@ -110,7 +110,7 @@ impl Probe {
     }
 }
 impl Flow {
-    fn probe_state(&self, no_response: bool) -> Device {
+    pub(super) fn probe_state(&self, no_response: bool) -> Device {
         Device {
             key: self.key.clone(),
             kind: self.kind.clone(),
@@ -153,7 +153,7 @@ impl Flow {
                 if crate::hid::traffic::denied() {
                     return None;
                 }
-                sent |= send(command);
+                sent |= crate::hid::traffic::attempt(attempt > 0, || send(command));
             }
             if !sent {
                 return None;
@@ -161,7 +161,6 @@ impl Flow {
             let wait = if attempt == 0 {
                 tail.timeout
             } else {
-                crate::hid::traffic::retry();
                 tail.retry_delay
             };
             match listen(wait, &decoder) {
@@ -220,29 +219,45 @@ pub(super) struct Queue {
     margin: u16,
 }
 impl Queue {
-    pub(super) fn run(&self, f: &Flow, d: &HidDevice) -> Option<Device> {
+    pub(super) fn run(&self, f: &Flow, d: &impl crate::hid::traffic::MonitorIo) -> Option<Device> {
         let end = Instant::now() + Duration::from_millis(f.deadline_ms?.into());
         let mut previous = None;
+        let mut ready = true;
         f.execute(|s, q, a, accept| {
-            if a != 0 {
+            // An optional step may fail while a valid earlier reading survives.
+            // Until a complete matching final reply, the receiver may still
+            // own its one reply slot. Do not overwrite it with the next query.
+            if a != 0 || !ready {
                 return None;
             }
+            ready = false;
+            let id = *q.first()?;
+            let [start, stop] = self.echo;
+            if start >= stop || stop > usize::from(s.size) || self.status >= usize::from(s.size) {
+                return None;
+            }
+            let signature = q.get(start..stop)?;
             let receive = || {
                 crate::hid::traffic::check_deadline()?;
+                if Instant::now() >= end {
+                    return None;
+                }
                 let mut r = vec![0; s.size.into()];
-                *r.first_mut()? = q[0];
+                *r.first_mut()? = id;
                 (d.monitor_get(&mut r).ok()? == r.len()).then_some(r)
             };
-            let [start, stop] = self.echo;
-            let signature = q.get(start..stop)?;
             let prev = previous.replace(signature.to_vec());
-            let delay = Duration::from_millis(s.delay.into());
+            let delay = Duration::from_millis(s.delay.max(1).into());
+            let pause = || {
+                let left = end.saturating_duration_since(Instant::now());
+                let wait = crate::hid::traffic::inventory_wait(delay.min(left));
+                if !wait.is_zero() {
+                    thread::sleep(wait);
+                }
+            };
             if prev.is_none() {
                 while receive()?.get(self.status) == Some(&self.busy) {
-                    if Instant::now() >= end {
-                        return None;
-                    }
-                    thread::sleep(delay)
+                    pause()
                 }
             }
             if Instant::now() >= end || !crate::hid::traffic::inventory_live() {
@@ -256,6 +271,7 @@ impl Queue {
                 let status = *r.get(self.status)?;
                 if op == signature {
                     if self.done.contains(&status) && accept(&r) {
+                        ready = true;
                         return Some(r);
                     }
                     seen = true;
@@ -267,14 +283,14 @@ impl Queue {
                         && crate::hid::traffic::inventory_live()
                         && Instant::now() + Duration::from_millis(self.margin.into()) < end
                     {
-                        d.monitor_set(q).ok()?;
+                        crate::hid::traffic::attempt(true, || d.monitor_set(q)).ok()?;
                         stale = 0;
                         sent += 1
                     }
                 } else {
                     stale = 0
                 }
-                thread::sleep(delay)
+                pause()
             }
             None
         })
@@ -283,6 +299,57 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_queue_failure_preserves_level_without_overwriting_the_reply_slot() {
+        use std::cell::{Cell, RefCell};
+        struct Receiver {
+            last: RefCell<Vec<u8>>,
+            sent: Cell<usize>,
+            short: bool,
+        }
+        impl crate::hid::traffic::MonitorIo for Receiver {
+            fn monitor_write(&self, _: &[u8]) -> hidapi::HidResult<usize> {
+                unreachable!()
+            }
+            fn monitor_set(&self, q: &[u8]) -> hidapi::HidResult<()> {
+                self.last.replace(q.to_vec());
+                self.sent.set(self.sent.get() + 1);
+                Ok(())
+            }
+            fn monitor_get(&self, r: &mut [u8]) -> hidapi::HidResult<usize> {
+                if self.sent.get() == 0 {
+                    return Ok(r.len());
+                }
+                r.copy_from_slice(&self.last.borrow());
+                r[1] = 1;
+                match self.sent.get() {
+                    1 => r[7] = 67,
+                    2 if self.short => return Ok(r.len() - 1),
+                    2 => r[7] = 1,
+                    3 => r[7..11].copy_from_slice(&[16, 55, 1, 52]),
+                    _ => unreachable!(),
+                }
+                Ok(r.len())
+            }
+        }
+        let cfg = engine::config("3710:5402");
+        let flow = &cfg.flows[0];
+        let queue = flow.queue.as_ref().unwrap();
+        for short in [true, false] {
+            let device = Receiver {
+                short,
+                last: RefCell::default(),
+                sent: Cell::new(0),
+            };
+            let d = queue.run(flow, &device).unwrap();
+            assert_eq!(d.percent, 67);
+            assert!(d.live());
+            assert_eq!(device.sent.get(), if short { 2 } else { 3 });
+            if !short {
+                assert!(d.charging && d.name.contains("Xlite"));
+            }
+        }
+    }
     #[test]
     fn triggered_reports_account_for_real_commands_not_unrelated_events() {
         use crate::hid::traffic;
