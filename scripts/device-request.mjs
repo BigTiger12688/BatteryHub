@@ -455,6 +455,13 @@ export async function triage({github,context,light=false,trials=false,store}) {
       await api.removeLabel({...args,name})
     }
   }
+  // Re-running the original review repairs a missing post without generating
+  // a second attachment or losing the issue receipt on a Discussions outage.
+  if (proposal?.share && owner==="BigTiger12688" && repo==="BatteryHub" && context.ref==="refs/heads/main") {
+    const {shareTrial}=await import("./device-sharing.mjs")
+    const url=await shareTrial(github,context.repo,proposal.share)
+    if (url) console.log("Profile discussion: "+url)
+  }
   if (feedback || proposal) return result
   if (!old && !stage) await api.createComment({...args,body})
   else if (old && old.body!==body) await api.updateComment({owner,repo,comment_id:old.id,body})

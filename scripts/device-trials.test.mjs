@@ -42,7 +42,7 @@ function fixture(device=vk){
     const report={trial:1,issue:123,device:device[1],version:"1.2.0",fingerprint:profiles.at(-1).fingerprint,samples,...overrides}
     comments.push({id:comments.length+1,user:{type:"User",id:1},body:"```json\n"+JSON.stringify(report)+"\n```"})
   }
-  return {api,context,issue,comments,profiles,drafts,store,run,feedback,labels:()=>issue.labels.map(l=>l.name).sort()}
+  return {api,github,context,issue,comments,profiles,drafts,store,run,feedback,labels:()=>issue.labels.map(l=>l.name).sort()}
 }
 
 test("only exact reviewed hardware can auto-issue a known query",()=>{
@@ -249,4 +249,124 @@ test("approved SONiX snapshot cannot be reused for an edited issue",async()=>{
   await f.run()
   assert.equal(f.profiles.length,0)
   assert.ok(f.labels().includes("status:needs-review"))
+})
+
+const hub={owner:"BigTiger12688",repo:"BatteryHub"}
+function sharingFixture() {
+  const f=fixture()
+  const writes=[]
+  const topics=[]
+  Object.assign(f.context,{repo:hub,ref:"refs/heads/main"})
+  f.store.publish=async (n,trial)=>{
+    f.profiles.push(trial)
+    return "https://raw.githubusercontent.com/BigTiger12688/BatteryHub/"+"b".repeat(40)+"/"+n+"/"+trial.filename
+  }
+  f.github.graphql=async(query,vars)=>{
+    if(query.includes("query TrialCategory")) return {repository:{id:"root",discussionCategory:{id:"hub"}}}
+    if(query.includes("query FindTrial")) {
+      assert.equal(vars.category,"hub")
+      const first=!vars.after
+      return {repository:{discussions:{nodes:first ? [] : topics,pageInfo:{hasNextPage:first,endCursor:first?"next":null}}}}
+    }
+    const input=vars.input
+    writes.push(input)
+    if(query.includes("mutation ShareTrial")) {
+      assert.equal(input.repositoryId,"root")
+      assert.equal(input.categoryId,"hub")
+      const topic={...input,url:"https://github.com/BigTiger12688/BatteryHub/discussions/200",id:"d"+topics.length,
+        author:{login:"github-actions",__typename:"Bot"}}
+      topics.push(topic)
+      return {createDiscussion:{discussion:topic}}
+    }
+    assert.match(query,/mutation ReviseTrial/)
+    const topic=topics.find(x=>x.id===input.discussionId)
+    assert.ok(topic)
+    Object.assign(topic,input)
+    return {updateDiscussion:{discussion:topic}}
+  }
+  return {...f,writes,topics}
+}
+
+test("an offline-checked trial reaches the sharing center with the exact file and no applicant text",async()=>{
+  const f=sharingFixture()
+  await f.run()
+  assert.equal(f.writes.length,1)
+  const [topic]=f.topics
+  assert.match(topic.title,/待实测.+VK M5 Super · 2\.4 GHz · 374A:A337/)
+  assert.match(topic.body,/0800.+FFFF:0002/)
+  assert.match(topic.body,/Hardware verification pending/)
+  assert.ok(topic.body.includes("https://github.com/BigTiger12688/BatteryHub/raw/"+"b".repeat(40)+"/123/"+f.profiles[0].filename))
+  assert.ok(topic.body.includes(f.profiles[0].fingerprint))
+  assert.match(topic.body,/issues\/123\)/)
+  assert.doesNotMatch(topic.body,/@untrusted|@op|\x60\x60\x60|query\.bytes/)
+  await f.run()
+  f.feedback([sample(36)])
+  await f.run("issue_comment")
+  assert.equal(f.writes.length,1)
+  f.feedback([sample(25),sample(null,"offline")])
+  await f.run("issue_comment")
+  assert.equal(f.topics.length,1)
+  assert.match(topic.title,/待审核/)
+  assert.doesNotMatch(topic.body,/Download JSON|feedback.*sample|trialProfile|\.json/)
+})
+
+test("revised trials update the same topic and pause downloads when a read fails",async()=>{
+  const f=sharingFixture()
+  await f.run()
+  const fail={verdict:"failed",failure:"timeout"}
+  f.feedback([fail])
+  await f.run("issue_comment")
+  assert.equal(f.topics.length,1)
+  const [topic]=f.topics
+  assert.match(topic.body,/timeout changed/)
+  assert.ok(!topic.body.includes(f.profiles[0].filename))
+  assert.ok(topic.body.includes(f.profiles[1].filename))
+  f.feedback([fail])
+  await f.run("issue_comment")
+  assert.match(topic.title,/暂停试读/)
+  assert.doesNotMatch(topic.body,/Download JSON|\.json/)
+})
+
+test("share failure keeps the trial receipt, retries do not touch manual posts, forks or spoofed posts",async()=>{
+  const f=sharingFixture()
+  const real=f.github.graphql
+  f.github.graphql=async()=>{throw Error("Discussions unavailable")}
+  await assert.rejects(f.run(),/Discussions unavailable/)
+  assert.ok(f.labels().includes("trial:managed"))
+  assert.ok(f.comments[0].body.includes(f.profiles[0].filename))
+  f.github.graphql=real
+  await f.run()
+  assert.equal(f.writes.length,1)
+  const topic=f.topics[0]
+  const manual={...topic,author:{__typename:"User",login:hub.owner},body:topic.body.split("\n")[0]+"\nPrivate maintainer copy"}
+  f.topics[0]=manual
+  await f.run()
+  assert.equal(f.writes.length,1)
+  manual.author.login="github-actions"
+  await f.run()
+  assert.equal(f.writes.length,2)
+  assert.equal(f.topics.length,2)
+  assert.ok(manual.body.endsWith("Private maintainer copy"))
+  for(const props of [{ref:"refs/heads/unrelated"},{repo:{...hub,owner:"other"}}]) {
+    const fork=sharingFixture()
+    Object.assign(fork.context,props)
+    fork.github.graphql=async()=>assert.fail("Unexpected access to Discussions")
+    await fork.run()
+    assert.equal(fork.writes.length,0)
+  }
+})
+
+test("share refuses a redirect or edited hardware identifier before accessing Discussions",async()=>{
+  const f=sharingFixture()
+  f.store.publish=async(n,t)=>"https://example.invalid/"+"b".repeat(40)+"/"+n+"/"+t.filename
+  f.github.graphql=async()=>assert.fail("No external link may reach Discussions")
+  await assert.rejects(f.run(),/Invalid trial attachment/)
+  const g=sharingFixture()
+  const publish=g.store.publish
+  g.store.publish=async(n,t)=>{
+    t.json=t.json.replace("A337","A336")
+    return publish(n,t)
+  }
+  g.github.graphql=f.github.graphql
+  await assert.rejects(g.run(),/Invalid trial attachment/)
 })

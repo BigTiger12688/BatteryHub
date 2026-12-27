@@ -5,8 +5,8 @@ body:
       value: |
         **分享你的设备配置 · Share a device profile**
 
-        标题写品牌和型号，可保留自动填写的连接方式和编号，例如 `[Profile] Example · 2.4 GHz · 1234:ABCD`。用「自定义设备 → 个人规则 → 分享」打开本页。每帖分享一份实机测试过的规则。
-        Include the brand and model in the title. Open this page from **Custom devices → My rules → Share**. Share one tested rule per post.
+        在「设备库」点「分享」，每帖一份配置。标题保留型号、连接方式和 VID:PID，例如 `[Profile] Example · 2.4 GHz · 1234:ABCD`。尚未完成实机验证的请加 `[待实测]`，并在下方说明适用版本和试读方法。
+        Use **Device library → Share**. Post one profile at a time. Include the exact model, connection and VID:PID in the title. Add `[Unverified]` for candidates and describe the required version and test steps below.
 
         发布前检查设备和部件名称，移除个人信息。请勿粘贴整个 profiles.json、任务码、抓包或日志。
         Check device and part names for private information. Keep profiles.json, task codes, traces and logs private.
@@ -15,7 +15,7 @@ body:
     attributes:
       label: 配置文件 / Profile attachment (.json)
       description: |
-        在下方按 **Ctrl+V** 上传已复制的文件，或拖入「导出配置文件」保存的 .json。等上传完成后再发布。
+        按 **Ctrl+V** 上传已复制的文件，或拖入导出的 .json。等上传完成后再发布。
         Press **Ctrl+V** below to attach the copied file, or drop in the exported .json file. Wait for the upload to finish before posting.
     validations:
       required: true
@@ -23,4 +23,4 @@ body:
     id: notes
     attributes:
       label: 使用说明（选填） / Notes (optional)
-      placeholder: "例如：适用的接收器版本、已验证的部件、已知限制 / Receiver revision, tested parts or known limitations"
+      placeholder: "适用版本、HID 版本、试读步骤、原申请链接和实测结果 / App and HID revisions, test steps, issue link and results"

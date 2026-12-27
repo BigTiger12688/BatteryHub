@@ -155,9 +155,13 @@ node scripts/device-request.mjs path/to/issue-body.md
 
 ### 从申请到收录 · From trial to review
 
-对能用普通 USB HID 配置表达的设备，先用 Windows 上的工具验证配置并生成文件。将示例中的 123 换成实际申请编号。生成的文件位于 `target/device-trials/`。核对并在原申请里提供该文件和指纹的前 16 位，或将 JSON 放在代码块中。指纹用于识别配置，不能代替来源核对。
+对能用普通 USB HID 配置表达的设备，先用 Windows 上的工具验证配置并生成文件。将示例中的 123 换成实际申请编号。生成的文件位于 `target/device-trials/`。在原申请提供单份文件和指纹前 16 位，并把同一份文件上传到[配置分享中心](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)。标题标注 `[待实测]`，说明适用的软件版本、接收器版本、试读步骤和原申请链接。请试用者无论成功或失败都回原帖反馈。发布前检查个人信息。配置指纹只用来识别文件。
 
-For compatible USB HID devices, replace 123 with the actual issue number. Prepare the standard JSON on Windows. Share the generated file from `target/device-trials/` and the first 16 fingerprint characters on the original issue, or paste the JSON in a code block. A fingerprint identifies the rule and does not authenticate the author.
+For compatible USB HID devices, replace 123 with the actual issue number. Prepare the standard JSON on Windows. Check the file for private information. Share the file from `target/device-trials/` and the first 16 fingerprint characters on the original issue. Attach the same file in [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell) with `[Unverified]` in the title, the app version, receiver revision, steps and a link back to the issue. Ask testers to report both success and failure there. A fingerprint identifies the rule and does not authenticate its author.
+
+原仓库的自动试读流程完成离线校验后，会在分享中心提供指向同一提交的 JSON 下载。每份申请复用一个机器人帖子。试读失败时撤下下载入口，收到足够反馈后标为待审核。人工上传的附件由维护者管理。若讨论区暂时不可用，原申请和试读文件仍保留，可在主分支按申请编号重新运行。分享不会将配置自动收录到设备库。
+
+After offline checks, the original repository’s trial workflow posts a download pinned to the same commit. It reuses one bot discussion per request, pauses downloads on failed trials and marks sufficiently documented results for review. Maintainers manage manual attachments. If Discussions is unavailable, rerun the review on main with the issue number. The issue and file remain available. Sharing does not enroll a rule in the library.
 
 ```powershell
 cargo run --locked --example device_trial -- prepare 123 profile.json

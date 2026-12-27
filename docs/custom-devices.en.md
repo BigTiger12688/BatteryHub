@@ -255,11 +255,18 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 ### Use a shared profile
 
+A post marked **[待实测]** or **[Unverified]** still needs a hardware check. Match the model, receiver revision, connection and app version before downloading. A shared VID:PID alone cannot identify the device.
+
+- For **trial profiles** with an issue number, open **Request device support → Try a proposed profile**. Enter the original issue number, check the fingerprint and review the query before reading once. Leave background monitoring off. [Report the result](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) on that issue even if the first read failed.
+- For **device library rules**, follow the build requirements in the post. Back up your local rule before replacing it. If your version lacks that entry, use a build that includes it. A post marked **[暂停试读]** is on hold.
+
+For a personal profile shared by another user, follow these steps.
+
 1. Search GitHub Discussions for the brand and exact model. Check the receiver revision, connection, VID:PID and report ID. Even the same model can send different data with another receiver.
 2. Download the .json attachment. Go to **Custom devices → Import profile → Choose file**, then **Validate and import**. For posts with a code block, paste the JSON directly into the import dialog.
 3. Check each part using the [import steps](#import-one-profile). Connect the device, select **Save and test** and compare the readings with the display or vendor app. When the level changes, select **Read once** again. If the profile includes a charging flag, test it with the cable plugged in and unplugged. [Enable monitoring](#save-and-verify) only if the readings agree. Otherwise, keep the rule disabled and reply to the original post with your model, connection and the discrepancy.
 
-### Share a profile you tested
+### Share your profile
 
 Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. Check the hardware and protocol before importing. The receiving PC needs compatible protocol support.
 
@@ -267,7 +274,7 @@ Open **USB capture**, follow the USBPcap installation prompt and choose your dev
 
 1. In **Device library → My rules**, choose **Edit**. Check the device and part names, icon and interval. The same options appear on AI candidates before enrollment. For a saved rule, **Advanced** opens the report editor. Changing the protocol requires a new test.
 2. Remove personal names before sharing. Check the query bytes for private identifiers. Keep sensitive profiles, logs and the full `profiles.json` private.
-3. Select **Share** to copy a single file and open a GitHub discussion draft. Check the title, for example `[Profile] Example · 2.4 GHz · 1234:ABCD`. Press **Ctrl+V** in the attachment field. If your browser cannot paste files, drag in the .json saved with **Export profile**. Wait for the upload to finish and review before posting. Notes about tested parts or firmware are optional.
+3. Select **Share** to copy a single file and open a GitHub discussion draft. Check the title, for example `[Profile] Example · 2.4 GHz · 1234:ABCD`. Press **Ctrl+V** in the attachment field. If your browser cannot paste files, drag in the .json saved with **Export profile**. Wait for the upload to finish and review before posting. For an unverified profile, add `[Unverified]` to the title and include version requirements, test steps and the original issue link. For a tested profile, describe the parts and states you checked and any limitations.
 
 ## Import one profile
 

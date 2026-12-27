@@ -163,5 +163,9 @@ export async function automate({github,context,issue,data,result,old,comments,of
   const status=pr?"awaiting-merge":step==="review"?"needs-review":
     ["wait","retry"].includes(step)?"awaiting-hardware-test":
     ["levels","unknown"].includes(step)||Object.hasOwn(states,step)?"needs-more-tests":"trial-failed"
-  return reply(status,step,{trial,url,retry,pr,received:rows.length>0 && step!=="retry"})
+  const proposal=reply(status,step,{trial,url,retry,pr,received:rows.length>0 && step!=="retry"})
+  // Keep user reports, PR evidence and draft library data out of Discussions.
+  const {filename,json,fingerprint}=trial
+  proposal.share={number,key:data.key,release:data.release,trial:{filename,json,fingerprint},url,status,retry}
+  return proposal
 }
