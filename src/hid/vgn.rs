@@ -103,32 +103,91 @@ impl Link {
         self.frame.accepts(r).then_some(())?;
         Some(self.frame.raw(r)? == self.online)
     }
-    pub fn probe(&self, d: &HidDevice) -> LinkState {
+    pub fn probe(&self, d: &HidDevice, resting: impl Fn() -> bool) -> LinkState {
         let mut attempts = 0u8;
-        let mut unanswered = false;
-        let state = self.confirm(|delay| {
-            // Use the configured gap for a late reply to the same request.
-            // Never count a duplicate negative report as a second vote.
-            if delay > 0 && unanswered {
-                if let Some(late) = super::listen_until(d, delay, |r| self.online(r), false) {
-                    unanswered = false;
-                    return Some(late);
+        let state = self.exchange(
+            resting,
+            |timeout| {
+                if attempts > 0 {
+                    super::traffic::retry();
                 }
-            } else if delay > 0 {
-                thread::sleep(Duration::from_millis(delay))
+                attempts += 1;
+                query(d, &self.request, timeout.into(), |r| self.online(r))
+            },
+            |delay, unanswered| {
+                let gap = Duration::from_millis(delay);
+                let start = std::time::Instant::now();
+                let answer = super::listen_until(
+                    d,
+                    delay,
+                    |r| self.online(r).filter(|up| *up || unanswered),
+                    false,
+                );
+                if answer.is_none()
+                    && let Some(remaining) = gap.checked_sub(start.elapsed())
+                {
+                    // An interrupted read must not turn a configured wait into a burst.
+                    thread::sleep(remaining);
+                }
+                answer
+            },
+        );
+        crate::trace(&format!("receiver link={state:?} attempts={attempts}"));
+        state
+    }
+
+    fn exchange(
+        &self,
+        resting: impl Fn() -> bool,
+        mut ask: impl FnMut(u16) -> Option<bool>,
+        mut listen: impl FnMut(u64, bool) -> Option<bool>,
+    ) -> LinkState {
+        let mut unanswered = false;
+        let mut saved = false;
+        let mut step = 0;
+        let result = self.confirm(|delay| {
+            let index = step;
+            step += 1;
+            if delay > 0
+                && let Some(late) = listen(delay, unanswered)
+                && (late || unanswered)
+            {
+                // An unsolicited wake is usable immediately. Only an unanswered
+                // command can receive a new negative vote during a delay.
+                unanswered = false;
+                return Some(late);
             }
-            attempts += 1;
-            let timeout = if delay == 0 {
+            // Keep the first and last opportunities to detect a wake at their
+            // original times. Only coalesce a short three-attempt plan.
+            // A long custom interval or a missing reply needs every attempt.
+            if index == 1
+                && delay > 0
+                && matches!(self.delays.as_slice(), [_, 1..=400])
+                && !unanswered
+                && resting()
+            {
+                saved = true;
+                return None;
+            }
+            let reply = ask(if delay == 0 {
                 self.timeout
             } else {
                 self.retry_timeout
-            };
-            let answer = query(d, &self.request, timeout.into(), |r| self.online(r));
-            unanswered = answer.is_none();
-            answer
+            });
+            unanswered = reply.is_none();
+            reply
         });
-        crate::trace(&format!("receiver link={state:?} attempts={attempts}"));
-        state
+        // A dropped last reply still has the unused attempt. One negative
+        // alone, even following a long sleep, cannot establish a disconnection.
+        if saved && unanswered && result == LinkState::Unconfirmed {
+            match ask(self.retry_timeout) {
+                Some(true) => LinkState::Online,
+                Some(false) => LinkState::Offline,
+                None => LinkState::Unconfirmed,
+            }
+        } else {
+            result
+        }
     }
     pub fn status(&self, link: LinkState) -> Option<Device> {
         (self.emit_status != Some(false) && link != LinkState::NoReply).then(|| Device {
@@ -232,6 +291,133 @@ impl Family {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_probes_keep_the_wake_deadline_and_observe_input_before_coalescing() {
+        use std::cell::Cell;
+        let mut p = link();
+        p.delays = vec![120, 320];
+        for wake in 0..=441u64 {
+            for (quiet, input, pushed) in [
+                (false, false, false),
+                (true, true, false),
+                (true, false, false),
+                (true, false, true),
+            ] {
+                let clock = Cell::new(0u64);
+                let mut writes = Vec::new();
+                let result = p.exchange(
+                    || quiet && (!input || clock.get() < wake),
+                    |_| {
+                        writes.push(clock.get());
+                        Some(clock.get() >= wake)
+                    },
+                    |ms, _| {
+                        assert!(ms > 0);
+                        clock.set(clock.get() + ms);
+                        if pushed && wake <= clock.get() {
+                            clock.set(wake);
+                            return Some(true);
+                        }
+                        None
+                    },
+                );
+                if wake <= 440 {
+                    assert_eq!(result, LinkState::Online);
+                    if pushed {
+                        assert_eq!(clock.get(), wake);
+                    } else if wake == 0 {
+                        assert_eq!(writes, [0]);
+                    } else if wake <= 120 && (input || !quiet) {
+                        assert_eq!(writes, [0, 120]);
+                    } else {
+                        assert_eq!(clock.get(), 440);
+                    }
+                } else {
+                    assert_eq!(result, LinkState::Offline);
+                    assert_eq!(
+                        writes,
+                        if quiet {
+                            vec![0, 440]
+                        } else {
+                            vec![0, 120, 440]
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_probes_require_independent_answers_and_do_not_spend_extra_attempts() {
+        let mut p = link();
+        p.delays = vec![110, 290];
+        for first in [None, Some(false), Some(true)] {
+            for next in [None, Some(false), Some(true)] {
+                for last in [None, Some(false), Some(true)] {
+                    let replies = [first, next, last];
+                    let mut sent = 0;
+                    let result = p.exchange(
+                        || true,
+                        |_| {
+                            sent += 1;
+                            replies[sent - 1]
+                        },
+                        // Simulate duplicates even when the transport should discard them.
+                        |_, unanswered| (!unanswered).then_some(false),
+                    );
+                    let actual = &replies[..sent];
+                    let expected = if actual.contains(&Some(true)) {
+                        LinkState::Online
+                    } else {
+                        match actual.iter().flatten().count() {
+                            0 => LinkState::NoReply,
+                            1 => LinkState::Unconfirmed,
+                            _ => LinkState::Offline,
+                        }
+                    };
+                    assert_eq!(result, expected);
+                    if first == Some(false) && next.is_none() {
+                        assert_eq!(sent, 3);
+                    }
+                    if first.is_none() && next != Some(true) {
+                        assert_eq!(sent, 3);
+                    }
+                }
+            }
+        }
+        let mut sent = 0;
+        let result = p.exchange(
+            || true,
+            |_| {
+                sent += 1;
+                None
+            },
+            |_, pending| pending.then_some(false),
+        );
+        assert_eq!((sent, result), (2, LinkState::Unconfirmed));
+        for delays in [
+            vec![],
+            vec![150],
+            vec![0, 25],
+            vec![35, 0],
+            vec![30, 500],
+            vec![15, 70, 140],
+            vec![10, 20, 40, 80],
+        ] {
+            p.delays = delays;
+            let mut sent = 0;
+            p.exchange(
+                || true,
+                |_| {
+                    sent += 1;
+                    Some(false)
+                },
+                |_, _| None,
+            );
+            assert_eq!(sent, p.delays.len() + 1);
+        }
+    }
 
     #[test]
     fn configured_confirmation_delays_and_link_values_are_used() {

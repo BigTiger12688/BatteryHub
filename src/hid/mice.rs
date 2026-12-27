@@ -690,8 +690,9 @@ impl Route {
         size: u16,
         wired: bool,
         timeout: Option<u16>,
+        resting: impl Fn() -> bool,
     ) -> Option<Device> {
-        let link = self.link.as_ref().map(|l| l.probe(d));
+        let link = self.link.as_ref().map(|l| l.probe(d, resting));
         if let Some(status) = link
             && !status.allows_battery()
         {
@@ -795,7 +796,9 @@ impl Route {
         let mut paired = None;
         let response = recent.or_else(|| {
             super::session::transaction(info, api, reusable, |d| {
-                let result = self.read(d, &wire, sz.2, wired, timeout)?;
+                let result = self.read(d, &wire, sz.2, wired, timeout, || {
+                    !wired && scan.as_ref().is_some_and(|s| s.resting(pair, &scoped, id))
+                })?;
                 if !super::traffic::denied()
                     && let Some(p) = &self.pairing
                 {

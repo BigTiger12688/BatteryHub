@@ -93,11 +93,40 @@ struct Traffic {
     // A stream report already given to the monitor can cover a nearby
     // scheduled poll, but must never be issued as a second observation.
     published: Option<(Instant, Reading)>,
+    silence: Option<Silence>,
+    peer_seen: bool,
+}
+#[derive(Clone, Copy)]
+struct Silence {
+    first: Instant,
+    last: Instant,
+}
+impl Silence {
+    fn record(previous: Option<Self>, now: Instant) -> Self {
+        let first = previous.filter(|s| s.current(now)).map_or(now, |s| s.first);
+        Self { first, last: now }
+    }
+    fn current(self, now: Instant) -> bool {
+        now.checked_duration_since(self.last)
+            .is_some_and(|gap| gap <= Duration::from_secs(180))
+    }
+    fn sustained(self, now: Instant) -> bool {
+        self.current(now)
+            && self.last > self.first
+            && self.last.duration_since(self.first) >= Duration::from_secs(60)
+    }
+}
+impl Traffic {
+    fn note_peer(&mut self) {
+        self.silence = None;
+        self.peer_seen = true;
+    }
 }
 pub(super) struct Scan {
     channel: Arc<Channel>,
     started: Instant,
     same_reader: bool,
+    prior: Option<Silence>,
 }
 pub(super) fn recent(
     info: &DeviceInfo,
@@ -138,18 +167,49 @@ pub(super) fn begin(
 }
 impl Scan {
     fn start(channel: Arc<Channel>, same_reader: bool) -> Option<Self> {
-        {
+        let prior = {
             let mut traffic = channel.traffic.lock().ok()?;
             traffic.scanning = true;
             traffic.delivered = None;
             traffic.published = None;
-        }
+            traffic.peer_seen = false;
+            // A failed or interrupted transaction breaks the sequence.
+            traffic.silence.take().filter(|_| same_reader)
+        };
         Some(Self {
             channel,
             started: Instant::now(),
             same_reader,
+            prior,
         })
     }
+    fn quiet_owner(&self, key: &str, rule: &str, now: Instant) -> bool {
+        let ch = &self.channel;
+        self.same_reader
+            && self.prior.is_some_and(|s| s.sustained(now))
+            && ch.passive.load(Ordering::Acquire)
+            && ch.plan.adaptive
+            && ch.plan.requires_link()
+            && ch.traffic.try_lock().is_ok_and(|t| {
+                t.scanning
+                    && !t.other_reader
+                    && !t.peer_seen
+                    && t.key.as_deref() == Some(key)
+                    && t.rule == rule
+            })
+            && ch.sample.try_lock().is_ok_and(|s| s.is_none())
+    }
+
+    pub(super) fn resting(&self, pair: Pair, key: &str, rule: &str) -> bool {
+        REGULAR.get()
+            && self.quiet_owner(key, rule, Instant::now())
+            && self.channel.running()
+            && !custom::blocks_auxiliary(pair)
+            && !super::traffic::manual_pending(Instant::now())
+            && super::traffic::adaptive_limit(key, self.channel.plan.policy).is_some()
+            && crate::activity::quiet_source(pair, &self.channel.plan.route.kind)
+    }
+
     pub(super) fn identify(&self, device: &Device, rule: &str) {
         let key = device.key.as_str();
         let Ok(mut traffic) = self.channel.traffic.lock() else {
@@ -168,6 +228,19 @@ impl Scan {
                 pending.take();
             }
             return;
+        }
+        if device.radio_silent
+            && !device.connected
+            && !device.replayed
+            && device.cached_at.is_none()
+            && !traffic.peer_seen
+        {
+            let prior = self.prior.filter(|_| {
+                !previously_other && traffic.key.as_deref() == Some(key) && traffic.rule == rule
+            });
+            traffic.silence = Some(Silence::record(prior, self.started));
+        } else {
+            traffic.silence = None;
         }
         rule.clone_into(&mut traffic.rule);
         traffic.delivered = raw_report(device);
@@ -225,6 +298,7 @@ impl Channel {
         // its charge, voltage and alert bits. Already delivered data goes
         // through Monitor's replay path, preserving the original timestamp.
         *pending = None;
+        t.note_peer();
         t.published = None;
         let mut d = reading.device(String::new(), "", &route.kind, false);
         d.replayed = replayed;
@@ -261,6 +335,7 @@ impl Channel {
         // of link and foreground scans. Never restore a revoked receipt.
         let mut t = self.traffic.try_lock().ok()?;
         let (time, reading) = self.take_locked(&mut t)?;
+        t.note_peer();
         if time.elapsed() > self.plan.fresh()
             || t.other_reader
             || (self.plan.require_owner && t.key.is_none())
@@ -551,6 +626,11 @@ fn watch(
                 if n == frame.len() {
                     let previous = state.link;
                     let sample = state.decode(&frame, now);
+                    if (sample.is_some() || state.link == Some((now, true)))
+                        && let Ok(mut t) = worker.traffic.lock()
+                    {
+                        t.note_peer();
+                    }
                     if sample.is_some() {
                         super::traffic::finish(None, true);
                         drop(batch.take());
@@ -1268,6 +1348,75 @@ mod tests {
             sample: Mutex::default(),
             traffic: Mutex::default(),
         }
+    }
+
+    #[test]
+    fn short_silence_gap_or_a_changed_owner_cannot_cut_a_confirmation() {
+        let mut ch = test_channel();
+        ch.plan.adaptive = true;
+        ch.passive.store(true, Ordering::Release);
+        let channel = Arc::new(ch);
+        let off = Device {
+            key: "wireless".into(),
+            radio_silent: true,
+            connected: false,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let scan_at = |seconds, owner| {
+            let mut scan = Scan::start(channel.clone(), owner).unwrap();
+            scan.started = start + Duration::from_secs(seconds);
+            scan
+        };
+        let can_skip = |s: &Scan| s.quiet_owner(&off.key, "rule", s.started);
+        scan_at(0, true).identify(&off, "rule");
+        let early = scan_at(30, true);
+        assert!(!can_skip(&early));
+        early.identify(&off, "rule");
+        drop(early);
+        let second = scan_at(60, true);
+        assert!(!can_skip(&second));
+        second.identify(&off, "rule");
+        drop(second);
+        let rest = scan_at(120, true);
+        assert!(can_skip(&rest));
+        assert!(!rest.quiet_owner("new", "rule", rest.started));
+        assert!(!rest.quiet_owner(&off.key, "edited", rest.started));
+        assert!(!rest.quiet_owner(&off.key, "rule", rest.started + Duration::from_secs(130)));
+        channel.passive.store(false, Ordering::Release);
+        assert!(!can_skip(&rest));
+        channel.passive.store(true, Ordering::Release);
+        channel.traffic.lock().unwrap().note_peer();
+        assert!(!can_skip(&rest));
+        rest.identify(&off, "rule");
+        drop(rest);
+        assert!(!can_skip(&scan_at(180, true)));
+        for changed in [
+            Device {
+                cached_at: Some(42),
+                ..off.clone()
+            },
+            Device {
+                replayed: true,
+                ..off.clone()
+            },
+            Device {
+                connected: true,
+                ..off.clone()
+            },
+            Device {
+                radio_silent: false,
+                ..off.clone()
+            },
+        ] {
+            scan_at(240, true).identify(&off, "rule");
+            scan_at(300, true).identify(&changed, "rule");
+            assert!(!can_skip(&scan_at(360, true)));
+        }
+        scan_at(420, true).identify(&off, "rule");
+        scan_at(480, true).identify(&off, "rule");
+        assert!(!can_skip(&scan_at(540, false)));
+        assert!(!can_skip(&scan_at(600, true)));
     }
 
     #[test]

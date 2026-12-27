@@ -52,7 +52,17 @@ impl Inventory {
     pub(crate) fn install(self) {
         if let Ok(mut t) = TRACKER.lock() {
             let old = std::mem::replace(&mut t.inventory, self);
-            let Tracker { inventory, recent } = &mut *t;
+            let Tracker {
+                inventory,
+                recent,
+                observed,
+            } = &mut *t;
+            observed.retain(|path, _| {
+                inventory
+                    .paths
+                    .get(path)
+                    .is_some_and(|group| old.paths.get(path) == Some(group))
+            });
             recent.retain(|(path, _), at| {
                 at.elapsed() < FRESH
                     && (old.paths.is_empty() || old.paths.get(path) == inventory.paths.get(path))
@@ -79,8 +89,28 @@ impl Inventory {
 struct Tracker {
     inventory: Inventory,
     recent: HashMap<(String, &'static str), Instant>,
+    // Only retain whether the current attachment has produced Raw Input.
+    // An inventory entry alone does not prove that wake hints are available.
+    observed: HashMap<String, &'static str>,
 }
 impl Tracker {
+    fn quiet_source(&self, pair: Product, kind: &str, now: Instant) -> bool {
+        let Some(Some(group)) = self.inventory.products.get(&pair) else {
+            return false;
+        };
+        self.observed
+            .iter()
+            .any(|(path, seen)| *seen == kind && self.inventory.paths.get(path) == Some(group))
+            && self.recent.iter().all(|((path, _), at)| {
+                now.saturating_duration_since(*at) >= FRESH
+                    || self
+                        .inventory
+                        .paths
+                        .get(path)
+                        .is_some_and(|other| other != group)
+            })
+    }
+
     fn active(&self, devices: &[Device], now: Instant) -> HashSet<String> {
         let mut active = self.recent_keys(devices, now);
         active.retain(|k| devices.iter().any(|d| d.key == *k && !d.live()));
@@ -146,6 +176,11 @@ pub(crate) fn busy(pair: Product) -> bool {
         })
     })
 }
+pub(crate) fn quiet_source(pair: Product, kind: &str) -> bool {
+    TRACKER
+        .try_lock()
+        .is_ok_and(|t| t.quiet_source(pair, kind, Instant::now()))
+}
 pub fn changed() -> bool {
     CHANGED.swap(false, Ordering::AcqRel)
 }
@@ -161,6 +196,7 @@ impl Sources {
             && let Ok(mut t) = TRACKER.lock()
         {
             t.recent.retain(|(p, _), _| p != &path);
+            t.observed.remove(&path);
         }
     }
 
@@ -239,6 +275,9 @@ impl Sources {
         if let Ok(mut t) = TRACKER.lock() {
             t.recent
                 .retain(|_, at| now.saturating_duration_since(*at) < FRESH);
+            if t.inventory.paths.contains_key(path) && t.observed.get(path) != Some(&kind) {
+                t.observed.insert(path.to_owned(), kind);
+            }
             t.recent.insert((path.to_owned(), kind), now);
             CHANGED.store(true, Ordering::Release);
         }

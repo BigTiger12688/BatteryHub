@@ -3,6 +3,32 @@ use super::*;
 const GROUP: &str = "{12345678-1234-1234-1234-123456789ABC}";
 
 #[test]
+fn quiet_source_needs_an_observed_matching_input_and_no_ambiguous_activity() {
+    let mut tracker = Tracker::default();
+    let pair = (0x100, 0x200);
+    let other = "{22345678-1234-1234-1234-123456789ABC}";
+    let now = Instant::now();
+    tracker.inventory.add("first", GROUP, Some(pair));
+    tracker.inventory.add("second", other, None);
+    assert!(!tracker.quiet_source(pair, "mouse", now));
+    tracker.observed.insert("first".into(), "keyboard");
+    assert!(!tracker.quiet_source(pair, "mouse", now));
+    tracker.observed.insert("first".into(), "mouse");
+    tracker.recent.insert(("first".into(), "mouse"), now);
+    assert!(!tracker.quiet_source(pair, "mouse", now));
+    tracker
+        .recent
+        .insert(("second".into(), "mouse"), now + FRESH);
+    assert!(tracker.quiet_source(pair, "mouse", now + FRESH));
+    tracker
+        .recent
+        .insert(("unknown".into(), "mouse"), now + FRESH);
+    assert!(!tracker.quiet_source(pair, "mouse", now + FRESH));
+    tracker.inventory.add("second", other, Some(pair));
+    assert!(!tracker.quiet_source(pair, "mouse", now + FRESH * 2));
+}
+
+#[test]
 fn only_current_unambiguous_sources_can_narrow_a_session_wake() {
     let mut tracker = Tracker::default();
     let devices = [
