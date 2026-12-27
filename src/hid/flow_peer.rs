@@ -1,6 +1,10 @@
 //! Discover a peer either by receiver collection or by a framed address query.
 use super::*;
-use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Directory {
@@ -98,13 +102,43 @@ pub(super) struct Address {
 struct Peer {
     revision: u64,
     address: Option<u8>,
-    name: Option<String>,
+    name: Option<(u8, String)>,
     skip: Option<Instant>,
     absent: bool,
+}
+type Readers = BTreeMap<String, Arc<Mutex<Peer>>>;
+static PEERS: Mutex<Readers> = Mutex::new(BTreeMap::new());
+
+fn session_for(readers: &Mutex<Readers>, path: String) -> Option<Arc<Mutex<Peer>>> {
+    Some(readers.lock().ok()?.entry(path).or_default().clone())
+}
+
+pub(super) fn sync(present: &impl Fn(&String) -> bool) {
+    if let Ok(mut peers) = PEERS.lock() {
+        peers.retain(|path, _| present(path));
+    }
+}
+
+impl Peer {
+    fn ready(&mut self, revision: u64, now: Instant) -> bool {
+        if self.revision != revision {
+            *self = Self {
+                revision,
+                ..Self::default()
+            };
+        }
+        !self.absent && self.skip.is_none_or(|until| now >= until)
+    }
 }
 enum Reply {
     Data(Vec<u8>),
     Nak(u8),
+}
+
+fn shares_preference(first: &str, second: &str) -> bool {
+    // A preferred collection on another physical unit cannot service this one.
+    // Keep the conservative single-probe behavior for missing container IDs.
+    first == second || !first.contains('@') || !second.contains('@')
 }
 impl Flow {
     /// Old saved rules omitted the byte orders and optional name-step index.
@@ -177,30 +211,28 @@ impl Address {
     pub(super) fn run(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let pid = c.product_id();
         if !self.selects(pid, c.usage(), |preferred| {
+            let unit = crate::hid::discovery::unit(c);
             api.device_list().any(|i| {
                 i.vendor_id() == c.vendor_id()
                     && i.product_id() == pid
                     && i.usage() == preferred
                     && !super::super::blocked(i)
+                    && shares_preference(&unit, &crate::hid::discovery::unit(i))
                     && lengths(i).is_some_and(|(a, b, n)| f.accepts(api, i, [a, b, n]))
             })
         }) {
             return None;
         }
-        static PEERS: Mutex<BTreeMap<String, Peer>> = Mutex::new(BTreeMap::new());
-        let mut peers = PEERS.lock().ok()?;
-        let peer = peers
-            .entry(super::super::opaque(c.path().to_bytes()))
-            .or_default();
+        // A path can be reused after reconnect. A negative result, cached
+        // address or name is valid only for this attachment and rule.
+        let attached = crate::hid::discovery::Attachment::capture((c.vendor_id(), pid));
+        let path = crate::hid::identity::cache_key(c);
+        let session = session_for(&PEERS, path)?;
+        let mut peer = session.try_lock().ok()?;
         // A cached negative reply or name must not mask a newly edited command.
         let revision = super::super::custom::native::revision();
-        if peer.revision != revision {
-            *peer = Peer {
-                revision,
-                ..Peer::default()
-            };
-        }
-        if peer.absent || peer.skip.is_some_and(|t| t > Instant::now()) {
+        let current = || attached.current() && revision == super::super::custom::native::revision();
+        if !peer.ready(revision, Instant::now()) {
             return None;
         }
         let d = crate::hid::access::open(c, api).ok()?;
@@ -219,6 +251,9 @@ impl Address {
             if peer.address.is_some_and(|a| a != dst) {
                 continue;
             }
+            if !current() {
+                return None;
+            }
             let [address, min, name_len] = self.offsets;
             let send = |s: &Step| {
                 let mut q = s.build(&[])?;
@@ -229,7 +264,11 @@ impl Address {
                 Some(Reply::Nak(code)) if dst == bridge && (link || code == self.nak[1]) => {
                     Device {
                         connected: false,
-                        name: peer.name.take().unwrap_or_else(|| product.clone()),
+                        name: peer
+                            .name
+                            .take()
+                            .filter(|(address, _)| *address == dst)
+                            .map_or_else(|| product.clone(), |(_, s)| s),
                         kind: f.kind.clone(),
                         ..Device::default()
                     }
@@ -242,8 +281,16 @@ impl Address {
                             Some(vec![])
                         }
                     })?;
-                    if peer.name.is_none() {
-                        peer.name = Some(
+                    if !current() {
+                        return None;
+                    }
+                    if peer
+                        .name
+                        .as_ref()
+                        .is_none_or(|(address, _)| *address != dst)
+                    {
+                        peer.name = Some((
+                            dst,
                             (|| {
                                 let Reply::Data(buf) = send(f.steps.get(self.name_step?)?)? else {
                                     return None;
@@ -257,9 +304,9 @@ impl Address {
                                     .then(|| name.to_owned())
                             })()
                             .unwrap_or_else(|| product.clone()),
-                        )
+                        ))
                     }
-                    v.name.clone_from(peer.name.as_ref()?);
+                    v.name.clone_from(&peer.name.as_ref()?.1);
                     v
                 }
                 Some(Reply::Nak(_)) => continue,
@@ -268,6 +315,9 @@ impl Address {
                     continue;
                 }
             };
+            if !current() {
+                return None;
+            }
             value.key = f.key.to_ascii_lowercase();
             value.via = if dst == bridge {
                 self.via.clone()
@@ -288,6 +338,43 @@ impl Address {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferred_interface_does_not_shadow_an_independent_unit() {
+        assert!(shares_preference("u@1", "u@1"));
+        assert!(!shares_preference("u@1", "u@2"));
+        assert!(shares_preference("u", "u@2"));
+        assert!(shares_preference("u@1", "u"));
+    }
+
+    #[test]
+    fn negative_peer_results_expire_on_reconnect_and_do_not_block_other_paths() {
+        let store = Mutex::new(Readers::new());
+        let get = |path: &str| session_for(&store, path.into()).unwrap();
+        let now = Instant::now();
+        let first = get("path");
+        let mut busy = first.lock().unwrap();
+        busy.absent = true;
+        busy.name = Some((7, "old".into()));
+        busy.address = Some(7);
+        assert!(get("second").try_lock().unwrap().ready(0, now));
+        assert!(get("path").try_lock().is_err());
+        assert!(!busy.ready(0, now + Duration::from_secs(1800)));
+        // A detached in-flight reader cannot write its old identity onto
+        // the replacement even when Windows assigned it the same path.
+        store.lock().unwrap().retain(|path, _| path != "path");
+        let replacement = get("path");
+        let mut new = replacement.lock().unwrap();
+        assert!(new.ready(0, now));
+        assert!(new.name.is_none() && new.address.is_none());
+        let until = now + Duration::from_secs(12);
+        new.skip = Some(until);
+        assert!(!new.ready(0, now));
+        assert!(new.ready(0, until));
+        assert!(busy.ready(1, now));
+        assert!(busy.name.is_none() && busy.address.is_none());
+    }
+
     #[test]
     fn peer_layout_edits_validate_and_legacy_overrides_inherit() {
         use serde_json::json;

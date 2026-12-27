@@ -25,6 +25,8 @@ mod known_receivers;
 mod merge;
 #[path = "flow_peer.rs"]
 mod peer;
+#[path = "flow_presence.rs"]
+mod presence;
 #[path = "flow_probe.rs"]
 mod probe;
 #[path = "flow_sample.rs"]
@@ -2092,6 +2094,8 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
 pub(super) fn sync_receivers(api: &HidApi, present: impl Fn(&String) -> bool) {
     audio::sync_receivers(api);
     interval::sync(&present);
+    peer::sync(&present);
+    presence::sync(&present);
     cache::sync(&present);
     sample::sync(present);
 }
@@ -2215,59 +2219,6 @@ impl RetainedLevel {
         }
     }
 }
-fn presence(
-    api: &HidApi,
-    info: &DeviceInfo,
-    flow: &Flow,
-    [rx, tx, iface, page, usage, i, o, ttl]: [u16; 8],
-) -> Option<Device> {
-    use std::{collections::BTreeMap, sync::Mutex};
-    static LAST: Mutex<BTreeMap<String, RetainedLevel>> = Mutex::new(BTreeMap::new());
-    let allowed = |c: &&DeviceInfo| c.vendor_id() == info.vendor_id() && !super::blocked(c);
-    let receiver = api.device_list().filter(allowed).find(|c| {
-        c.product_id() == rx
-            && c.interface_number() == iface as i32
-            && c.usage_page() == page
-            && c.usage() == usage
-            && lengths(c).is_some_and(|v| (v.0, v.1) == (i, o))
-    });
-    let cable = api
-        .device_list()
-        .filter(allowed)
-        .find(|c| c.product_id() == tx);
-    if receiver.or(cable)?.path() != info.path() {
-        return None;
-    }
-    let fresh = receiver.and_then(|c| {
-        let dev = crate::hid::access::open(c, api).ok()?;
-        flow.execute(|s, q, a, test| s.transfer(&dev, q, 0, a, test))
-    });
-    let mut last = LAST.lock().ok()?;
-    if let Some(v) = &fresh
-        && v.live()
-    {
-        last.insert(flow.key.clone(), RetainedLevel::new(v.percent));
-    }
-    let missing = fresh.is_none();
-    let connected = cable.is_some() || fresh.is_some();
-    let mut d = fresh.unwrap_or_else(|| Device {
-        key: flow.key.clone(),
-        name: flow.name.clone(),
-        kind: flow.kind.clone(),
-        via: super::WIRELESS.into(),
-        grace_sec: flow.grace.unwrap_or(60),
-        ..Device::default()
-    });
-    d.connected = connected;
-    if cable.is_some() {
-        if missing && let Some(level) = last.get(&flow.key) {
-            level.restore(&mut d, ttl.into());
-        }
-        d.via = super::CABLE.into();
-        d.charging = d.percent != 100
-    }
-    Some(d)
-}
 fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
     if let Some(opts) = &flow.audio_estimate {
         return audio::estimate(flow, opts);
@@ -2284,7 +2235,7 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
 }
 fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
     if let Some(p) = flow.presence {
-        return presence(api, info, flow, p);
+        return presence::run(api, info, flow, p);
     }
     if let Some(m) = &flow.steps[0].merge
         && m.channels.is_some()
