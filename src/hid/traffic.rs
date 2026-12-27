@@ -360,6 +360,7 @@ struct Batch {
     remote: bool,
     supplement: bool,
     route: String,
+    endpoint: Option<(String, u8)>,
     key: Option<String>,
     policy: PowerPolicy,
     started: Option<Instant>,
@@ -382,6 +383,7 @@ impl Batch {
             remote: false,
             supplement: false,
             route,
+            endpoint: None,
             key,
             policy,
             started: None,
@@ -685,15 +687,18 @@ fn scope(batch: Batch) -> Guard {
 }
 pub(super) fn begin(info: &DeviceInfo, slot: u8, key: Option<&str>, rule: Option<&str>) -> Guard {
     let pair = (info.vendor_id(), info.product_id());
-    let route = format!(
-        "{}:{slot}",
-        super::opaque(identity::cache_key(info).as_bytes())
-    );
+    let endpoint = identity::cache_key(info);
+    let route = format!("{}:{slot}", super::opaque(endpoint.as_bytes()));
     let id = rule
         .map(str::to_owned)
         .unwrap_or_else(|| custom::native::binding(pair));
     let policy = custom::policy_for_id(&id).unwrap_or_default();
-    scope(Batch::new(pair, route, key, policy))
+    let mut batch = Batch::new(pair, route, key, policy);
+    batch.endpoint = Some((endpoint, slot));
+    scope(batch)
+}
+pub(super) fn current_endpoint() -> Option<(String, u8)> {
+    CURRENT.with_borrow(|batch| batch.as_ref()?.endpoint.clone())
 }
 /// Skip opening a Bluetooth connection during backoff. Do not advance the
 /// deadline: the next eligible scan, urgent read or manual refresh can run.

@@ -33,6 +33,8 @@ mod probe;
 mod sample;
 #[path = "flow_scuf.rs"]
 mod scuf;
+#[path = "flow_settle.rs"]
+mod settle;
 #[path = "flow_signature.rs"]
 mod signature;
 #[path = "flow_windows.rs"]
@@ -389,6 +391,10 @@ impl Step {
                     && usize::from(o) + usize::from(n) <= self.request.len()
             })
             && valid(&self.skip_if, index)
+            && self
+                .settle
+                .as_ref()
+                .is_none_or(|(_, tests)| !tests.is_empty() && valid(tests, index + 1))
             && valid(&self.only_if, index)
             && (self.op == Op::Burst) == self.burst.is_some()
             && self.burst.as_ref().is_none_or(Burst::valid)
@@ -1628,11 +1634,35 @@ impl Flow {
     }
     fn execute<'a>(
         &'a self,
+        exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
+    ) -> Option<Device> {
+        let endpoint = self
+            .steps
+            .iter()
+            .any(|s| s.settle.is_some())
+            .then(super::traffic::current_endpoint)
+            .flatten();
+        self.execute_in(
+            endpoint.as_ref().map(|(path, slot)| (path.as_str(), *slot)),
+            std::time::Instant::now,
+            exchange,
+        )
+    }
+    fn execute_in<'a>(
+        &'a self,
+        endpoint: Option<(&str, u8)>,
+        clock: impl Fn() -> std::time::Instant,
         mut exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
+        let mut link = settle::Session::new(self, endpoint, clock);
         let mut slots: Replies = Vec::new();
         let mut framing = None;
         for (i, step) in self.steps.iter().enumerate() {
+            // A previous status report may both arm recovery and skip the
+            // battery request. Remember it even when no request is needed.
+            if let Some(waiting) = link.observe(i, step, &slots) {
+                return Some(waiting);
+            }
             if !matches(&slots, &step.only_if)
                 || !step.only_if_any.is_empty()
                     && !step.only_if_any.iter().any(|t| matches(&slots, t))
@@ -1642,31 +1672,6 @@ impl Flow {
             {
                 slots.push(Vec::new());
                 continue;
-            }
-            if let Some((secs, condition)) = &step.settle {
-                use std::{collections::BTreeMap, sync::Mutex, time::Instant};
-                static RESUME: Mutex<BTreeMap<String, Option<Instant>>> =
-                    Mutex::new(BTreeMap::new());
-                let mut state = RESUME.lock().ok()?;
-                if matches(&slots, condition) {
-                    state.insert(self.key.clone(), None);
-                } else if let Some(ready) = state.get_mut(&self.key) {
-                    if *ready
-                        .get_or_insert_with(|| Instant::now() + Duration::from_secs((*secs).into()))
-                        > Instant::now()
-                    {
-                        return Some(Device {
-                            key: self.key.clone(),
-                            name: self.name.clone(),
-                            kind: self.kind.clone(),
-                            via: super::WIRELESS.into(),
-                            grace_sec: self.grace.unwrap_or(1800),
-                            asleep: true,
-                            ..Device::default()
-                        });
-                    }
-                    state.remove(&self.key);
-                }
             }
             let q = step.build(&slots)?;
             let last = i + 1 == self.steps.len();
@@ -1787,6 +1792,9 @@ impl Flow {
                 return None;
             }
             slots.push(r);
+            if let Some(waiting) = link.observe(i, step, &slots) {
+                return Some(waiting);
+            }
         }
         let wired = self.cable(&slots);
         let (field, (mut value, label)) = self
@@ -1923,7 +1931,7 @@ impl Flow {
             };
             d.summarize_batteries()
         }
-        Some(d)
+        Some(link.finish(d))
     }
 }
 fn start_control(
@@ -2095,6 +2103,7 @@ pub(super) fn sync_receivers(api: &HidApi, present: impl Fn(&String) -> bool) {
     audio::sync_receivers(api);
     interval::sync(&present);
     peer::sync(&present);
+    settle::sync(&present);
     presence::sync(&present);
     cache::sync(&present);
     sample::sync(present);

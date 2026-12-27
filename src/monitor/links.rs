@@ -159,6 +159,35 @@ mod tests {
     }
 
     #[test]
+    fn recovering_link_gets_a_targeted_follow_up_without_inventing_battery_data() {
+        let (mut m, mut jobs, start) = setup();
+        let at = |s| start + Duration::from_secs(s);
+        let mut row = Device {
+            key: "a".into(),
+            name: "Wireless".into(),
+            kind: "keyboard".into(),
+            connected: true,
+            usb_id: Some((7, 0)),
+            recheck_at: Some(at(6)),
+            ..Device::default()
+        };
+        assert!(m.accept(vec![row.clone()], 100).is_empty());
+        assert!(m.confirming(Feed::Standard, "a"));
+        assert_eq!(jobs.next(&mut m, start, false, at(60)), at(6));
+        assert!(m.accept(vec![row.clone()], 102).is_empty());
+        assert_eq!(jobs.next(&mut m, at(2), false, at(60)), at(6));
+        assert!(!m.last.contains_key("a"));
+        let due = jobs.plan(&m, at(6), &BTreeSet::new(), false);
+        assert_eq!(due.hid.pairs, [(7, 0)].into());
+        row.recheck_at = None;
+        row.percent = 74;
+        m.accept(vec![row], 106);
+        assert!(!m.confirming(Feed::Standard, "a"));
+        assert_eq!(m.last["a"].percent, 74);
+        assert_eq!(jobs.next(&mut m, at(7), false, at(60)), at(60));
+    }
+
+    #[test]
     fn recheck_deadline_is_local_to_a_confirmation_and_never_hides_hardware_events() {
         let (mut m, mut jobs, start) = setup();
         let at = |s| start + Duration::from_secs(s);

@@ -1706,6 +1706,18 @@ impl Monitor {
             }
         }
         for d in incoming {
+            // An explicit reader deadline also applies to a returning device
+            // whose previous row was offline or absent. The link scheduler
+            // will check only this route when it is ready.
+            if feed == Feed::Standard
+                && d.recheck_at.is_some()
+                && d.connected
+                && !d.asleep
+                && !d.live()
+                && pending.contains(&d.key)
+            {
+                checking.insert(d.key.clone(), now);
+            }
             if d.live() {
                 let measured = gauge_time(
                     &d,
