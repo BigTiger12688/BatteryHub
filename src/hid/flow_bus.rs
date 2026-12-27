@@ -128,7 +128,7 @@ impl Port<'_> {
         &mut self,
         flow: &Flow,
         info: &DeviceInfo,
-        scan_session: crate::hid::traffic::Guard,
+        scan_session: (crate::hid::traffic::Guard, crate::hid::traffic::Directory),
         mut send: impl FnMut(Device),
     ) {
         let first = &flow.steps[self.bus.scan_step];
@@ -138,14 +138,14 @@ impl Port<'_> {
         if crate::hid::traffic::denied() {
             return;
         }
-        drop(scan_session);
+        let (lease, directory) = scan_session;
+        drop(lease);
         let mut allow_root_fallback = true;
         let pid = info.product_id();
         let bus = self.bus;
-        for target in bus
-            .targets(slots.as_ref().and_then(|v| v.get(bus.mask_at).copied()))
-            .chain([bus.base])
-        {
+        let mask = slots.as_ref().and_then(|v| v.get(bus.mask_at).copied());
+        let mut direct = false;
+        for target in bus.targets(mask).chain([bus.base]) {
             if !allow_root_fallback && target == bus.base {
                 break;
             }
@@ -189,10 +189,18 @@ impl Port<'_> {
             d.key.push_str(&target.to_string());
             bus.identity(&mut d, child, pid, super::super::product(info, &flow.name));
             if target == bus.base {
+                direct = true;
                 d.via = bus.root_via.clone()
             }
             crate::hid::meter::result(info, target, Some(&d));
             send(d.with_hid(info).with_child(info, target, child))
+        }
+        if mask.is_some_and(|v| v & bus.slot_mask != 0) {
+            directory.remember(bus.targets(mask));
+        } else if direct {
+            directory.remember([bus.base]);
+        } else if mask.is_some() {
+            directory.remember([]);
         }
     }
 }
@@ -220,10 +228,9 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             if !flow.accepts(api, c, [i, o, f]) {
                 continue;
             }
-            let scan_session = crate::hid::traffic::directory(c);
-            if !crate::hid::traffic::reserve() {
+            let Some(scan_session) = crate::hid::traffic::directory(c) else {
                 break;
-            }
+            };
             let Ok(dev) = crate::hid::access::open(c, api) else {
                 continue;
             };

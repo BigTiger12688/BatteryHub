@@ -214,15 +214,15 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let open = || handle.get_or_init(|| Features::open(info)).as_ref();
         let mut reply = None;
         let slots = if t.scan.is_some() {
-            let _scan_session = crate::hid::traffic::directory(info);
-            if !crate::hid::traffic::reserve() {
+            let Some((_scan_session, directory)) = crate::hid::traffic::directory(info) else {
                 continue;
-            }
+            };
             let Some(h) = open() else { continue };
             reply = t.read(h, first, 0, &first.request);
             let Some(slots) = reply.as_ref().and_then(|r| t.children(r)) else {
                 continue;
             };
+            directory.remember(slots.iter().map(|(slot, _)| *slot));
             slots
         } else {
             vec![(0, pair.1)]

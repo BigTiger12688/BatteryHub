@@ -2,11 +2,13 @@
 //! can reserve before opening its handle. Only transfers count as I/O.
 //! Interrupt input remains passive. No report contents or names are retained.
 use super::{DeviceInfo, custom, identity};
+mod directory;
 use crate::{
     energy::{Interaction, PowerPolicy},
     idle::GamePerformance,
     monitor::Settings,
 };
+pub(super) use directory::{Directory, directory};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -153,6 +155,7 @@ struct State {
     stats: Map<Stats>,
     prefs: Map<Interaction>,
     routes: Map<String>,
+    directories: Map<directory::Members>,
     // A product-wide exclusion is conservative for two identical receivers.
     // Only the lease is shared. Policy, failure counters and device identity
     // always belong to an endpoint/slot or the final logical key.
@@ -306,6 +309,9 @@ pub(super) fn profile_gap(key: &str, base: Duration, policy: PowerPolicy) -> Dur
 }
 pub(crate) fn forget(key: Option<&str>) {
     let mut st = state();
+    if key.is_none() {
+        st.directories.clear();
+    }
     st.stats.retain(|k, _| key.is_some_and(|v| k != v));
     st.routes.retain(|_, k| key.is_some_and(|v| k != v));
 }
@@ -377,6 +383,7 @@ struct Batch {
     supplement: bool,
     route: String,
     endpoint: Option<(String, u8)>,
+    directory: Option<Directory>,
     key: Option<String>,
     policy: PowerPolicy,
     started: Option<Instant>,
@@ -398,6 +405,7 @@ impl Batch {
             supplement: false,
             route,
             endpoint: None,
+            directory: None,
             key,
             policy,
             started: None,
@@ -410,6 +418,11 @@ impl Batch {
         }
     }
     fn enter(&mut self, st: &mut State, now: Instant) -> (Admission, u32) {
+        if let Some(directory) = &self.directory
+            && let Some(decision) = directory.blocked(st, self.pair, self.policy)
+        {
+            return (decision, 0);
+        }
         let k = self.key.as_deref().unwrap_or("");
         let pref = st.prefs.get(k).copied().unwrap_or_default();
         let mode = effective(self.policy.interaction, pref);
@@ -444,7 +457,7 @@ impl Batch {
         if !inventory_live() && !self.allow_completion() {
             return true;
         }
-        if self.transferred || self.key.is_none() {
+        if self.transferred || (self.key.is_none() && self.directory.is_none()) {
             return false;
         }
         let cancelled = self.recheck(&mut state(), waited);
@@ -468,6 +481,14 @@ impl Batch {
         false
     }
     fn recheck(&mut self, st: &mut State, waited: bool) -> bool {
+        if let Some(directory) = &self.directory
+            && let Some(decision) = directory.blocked(st, self.pair, self.policy)
+        {
+            st.in_flight.remove(&(self.remote, self.pair));
+            self.decision = Some(decision);
+            self.started = None;
+            return true;
+        }
         let Some(key) = self.key.as_deref() else {
             return false;
         };
@@ -855,12 +876,6 @@ pub(super) fn cancel_supplement() {
             b.cancel_supplement(&mut state());
         }
     });
-}
-// An inventory command belongs to the receiver, not to slot zero.
-pub(super) fn directory(info: &DeviceInfo) -> Guard {
-    let pair = (info.vendor_id(), info.product_id());
-    let policy = custom::policy_for_id(&custom::native::binding(pair)).unwrap_or_default();
-    scope(Batch::new(pair, String::new(), None, policy))
 }
 pub(crate) fn known(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
     scope(Batch::new(pair, String::new(), Some(key), policy))

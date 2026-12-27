@@ -370,15 +370,22 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             continue;
         };
         let p = q.policy;
+        let Some((directory, members)) = crate::hid::traffic::directory(info) else {
+            continue;
+        };
         let Ok(d) = crate::hid::access::open(info, api) else {
             continue;
         };
-        let directory = crate::hid::traffic::directory(info);
-        if let Some(paired) = q.exchange(&d, &q.pairing, None, |r| match r {
+        let paired = q.exchange(&d, &q.pairing, None, |r| match r {
             Reply::Data(data, _) => p.slots(data),
             _ => None,
-        }) {
+        });
+        if crate::hid::traffic::denied() {
+            continue;
+        }
+        if let Some(paired) = paired {
             seen.insert(pair);
+            members.remember(paired.iter().map(|(slot, _, _)| slot.transaction));
             drop(directory);
             for (s, target, active) in paired {
                 if ignored(vid, target) {
@@ -453,6 +460,13 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         };
         crate::hid::traffic::finish_device(Some(&direct.key), Some(&direct));
         drop(direct_session);
+        members.remember(
+            std::iter::once(0).chain(
+                p.auxiliary
+                    .iter()
+                    .flat_map(|a| a.transactions.iter().copied()),
+            ),
+        );
         crate::energy::observe(&direct.key, crate::energy::Event::Query);
         seen.insert(pair);
         if tx.send(direct.with_hid(info)).is_err() {
