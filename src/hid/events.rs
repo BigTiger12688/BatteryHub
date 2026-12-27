@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex, TryLockError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -146,6 +146,31 @@ impl Frame {
 static WATCHERS: Mutex<BTreeMap<String, Arc<Listener>>> = Mutex::new(BTreeMap::new());
 static DUE: Mutex<Option<Instant>> = Mutex::new(None);
 
+// A scan can select a decoder, lose its place to a library update, and
+// otherwise reinstall that decoder after invalidate() has cleared the map.
+// Bind all registrations on this scan worker to the original generation.
+static DECODERS: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static SELECTED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn in_scan(read: impl FnOnce() -> bool) -> bool {
+    with_decoders(&DECODERS, read)
+}
+fn with_decoders(version: &AtomicU64, read: impl FnOnce() -> bool) -> bool {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SELECTED.set(self.0);
+        }
+    }
+    let _scan = Restore(SELECTED.replace(Some(version.load(Ordering::Acquire))));
+    read() && selected(version.load(Ordering::Acquire))
+}
+fn selected(generation: u64) -> bool {
+    SELECTED.get().is_none_or(|start| start == generation)
+}
+
 fn schedule(at: Instant) {
     if let Ok(mut due) = DUE.lock() {
         *due = Some(due.map_or(at, |t| t.min(at)));
@@ -180,8 +205,7 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
     {
         return vec![];
     }
-    // start() can hold WATCHERS while opening the device. Never wait on
-    // hardware under the desktop monitor lock.
+    // Keep the desktop monitor independent of listener registration.
     let listeners: Vec<_> = match WATCHERS.try_lock() {
         Ok(w) => w.values().filter(|w| w.event.is_none()).cloned().collect(),
         Err(TryLockError::WouldBlock) => {
@@ -234,6 +258,7 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
 /// the flag again before publishing or scheduling a notification.
 pub(super) fn invalidate() {
     if let Ok(mut watchers) = WATCHERS.lock() {
+        DECODERS.fetch_add(1, Ordering::AcqRel);
         for listener in watchers.values() {
             listener.stop.store(true, Ordering::Release);
             listener.changed.notify_all();
@@ -305,17 +330,26 @@ fn start(
     }
     let key = super::identity::cache_key(c);
     let mut watchers = WATCHERS.lock().ok()?;
+    let generation = DECODERS.load(Ordering::Acquire);
+    if !selected(generation) {
+        return None;
+    }
     if let Some(w) = watchers.get(&key) {
         if w.running() && w.event == event {
             return Some(w.clone());
         }
         w.stop.store(true, Ordering::Release);
         w.changed.notify_all();
+        watchers.remove(&key);
     }
+    // Neither opening a HID handle nor a synchronous control transfer may
+    // prevent a rule replacement or block updates from another device.
+    drop(watchers);
+    let current = || generation == DECODERS.load(Ordering::Acquire);
     let (v, p) = (c.vendor_id(), c.product_id());
     let attachment = super::discovery::Attachment::capture((v, p));
     let d = crate::hid::access::open(c, api).ok()?;
-    if !attachment.current() {
+    if !attachment.current() || !current() {
         return None;
     }
     let watcher = Arc::new(Listener {
@@ -334,7 +368,12 @@ fn start(
         && (1..=1024).contains(&n)
         && super::traffic::reserve()
         && watcher.running()
-        && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
+        && current()
+        && let Some(h) = super::sound_pad::Control::open(api, c)
+        && current()
+        && watcher.running()
+        && let Some(r) = h.input(id, n.into())
+        && current()
         && watcher.running()
         && let Some(d) = decode(&r)
     {
@@ -342,6 +381,13 @@ fn start(
         watcher.sample.lock().ok()?.frame = Some(Frame::new(d))
     }
     drop(initial_query);
+    if blocked(c) {
+        return None;
+    }
+    let mut watchers = WATCHERS.lock().ok()?;
+    if !current() || !watcher.running() || watchers.contains_key(&key) {
+        return None;
+    }
     let worker = watcher.clone();
     thread::Builder::new()
         .name("battery-input".into())
@@ -541,6 +587,21 @@ mod tests {
             percent,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_library_swap_cancels_registration_and_completion_of_the_old_scan() {
+        let revision = AtomicU64::new(7);
+        assert!(!with_decoders(&revision, || {
+            assert!(selected(7));
+            revision.store(8, Ordering::Release);
+            assert!(!selected(8));
+            assert!(with_decoders(&revision, || selected(8)));
+            assert!(!selected(8));
+            true
+        }));
+        assert!(with_decoders(&revision, || selected(8)));
+        assert!(selected(9));
     }
 
     #[test]

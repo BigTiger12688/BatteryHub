@@ -399,7 +399,7 @@ pub(crate) fn scan_pass(
         }
         traffic::focus(focus);
         traffic::inventory(deadline, Duration::from_secs(3));
-        poll(tx)
+        events::in_scan(|| poll(tx))
     })
 }
 
