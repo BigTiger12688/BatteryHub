@@ -258,7 +258,7 @@ For fragmented Input replies use identical query objects with join=true and disj
 A post marked **[待实测]** or **[Unverified]** still needs a hardware check. Match the model, receiver revision, connection and app version before downloading. A shared VID:PID alone cannot identify the device.
 
 - For **trial profiles** with an issue number, open **Request device support → Try a proposed profile**. Enter the original issue number, check the fingerprint and review the query before reading once. Leave background monitoring off. [Report the result](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) on that issue even if the first read failed.
-- For **device library rules**, follow the build requirements in the post. Back up your local rule before replacing it. If your version lacks that entry, use a build that includes it. A post marked **[暂停试读]** is on hold.
+- Open **complete library rules** from **Device library → Import profile** or **Request device support → Try a proposed profile**. You can add previously unlisted IDs. Back up your edits before replacing a local rule. If an older client reports a missing library entry, update to a build that supports standalone imports. A post marked **[暂停试读]** is on hold.
 
 For a personal profile shared by another user, follow these steps.
 

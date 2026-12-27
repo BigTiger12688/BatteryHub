@@ -1,5 +1,6 @@
 import { ExportProfile } from "./ExportProfile"
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
+import { RuleDialog, libraryFileId, type NativeRule } from "./RuleDialog"
 import { Button, Input, Modal, TextArea } from "@heroui/react"
 import { ArrowLeft, Check, Copy, ExternalLink, Trash2, Upload } from "lucide-react"
 import { t, localizeMessage } from "./i18n"
@@ -117,6 +118,9 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
   const [raw, setRaw] = useState("")
   const [expected, setExpected] = useState("")
   const [candidate, select] = useState<Candidate>()
+  const [native, editRule] = useState<NativeRule>()
+  const [installed, showInstalled] = useState(false)
+  const libraryId = useMemo(() => libraryFileId(raw), [raw])
   const [samples, record] = useState<Sample[]>([])
   const [busy, work] = useState(false)
   const [review, confirm] = useState(false)
@@ -145,6 +149,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
     }
   }
   function reset() {
+    showInstalled(false)
     select(undefined)
     record([])
     save(false)
@@ -175,6 +180,18 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
     mark(false)
   }
   const heading = t("试用候选配置")
+  if (native) return (
+    <RuleDialog
+      rule={native}
+      close={() => editRule(undefined)}
+      done={() => {
+        editRule(undefined)
+        // An import does not prove a hardware result. Never construct a
+        // trial receipt from the rule's contents or a simulated percentage.
+        showInstalled(true)
+      }}
+    />
+  )
   return (
     <>
       <Modal.Backdrop
@@ -194,7 +211,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                   variant="ghost"
                   aria-label={t("返回")}
                   isDisabled={busy}
-                  onPress={() => (candidate ? reset() : back())}
+                  onPress={() => (candidate || installed ? reset() : back())}
                 >
                   <ArrowLeft size={16} />
                 </Button>
@@ -203,14 +220,21 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
             </Modal.Header>
             <Modal.Body>
               <div className="grid min-w-0 gap-4 text-sm">
-                {!candidate ? (
+                {installed ? (
+                  <div role="status" className="grid gap-2">
+                    <strong dir="ltr">{libraryId}</strong>
+                    <p>{t("规则已保存。请在设备总览中核对实际电量。")}</p>
+                  </div>
+                ) : !candidate ? (
                   <>
                     <p className="text-sm leading-6 text-muted">
-                      {t("选择维护者在原申请中提供的 JSON，或粘贴内容。试读不会自动保存或启用监测。")}
+                      {libraryId !== undefined
+                        ? t("配置仅保存在本机。添加后，设备连接时将按配置读取电量。")
+                        : t("选择维护者在原申请中提供的 JSON，或粘贴内容。试读不会自动保存或启用监测。")}
                     </p>
                     <div>
                       <label className="mb-2 block font-medium" htmlFor="trial-issue">
-                        {t("申请编号或链接")}
+                        {libraryId !== undefined ? t("申请编号或链接（可选）") : t("申请编号或链接")}
                       </label>
                       <Input
                         id="trial-issue"
@@ -425,12 +449,24 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
               <Button size="sm" variant="ghost" isDisabled={busy} onPress={close}>
                 {t("关闭")}
               </Button>
-              {!candidate ? (
+              {installed ? (
+                id > 0 && <Button
+                  size="sm"
+                  isDisabled={busy}
+                  onPress={() => void run(async () => { await action("requestFeedback", { issue: id }) })}
+                >
+                  {t("回到原申请反馈结果")}<ExternalLink size={14} />
+                </Button>
+              ) : !candidate ? (
                 <Button
                   size="sm"
-                  isDisabled={busy || !id || !raw.trim()}
+                  isDisabled={busy || (libraryId === undefined && !id) || !raw.trim()}
                   onPress={() =>
                     void run(async () => {
+                      if (libraryId !== undefined) {
+                        editRule(await api<NativeRule>("rulePreview", { rule: libraryId, json: raw }))
+                        return
+                      }
                       const checked = await api<Candidate>("trialProfile", { json: raw })
                       if (expected && expected !== id + "-" + checked.fingerprint.slice(0, 16))
                         throw Error(t("设备或规则已变化，请重新测试"))
@@ -438,7 +474,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                     })
                   }
                 >
-                  {t("验证并导入")}
+                  {libraryId !== undefined ? t("打开配置") : t("验证并导入")}
                 </Button>
               ) : (
                 <>

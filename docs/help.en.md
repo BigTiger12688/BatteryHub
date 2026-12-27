@@ -243,6 +243,10 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 **How do I test a proposed profile?**
 
+Choose the JSON and check the button label. **Open profile** opens a complete library rule. Review the reading steps and select **Add to device library** or confirm replacement. Check the actual battery level on the dashboard. The issue number is optional and gives you a direct link back to the discussion. Saving a file does not confirm a hardware reading. Please reply to the original issue with the battery and charging results, including any errors.
+
+If you see **Validate and import**, follow these steps to test a personal rule.
+
 1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
 2. Connect only the target device. Check the model, VID:PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
 3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.

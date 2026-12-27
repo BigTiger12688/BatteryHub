@@ -401,6 +401,19 @@ function differences(before: unknown, after: unknown, path = "", rows: string[] 
   return rows
 }
 
+// Use the same routing for the library, custom profiles and support requests.
+// Only inspect the envelope here. Rust parses the complete file on opening.
+export function libraryFileId(raw: string): string | undefined {
+  try {
+    const file = JSON.parse(raw.trim().replace(/^\uFEFF/, ""))
+    if (file?.batteryhubRule === 1 || file?.adapter || file?.driver)
+      return String(file.id ?? file.product ?? "")
+  } catch {
+    // Let the profile decoder explain malformed files.
+  }
+  return undefined
+}
+
 export function RuleDialog({
   rule,
   close,
@@ -410,7 +423,7 @@ export function RuleDialog({
   rule: NativeRule
   close: () => void
   done: () => void
-  advanced: (p: Profile) => void
+  advanced?: (p: Profile) => void
 }) {
   const [choice, pick] = useState("")
   const [protocol, setProtocol] = useState(false)
@@ -551,7 +564,7 @@ export function RuleDialog({
               <div data-rule-panel="protocol" className={protocol ? "flex flex-col gap-4" : "hidden"}>
                 {/* Only the optional personal draft needs a HID template. Always edit
                     the native protocol in place, preserving all steps and variants. */}
-                {exact && !rule.adding && !rule.replaceRoute && params && params.config.reports.length > 0 && (
+                {advanced && exact && !rule.adding && !rule.replaceRoute && params && params.config.reports.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                     {params.config.reports.length > 1 && (
                       <div className="flex-1 min-w-32">

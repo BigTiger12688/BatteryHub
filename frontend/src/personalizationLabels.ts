@@ -1,4 +1,7 @@
 export const personalizationLabels = {
+  "申请编号或链接（可选）": "Issue number or link (optional)",
+  "规则已保存。请在设备总览中核对实际电量。": "Rule saved. Check the actual battery level on the dashboard.",
+  "回到原申请反馈结果": "Report results on the original issue",
   "打开配置": "Open profile",
   "本机导入": "Imported locally",
   "添加到设备库": "Add to device library",

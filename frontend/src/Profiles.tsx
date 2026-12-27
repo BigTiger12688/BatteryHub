@@ -1,4 +1,4 @@
-import { RuleDialog, type NativeRule } from "./RuleDialog"
+import { RuleDialog, libraryFileId, type NativeRule } from "./RuleDialog"
 import { LibraryEndpoint } from "./LibraryEndpoint"
 import { PowerEditor } from "./Energy"
 import {CalibrationEditor, SensorFields} from "./Calibration"
@@ -1508,14 +1508,9 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                 isDisabled={busy || !desktop || !raw.trim()}
                 onPress={() =>
                   void run(async () => {
-                    let file
-                    try {
-                      file = JSON.parse(raw.trim().replace(/^\uFEFF/, ""))
-                    } catch {
-                      // Let the existing profile decoder report precise format errors.
-                    }
-                    if (file?.batteryhubRule === 1 || file?.adapter || file?.driver) {
-                      const rule = await api<NativeRule>("rulePreview", { rule: file.id ?? file.product, json:raw })
+                    const fileId = libraryFileId(raw)
+                    if (fileId !== undefined) {
+                      const rule = await api<NativeRule>("rulePreview", { rule: fileId, json: raw })
                       setNativeRule(rule)
                       setImporting(false)
                       return

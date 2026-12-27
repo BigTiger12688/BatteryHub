@@ -257,6 +257,7 @@ function installMock() {
       if (cmd==="phrases") return args.labels.map(([,en])=>en)
       if (cmd==="action") {
         window.actions.push(args)
+        if (args.name==="requestDevices") return []
         if (args.name==="analysis") {
           window.analysis++
           return {batteries:[]}
@@ -446,6 +447,29 @@ async function checkStandaloneImport(page) {
     assert.equal(calls[0].data.rule,profile.id)
     assert.equal(calls[0].data.revision,7)
     assert.deepEqual(calls[0].data.file.config.flows[0].steps[0].request,[71,3])
+    // Support requests can include the same unlisted rule as an attachment.
+    // An issue number enables a feedback link but never grants a test result.
+    await page.evaluate(()=>window.fire("route","support"))
+    await button("试用候选配置").click()
+    const rule2 = structuredClone(profile)
+    rule2.id = "DA3C:E108"
+    rule2.config.flows[0].key = "hid:" + rule2.id
+    await page.locator("#trial-json").fill(JSON.stringify(rule2))
+    await button("打开配置").click()
+    await button("取消").click()
+    assert.equal(await page.locator("#trial-json").inputValue(),JSON.stringify(rule2))
+    await page.locator("#trial-issue").fill("#123")
+    await button("打开配置").click()
+    await button("添加到设备库").click()
+    await button("回到原申请反馈结果").waitFor()
+    assert.equal(await page.evaluate(()=>window.actions.filter(a=>a.name==="requestFeedback").length),0)
+    assert.equal(await page.evaluate(()=>window.importActions.filter(c=>/trialProfile|trialRead/.test(c.action)).length),0)
+    const installed=await page.evaluate(()=>window.importActions.filter(c=>c.action==="ruleInstall").map(c=>c.data.rule))
+    assert.deepEqual(installed,[profile.id,rule2.id])
+    await button("回到原申请反馈结果").click()
+    await page.waitForFunction(()=>window.actions.some(a=>a.name==="requestFeedback" && a.data.issue===123))
+    await dialog.getByRole("button",{name:"关闭",exact:true}).click()
+    await page.locator("#trial-json").waitFor({state:"hidden"})
   } finally {
     await page.evaluate(()=>window.restoreProfileBridge())
   }
