@@ -721,6 +721,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     let _ = app.run_on_main_thread(move || {
                         if let Some(main) = handle.get_webview_window("main") {
                             let _ = display::display_changed(&main);
+                            let _ = main.emit("display-layout", ());
                         }
                         crate::shell_tray::display_changed(&handle);
                         battery_alerts::display_changed(&handle);

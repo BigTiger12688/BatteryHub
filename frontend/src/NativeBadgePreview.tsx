@@ -4,6 +4,7 @@ import { call, type Device, type Settings } from "./model"
 import { deviceLevels } from "./thresholds"
 import { sameDesignData } from "./StudioLayers"
 import { activeRule } from "./batteryRules"
+import { observePixelRatio } from "./pixelRatio"
 
 // Only draw badges on screen. Track the fields that affect the native renderer.
 export function badgeData(d: Device, settings: Settings) {
@@ -17,7 +18,7 @@ export function badgeData(d: Device, settings: Settings) {
 }
 
 type Props = {
-  command: "preview_taskbar_icon" | "preview_game_overlay"
+  command: "preview_taskbar_icon" | "preview_game_overlay" | "preview_island" | "preview_quick_list"
   args?: Record<string, unknown>
   data: unknown[]
 }
@@ -64,9 +65,14 @@ export function NativeBadgePreview({ command, args, data }: Props) {
         canvas.height = height
         // Native bytes are physical pixels. Scale both axes via the canvas
         // aspect ratio even when the surrounding preview limits its width.
-        canvas.style.width = width / devicePixelRatio + "px"
+        const logicalWidth = width / devicePixelRatio
+        canvas.style.width = command === "preview_quick_list" ? "" : logicalWidth + "px"
+        canvas.style.setProperty("--preview-width", logicalWidth + "px")
         canvas.style.height = "auto"
         canvas.style.aspectRatio = width + " / " + height
+        // A capped height alone leaves a wide invisible box on tall lists.
+        // The position picker must anchor the visible pixels, including at 0% and 100%.
+        canvas.style.setProperty("--preview-ratio", String(width / height))
         canvas.getContext("2d")!.putImageData(pixels,0,0)
         fail(false)
       } catch {
@@ -88,12 +94,12 @@ export function NativeBadgePreview({ command, args, data }: Props) {
       if (visible) void paint()
     })
     observer.observe(canvas)
-    window.addEventListener("resize",resize)
+    const unwatch = observePixelRatio(resize)
     return () => {
       closed = true
       bounds?.disconnect()
       observer.disconnect()
-      window.removeEventListener("resize",resize)
+      unwatch()
     }
   }, [command])
   return <>

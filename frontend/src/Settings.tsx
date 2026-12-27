@@ -7,6 +7,7 @@ import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { ThemePicker } from "./ThemePicker"
 import { TraySettings, type TrayView } from "./Personalization"
+import { ShortcutSettings } from "./ShortcutSettings"
 import { SoundSettings, SoundShortcut } from "./SoundSettings"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
@@ -1000,7 +1001,11 @@ export function SettingsPage({
   }
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending}
-      openTray={view => { setTrayView(view); setTab("tray") }} />],
+      openTray={view => {
+        setTrayView(view)
+        setTab("tray")
+        document.querySelector(".settings-tabs")?.closest(".workspace")?.scrollTo(0, 0)
+      }} />],
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} save={save} inspect={inspect}
       view={trayView} navigate={setTrayView} designHover={designHover}
@@ -1008,6 +1013,7 @@ export function SettingsPage({
     ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
       snap={snap} session={cards} entry={cardEntry} />],
     ["sounds", t("提示声音"), <SoundSettings snap={snap} save={save} focusField={soundFocus} />],
+    ["shortcuts", t("快捷键"), <ShortcutSettings snap={snap} save={save} />],
     [
       "levels",
       t("低电提醒"),

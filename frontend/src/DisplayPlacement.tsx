@@ -16,18 +16,28 @@ const observers = new Set<() => void>()
 let list: Display[] | undefined
 let interval: number | undefined
 let reading = false
+let invalidated = false
 async function refresh() {
-  if (reading || !observers.size || document.hidden) return
+  if (!observers.size || document.hidden) return
+  if (reading) {
+    invalidated = true
+    return
+  }
+  invalidated = false
   reading = true
   try {
-    const result = await call<Display[]>("taskbars").catch(() => [])
-    if (!observers.size) return
-    const next = (result ?? []).filter(s => s.width > 0 && s.height > 0)
+    const result = await call<Display[]>("taskbars").catch(() => undefined)
+    // Display enumeration may have started before a hot-plug, or failed
+    // while Explorer was recreating its taskbars. Keep the last good layout.
+    if (invalidated || !observers.size || !result) return
+    const next = result.filter(s => s.width > 0 && s.height > 0)
+    if (!next.length && list?.length) return
     if (JSON.stringify(next) === JSON.stringify(list)) return
     list = next
     observers.forEach(notify => notify())
   } finally {
     reading = false
+    if (invalidated) void refresh()
   }
 }
 function subscribe(notify: () => void) {
@@ -35,14 +45,16 @@ function subscribe(notify: () => void) {
   if (observers.size === 1) {
     void refresh()
     window.addEventListener("focus", refresh)
+    window.addEventListener("batteryhub-display-layout", refresh)
     document.addEventListener("visibilitychange", refresh)
-    interval = window.setInterval(refresh, 5000)
+    interval = window.setInterval(() => { if (!reading) void refresh() }, 5000)
   }
   return () => {
     observers.delete(notify)
     if (!observers.size) {
       window.clearInterval(interval)
       window.removeEventListener("focus", refresh)
+      window.removeEventListener("batteryhub-display-layout", refresh)
       document.removeEventListener("visibilitychange", refresh)
       list = undefined
     }

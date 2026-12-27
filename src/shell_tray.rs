@@ -6,6 +6,7 @@ pub(crate) mod canvas;
 mod composition;
 pub(crate) mod dock;
 mod icons;
+pub(crate) mod island;
 mod lettering;
 mod overflow;
 mod slots;

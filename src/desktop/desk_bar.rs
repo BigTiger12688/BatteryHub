@@ -1,8 +1,10 @@
 //! Independent per-device taskbar children. A dedicated event loop owns all
 //! native badges so neither Explorer nor drawing can block the WebView thread.
+mod island;
 mod overlay;
 mod placement;
 mod screens;
+mod shortcuts;
 mod window;
 use super::{Runtime, game, reveal};
 use crate::shell_tray::{BadgeHover, dock::Badge, on_badge};
@@ -33,6 +35,8 @@ use windows_sys::Win32::{
 #[derive(Default)]
 pub(super) struct Bar {
     hud: overlay::Shared,
+    shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
+    island_notice: Mutex<Option<(Instant, u8, super::battery_alerts::Notice)>>,
     thread: AtomicU32,
     buttons: Mutex<ButtonScan>,
     status: Mutex<BTreeMap<String, Status>>,
@@ -57,6 +61,9 @@ pub(super) struct Status {
 }
 
 impl Bar {
+    pub(super) fn shortcut_status(&self) -> serde_json::Value {
+        serde_json::json!(*self.shortcuts.lock().unwrap_or_else(|e| e.into_inner()))
+    }
     pub(super) fn game_status(&self) -> serde_json::Value {
         self.hud.status()
     }
@@ -181,6 +188,39 @@ pub(super) fn taskbars() -> Vec<serde_json::Value> {
 }
 
 #[tauri::command]
+pub(super) async fn preview_quick_list(
+    state: tauri::State<'_, Runtime>,
+    dpi: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let view = {
+        let m = state.guard();
+        crate::shell_tray::island::QuickList::capture(&m, &super::language(&m.settings))
+    };
+    let data = tauri::async_runtime::spawn_blocking(move || island::quick::preview(&view, dpi))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("图标预览失败")?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+pub(super) async fn preview_island(
+    state: tauri::State<'_, Runtime>,
+    dpi: u32,
+    stage: String,
+) -> Result<tauri::ipc::Response, String> {
+    let view = {
+        let m = state.guard();
+        crate::shell_tray::island::Content::capture(&m, &super::language(&m.settings))
+    };
+    let data = tauri::async_runtime::spawn_blocking(move || island::preview(&view, dpi, &stage))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("图标预览失败")?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
 pub(super) fn game_overlay_action(app: AppHandle, action: String) -> Result<(), String> {
     app.state::<Bar>().hud.request(&action)?;
     sync(&app);
@@ -221,9 +261,40 @@ pub(super) async fn preview_game_overlay(
 
 const WAKE: u32 = WM_APP + 81;
 const DISPLAYS_CHANGED: u32 = WM_APP + 82;
+const RETRY_SHORTCUTS: u32 = WM_APP + 83;
+
+#[tauri::command]
+pub(super) fn retry_shortcuts(app: AppHandle) {
+    sync(&app);
+    post(&app.state::<Bar>(), RETRY_SHORTCUTS);
+}
 
 fn wake(bar: &Bar) {
     post(bar, WAKE);
+}
+
+pub(super) fn notify_island(
+    app: &AppHandle,
+    settings: &batteryhub::monitor::Settings,
+    notices: &[super::battery_alerts::Notice],
+) {
+    let Some((priority, notice)) = notices
+        .iter()
+        .filter_map(|n| n.island_priority(settings).map(|p| (p, n)))
+        .min_by_key(|(p, _)| *p)
+    else {
+        return;
+    };
+    let bar = app.state::<Bar>();
+    let mut slot = bar.island_notice.lock().unwrap_or_else(|e| e.into_inner());
+    if slot
+        .as_ref()
+        .is_none_or(|(at, p, _)| *p >= priority || at.elapsed() >= Duration::from_secs(1))
+    {
+        *slot = Some((Instant::now(), priority, notice.clone()));
+    }
+    drop(slot);
+    wake(&bar);
 }
 
 pub(super) fn display_changed(app: &AppHandle) {
@@ -246,11 +317,14 @@ pub(super) fn sync(app: &AppHandle) {
         wake(&bar);
         return;
     }
-    if (items(app).is_empty() && !bar.hud.needed(app))
-        || bar
-            .thread
-            .compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
+    if (items(app).is_empty() && !bar.hud.needed(app) && {
+        let rt = app.state::<Runtime>();
+        let m = rt.guard();
+        !m.settings.island.enabled && !m.settings.shortcuts.configured()
+    }) || bar
+        .thread
+        .compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
     {
         return;
     }
@@ -693,6 +767,9 @@ fn run(app: AppHandle) {
     let rt = app.state::<Runtime>();
     let mut desktop = Desktop::default();
     let mut hud = overlay::Overlay::default();
+    let mut island = island::Island::default();
+    let mut quick = island::quick::QuickOverlay::default();
+    let mut keys = shortcuts::DesktopKeys::default();
     let mut msg = MSG::default();
     // SAFETY: only this thread consumes messages from its own queue.
     unsafe {
@@ -705,14 +782,23 @@ fn run(app: AppHandle) {
     let mut last = Instant::now();
     while !rt.stopped.load(Ordering::Acquire) {
         let mut notified = false;
+        quick.check_release(&keys);
+        let mut shortcut = None;
+        let mut retry = false;
         let mut released = None;
         // SAFETY: messages are dispatched only on this GUI thread. No monitor
         // lock or UIA call is held while calling window procedures.
         while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-            if hud.handle(&msg) {
+            if hud.handle(&msg) || island.handle(&msg) {
                 continue;
             }
             match msg.message {
+                RETRY_SHORTCUTS => retry = true,
+                WM_HOTKEY => {
+                    if let Some(key) = keys.event(&msg) {
+                        shortcut = Some(key)
+                    }
+                }
                 DISPLAYS_CHANGED | WM_DISPLAYCHANGE => {
                     desktop.drag = None;
                     desktop.scanned = None;
@@ -721,9 +807,16 @@ fn run(app: AppHandle) {
                         .unwrap_or_else(|e| e.into_inner())
                         .collect(true, &mut desktop.buttons);
                     hud.display_changed();
+                    island.display_changed();
+                    quick.display_changed();
                     notified = true;
                 }
-                WAKE | WM_SETTINGCHANGE | WM_DPICHANGED => notified = true,
+                WM_SETTINGCHANGE | WM_DPICHANGED => {
+                    island.display_changed();
+                    quick.display_changed();
+                    notified = true;
+                }
+                WAKE => notified = true,
                 WM_QUIT => return,
                 WM_LBUTTONDOWN if desktop.drag.is_none() => {
                     desktop.press(&app, msg.hwnd, Some(msg.pt))
@@ -757,11 +850,17 @@ fn run(app: AppHandle) {
         }
         dirty |= notified;
         let overlay_delay = hud.tick(&app, notified);
+        let (key_delay, action) = keys.tick(&app, notified, retry, shortcut);
+        if let Some(route) = action.filter(|a| !matches!(*a, "island" | "quick")) {
+            shortcuts::dispatch(&app, route)
+        }
+        let quick_delay = quick.tick(&rt, &keys, notified, action == Some("quick"));
+        let island_delay = island.tick(&app, notified, action == Some("island"));
         dirty |= desktop.tick_drag(&app, released);
         let delay = if desktop.drag.is_some() {
             8
         } else {
-            if dirty || last.elapsed() >= Duration::from_secs(1) {
+            if dirty || (!desktop.screens.is_empty() && last.elapsed() >= Duration::from_secs(1)) {
                 desktop.update(&app);
                 bar.publish(&app, &desktop);
                 last = Instant::now();
@@ -782,7 +881,11 @@ fn run(app: AppHandle) {
             MsgWaitForMultipleObjectsEx(
                 0,
                 null(),
-                delay.min(overlay_delay),
+                delay
+                    .min(overlay_delay)
+                    .min(island_delay)
+                    .min(key_delay)
+                    .min(quick_delay),
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );

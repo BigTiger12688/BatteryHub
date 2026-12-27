@@ -37,10 +37,36 @@ export type Preference = {
 }
 export type SoundPlayback = { loop_enabled: boolean; play_count: number; interval_ms: number }
 export type SoundEvent = "low" | "critical" | "emergency" | "today" | "full" | "likely_full" | "charge_limit"
+export type QuickView = { monitor:string; x:number; y:number; scale:number; show_offline:boolean }
+export type DesktopKey = "overview" | "history" | "settings" | "island" | "quick"
+  | "toggle" | "lowest" | "refresh" | "pin" | "game_page" | "island_page"
+  | "profiles" | "library" | "capture" | "help" | "support"
 export type SoundTones = Partial<Record<SoundEvent, string>>
 export type SoundProfile = SoundPlayback & {
   enabled: boolean; volume: number; tone: string; charge: boolean; event_tones?: SoundTones
 }
+export type BatteryIsland = {
+  enabled: boolean
+  monitor: string
+  edge: "top" | "bottom" | "left" | "right"
+  offset: number
+  inset: number
+  shape: "pill" | "notch"
+  visibility: "always" | "edge" | "events" | "low" | "charging"
+  scale: number
+  opacity: number
+  appearance: "theme" | "light" | "dark"
+  interaction: "hover" | "click" | "through"
+  hover_ms: number
+  duration_sec: number
+  on_connect: boolean
+  on_charge: boolean
+  on_low: boolean
+  show_offline: boolean
+  focus: string | null
+  devices: string[] | null
+}
+
 export type GameOverlay = {
   enabled: boolean
   edge: boolean
@@ -102,6 +128,9 @@ export type Settings = {
   game_performance?: "normal" | "balanced" | "quiet"
   game_hide: boolean
   game_overlay?: Partial<GameOverlay>
+  island?: Partial<BatteryIsland>
+  quick_view?: Partial<QuickView>
+  shortcuts?: Partial<Record<DesktopKey,string|null>>
   normal_sound?: Partial<SoundProfile>
   game_sound?: Partial<SoundProfile>
   hover: boolean
@@ -332,6 +361,7 @@ export type UpdateResult = {
   downloadError?: string
 }
 export type Snapshot = {
+  shortcuts?: Partial<Record<DesktopKey,"active" | "conflict" | "paused">>
   hoverKey?: string | null
   gameActive?: boolean
   gameOverlay?: {

@@ -172,6 +172,35 @@ impl Notice {
         Some((&self.key, self.event))
     }
 
+    // The island mirrors only actual monitor alerts. Never generate a second
+    // threshold decision or treat an estimated full charge as a measured one.
+    pub(super) fn island_priority(&self, s: &Settings) -> Option<u8> {
+        let c = &s.island;
+        let selected = match self.event {
+            Alert::Emergency | Alert::Critical | Alert::Low => c.on_low,
+            Alert::Full => c.on_charge,
+            _ => false,
+        };
+        (!self.preview && c.enabled && selected && c.includes(&self.key))
+            .then(|| self.event.priority())
+    }
+
+    pub(super) fn island_reading(&self, m: &Monitor) -> Option<(Device, String, String)> {
+        self.island_priority(&m.settings)?;
+        let d = m.devices.iter().find(|d| d.key == self.key)?;
+        let current = self.refreshed(&m.settings, d)?;
+        let reading = if let Some(part) = &self.part {
+            part_reading(d, d.batteries.iter().find(|cell| &cell.name == part)?)
+        } else {
+            d.clone()
+        };
+        Some((
+            reading,
+            current.card["name"].as_str()?.to_owned(),
+            current.title,
+        ))
+    }
+
     fn native(self, app: &AppHandle) {
         if self.preview {
             return;

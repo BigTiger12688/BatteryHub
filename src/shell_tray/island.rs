@@ -1,0 +1,402 @@
+//! Read-only desktop battery view. The tray, taskbar and this surface all
+//! use the same monitored samples; none of the island's interactions poll HID.
+mod layout;
+mod paint;
+
+use super::{composition::single_line, dock::GamePalette, icons};
+use batteryhub::{
+    Device, DeviceIcon,
+    alerts::{Alert, Severity, part_reading},
+    localize::translate,
+    monitor::{BatteryIsland, Monitor, Settings, hardware_warning},
+};
+pub(crate) use layout::{Geometry, Hit, Placement};
+pub(crate) use paint::{Artwork, QuickList};
+use std::cmp::Reverse;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Row {
+    key: String,
+    name: String,
+    icon: DeviceIcon,
+    value: String,
+    subtitle: String,
+    parts: bool,
+    live: bool,
+    connected: bool,
+    charging: bool,
+    // Only exact percentage readings can draw a proportional arc.
+    gauge: Option<u8>,
+    severity: Severity,
+    muted: bool,
+}
+
+fn value(locale: &str, d: &Device) -> String {
+    if d.level.is_empty() {
+        return format!("{}%", d.percent);
+    }
+    let shown = Alert::Low.reading(locale, d);
+    single_line(shown.trim_start_matches("⚡ ").trim_start_matches("✓ "))
+}
+
+fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
+    let offline = translate(locale, "未连接", "Offline");
+    let asleep = translate(locale, "休眠", "Asleep");
+    let previous = translate(locale, "上次电量", "Last known");
+    if !live {
+        let state = if !d.connected {
+            offline
+        } else if d.sleeping_for_display() {
+            asleep
+        } else if valid {
+            return previous.into();
+        } else {
+            return translate(locale, "等待读数", "Waiting for a battery reading").into();
+        };
+        return if valid {
+            format!("{state} · {previous}")
+        } else {
+            state.into()
+        };
+    }
+    if !d.batteries.is_empty() {
+        let mut parts = d
+            .batteries
+            .iter()
+            .take(3)
+            .map(|part| {
+                let label = match part.name.as_str() {
+                    _ if d.kind != "headset" => part.name.as_str(),
+                    "Left" => translate(locale, "左耳", "Left"),
+                    "Right" => translate(locale, "右耳", "Right"),
+                    "Case" => translate(locale, "充电盒", "Case"),
+                    name => name,
+                };
+                let reading = if part.reporting() {
+                    if part.level.is_empty() {
+                        format!(
+                            "{}%{}",
+                            part.percent,
+                            if part.charging && !part.full {
+                                "↑"
+                            } else {
+                                ""
+                            }
+                        )
+                    } else {
+                        value(locale, &part_reading(d, part))
+                    }
+                } else if part.status == "sleeping" {
+                    asleep.to_owned()
+                } else if !part.online || part.status == "offline" {
+                    offline.to_owned()
+                } else {
+                    translate(locale, "未知", "Unknown").to_owned()
+                };
+                format!("{} {reading}", single_line(label))
+            })
+            .collect::<Vec<_>>();
+        if d.batteries.len() > parts.len() {
+            parts.push(format!("+{}", d.batteries.len() - parts.len()));
+        }
+        return single_line(&parts.join("   "));
+    }
+    if d.reported_full() == Some(true) {
+        translate(locale, "已充满", "Fully charged")
+    } else if d.charging || d.level == "Charging" {
+        translate(locale, "充电中", "Charging")
+    } else {
+        translate(locale, "已连接", "Connected")
+    }
+    .to_owned()
+}
+
+impl Row {
+    fn matches_condition(&self, mode: &str) -> bool {
+        self.live
+            && match mode {
+                "charging" => self.charging,
+                "low" => self.severity != Severity::Normal,
+                _ => false,
+            }
+    }
+
+    // A headset may report the lower discharging bud while the other one
+    // charges. Use the actual matching part, not a parent percentage paired
+    // with a charging flag from another battery.
+    fn for_island(d: &Device, settings: &Settings, locale: &str, mode: &str) -> (Self, i32) {
+        if d.live() && matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
+            let mut cells = d
+                .batteries
+                .iter()
+                .filter(|part| part.reporting())
+                .collect::<Vec<_>>();
+            cells.sort_by_key(|part| part.percent);
+            for part in cells {
+                let mut part_value = part_reading(d, part);
+                part_value.icon = d.icon;
+                let row = Self::capture(&part_value, settings, locale);
+                if row.matches_condition(mode) {
+                    return (row, part.percent);
+                }
+            }
+        }
+        (Self::capture(d, settings, locale), d.percent)
+    }
+
+    fn capture(d: &Device, settings: &Settings, locale: &str) -> Self {
+        let live = d.live();
+        let valid = (0..=100).contains(&d.percent);
+        let charging =
+            live && d.reported_full() != Some(true) && (d.charging || d.level == "Charging");
+        let value = if !valid {
+            String::new()
+        } else if !live && !d.level.is_empty() {
+            // Format a remembered qualitative level, never its sort weight and
+            // never a stale charge flag or component list.
+            value(
+                locale,
+                &Device {
+                    level: d.level.clone(),
+                    percent: d.percent,
+                    ..Default::default()
+                },
+            )
+        } else {
+            value(locale, d)
+        };
+        let severity = if live && !charging && d.reported_full() != Some(true) {
+            Severity::measured(
+                &d.level,
+                d.percent,
+                settings.display_levels(&d.key),
+                hardware_warning(d),
+            )
+        } else {
+            Severity::Normal
+        };
+        Self {
+            key: d.key.clone(),
+            name: single_line(settings.name(d)),
+            icon: settings
+                .devices
+                .get(&d.key)
+                .and_then(|p| p.display_icon)
+                .or(d.icon)
+                .unwrap_or_else(|| icons::symbol(&d.kind)),
+            value,
+            subtitle: status(locale, d, live, valid),
+            parts: live && !d.batteries.is_empty(),
+            live,
+            connected: d.connected,
+            charging,
+            gauge: (live && d.level.is_empty()).then_some(d.percent as u8),
+            severity,
+            muted: settings
+                .devices
+                .get(&d.key)
+                .is_some_and(|p| p.levels == Some([0; 3])),
+        }
+    }
+}
+
+// No image resources or platform handles are kept under the monitor lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub config: BatteryIsland,
+    pub motion: String,
+    theme: (Option<bool>, String, String),
+    empty: String,
+    unavailable: String,
+    offline: Vec<String>,
+    connected_label: String,
+    charging_label: String,
+    featured: Option<usize>,
+    rows: Vec<Row>,
+}
+
+impl Content {
+    pub(crate) fn capture(m: &Monitor, locale: &str) -> Self {
+        Self::capture_for(m, locale, &m.settings.island)
+    }
+
+    fn capture_for(m: &Monitor, locale: &str, config: &BatteryIsland) -> Self {
+        let settings = &m.settings;
+        let selected = config.devices.as_ref().map(|keys| {
+            keys.iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        let mut best = None;
+        let mut featured = None;
+        let mut rows = Vec::new();
+        let mut offline = Vec::new();
+        for d in m
+            .visible()
+            .filter(|d| selected.as_ref().is_none_or(|v| v.contains(d.key.as_str())))
+        {
+            if !d.connected {
+                offline.push(d.key.clone());
+                if !config.show_offline {
+                    continue;
+                }
+            }
+            let (row, percent) = Row::for_island(d, settings, locale, &config.visibility);
+            if row.live {
+                let score = (
+                    !row.matches_condition(&config.visibility),
+                    config.focus.as_ref() != Some(&d.key),
+                    percent,
+                    Reverse(row.severity),
+                );
+                if best.is_none_or(|old| score < old) {
+                    best = Some(score);
+                    featured = Some(d.key.as_str());
+                }
+            }
+            rows.push(row);
+        }
+        rows.sort_by_key(|r| (!r.live, !r.connected));
+        let featured = featured.and_then(|key| rows.iter().position(|r| r.key == key));
+        Self {
+            config: config.clone(),
+            motion: settings.motion.clone(),
+            theme: (
+                settings.dark,
+                settings.theme_light.clone(),
+                settings.theme_dark.clone(),
+            ),
+            empty: translate(locale, "暂无设备", "No devices").into(),
+            unavailable: translate(locale, "暂无读数", "No readings").into(),
+            offline,
+            connected_label: translate(locale, "已连接", "Connected").into(),
+            charging_label: translate(locale, "充电中", "Charging").into(),
+            featured,
+            rows,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// An optional pulse or shortcut can still be shown when the compact
+    /// surface is hidden. No timer is needed to wait for the next reading.
+    pub(crate) fn transient(&self) -> bool {
+        let mode = self.config.visibility.as_str();
+        match mode {
+            "events" => true,
+            "low" | "charging" => self
+                .featured
+                .and_then(|index| self.rows.get(index))
+                .is_none_or(|r| !r.matches_condition(mode)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn has_key(&self, key: &str) -> bool {
+        self.rows.iter().any(|row| row.key == key)
+    }
+
+    pub(crate) fn same_compact(&self, next: &Self) -> bool {
+        self.theme == next.theme
+            && self.config.appearance == next.config.appearance
+            && self.empty == next.empty
+            && self.unavailable == next.unavailable
+            && self.rows.is_empty() == next.rows.is_empty()
+            && self.featured.and_then(|i| self.rows.get(i))
+                == next.featured.and_then(|i| next.rows.get(i))
+    }
+
+    fn palette(&self) -> GamePalette {
+        match self.config.appearance.as_str() {
+            "light" => GamePalette::desktop(Some(false), "snow", "onyx"),
+            "dark" => GamePalette {
+                paper: [0, 0, 0],
+                ink: [250, 250, 252],
+                accent: [74, 231, 133],
+                light: false,
+            },
+            _ => GamePalette::desktop(self.theme.0, &self.theme.1, &self.theme.2),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pulse(Row);
+
+impl Pulse {
+    pub fn notice(
+        settings: &Settings,
+        locale: &str,
+        device: &Device,
+        name: &str,
+        label: &str,
+    ) -> Self {
+        let mut row = Row::capture(device, settings, locale);
+        row.name = single_line(name);
+        row.subtitle = single_line(label);
+        Self(row)
+    }
+    pub fn refreshed(&self, next: &Content) -> Option<Self> {
+        let row = next
+            .rows
+            .iter()
+            .find(|r| r.key == self.0.key && r.live && !r.muted)?;
+        if row.charging != self.0.charging {
+            return None;
+        }
+        Some(next.connection(row))
+    }
+}
+
+impl Content {
+    fn connection(&self, r: &Row) -> Pulse {
+        let mut row = r.clone();
+        row.subtitle = if row.charging {
+            &self.charging_label
+        } else {
+            &self.connected_label
+        }
+        .clone();
+        Pulse(row)
+    }
+
+    pub fn change_from(&self, old: &Self) -> Option<Pulse> {
+        let c = &self.config;
+        if c != &old.config || (!c.on_charge && !c.on_connect) {
+            return None;
+        }
+        let mut connected = None;
+        for row in self.rows.iter().filter(|r| r.live && !r.muted) {
+            let before = old.rows.iter().find(|r| r.key == row.key);
+            let returned = old.offline.contains(&row.key);
+            if c.on_charge
+                && row.charging
+                && (returned || before.is_some_and(|r| r.live && !r.charging))
+            {
+                return Some(self.connection(row));
+            }
+            if c.on_connect && returned && connected.is_none() {
+                connected = Some(self.connection(row));
+            }
+        }
+        connected
+    }
+
+    pub fn retain_offline_until_live(&mut self, old: &Self) {
+        // A receiver may initially be present with no measurement. Carry
+        // evidence of a real disconnect over that short intermediate state.
+        if old.config != self.config {
+            return;
+        }
+        for row in &self.rows {
+            if row.connected && !row.live && old.offline.contains(&row.key) {
+                self.offline.push(row.key.clone())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

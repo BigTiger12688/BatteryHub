@@ -5,6 +5,7 @@ import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
+import { onNativeScaleChange } from "./pixelRatio"
 import { MotionContext, useAppMotion } from "./useMotion"
 import { selectedPalette } from "./palettes"
 import { PixelContext, PixelScene } from "./PixelMark"
@@ -12,6 +13,7 @@ import { Button, Toast, Tooltip } from "@heroui/react"
 import {
   Database,
   Gamepad2,
+  RectangleEllipsis,
   Usb,
   Lightbulb,
   ChartNoAxesCombined,
@@ -43,6 +45,7 @@ import { Onboarding as OnboardingView } from "./Onboarding"
 import { Help as HelpView, Author as AuthorView } from "./Help"
 import { SettingsPage, type SettingsTarget } from "./Settings"
 import { GameSettings } from "./Personalization"
+import { IslandSettings } from "./IslandSettings"
 import { SoundShortcut } from "./SoundSettings"
 import { useCardSession } from "./CardStudioSession"
 import { NativeNavigation, NavigationContext } from "./NativeNavigation"
@@ -62,6 +65,7 @@ const save = (patch: Partial<Settings>) => call("settings", { patch })
 const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["game", "游戏模式", Gamepad2],
+  ["island", "灵动岛", RectangleEllipsis],
   ["history", "电量历史", ChartNoAxesCombined],
   ["profiles", "自定义设备", Cable],
   ["capture", "USB 抓包", Usb],
@@ -71,6 +75,10 @@ const pages = [
   ["settings", "设置", Cog],
 ] as const
 type Page = (typeof pages)[number][0]
+type ConfigPage = "game" | "island" | "settings"
+function configurationPage(page: Page): page is ConfigPage {
+  return page === "settings" || page === "game" || page === "island"
+}
 function Frame() {
   return (
     <div className="window-controls">
@@ -127,7 +135,7 @@ function App() {
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>()
-  const [readyPage, setReadyPage] = useState<"game" | "settings" | "failed">()
+  const [readyPage, setReadyPage] = useState<ConfigPage | "failed">()
   const [study, analyze] = useState("")
   const [inspect, setInspect] = useState("")
   const [selected, select] = useState("")
@@ -175,7 +183,7 @@ function App() {
     analyze("")
     setInspect(key)
     if (to === "game-sound") {
-      setSettingsTarget({ target: "game-sound" })
+      setSettingsTarget({ target: to })
       show("settings")
       return
     }
@@ -196,7 +204,7 @@ function App() {
   useLayoutEffect(() => {
     const detailKey = inspect || study
     if (scope.current.detailKey === detailKey && scope.current.page === page) return
-    const refresh = scope.current.detailKey !== detailKey || page === "settings" || page === "game"
+    const refresh = scope.current.detailKey !== detailKey || configurationPage(page)
     if (scope.current.page !== page) setReadyPage(undefined)
     scope.current = { detailKey, page }
     if (refresh) reload.current()
@@ -226,7 +234,7 @@ function App() {
         do {
           pending = false
           const request = scope.current
-          const needsPageData = request.page === "settings" || request.page === "game"
+          const needsPageData = configurationPage(request.page)
           const opening = needsPageData && !request.detailKey && request !== lastRequest
           lastRequest = request
           let value: Snapshot
@@ -252,7 +260,7 @@ function App() {
             pending = true
             continue
           }
-          if (request.page === "settings" || request.page === "game") setReadyPage(request.page)
+          if (configurationPage(request.page)) setReadyPage(request.page)
           if (first && value.history && !routed) show("history")
           first = false
           setSnap(old => shareSnapshot(old, value, request.page === "settings"))
@@ -274,6 +282,11 @@ function App() {
     document.addEventListener("visibilitychange", visibility)
     const hooks = [
       listen("changed", changed),
+      listen("display-layout", () => {
+        onNativeScaleChange()
+        window.dispatchEvent(new Event("batteryhub-display-layout"))
+      }),
+      win.onScaleChanged(onNativeScaleChange),
       listen<string>("route", (e) => {
         routed = true
         navigation.request(e.payload, route)
@@ -411,7 +424,7 @@ function App() {
           >
             {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
               updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
-            {(page === "game" || page === "settings") && readyPage === "failed" && (
+            {configurationPage(page) && readyPage === "failed" && (
               <Button variant="secondary" onPress={() => {
                 setReadyPage(undefined)
                 reload.current()
@@ -426,6 +439,7 @@ function App() {
                   soundLink={<SoundShortcut field="game_sound" settings={snap.settings} open={() => route("game-sound")} />} />
               </div>
             )}
+            {page === "island" && readyPage === "island" && <IslandSettings snap={snap} save={save} />}
             {page === "profiles" && (
               <>
                 <Onboarding demo={snap.demo} help={help} request={setRequest} />

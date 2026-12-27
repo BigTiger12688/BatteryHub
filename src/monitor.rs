@@ -15,6 +15,10 @@ pub use icon_layout::{
     valid_icon_image,
 };
 mod initial;
+mod island;
+pub use island::BatteryIsland;
+mod shortcuts;
+pub use shortcuts::{QuickView, Shortcuts};
 mod links;
 pub use links::LinkSchedule;
 #[cfg(test)]
@@ -231,6 +235,12 @@ pub struct Settings {
     pub game_hide: bool,
     #[serde(default, deserialize_with = "GameOverlay::deserialize_setting")]
     pub game_overlay: GameOverlay,
+    #[serde(default, deserialize_with = "BatteryIsland::restore")]
+    pub island: BatteryIsland,
+    #[serde(default, deserialize_with = "Shortcuts::restore")]
+    pub shortcuts: Shortcuts,
+    #[serde(default, deserialize_with = "QuickView::restore")]
+    pub quick_view: QuickView,
     pub normal_sound: sounds::SoundProfile,
     pub game_sound: sounds::SoundProfile,
     pub hover: bool,
@@ -288,6 +298,9 @@ impl Default for Settings {
             game_performance: crate::idle::GamePerformance::default(),
             game_hide: true,
             game_overlay: GameOverlay::default(),
+            island: BatteryIsland::default(),
+            shortcuts: Shortcuts::default(),
+            quick_view: QuickView::default(),
             normal_sound: sounds::SoundProfile::default(),
             game_sound: sounds::SoundProfile::game(),
             hover: true,
@@ -407,6 +420,9 @@ impl Settings {
         }
         if !s.game_overlay.valid() {
             s.game_overlay = GameOverlay::default();
+        }
+        if !s.shortcuts.valid(s.game_overlay.shortcut.as_deref()) {
+            s.shortcuts = Shortcuts::default();
         }
         let defaults = Self::default();
         if !valid_icon_style(&s.tray_style) {
@@ -2051,6 +2067,7 @@ impl Monitor {
             self.settings.tray_focus = None;
             self.settings_dirty = true;
         }
+        self.settings_dirty |= self.settings.island.forget(key);
         let hud = &mut self.settings.game_overlay;
         for keys in [&mut hud.devices, &mut hud.edge_devices]
             .into_iter()

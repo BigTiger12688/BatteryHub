@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device, type Settings } from "./model"
 import { deviceLevels } from "./thresholds"
+import { observePixelRatio } from "./pixelRatio"
 import type { ChartStyle, GaugeStyle, Geometry } from "./StudioLayers"
 import type { Rule } from "./batteryRules"
 
@@ -130,12 +131,12 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
     repaint.current = schedule
     const observer = new ResizeObserver(schedule)
     observer.observe(canvas, { box: "device-pixel-content-box" })
-    window.addEventListener("resize", schedule)
+    const unwatch = observePixelRatio(schedule)
     schedule()
     return () => {
       closed = true
       observer.disconnect()
-      window.removeEventListener("resize", schedule)
+      unwatch()
       cancelAnimationFrame(frame)
     }
   }, [native])

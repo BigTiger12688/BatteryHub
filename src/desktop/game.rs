@@ -126,16 +126,24 @@ fn covers_screen(r: RECT, screen: RECT) -> bool {
         && r.bottom >= screen.bottom
 }
 
-fn fullscreen() -> bool {
+pub(super) fn fullscreen() -> bool {
     let mut state = 0;
+    // SAFETY: the shell writes a single enumeration to this local value.
+    if unsafe { SHQueryUserNotificationState(&mut state) } == S_OK
+        && state == QUNS_RUNNING_D3D_FULL_SCREEN
+    {
+        return true;
+    }
+    foreground_covers_display()
+}
+
+// Also used at the island's input boundary. A switch to a full-screen
+// application must not wait for the next game watcher tick to pass clicks.
+pub(super) fn foreground_covers_display() -> bool {
     // SAFETY: read-only Win32 queries, all output buffers live for each call.
     // Use the client area, excluding invisible resize borders and title bars.
     // On auto-hidden taskbars a maximized frame can cover the whole monitor.
     unsafe {
-        if SHQueryUserNotificationState(&mut state) == S_OK && state == QUNS_RUNNING_D3D_FULL_SCREEN
-        {
-            return true;
-        }
         let hwnd = GetForegroundWindow();
         let mut pid = 0;
         if hwnd.is_null()

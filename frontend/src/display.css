@@ -1,19 +1,26 @@
 /* WebView2 scales CSS pixels. Reflow short or narrow logical viewports
    instead of applying an additional zoom or clipping the navigation rail. */
-@media (max-height: 625px) {
+@media (max-height: 640px) {
   .shell .sidebar { padding-block: 10px; overflow-y: auto; min-height: 0 }
   .shell .sidebar nav { gap: 3px; margin-block: 12px; }
-  .shell .sidebar nav button { height: clamp(32px, 7.5vh, 43px) }
+  .shell .sidebar nav button { height: clamp(32px, min(7.5vh, 10vh - 12.5px), 43px) }
   .shell .sidebar footer { flex-shrink: 0 }
 }
-/* Keep the last navigation button fully visible at the 360px window minimum.
-   A wide rail also has the version below the buttons. */
-@media (max-height: 407px) {
+/* With ten destinations the tall title and footer can leave as little as
+   300px. Divide the remaining space, keeping the hit targets at least 30px. */
+@media (max-height: 455px) {
   .shell .sidebar { padding-block: 6px }
-  .shell .sidebar nav { margin-block: 4px; gap: 2px }
+  .shell .sidebar nav {
+    margin-block: 4px; gap: 2px;
+    flex: 1 0 auto;
+    grid-auto-rows: minmax(30px,1fr);
+  }
+  .shell .sidebar nav button { height: auto; min-height: 30px }
 }
-@media (max-height: 375px) and (min-width: 1081px) {
-  .shell .sidebar nav button { height: 30px }
+@media (max-height: 395px) {
+  .shell .sidebar { padding-block: 3px }
+  .shell .sidebar .brand .mark { width: 28px; height: 28px }
+  .shell .sidebar nav { margin-block: 3px; gap: clamp(0px, 10vh - 36px, 2px) }
 }
 @media (max-width: 830px) {
   .shell .devices:not(.settings-page), .settings-page:is(.devices, .levels):not([hidden]) {

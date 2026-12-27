@@ -1,0 +1,36 @@
+.quick-list { grid-column: 1 / -1; container: quick-view / inline-size }
+.quick-list .shortcut-row .game-key { max-width: 420px }
+.quick-placement {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 20px;
+  min-width: 0;
+}
+.quick-placement .game-inline { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.quick-placement .switch { flex-shrink: 0 }
+.quick-position {
+  display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 16px; align-items: center;
+}
+.quick-placement .quick-preview {
+  background: linear-gradient(135deg, var(--surface-secondary), color-mix(in srgb, var(--surface-secondary) 78%, var(--accent)));
+  container-type: size;
+  border: 10px solid transparent;
+  background-origin: border-box;
+  background-repeat: no-repeat;
+  border-radius: var(--radius);
+  height: 274px; position: relative; overflow: hidden;
+}
+.quick-preview > div { position: absolute; width: max-content; line-height: 0 }
+.quick-preview canvas {
+  display: block;
+  max-width: min(90cqw, calc(90cqh * var(--preview-ratio, 1)));
+  width: min(var(--preview-width, 28px), 90cqw);
+}
+.quick-placement .game-field { min-width: 0 }
+.quick-placement .game-slider .label { white-space: normal; overflow-wrap: anywhere }
+@container quick-view (max-width: 650px) {
+  .quick-placement { grid-template-columns: minmax(0,1fr) }
+}
+@container quick-view (max-width: 335px) {
+  .quick-position { grid-template-columns: minmax(0,1fr) }
+}

@@ -68,7 +68,7 @@ function installMock() {
         if (window.rejectCards && "card_layouts" in args.patch) throw new Error("Card save failed")
         if (window.rejectDesign && (args.patch.single_tray_layout || args.patch.device_tray_layout)) throw new Error("Save failed")
         window.patches.push(args.patch)
-        const merged=Object.fromEntries(["game_overlay","game_sound","normal_sound"].filter(k=>args.patch[k])
+        const merged=Object.fromEntries(["game_overlay","game_sound","normal_sound","shortcuts","island","quick_view"].filter(k=>args.patch[k])
           .map(k=>[k,{...window.preferences[k],...args.patch[k]}]))
         Object.assign(window.preferences,args.patch)
         Object.assign(window.preferences,merged)
@@ -164,6 +164,26 @@ function installMock() {
         window.hud={preview,edge,editing:args.action==="place",visible:preview,display:2}
         window.fire("changed")
         return
+      }
+      if (cmd==="retry_shortcuts") return
+      if (cmd==="preview_quick_list") {
+        const width=Math.round(354*args.dpi/96), height=Math.round(500*args.dpi/96)
+        const bytes=new Uint8Array(4+width*height*4).fill(112)
+        const header=new DataView(bytes.buffer)
+        header.setUint16(0,width,true)
+        header.setUint16(2,height,true)
+        return bytes.buffer
+      }
+      if (cmd==="preview_island") {
+        window.islandStages ??= []
+        window.islandStages.push(args.stage)
+        const [w,h]=args.stage==="expanded"?[356,150]:args.stage==="event"?[286,66]:[122,36]
+        const width=Math.round(w*args.dpi/96),height=Math.round(h*args.dpi/96)
+        const data=new Uint8Array(4+width*height*4)
+        const header=new DataView(data.buffer)
+        header.setUint16(0,width,true);header.setUint16(2,height,true)
+        data.fill(255,4)
+        return data.buffer
       }
       if (cmd==="preview_game_overlay") {
         const width=Math.round(178*args.dpi/96), height=Math.round(42*args.dpi/96)
@@ -1758,6 +1778,83 @@ async function checkDisplayMap(page,device,pref) {
   assert.equal((await pref()).dock_position,null)
 }
 
+async function checkIslandSettings(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  const nav = name => page.locator(".sidebar nav").getByRole("button",{name,exact:true})
+  const option = (group,name) => page.getByRole("group",{name:group,exact:true}).getByRole("button",{name,exact:true})
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(()=>{window.rejectNextSnapshot=1})
+  await nav("灵动岛").click()
+  await page.locator(".island-config").waitFor()
+  assert.equal(await page.evaluate(()=>window.snapshots.filter(s=>s.page==="island").length),2)
+  assert.equal(await page.locator(".settings-tabs").count(),0)
+  await option("展开方式","鼠标穿透").click()
+  await option("显示时机","贴边收起").click()
+  await page.waitForFunction(()=>window.preferences.island?.interaction==="hover")
+  assert.equal(await option("展开方式","鼠标穿透").count(),0)
+  for(const [name,mode] of [["低电时常驻","low"],["充电时常驻","charging"],["仅提醒时显示","events"]]){
+    await option("显示时机",name).click()
+    await page.waitForFunction(v=>window.preferences.island?.visibility===v,mode)
+  }
+  await option("屏幕边缘","右侧").click()
+  await page.waitForFunction(()=>document.querySelector(".island-stage")?.dataset.edge==="right")
+  await page.waitForFunction(()=>window.islandStages?.includes("event"))
+  await nav("设置").click()
+  await page.getByRole("tab",{name:"快捷键",exact:true}).click()
+  const quick=page.locator(".quick-list")
+  assert.equal(await quick.locator(".quick-position").count(),0)
+  await quick.locator(".shortcut-row .switch__control").click()
+  await quick.locator(".quick-preview").scrollIntoViewIfNeeded()
+  await page.waitForFunction(()=>document.querySelector(".quick-preview canvas")?.width>28)
+  assert.equal(await page.evaluate(()=>window.preferences.shortcuts.quick),"Ctrl+Alt+Q")
+  const monitor=quick.locator(".quick-placement .select__trigger")
+  await monitor.click()
+  await page.getByRole("option",{name:/显示器 2.*150%/}).click()
+  await page.waitForFunction(()=>window.preferences.quick_view?.monitor==="second")
+  for(let i=0;i<9;i++) {
+    await quick.locator(".game-spots button").nth(i).click()
+    await page.waitForFunction(i=>{
+      const v=window.preferences.quick_view
+      return v?.x===i%3*50 && v.y===Math.floor(i/3)*50
+    },i)
+    await quick.locator(".quick-preview").scrollIntoViewIfNeeded()
+    const error=await quick.locator(".quick-preview").evaluate((el,i)=>{
+      const box=el.getBoundingClientRect(), canvas=el.querySelector("canvas").getBoundingClientRect()
+      const x=canvas.x-box.x-el.clientLeft-(el.clientWidth-canvas.width)*(i%3)/2
+      const y=canvas.y-box.y-el.clientTop-(el.clientHeight-canvas.height)*Math.floor(i/3)/2
+      return Math.max(Math.abs(x),Math.abs(y))
+    },i)
+    assert(error<1.1,"Preview must align actual pixels at anchor "+i)
+  }
+  // Changing the monitor number and DPI does not alter its stable ID.
+  const original=await page.evaluate(()=>window.preferences.quick_view)
+  await page.evaluate(()=>{
+    window.testDisplays=[{monitor:"main",name:"DISPLAY1",number:1,primary:true,available:true,
+      width:1920,height:1080,left:0,top:0,dpi:96,edge:"bottom"}]
+    window.fire("display-layout")
+  })
+  await quick.getByText("暂时使用主屏，重新连接后恢复原位。").waitFor({timeout:3000})
+  await page.evaluate(()=>{
+    window.testDisplays.push({monitor:"second",name:"DISPLAY6",number:6,primary:false,available:true,
+      left:-1080,top:-820,width:1080,height:1920,dpi:192,edge:"right"})
+    window.fire("display-layout")
+  })
+  await monitor.getByText(/显示器 6.*200%/).waitFor({timeout:3000})
+  assert.deepEqual(await page.evaluate(()=>window.preferences.quick_view),original)
+  const toggle=page.getByRole("group",{name:"显示或隐藏主窗口",exact:true})
+  await toggle.locator(".switch__control").click()
+  await toggle.locator(".game-key .select__trigger").last().click()
+  await page.getByRole("option",{name:"Q",exact:true}).click()
+  await toggle.getByRole("alert").waitFor()
+  assert.equal(await page.evaluate(()=>window.preferences.shortcuts.toggle),"Ctrl+Alt+W")
+  assert.equal(await page.evaluate(()=>window.actions.some(a=>a.name==="refresh")),false)
+  await quick.locator(".shortcut-row .switch__control").click()
+  await quick.locator(".quick-position").waitFor({state:"detached"})
+  await quick.locator(".shortcut-row .switch__control").click()
+  await option("快捷定位","右下角").waitFor()
+  assert.equal(await option("快捷定位","右下角").getAttribute("aria-pressed"),"true")
+}
+
 async function checkPageRecovery(page) {
   await page.goto("http://127.0.0.1/index.html")
   await page.locator(".tile-inner").first().waitFor()
@@ -1792,7 +1889,7 @@ async function openGamePage(page) {
   const nav = page.locator(".sidebar nav")
   const game = nav.getByRole("button",{name:"游戏模式",exact:true})
   assert.deepEqual(await nav.locator("button").evaluateAll(items =>
-    items.slice(0,3).map(item => item.getAttribute("aria-label"))), ["设备总览","游戏模式","电量历史"])
+    items.slice(0,4).map(item => item.getAttribute("aria-label"))), ["设备总览","游戏模式","灵动岛","电量历史"])
   await game.click()
   await page.locator(".game-status").waitFor()
   assert.equal(await game.getAttribute("aria-current"),"page")
@@ -2524,7 +2621,7 @@ async function personalization(page) {
       assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
     }
   }
-  for (const [width,height] of [[480,360],[620,430],[875,758],[1120,360],[1120,758]]) {
+  for (const [width,height] of [[480,360],[620,430],[875,758],[1081,458],[1120,360],[1120,758]]) {
     await page.setViewportSize({width,height})
     await openGamePage(page)
     assert(await page.locator(".settings-page.game").evaluate(grid => {
@@ -3273,6 +3370,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkStudioHelp(page)
       await checkDecorations(page)
       await checkPageRecovery(page)
+      await checkIslandSettings(page)
       assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
     }
   }

@@ -32,7 +32,7 @@ const severities = ["low", "critical", "emergency"] as const
 type Severity = typeof severities[number]
 type Action = "preview" | "place" | "cancel" | "retry" | `signal-${Severity}`
 
-function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit }: {
+export function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit }: {
   label: string; min: number; max: number; value: number; step?: number; unit?: string
   onCommit: (value: number) => void
 }) {
@@ -48,7 +48,7 @@ function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit 
   </Slider>
 }
 
-function Choose({ label, value, choices, set, icon: Icon }: {
+export function Choose({ label, value, choices, set, icon: Icon }: {
   label: string; value: string; choices: [string, string][]; set: (id: string) => void; icon?: LucideIcon
 }) {
   return <Select aria-label={label} value={value} onChange={v => { if (typeof v === "string") set(v) }}>
@@ -65,14 +65,27 @@ function Choose({ label, value, choices, set, icon: Icon }: {
 
 const modifiers = ["Ctrl+Alt", "Ctrl+Shift", "Alt+Shift", "Ctrl+Alt+Shift"]
 const keys = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ...Array.from({length: 11}, (_,i) => "F" + (i + 1))]
-const defaultKey = "Ctrl+Alt+B"
+export function freeShortcut(preferred: string, taken: (string | null | undefined)[]) {
+  return [preferred, ...keys].map(key => "Ctrl+Alt+" + key).find(v => !taken.includes(v))!
+}
 
-function Behaviour({ c, patch, status, action }: Pane & {
-  status: Snapshot["gameOverlay"]; action: (a: Action) => void
-}) {
-  const parts = (c.shortcut ?? defaultKey).split("+")
+export function ShortcutControl({ value, set }: { value: string; set: (s:string) => void }) {
+  const parts = value.split("+")
   const key = parts.pop()!
   const combo = parts.join("+")
+  return <div className="game-key">
+    <Choose label={t("组合键")} value={combo} choices={modifiers.map(m => [m,m])}
+      set={v => set(v + "+" + key)} />
+    <span>+</span>
+    <Choose label={t("按键")} value={key} choices={keys.map(v => [v,v])}
+      set={v => set(combo + "+" + v)} />
+  </div>
+}
+
+function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
+  defaultKey: string
+  status: Snapshot["gameOverlay"]; action: (a: Action) => void
+}) {
   const timed = c.mode !== "always"
   return <div className="game-fields">
     <div className="game-field">
@@ -93,13 +106,7 @@ function Behaviour({ c, patch, status, action }: Pane & {
           <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
         </Switch>}
       </div>
-      {c.shortcut && <div className="game-key">
-        <Choose label={t("组合键")} value={combo} choices={modifiers.map(m => [m,m])}
-          set={v => patch({ shortcut: v + "+" + key })} />
-        <span>+</span>
-        <Choose label={t("按键")} value={key} choices={keys.map(v => [v,v])}
-          set={v => patch({ shortcut: combo + "+" + v })} />
-      </div>}
+      {c.shortcut && <ShortcutControl value={c.shortcut} set={shortcut=>patch({shortcut})} />}
       {status?.conflict && c.shortcut ? <div className="game-inline">
         <span role="alert" className="text-danger">{t("快捷键不可用，请换一组或重试。")}</span>
         <Button size="sm" variant="secondary" onPress={() => action("retry")}>{t("重试")}</Button>
@@ -139,6 +146,36 @@ function lowContrast(background: string, foreground: string) {
 const spots = [
   ["左上角","顶部居中","右上角"], ["左侧居中","屏幕中央","右侧居中"], ["左下角","底部居中","右下角"],
 ]
+
+export function AnchorPicker({ x, y, change, game = false }: {
+  x:number; y:number; change:(x:number,y:number)=>void; game?:boolean
+}) {
+  return <div className="game-spots" role="group" aria-label={t("快捷定位")}>
+    {spots.flatMap((row,j) => row.map((name,i) => {
+      const left = game ? [150,5000,9850][i] : i*50
+      const top = game ? [200,5000,9800][j] : j*50
+      return <Button isIconOnly size="sm" key={name} variant="ghost" aria-label={t(name)}
+        aria-pressed={left===x && top===y} onPress={() => change(left,top)}>
+        <span title={t(name)} aria-hidden />
+      </Button>
+    }))}
+  </div>
+}
+
+export function MonitorPicker({ value, change }: {value:string; change:(id:string)=>void}) {
+  const displays = useDisplays()
+  const screen = value && displays?.find(d => matches(d, value))
+  const missing = value && !screen
+  const choices: [string, string][] = [["primary",t("主屏")]]
+  for (const d of displays ?? []) choices.push([d.monitor,describe(d)])
+  if (missing) choices.push([value,t("已保存的显示器暂未连接")])
+  return <>
+    <Choose icon={Monitor} label={t("显示器")} choices={choices} value={(screen && screen.monitor) || value || "primary"}
+      set={monitor => change(monitor === "primary" ? "" : monitor)} />
+    {missing && displays && <p role="status">{t("暂时使用主屏，重新连接后恢复原位。")}</p>}
+  </>
+}
+
 function EdgeDisplays({ c, patch }: Pane) {
   const screens = useDisplays()
   const ids = c.edge_monitors
@@ -185,15 +222,7 @@ function Placement({ c, patch }: Pane) {
       <Choose icon={Monitor} label={t("浮窗显示器")} value={current?.monitor ?? (c.monitor || "follow")}
         choices={choices} set={monitor => patch({ monitor: monitor === "follow" ? "" : monitor })} />
       <div className="game-placement">
-        <div className="game-spots" role="group" aria-label={t("快捷定位")}>
-          {spots.flatMap((row,j) => row.map((name,i) => {
-            const x = [150,5000,9850][i], y = [200,5000,9800][j]
-            return <Button isIconOnly size="sm" key={name} variant="ghost" aria-label={t(name)}
-              aria-pressed={x === c.x && y === c.y} onPress={() => patch({x,y})}>
-              <span title={t(name)} aria-hidden />
-            </Button>
-          }))}
-        </div>
+        <AnchorPicker game x={c.x} y={c.y} change={(x,y)=>patch({x,y})} />
         <p>{t("点选位置或拖动真实浮窗。拖到另一块屏幕后会固定在那里。")}</p>
       </div>
       {missing && displays && <p>{t("暂时使用主屏，重新连接后恢复原位。")}</p>}
@@ -227,13 +256,22 @@ function Placement({ c, patch }: Pane) {
 }
 
 function Devices({ c, patch, devices, edge = false }: Pane & { devices: Device[]; edge?: boolean }) {
+  return <OverlayDevices devices={devices} edge={edge} list={edge ? c.edge_devices : c.devices}
+    update={ids => patch(edge ? {edge_devices:ids} : {devices:ids})} />
+}
+
+export function OverlayDevices({ devices, edge = false, list, update, specificHint }: {
+  devices: Device[]
+  edge?: boolean
+  list: string[] | null
+  update: (ids: string[] | null) => void
+  specificHint?: string
+}) {
   const [query, setQuery] = useState("")
   const names = designNames(devices)
   const test = deviceMatcher(query, t)
   const filtered = devices.filter(d => test(d, names.get(d.key)))
-  const list = edge ? c.edge_devices : c.devices
   const all = list == null
-  const update = (ids: string[] | null) => patch(edge ? {edge_devices:ids} : {devices:ids})
   return <div className="game-field">
     <div className="game-inline">
       <Options label={t(edge ? "触发设备" : "浮窗设备")} value={all ? "all" : "some"}
@@ -247,7 +285,7 @@ function Devices({ c, patch, devices, edge = false }: Pane & { devices: Device[]
     </div>
     <p>{t(all ? "新设备也会自动加入。点选任意设备可改为指定设备。"
       : edge ? "只有所选设备会触发指示条。"
-      : "只显示选中的在线设备，休眠和离线时自动收起。")}</p>
+      : specificHint ?? "只显示选中的在线设备，休眠和离线时自动收起。")}</p>
     <div className="game-picker">
       {filtered.map(d => {
         const Icon = deviceIcon(d)
@@ -368,7 +406,8 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
           </Tabs.Tab>)}
         </Tabs.List>
       </Tabs.ListContainer>
-      <Tabs.Panel id="timing"><Behaviour c={c} patch={patch} status={status} action={action} /></Tabs.Panel>
+      <Tabs.Panel id="timing"><Behaviour c={c} patch={patch} status={status} action={action}
+        defaultKey={freeShortcut("B", Object.values(snap.settings.shortcuts ?? {}))} /></Tabs.Panel>
       <Tabs.Panel id="style"><Placement c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="devices"><Devices c={c} patch={patch} devices={devices} /></Tabs.Panel>
     </Tabs>

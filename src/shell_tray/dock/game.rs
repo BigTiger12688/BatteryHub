@@ -6,10 +6,10 @@ use std::{collections::HashMap, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Palette {
-    pub(super) paper: Rgb,
-    pub(super) ink: Rgb,
-    pub(super) accent: Rgb,
-    pub(super) light: bool,
+    pub(in crate::shell_tray) paper: Rgb,
+    pub(in crate::shell_tray) ink: Rgb,
+    pub(in crate::shell_tray) accent: Rgb,
+    pub(in crate::shell_tray) light: bool,
 }
 
 impl Palette {
@@ -32,13 +32,16 @@ impl Palette {
             }
             _ => {}
         }
-        let dark = settings.dark.unwrap_or_else(pixels::system_is_dark);
-        let name = if dark {
-            &settings.theme_dark
-        } else {
-            &settings.theme_light
-        };
-        Self::named(name, !dark)
+        Self::desktop(settings.dark, &settings.theme_light, &settings.theme_dark)
+    }
+
+    pub(in crate::shell_tray) fn desktop(
+        dark: Option<bool>,
+        light_name: &str,
+        dark_name: &str,
+    ) -> Self {
+        let dark = dark.unwrap_or_else(pixels::system_is_dark);
+        Self::named(if dark { dark_name } else { light_name }, !dark)
     }
 
     fn named(name: &str, light: bool) -> Self {

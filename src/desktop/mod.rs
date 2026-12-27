@@ -203,6 +203,10 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
             .into_iter()
             .map(|(d, event)| battery_alerts::Notice::new(&locale, &m.settings, &d, event))
             .collect::<Vec<_>>();
+        if !alerts.is_empty() && m.settings.island.enabled && !game::hide_overlays(&rt, &m.settings)
+        {
+            desk_bar::notify_island(app, &m.settings, &alerts);
+        }
         (alerts, before != m.reading_revision())
     };
     if (feed == Feed::Standard && !partial) || changed {
@@ -683,7 +687,13 @@ fn snapshot_data(
     }
     if page.as_deref().is_none_or(|p| p == "game") {
         result["gameSession"] = game::session(&state);
+    }
+    if page
+        .as_deref()
+        .is_none_or(|p| p == "settings" || p == "game")
+    {
         result["gameOverlay"] = bar.game_status();
+        result["shortcuts"] = bar.shortcut_status();
     }
     result
 }
@@ -1092,7 +1102,10 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
-        if matches!(k.as_str(), "game_overlay" | "game_sound" | "normal_sound") {
+        if matches!(
+            k.as_str(),
+            "game_overlay" | "game_sound" | "normal_sound" | "island" | "shortcuts" | "quick_view"
+        ) {
             // Merge individual controls so a delayed slider update cannot
             // reset another choice or a position just saved by native drag.
             for (field, value) in v.as_object().ok_or("无效的设置")? {
@@ -1104,6 +1117,24 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         } else {
             obj[k] = v.clone();
         }
+    }
+    if patch.get("island").is_some()
+        && !serde_json::from_value::<batteryhub::monitor::BatteryIsland>(obj["island"].clone())
+            .is_ok_and(|c| c.valid())
+    {
+        return Err("无效的设置".into());
+    }
+    if patch.get("quick_view").is_some()
+        && !serde_json::from_value::<batteryhub::monitor::QuickView>(obj["quick_view"].clone())
+            .is_ok_and(|c| c.valid())
+    {
+        return Err("无效的设置".into());
+    }
+    if (patch.get("shortcuts").is_some() || patch.get("game_overlay").is_some())
+        && !serde_json::from_value::<batteryhub::monitor::Shortcuts>(obj["shortcuts"].clone())
+            .is_ok_and(|keys| keys.valid(obj["game_overlay"]["shortcut"].as_str()))
+    {
+        return Err("快捷键不可用，请换一组或重试。".into());
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
     if !s.valid_tray_defaults()
@@ -1719,6 +1750,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         preview_icon_layout,
         fonts::installed_fonts,
         desk_bar::taskbars,
+        desk_bar::preview_island,
+        desk_bar::preview_quick_list,
+        desk_bar::retry_shortcuts,
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,
         design_files::export_design_file,
@@ -2112,6 +2146,42 @@ mod personalization_tests {
         assert_eq!(m.settings.normal_sound.volume, 52);
         assert!(m.settings.normal_sound.playback.loop_enabled);
         assert_eq!(m.settings.game_sound.event_tones["low"], "click");
+    }
+
+    #[test]
+    fn island_patches_are_independent_atomic_and_reject_invalid_geometry() {
+        let mut m = Monitor::open(true);
+        let before = json!(m.settings);
+        patch_settings(
+            &mut m,
+            &json!({"island":{"enabled":true,"focus":"a","devices":["a"],"monitor":"display-A"}}),
+        )
+        .unwrap();
+        patch_settings(&mut m, &json!({"island":{"edge":"right","opacity":85}})).unwrap();
+        let saved = json!(m.settings);
+        assert_eq!(saved["island"]["focus"], "a");
+        assert_eq!(saved["island"]["monitor"], "display-A");
+        assert_eq!(saved["island"]["edge"], "right");
+        for (key, value) in before.as_object().unwrap() {
+            if key != "island" {
+                assert_eq!(&saved[key], value);
+            }
+        }
+        for patch in [
+            json!({"interaction":"unknown"}),
+            json!({"opacity":-1}),
+            json!({"devices":[]}),
+            json!({"enabled":"true"}),
+            json!({"scale":9999}),
+            json!({"badKey":true}),
+            json!(null),
+        ] {
+            assert!(patch_settings(&mut m, &json!({"island":patch})).is_err());
+            assert_eq!(json!(m.settings), saved);
+        }
+        patch_settings(&mut m, &json!({"island":{"focus":null,"devices":null}})).unwrap();
+        assert!(m.settings.island.includes("b"));
+        assert!(m.settings.island.focus.is_none());
     }
 
     #[test]

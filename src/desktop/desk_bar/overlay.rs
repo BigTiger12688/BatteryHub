@@ -3,13 +3,14 @@
 mod layout;
 mod policy;
 mod surface;
+use super::shortcuts::Hotkey;
 use super::{Badge, Bar, Bounds, Runtime, Screen, screens};
 use batteryhub::{
     alerts::Severity,
     monitor::{GameOverlay, Monitor},
 };
 use layout::Frame;
-use policy::{Action, Content, Hotkey, Policy};
+use policy::{Action, Content, Policy};
 use std::{
     sync::{Mutex, atomic::Ordering},
     time::{Duration, Instant},

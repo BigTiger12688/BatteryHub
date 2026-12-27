@@ -1,0 +1,150 @@
+//! Exercise a real layered window without showing it on the user's desktop,
+//! capturing any input, changing the active desktop or sending keystrokes.
+use super::super::shortcuts::Hotkey;
+use super::*;
+use batteryhub::monitor::{GameOverlay, Monitor};
+use std::{
+    ptr::{null, null_mut},
+    thread,
+};
+use windows_sys::Win32::{
+    Foundation::RECT,
+    System::StationsAndDesktops::{
+        CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS,
+        DESKTOP_WRITEOBJECTS, SetThreadDesktop,
+    },
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
+    },
+};
+
+fn exercise() {
+    // SAFETY: all windows, positions and hotkeys below are owned by this worker.
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let before = GetForegroundWindow();
+        super::quick::verify_quick_window();
+        let mut m = Monitor::open(true);
+        m.settings.island.enabled = true;
+        m.devices = batteryhub::demo();
+        let desktop = Bounds {
+            x: 0,
+            y: 0,
+            w: 992,
+            h: 704,
+        };
+        let monitor = Screen {
+            id: "qa".into(),
+            name: "private".into(),
+            primary: true,
+            area: desktop,
+            work: desktop,
+            dpi: 120,
+            host: None,
+        };
+        for (i, edge) in ["top", "bottom", "left", "right"].into_iter().enumerate() {
+            for visibility in ["always", "edge", "events"] {
+                let c = &mut m.settings.island;
+                c.edge = edge.into();
+                c.visibility = visibility.into();
+                c.offset = [50, 0, 36, 100][i];
+                let through = visibility == "events";
+                c.interaction = if through { "through" } else { "hover" }.into();
+                c.shape = if i % 2 == 0 { "pill" } else { "notch" }.into();
+                let mut controller = Island {
+                    view: Some(Content::capture(&m, "en")),
+                    screen: Some(monitor.clone()),
+                    ..Default::default()
+                };
+                assert!(controller.position());
+                let g = controller.geometry.unwrap();
+                for t in [0., 0.16, 0.35, 0.5, 0.86, 1., 1., 0.61, 0.29, 0.] {
+                    assert!(
+                        controller.paint(t),
+                        "{edge} {visibility} {t} {:?}",
+                        std::io::Error::last_os_error()
+                    );
+                    if through && t == 0. {
+                        assert!(controller.surface.is_none());
+                        continue;
+                    }
+                    let win = controller.surface.as_ref().unwrap();
+                    let expected = absolute(desktop, g.at(t));
+                    let mut bounds = RECT::default();
+                    assert_ne!(GetWindowRect(win.handle, &mut bounds), 0);
+                    assert_eq!(
+                        (
+                            bounds.left,
+                            bounds.top,
+                            bounds.right - bounds.left,
+                            bounds.bottom - bounds.top
+                        ),
+                        (expected.x, expected.y, expected.w, expected.h)
+                    );
+                    assert_ne!(IsWindowVisible(win.handle), 0);
+                    let flags = GetWindowLongW(win.handle, GWL_EXSTYLE) as u32;
+                    let required =
+                        WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+                    assert_eq!(flags & required, required);
+                    assert_eq!(flags & WS_EX_TRANSPARENT != 0, through);
+                    assert_eq!(
+                        SendMessageW(win.handle, WM_MOUSEACTIVATE, 0, 0),
+                        MA_NOACTIVATE as isize
+                    );
+                    if through {
+                        assert_eq!(
+                            SendMessageW(win.handle, WM_NCHITTEST, 0, 0),
+                            HTTRANSPARENT as isize
+                        )
+                    }
+                    assert_eq!(GetForegroundWindow(), before)
+                }
+                let handle = controller.surface.as_ref().map(|s| s.handle);
+                controller.close();
+                if let Some(h) = handle {
+                    assert_eq!(IsWindow(h), 0)
+                }
+            }
+        }
+        // The key deliberately conflicts with our own reservation, never
+        // anyone else's. Test a retry and release, without synthesizing input.
+        const TEST_ID: i32 = 0x44BB;
+        assert_ne!(RegisterHotKey(null_mut(), TEST_ID, 7, 0x7A), 0);
+        let cfg = GameOverlay {
+            shortcut: Some("Ctrl+Alt+Shift+F11".into()),
+            ..Default::default()
+        };
+        let mut hot = Hotkey::default();
+        hot.update(Some(&cfg), false);
+        assert!(hot.conflict());
+        assert_ne!(UnregisterHotKey(null_mut(), TEST_ID), 0);
+        hot.update(Some(&cfg), true);
+        assert!(hot.bound());
+        drop(hot);
+        assert_ne!(RegisterHotKey(null_mut(), TEST_ID, 7, 0x7A), 0);
+        assert_ne!(UnregisterHotKey(null_mut(), TEST_ID), 0);
+    }
+}
+
+#[test]
+#[ignore = "requires an interactive Windows session with permission to create a private desktop"]
+fn island_window_and_shortcut_lifetimes() {
+    let name: Vec<_> = format!("BatteryHubIslandTest-{}\0", std::process::id())
+        .encode_utf16()
+        .collect();
+    let access = DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS;
+    // SAFETY: the desktop is private, no desktop switching rights requested.
+    let desktop = unsafe { CreateDesktopW(name.as_ptr(), null(), null(), 0, access, null()) };
+    assert!(!desktop.is_null(), "{:?}", std::io::Error::last_os_error());
+    let id = desktop as usize;
+    let result = thread::spawn(move || {
+        // SAFETY: desktop outlives the worker, which has no other UI.
+        assert_ne!(unsafe { SetThreadDesktop(id as _) }, 0);
+        exercise()
+    })
+    .join();
+    // SAFETY: all the worker's HWNDs have now been released.
+    assert_ne!(unsafe { CloseDesktop(desktop) }, 0);
+    result.unwrap()
+}

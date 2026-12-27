@@ -1,0 +1,47 @@
+.island-config {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  container: island / inline-size;
+}
+.island-config .personal-panel.game-fields {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.island-config .game-inline { display: flex; justify-content: space-between; gap: 12px; align-items: center }
+.island-config .game-inline > :first-child { min-width: 0; overflow-wrap: anywhere }
+.island-config .game-inline .switch { flex: none }
+.island-config .game-field > .mode-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(66px,100%),1fr)) }
+.island-config .game-field > .mode-buttons:has(> :nth-child(5)) {
+  display: flex; flex-wrap: wrap; height: auto;
+}
+.island-config .game-field > .mode-buttons:has(> :nth-child(5)) > .button { flex: 1 1 126px }
+.island-config .mode-buttons .button { width: 100%; white-space: normal; overflow-wrap: anywhere; min-width: 0; min-height: 32px; height: auto; padding: 7px 6px }
+.island-stage {
+  display: grid;
+  position: relative;
+  overflow: hidden;
+  grid-template-columns: minmax(0,1fr);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(ellipse 95% 105% at 10% 125%, color-mix(in srgb, var(--accent) 15%, transparent) 58%, transparent 58.4%),
+    radial-gradient(ellipse 110% 130% at 98% 126%, color-mix(in srgb, var(--accent) 13%, transparent) 64%, transparent 64.4%),
+    linear-gradient(135deg,var(--surface-secondary),color-mix(in srgb,var(--surface) 82%,var(--accent)));
+}
+.island-sample { width: fit-content; max-width: 100%; max-height: 100%; position: relative; line-height: 0 }
+.island-sample canvas { display: block; max-width: 100%; object-fit: contain }
+.island-stage:is([data-edge="left"],[data-edge="right"]) {
+  grid-template-columns: minmax(0,max-content);
+  align-items: start;
+}
+@container island (max-width: 585px) {
+  .island-config .personal-panel.game-fields { grid-template-columns: minmax(0,1fr); gap: 16px }
+  .island-config .personal-panel.game-fields > .game-field + .game-field {
+    border-top: 1px solid var(--separator); padding-top: 16px
+  }
+}
+@container island (max-width: 400px) {
+  .island-config .game-field > .mode-buttons { display: flex; flex-wrap: wrap }
+  .island-config .mode-buttons .button { flex: 1 1 76px }
+}

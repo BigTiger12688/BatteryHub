@@ -313,6 +313,21 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+pub(super) fn toggle(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main) = handle.get_webview_window("main")
+            && let Ok(hwnd) = main.hwnd()
+            // SAFETY: the window belongs to this application on this thread.
+            && unsafe { IsWindowVisible(hwnd.0) != 0 && IsIconic(hwnd.0) == 0 }
+        {
+            hide(&main.as_ref().window());
+        } else {
+            reveal(&handle, "open");
+        }
+    });
+}
+
 pub(super) fn reveal(app: &AppHandle, route: &str) {
     let handle = app.clone();
     let route = route.to_owned();

@@ -56,6 +56,11 @@
   font-size: 14px;
   line-height: 1.55;
 }
+.shortcut-list { align-self: start }
+.shortcut-row { border-top: 1px solid var(--separator); padding-top: 16px }
+.shortcut-row .game-inline { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.shortcut-row .game-inline strong { overflow-wrap: anywhere }
+.shortcut-row .switch { flex: none }
 .personal-panel .mode-buttons { align-self: flex-start }
 .personal-panel .mode-buttons .button { flex: 1 1 auto }
 .personal-panel .settings-title { padding: 0 }

@@ -54,6 +54,8 @@
 | 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
 | 🎨 **Card designer and 50 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
 | 🎮 **Game mode** | Keep monitoring with pop-ups paused. See a low-battery strip, check levels on demand or opt into a quiet sound. |
+| ⌨️ **Hold to check batteries** | Choose a screen and position in **Settings → Keyboard shortcuts**. Hold the keys to see your devices. Release to hide the list. Clicks pass through to the app underneath. |
+| 💊 **Dynamic Island** | Check batteries at the edge of your screen. Keep the island visible, tuck it away, show alerts only, or keep it in view while a selected device is low or charging. |
 | 🔊 **Alert sounds** | Choose built-in or imported sounds for each device and mode, or mute individual devices. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
 | 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |

@@ -98,6 +98,18 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 **Snow** is the default theme. Open **Settings → Themes** and select a theme to switch immediately. There are 25 light and 25 dark themes, with five pixel art themes in each group. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
 
+### Hold a shortcut to see batteries on your preferred screen
+
+1. Open **Settings → Keyboard shortcuts → Battery quick view**. Enable **Hold to view battery levels** and choose a combination that your games, apps and keyboard layout do not already use.
+2. Choose the primary screen or a specific monitor. Use the nine positions, then fine-tune the horizontal and vertical offsets. Set both to 50% to center the list. You can resize it and hide offline devices.
+3. Hold the keys to see the list. Release any of them to hide it. The list leaves focus and mouse clicks with the underlying app. It uses existing readings and cycles through pages if needed. Unplugging the selected monitor temporarily moves the list to the primary screen. Reconnect the monitor to restore its position.
+
+This shortcut also works in game mode. Some games in exclusive full screen cover desktop overlays. Try borderless mode or choose a second screen. Other desktop shortcuts pause in game mode or full screen.
+
+### Show Dynamic Island when you need it
+
+Open **Dynamic Island** below **Game mode** in the sidebar. Choose a screen, an edge and the devices to watch. To follow charging progress or catch a low battery, choose the corresponding visibility option. Only current readings from your selection keep the island visible. You can still receive short alerts for the events you enable.
+
 ## Alert sounds and game mode
 
 ### Choose sounds by alert type and device

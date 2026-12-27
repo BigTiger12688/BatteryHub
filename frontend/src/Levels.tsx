@@ -5,6 +5,7 @@ import { BatteryCard } from "./BatteryAlert"
 import { action, call, type Device, type Preference, type Levels, type Settings } from "./model"
 import { t } from "./i18n"
 import { stages } from "./thresholds"
+import { usePixelRatio } from "./pixelRatio"
 import { useDarkMode } from "./useAppTheme"
 export { deviceLevels, warningLabel } from "./thresholds"
 
@@ -15,26 +16,6 @@ function rasterSide(length: number) {
   return Number.isInteger(side) && side >= 16 && side <= 128 ? side : 0
 }
 export type MeterImage = Uint8ClampedArray<ArrayBuffer>
-
-// A WebView2 window may move to another monitor without a resize event.
-// Re-arm the resolution query after each change. Share one measurement per
-// palette instead of attaching listeners to its individual thumbnails.
-function usePixelRatio(track = true) {
-  const [ratio, setRatio] = useState(devicePixelRatio)
-  useEffect(() => {
-    if (!track) return
-    const media = matchMedia("(resolution: " + ratio + "dppx)")
-    const update = () => setRatio(devicePixelRatio)
-    media.addEventListener("change", update)
-    window.addEventListener("resize", update)
-    update()
-    return () => {
-      media.removeEventListener("change", update)
-      window.removeEventListener("resize", update)
-    }
-  }, [track, ratio])
-  return ratio
-}
 
 export const presetSize = 26
 export function useMeterSide(cssSize: number) {
