@@ -1,6 +1,6 @@
 use super::{
     Badge, Item, Surface,
-    screens::{Bounds, Screen},
+    screens::{Bounds, Host, Screen},
 };
 use batteryhub::monitor::DockPosition;
 use windows_sys::Win32::Foundation::POINT;
@@ -10,6 +10,53 @@ pub(super) struct Place {
     pub parent: isize,
     pub rect: Bounds,
     pub saved: DockPosition,
+}
+
+impl Place {
+    // A moving Explorer boundary must not push a row of unrelated devices.
+    // Rank previously docked children by whether their own slot is still
+    // usable, applying the same axis, host and clearance as actual placement.
+    pub fn displaced(&self, screens: &[Screen], buttons: &[(isize, Bounds)]) -> bool {
+        let Some(screen) = screens.iter().find(|s| s.matches(&self.saved.monitor)) else {
+            return true;
+        };
+        let Some(host) = screen.host.as_ref().filter(|h| h.hwnd == self.parent) else {
+            return true;
+        };
+        let bar = host.area;
+        let gap = (screen.dpi as i32 / 48).max(2);
+        let (start, end) = along(bar, self.rect);
+        let (left, right) = along(bar, bar);
+        start < left
+            || end > right
+            || controls(host, buttons).any(|r| {
+                let (a, b) = along(bar, r);
+                a < end + gap && b + gap > start
+            })
+    }
+}
+
+fn along(bar: Bounds, r: Bounds) -> (i32, i32) {
+    if bar.w >= bar.h {
+        (r.x, r.x + r.w)
+    } else {
+        (r.y, r.y + r.h)
+    }
+}
+
+fn controls<'a>(
+    host: &'a Host,
+    buttons: &'a [(isize, Bounds)],
+) -> impl Iterator<Item = Bounds> + 'a {
+    host.controls
+        .iter()
+        .copied()
+        .chain(
+            buttons
+                .iter()
+                .filter_map(|(id, b)| (*id == host.hwnd).then_some(*b)),
+        )
+        .filter(|r| host.area.overlaps(*r))
 }
 
 fn encode(offset: i32, travel: i32) -> u16 {
@@ -176,25 +223,9 @@ impl Target<'_> {
             let horizontal = bar.w >= bar.h;
             let (w, h) = Surface::for_screen(screen, false).fit(&item.badge);
             let (x, y) = goal(w, h);
-            let axis = |r: Bounds| {
-                if horizontal {
-                    (r.x, r.x + r.w)
-                } else {
-                    (r.y, r.y + r.h)
-                }
-            };
-            let busy = host
-                .controls
-                .iter()
-                .chain(
-                    self.buttons
-                        .iter()
-                        .filter_map(|(id, b)| (*id == host.hwnd).then_some(b)),
-                )
-                .chain(self.taken)
-                .filter(|b| bar.overlaps(**b))
-                .copied()
-                .map(axis)
+            let busy = controls(host, self.buttons)
+                .chain(self.taken.iter().copied().filter(|r| bar.overlaps(*r)))
+                .map(|r| along(bar, r))
                 .collect();
             let along = if horizontal {
                 nearest(bar.x, bar.w, w, x, busy, gap)
@@ -244,7 +275,6 @@ impl Target<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::screens::Host;
     use super::*;
 
     fn example() -> Item {
@@ -255,6 +285,86 @@ mod tests {
             badge: Badge::new(d, &Default::default()),
             anchor: None,
             floating: false,
+        }
+    }
+
+    #[test]
+    fn a_growing_taskbar_keeps_neighbours_and_releases_the_original_slot() {
+        for dpi in [96, 120, 144, 192, 240, 384] {
+            for vertical in [false, true] {
+                let strip = dpi as i32 / 2;
+                let area = Bounds {
+                    x: -1920,
+                    y: -1080,
+                    w: 1920,
+                    h: 1080,
+                };
+                let bar = if vertical {
+                    Bounds { w: strip, ..area }
+                } else {
+                    Bounds { h: strip, ..area }
+                };
+                let mut screen = Screen {
+                    id: "left".into(),
+                    name: "left".into(),
+                    primary: false,
+                    dpi,
+                    area,
+                    work: if vertical {
+                        Bounds {
+                            x: area.x + strip,
+                            w: area.w - strip,
+                            ..area
+                        }
+                    } else {
+                        Bounds {
+                            y: area.y + strip,
+                            h: area.h - strip,
+                            ..area
+                        }
+                    },
+                    host: Some(Host {
+                        hwnd: 7,
+                        area: bar,
+                        controls: vec![],
+                    }),
+                };
+                let dock = |s: &Screen, item: &Item, taken: &[Bounds]| {
+                    Target {
+                        screen: s,
+                        buttons: &[],
+                        taken,
+                    }
+                    .place(item, item.anchor.as_ref(), None, false)
+                };
+                let mut first = example();
+                let mut next = example();
+                first.anchor = Some(saved(&screen, Bounds { w: 0, h: 0, ..area }));
+                let a = dock(&screen, &first, &[]);
+                next.anchor = Some(a.saved.clone());
+                let b = dock(&screen, &next, &[a.rect]);
+                assert_eq!((a.parent, b.parent), (7, 7));
+                next.anchor = Some(b.saved.clone());
+                // XAML (Windows 11) and regular child HWNDs (Windows 10) must
+                // reserve the same gap and never reuse another display's x/y.
+                let screens = std::slice::from_ref(&screen);
+                assert!(!a.displaced(screens, &[(42, a.rect)]));
+                assert!(a.displaced(screens, &[(7, a.rect)]));
+                assert!(!b.displaced(screens, &[(7, a.rect)]));
+                screen.host.as_mut().unwrap().controls.push(a.rect);
+                let monitors = std::slice::from_ref(&screen);
+                assert!(
+                    next.priority(Some((&next, 1, &b)), monitors, &[])
+                        < first.priority(Some((&first, 0, &a)), monitors, &[]),
+                    "the app buttons cover only the first indicator at {dpi} DPI, vertical={vertical}"
+                );
+                assert_eq!(dock(&screen, &next, &[]).rect, b.rect);
+                let moved = dock(&screen, &first, &[b.rect]);
+                assert_eq!(moved.parent, 7);
+                assert!(!moved.rect.overlaps(a.rect) && !moved.rect.overlaps(b.rect));
+                screen.host.as_mut().unwrap().controls.clear();
+                assert_eq!(dock(&screen, &first, &[b.rect]).rect, a.rect);
+            }
         }
     }
 

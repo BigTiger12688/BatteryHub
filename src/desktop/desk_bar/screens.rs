@@ -250,9 +250,13 @@ pub(super) fn list(with_controls: bool) -> Vec<Screen> {
 // XAML taskbar buttons on Windows 11 share one full-width surface. Their
 // native placeholder windows do not describe the real occupied area.
 // Only fetch button rectangles, never application titles or contents.
-pub(super) fn buttons(hosts: &[isize]) -> Vec<(isize, Bounds)> {
+// Each successful host gets an entry, even when empty. An absent host could
+// not be read and must not be confused with a taskbar that gained space.
+pub(super) type ButtonAreas = Vec<(isize, Vec<Bounds>)>;
+
+pub(super) fn buttons(hosts: &[isize]) -> ButtonAreas {
     use windows::Win32::{Foundation::HWND as Handle, System::Com::*, UI::Accessibility::*};
-    unsafe fn read(hosts: &[isize]) -> windows::core::Result<Vec<(isize, Bounds)>> {
+    unsafe fn read(hosts: &[isize]) -> windows::core::Result<ButtonAreas> {
         let mut areas = vec![];
         // SAFETY: all COM objects are created, used and dropped on this MTA worker.
         unsafe {
@@ -271,24 +275,29 @@ pub(super) fn buttons(hosts: &[isize]) -> Vec<(isize, Bounds)> {
                 else {
                     continue;
                 };
-                for i in 0..items.Length()?.min(1024) {
-                    if let Ok(r) = items
-                        .GetElement(i)
-                        .and_then(|el| el.CachedBoundingRectangle())
-                        && r.right > r.left
-                        && r.bottom > r.top
-                    {
-                        areas.push((
-                            host,
-                            Bounds {
-                                x: r.left,
-                                y: r.top,
-                                w: r.right - r.left,
-                                h: r.bottom - r.top,
-                            },
-                        ));
-                    }
-                }
+                let Ok(count) = items.Length() else {
+                    continue;
+                };
+                let Ok(rects) = (0..count.min(1024))
+                    .map(|i| items.GetElement(i)?.CachedBoundingRectangle())
+                    .collect::<windows::core::Result<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let valid = rects
+                    .into_iter()
+                    .filter_map(|r| {
+                        let w = r.right.checked_sub(r.left)?;
+                        let h = r.bottom.checked_sub(r.top)?;
+                        (w > 0 && h > 0).then_some(Bounds {
+                            x: r.left,
+                            y: r.top,
+                            w,
+                            h,
+                        })
+                    })
+                    .collect();
+                areas.push((host, valid));
             }
         }
         Ok(areas)
@@ -345,6 +354,26 @@ mod tests {
                 controls: vec![],
             });
             assert_eq!(display.edge(), Some(edge));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Explorer and an active Windows desktop"]
+    fn read_taskbar_regions_without_opening_or_moving_any_windows() {
+        let screens = list(true);
+        let hosts: Vec<_> = screens
+            .iter()
+            .filter_map(|s| s.host.as_ref().map(|h| h.hwnd))
+            .collect();
+        assert!(!hosts.is_empty());
+        let results = buttons(&hosts);
+        for host in hosts {
+            let regions = results
+                .iter()
+                .find(|(id, _)| *id == host)
+                .expect("Explorer accessibility provider");
+            eprintln!("Taskbar reports {} usable button regions", regions.1.len());
+            assert!(regions.1.iter().all(|b| b.w > 0 && b.h > 0));
         }
     }
 

@@ -123,7 +123,12 @@ struct Item {
 }
 
 impl Item {
-    fn priority(&self, old: Option<(&Item, usize)>, screens: &[Screen]) -> (bool, usize, bool) {
+    fn priority(
+        &self,
+        old: Option<(&Item, usize, &Place)>,
+        screens: &[Screen],
+        buttons: &[(isize, Bounds)],
+    ) -> (bool, bool, bool, usize, bool) {
         // A badge temporarily displaced from another display cannot take
         // the slot of a resident. Place edited badges after unchanged ones
         // so enlarging one canvas only moves that badge.
@@ -132,13 +137,21 @@ impl Item {
             .as_ref()
             .is_some_and(|a| !screens.iter().any(|s| s.matches(&a.monitor)));
         let order = old
-            .filter(|(previous, _)| {
+            .filter(|(previous, _, _)| {
                 previous.anchor == self.anchor
                     && previous.floating == self.floating
                     && previous.badge.size(96, 1024) == self.badge.size(96, 1024)
             })
-            .map_or(usize::MAX, |(_, order)| order);
-        (missing, order, self.anchor.is_none())
+            .map_or(usize::MAX, |(_, order, _)| order);
+        let displaced =
+            !self.floating && old.is_some_and(|(_, _, place)| place.displaced(screens, buttons));
+        (
+            missing,
+            order == usize::MAX,
+            displaced,
+            order,
+            self.anchor.is_none(),
+        )
     }
 }
 
@@ -346,7 +359,7 @@ enum ButtonScan {
     Idle,
     Reading,
     Obsolete,
-    Ready(Vec<(isize, Bounds)>),
+    Ready(screens::ButtonAreas),
 }
 
 impl ButtonScan {
@@ -358,7 +371,13 @@ impl ButtonScan {
                 _ => Self::Idle,
             };
         } else if let Self::Ready(result) = self {
-            *areas = std::mem::take(result);
+            // UI Automation can fail for one monitor while another updates.
+            // Keep the last known controls only until that host reports again
+            // or a topology change makes its physical coordinates obsolete.
+            for (host, cells) in std::mem::take(result) {
+                areas.retain(|(id, _)| *id != host);
+                areas.extend(cells.into_iter().map(|r| (host, r)));
+            }
             *self = Self::Idle;
         }
     }
@@ -371,7 +390,7 @@ impl ButtonScan {
         true
     }
 
-    fn finish(&mut self, result: Vec<(isize, Bounds)>) {
+    fn finish(&mut self, result: screens::ButtonAreas) {
         *self = if matches!(self, Self::Reading) {
             Self::Ready(result)
         } else {
@@ -416,6 +435,9 @@ struct Entry {
     win: Window,
     item: Item,
     placement: Place,
+    // First successful automatic dock, kept in memory only. Temporary
+    // collisions and desktop fallbacks must not redefine this position.
+    home: Option<DockPosition>,
     order: usize,
 }
 
@@ -484,14 +506,17 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn update(&mut self, app: &AppHandle) {
+    // Return demand rather than the number of windows we happened to place.
+    // Explorer or a graphics mode change can leave the monitor list empty
+    // for a frame without sending another notification when it recovers.
+    fn update(&mut self, app: &AppHandle) -> bool {
         let mut desired = items(app);
         if desired.is_empty() {
             if let Some(key) = self.hover.take() {
                 on_badge(app, BadgeHover::Leave(key));
             }
             *self = Self::default();
-            return;
+            return false;
         }
         self.light = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
@@ -499,11 +524,16 @@ impl Desktop {
             .map_or(self.light, |v| v != 0);
         let screens = screens::list(true);
         let changed = screens != self.screens;
+        let moved = screens.len() != self.screens.len()
+            || screens
+                .iter()
+                .zip(&self.screens)
+                .any(|(a, b)| !same_drop_target(a, b));
         app.state::<Bar>()
             .buttons
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .collect(changed, &mut self.buttons);
+            .collect(moved, &mut self.buttons);
         if changed
             || self
                 .scanned
@@ -517,8 +547,11 @@ impl Desktop {
         // Retain allocation order on subsequent ticks. Sorting by the
         // device list again would undo collision resolution a second later.
         desired.sort_by_cached_key(|item| {
-            let previous = self.entries.get(&item.key).map(|e| (&e.item, e.order));
-            item.priority(previous, &self.screens)
+            let previous = self
+                .entries
+                .get(&item.key)
+                .map(|e| (&e.item, e.order, &e.placement));
+            item.priority(previous, &self.screens, &self.buttons)
         });
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
@@ -527,10 +560,7 @@ impl Desktop {
                 break;
             };
             let old = previous.remove(&item.key);
-            let prior = old
-                .as_ref()
-                .filter(|e| e.item.anchor.is_none() && e.placement.parent != 0)
-                .map(|e| e.placement.saved.clone());
+            let prior = old.as_ref().and_then(|e| e.home.clone());
             let anchor = item.anchor.as_ref().or(prior.as_ref());
             let screen = anchor
                 .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
@@ -571,6 +601,11 @@ impl Desktop {
                     continue;
                 }
             }
+            let home = if item.anchor.is_none() && !item.floating {
+                prior.or_else(|| (place.parent != 0).then(|| place.saved.clone()))
+            } else {
+                None
+            };
             taken.push(place.rect);
             self.entries.insert(
                 item.key.clone(),
@@ -578,10 +613,12 @@ impl Desktop {
                     win,
                     item,
                     placement: place,
+                    home,
                     order,
                 },
             );
         }
+        true
     }
 
     fn press(
@@ -779,7 +816,7 @@ fn run(app: AppHandle) {
         bar.thread.store(GetCurrentThreadId(), Ordering::Release);
     }
     let mut dirty = true;
-    let mut last = Instant::now();
+    let mut last: Option<Instant> = None;
     while !rt.stopped.load(Ordering::Acquire) {
         let mut notified = false;
         quick.check_release(&keys);
@@ -860,14 +897,13 @@ fn run(app: AppHandle) {
         let delay = if desktop.drag.is_some() {
             8
         } else {
-            if dirty || (!desktop.screens.is_empty() && last.elapsed() >= Duration::from_secs(1)) {
-                desktop.update(&app);
+            if dirty || last.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
+                last = desktop.update(&app).then(Instant::now);
                 bar.publish(&app, &desktop);
-                last = Instant::now();
                 dirty = false;
             }
             desktop.check_hover(&app);
-            if desktop.entries.is_empty() && desktop.screens.is_empty() {
+            if last.is_none() {
                 u32::MAX
             } else if desktop.hover.is_some() {
                 90
@@ -925,23 +961,59 @@ mod tests {
             assert!(areas.is_empty());
             assert!(!scan.start());
         }
-        scan.finish(old.clone());
+        scan.finish(vec![(7, vec![old[0].1])]);
         scan.collect(false, &mut areas);
         assert!(areas.is_empty());
         assert!(scan.start());
-        scan.finish(old);
+        scan.finish(vec![(7, vec![old[0].1])]);
         scan.collect(true, &mut areas);
         assert!(areas.is_empty());
         assert!(scan.start());
-        scan.finish(current.clone());
+        scan.finish(vec![(7, vec![current[0].1])]);
         assert!(!scan.start());
         scan.collect(false, &mut areas);
         assert_eq!(areas, current);
         assert!(scan.start());
         scan.collect(false, &mut areas);
         assert_eq!(areas, current);
+        scan.finish(vec![(7, vec![])]);
+        scan.collect(false, &mut areas);
+        assert!(areas.is_empty());
+    }
+
+    #[test]
+    fn only_the_affected_monitor_retains_buttons_when_a_lookup_fails() {
+        let old = Bounds {
+            x: 100,
+            y: 720,
+            w: 100,
+            h: 32,
+        };
+        let changed = Bounds { w: 150, ..old };
+        let other = Bounds {
+            x: -120,
+            y: 1040,
+            w: 80,
+            h: 40,
+        };
+        let mut areas = vec![(8, other), (7, old)];
+        let mut scan = ButtonScan::default();
+        assert!(scan.start());
+        scan.finish(vec![(7, vec![changed])]);
+        scan.collect(false, &mut areas);
+        assert!(areas.contains(&(7, changed)));
+        assert!(!areas.contains(&(7, old)));
+        assert!(areas.contains(&(8, other)));
+        let both = areas.clone();
+        assert!(scan.start());
         scan.finish(vec![]);
         scan.collect(false, &mut areas);
+        assert_eq!(areas, both);
+        assert!(scan.start());
+        scan.finish(vec![(8, vec![])]);
+        scan.collect(false, &mut areas);
+        assert_eq!(areas, vec![(7, changed)]);
+        scan.collect(true, &mut areas);
         assert!(areas.is_empty());
     }
 
@@ -1036,16 +1108,15 @@ mod tests {
                 taken: &[],
             }
             .place(item, item.anchor.as_ref(), None, false)
-            .rect
         };
-        let reserved = ideal(&resident);
-        assert!(!ideal(&small).overlaps(reserved));
-        assert!(ideal(&enlarged).overlaps(reserved));
-        assert!(ideal(&absent).overlaps(reserved));
+        let reserved = ideal(&resident).rect;
+        assert!(!ideal(&small).rect.overlaps(reserved));
+        assert!(ideal(&enlarged).rect.overlaps(reserved));
+        assert!(ideal(&absent).rect.overlaps(reserved));
         for (changed, previous) in [(&enlarged, &small), (&absent, &absent)] {
             assert!(
-                resident.priority(Some((&resident, 1)), monitors)
-                    < changed.priority(Some((previous, 0)), monitors)
+                resident.priority(Some((&resident, 1, &ideal(&resident))), monitors, &[])
+                    < changed.priority(Some((previous, 0, &ideal(previous))), monitors, &[])
             );
             let other = Target {
                 screen: &display,
@@ -1058,8 +1129,8 @@ mod tests {
             // The next poll must keep this allocation even if the other
             // badge was originally first in the overview.
             assert!(
-                resident.priority(Some((&resident, 0)), monitors)
-                    < changed.priority(Some((changed, 1)), monitors)
+                resident.priority(Some((&resident, 0, &ideal(&resident))), monitors, &[])
+                    < changed.priority(Some((changed, 1, &ideal(changed))), monitors, &[])
             );
         }
     }
