@@ -31,14 +31,26 @@ jobs:
       tree: ${{ steps.plan.outputs.tree }}
       windows: ${{ steps.plan.outputs.windows }}
     steps:
+      # Plan from both ends of the full diff, including deleted/renamed files.
+      # Keep history for multi-commit pushes without downloading old binaries.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          filter: blob:none
+      - name: Select checks and verify any matching PR
+        id: plan
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const mod = await import(require('node:url').pathToFileURL(process.cwd()+'/scripts/ci-plan.mjs').href)
+            await mod.decide({github,context,core})
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.plan.outputs.mode != 'content'
         with:
           node-version: 22
       - name: Parse PowerShell automation without executing it
+        if: steps.plan.outputs.mode != 'content'
         shell: pwsh
         run: |
           Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
@@ -47,14 +59,13 @@ jobs:
             if ($errors) { throw ($errors -join [Environment]::NewLine) }
           }
       - name: Test automation without publishing
+        if: steps.plan.outputs.mode != 'content'
         run: node --test scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
-      - name: Select checks and verify any matching PR
-        id: plan
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            const mod = await import(require('node:url').pathToFileURL(process.cwd()+'/scripts/ci-plan.mjs').href)
-            await mod.decide({github,context,core})
+      - name: Check driver inventory without building the app
+        if: steps.plan.outputs.inventory == 'true'
+        run: |
+          rustc --edition 2021 --test tests/driver_inventory.rs -o "$RUNNER_TEMP/driver-inventory"
+          "$RUNNER_TEMP/driver-inventory"
       - name: Build UI and embedded assets
         if: steps.plan.outputs.mode == 'web'
         run: |
@@ -73,6 +84,9 @@ jobs:
           VERIFIED: ${{ steps.plan.outputs.verified }}
         run: |
           echo "CI plan: **$MODE**" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$MODE" == "content" ]]; then
+            echo "No application build or tests needed. Site deployment is handled separately." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ -n "$VERIFIED" ]]; then
             echo "Same tree verified by [PR run $VERIFIED]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$VERIFIED)." >> "$GITHUB_STEP_SUMMARY"
           fi

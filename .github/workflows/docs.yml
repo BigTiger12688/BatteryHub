@@ -3,11 +3,19 @@ on:
   push:
     branches: [main]
     paths:
-      - 'README*.md'
+      - 'README.md'
+      - 'README.zh-CN.md'
       - 'docs/**'
-      - 'src/**/README*.md'
+      # Offline audit reports are not site sources. Keep linked assets and
+      # device examples covered for the site's link and file checks.
+      - '!docs/audits/**/*.md'
+      - '!docs/audits/**/*.py'
+      - '!docs/audits/**/*.csv'
+      - 'src/hid/README*.md'
+      - 'src/lang/README*.md'
       - 'skills/batteryhub/SKILL*.md'
       - 'scripts/docs/**'
+      - '!scripts/docs/social.html'
       - 'frontend/public/batteryhub.svg'
       - 'frontend/public/bigtiger.webp'
       - 'icons/128x128.png'

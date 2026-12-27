@@ -8,8 +8,8 @@ import {pathToFileURL} from "node:url"
 export function toolInput(path) {
   if (path.startsWith("src/"))
     return !/^src\/(?:desktop|shell_tray)(?:\/|\.rs$)|^src\/main\.rs$/.test(path) &&
-      !path.endsWith("/README.md")
-  return /^(?:Cargo\.(toml|lock)|build\.rs|rust-toolchain(?:\.toml)?|tauri\.conf\.json|scripts\/library_files\.rs|examples\/device_(?:request|trial)\.rs)$/.test(path) ||
+      !/\/README(?:\.[^/]+)?\.md$/.test(path)
+  return /^(?:Cargo\.(toml|lock)|build\.rs|rust-toolchain(?:\.toml)?|tauri\.conf\.json|windows-app\.manifest|frontend\/src\/StudioShapes\.json|scripts\/library_files\.rs|examples\/device_(?:request|trial)\.rs)$/.test(path) ||
     /^(?:\.cargo|device-library|icons|keys|capabilities|permissions)\//.test(path) ||
     /^docs\/custom-device\..+\.json$/.test(path)
 }

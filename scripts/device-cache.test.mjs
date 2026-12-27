@@ -13,9 +13,11 @@ test("key includes tool and library dependencies, not unrelated commits or deskt
   assert.match(key,/^device-tools-v3-Windows-X64-[a-f0-9]{64}$/)
   for (const file of ["src/hid/requests.rs","src/hid/custom.rs","build.rs","device-library/metadata.json",
     "device-library/rules/1234-ABCD.json","src/lang/labels.tsv","Cargo.lock","examples/device_trial.rs",
-    "scripts/library_files.rs","docs/custom-device.earbuds.json","keys/library.pub",".cargo/config.toml"])
+    "scripts/library_files.rs","docs/custom-device.earbuds.json","keys/library.pub",".cargo/config.toml",
+    "windows-app.manifest","frontend/src/StudioShapes.json","src/assist/guide.en.md"])
     assert.notEqual(toolKey(tree+"100644 blob "+sha+"\t"+file+"\0"),key,file)
-  for (const file of ["README.md","docs/development.md","frontend/src/Settings.tsx","src/desktop/view.rs",
+  for (const file of ["README.md","src/hid/README.en.md","src/lang/README.md","src/lang/README.en.md",
+    "CONTRIBUTORS.md",".all-contributorsrc","docs/development.md","frontend/src/Settings.tsx","src/desktop/view.rs",
     "src/shell_tray.rs","src/main.rs","scripts/device-request.mjs","scripts/device-trials.test.mjs"])
     assert.equal(toolKey(tree+"100644 blob "+sha+"\t"+file+"\0"),key,file)
   assert.throws(()=>toolKey(""),/Incomplete/)

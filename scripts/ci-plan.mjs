@@ -1,26 +1,45 @@
 import {execFileSync} from 'node:child_process'
 
-// A UI build includes the help pages and the standalone sponsor page.
-// setup-languages.tsv is read by Rust and affects the Windows installer.
+// Keep exemptions narrow. Rust, the UI and the standalone site all read files
+// outside their own directories. Unknown files still get application checks.
+const inventory = /^docs\/driver-(?:audio|bt|helper|input)\.tsv$/
+const siteOnly = new Set([
+  'language.js','share.js','build.mjs','check-downloads.mjs','indexnow.mjs',
+  'seo.mjs','share.mjs','store-packages.mjs','store-packages.json'
+])
+
 function classify(path) {
-  if (/^(?:README[^/]*\.md|NOTICE\.md|src\/(?:.*\/)?README[^/]*\.md|\.gitignore)$/.test(path)) return 'light'
+  if (/^(?:\.all-contributorsrc|(?:CONTRIBUTORS|CONTRIBUTING|NOTICE|CHANGELOG|CODE_OF_CONDUCT|SECURITY)\.md)$/.test(path)) return 'content'
+  if (/^(?:(?:src\/(?:.*\/)?|store\/)?README(?:\.[^/]+)?|skills\/batteryhub\/SKILL(?:\.[^/]+)?)\.md$/.test(path)) return 'content'
+  if (path === '.gitignore') return 'light'
   if (path.startsWith('docs/')) {
-    if (/^docs\/custom-device\.[^/]+\.json$/.test(path)) return 'check'
-    return /^docs\/(?:(?:help|faq)(?:\.[^/]+)?\.md|(?:screenshots-en\/)?(?:tray|notifications)[^/]*\.png)$/.test(path) ? 'web' : 'light'
+    if (inventory.test(path)) return 'light'
+    if (/^docs\/(?:custom-device\.[^/]+\.json|audits\/.*\/devices\.csv)$/.test(path)) return 'check'
+    if (/^docs\/(?:(?:help|faq)(?:\.[^/]+)?\.md|(?:tray|notifications)[^/]*\.png|screenshots-en\/(?:tray|notifications)\.png)$/.test(path)) return 'web'
+    if (/\.(?:md|png|svg|webp|jpe?g|gif)$/.test(path) || /^docs\/audits\/.*\/coverage-[^/]+\.csv$/.test(path)) return 'content'
+    if (/^docs\/audits\/.*\.py$/.test(path)) return 'light'
+    return 'check'
   }
-  if (path.startsWith('scripts/docs/')) return path.startsWith('scripts/docs/sponsor/') ? 'web' : 'light'
+  if (path.startsWith('scripts/docs/')) {
+    if (path.startsWith('scripts/docs/sponsor/')) return 'web'
+    // The download statistics tests import this module using the docs package.
+    const file=path.slice('scripts/docs/'.length)
+    return siteOnly.has(file) || /^[^/]+\.(?:css|html|md)$/.test(file) ? 'content' : 'light'
+  }
   if (path.startsWith('.github/')) {
+    if (/^\.github\/(?:[^/]+\.md|social-preview\.png|FUNDING\.yml|(?:DISCUSSION|ISSUE)_TEMPLATE\/[^/]+\.(?:md|ya?ml))$/.test(path)) return 'content'
     if (path.startsWith('.github/actions/') || /^\.github\/workflows\/(?:build|pr-updates)\.yml$/.test(path)) return 'check'
     if (/^\.github\/workflows\/device-(?:requests|data)\.yml$/.test(path)) return 'tools'
     return 'light'
   }
   if (/^scripts\/(?:store-submit|test-store-submit)\.ps1$/.test(path)) return 'light'
-  if (path.startsWith('skills/') || /^scripts\/(?:ci-plan(?:\.test)?|device-intake\.test|download-[^/]+|(?:winget|update-index)(?:\.test)?|sync-updates)\.mjs$/.test(path)) return 'light'
+  if (/^scripts\/(?:ci-plan(?:\.test)?|device-intake\.test|download-[^/]+|(?:winget|update-index)(?:\.test)?|sync-updates)\.mjs$/.test(path)) return 'light'
   const installer = /^(?:installer\/|third_party\/|icons\/|LICENSE$|tauri\.conf\.json$|frontend\/src\/setup-languages\.tsv$)/
   const setup = /^src\/desktop\/(?:login[./]|platform\/autostart\.rs|updates\.rs|setup\.rs|usb_installer\.rs)/
   const packaging = /^scripts\/(?:(?:package|portable|stage-library|test-installer)\.ps1|portable\.py)$/
   if (installer.test(path) || setup.test(path) || packaging.test(path)) return 'package'
-  if (/^frontend\/(?:src\/.*\.(?:ts|tsx|css)|public\/.*|index\.html)$/.test(path)) return 'web'
+  // Shared JSON palettes and shapes are compiled into Rust. Keep them on check.
+  if (/^frontend\/(?:src\/.*\.(?:ts|tsx|css)|public\/.*|tests\/.*\.mjs|(?:index|setup)\.html|vite\.config\.ts|tsconfig\.json)$/.test(path)) return 'web'
   if (/^device-library\/(?:metadata|rules\/[^/]+)\.json$/.test(path)) return 'library'
   if (/^scripts\/(?:device-[^/]+|library)\.mjs$/.test(path)) return 'tools'
   return 'check'
@@ -32,7 +51,8 @@ export function route(paths, event) {
   if (kinds.has('check') || (kinds.has('web') && (kinds.has('library') || kinds.has('tools')))) return 'check'
   if (kinds.has('library')) return 'library'
   if (kinds.has('tools')) return 'tools'
-  return kinds.has('web') ? 'web' : 'light'
+  if (kinds.has('web')) return 'web'
+  return kinds.has('light') ? 'light' : 'content'
 }
 
 const sha = /^[0-9a-f]{40}$/
@@ -56,6 +76,9 @@ export function plan(event, before, run = git) {
   }
   const mode = route(paths,event)
   const result = {mode,tree}
+  // These ledgers have a standalone std-only test. Full application checks
+  // already run it via cargo test. Keep it for mixed web/library pushes too.
+  if (!['check','package'].includes(mode) && paths.some(p => inventory.test(p))) result.inventory=true
   // A changed test harness, toolchain, or package must be checked on main.
   const harness = /^(?:\.github\/(?:actions|workflows)\/|scripts\/|\.cargo\/|Cargo\.|rust-toolchain|frontend\/package)/
   if (pr || mode !== 'check' || paths.some(p => harness.test(p))) return result
@@ -100,5 +123,6 @@ export async function decide({github,context,core}, result=plan(context.eventNam
   core.info('CI plan: '+mode+' for '+result.tree)
   core.setOutput('tree',result.tree)
   core.setOutput('mode',mode)
+  if (result.inventory) core.setOutput('inventory','true')
   core.setOutput('windows',String(['tools','library','check','package'].includes(mode)))
 }
