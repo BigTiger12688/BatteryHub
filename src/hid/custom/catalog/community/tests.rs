@@ -447,6 +447,30 @@ fn isolated_file_worker() {
             assert!(!a.key.starts_with("custom:"));
         }
         assert_eq!(native::device_key(pair, "hid:DA3C:E110"), "hid:DA3C:E110");
+        // Two unregistered products copied from the same stream template
+        // must not publish either other's reports or share the template's key.
+        let mut file = installed("3554:FB56");
+        let source = file["config"]["wireless"]["routes"][0]["key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut keys = std::collections::HashSet::from([source.clone()]);
+        for id in ["DA3C:E111", "DA3C:E112"] {
+            file["id"] = json!(id);
+            let plan = proposed(id, &file);
+            command("ruleInstall", save(&plan)).unwrap();
+            let pair = models::pair(id).unwrap();
+            let route = engine::config(id).wireless.unwrap().routes.remove(0);
+            assert!(route.stream.is_some());
+            let listener = route.device_key(pair, pair);
+            let inventory = Device {
+                key: source.clone(),
+                ..Default::default()
+            }
+            .with_product(pair);
+            assert_eq!(listener, inventory.key);
+            assert!(keys.insert(listener));
+        }
     } else {
         let pair = (0x1234, 0xABCD);
         let id = engine::key(pair);

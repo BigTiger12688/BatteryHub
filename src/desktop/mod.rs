@@ -300,8 +300,8 @@ fn poller(app: AppHandle, feed: Feed) {
                     next = next.min(normal_deadline)
                 }
             }
+            let resumed = feed == Feed::Standard && watch_input && wake.resumed();
             let changed = if feed == Feed::Standard {
-                let resumed = watch_input && wake.resumed();
                 let mut m = rt.guard();
                 let recovered = batteryhub::activity::changed() && m.reconcile_activity();
                 let expired = m.expire_sleep_holds(Utc::now().timestamp());
@@ -413,7 +413,25 @@ fn poller(app: AppHandle, feed: Feed) {
             }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => targets.map_or_else(
-                    || batteryhub::scan_inventory(|source| rt.guard().deferred_inventory(source)),
+                    || {
+                        // Only a normal timer scan can share a just-received
+                        // status packet. An explicit or event-driven probe must
+                        // still confirm the current hardware state.
+                        let regular = standard_anchor.is_some()
+                            && !force
+                            && !reconfigured
+                            && !device_changed
+                            && !windows_changed
+                            && links.is_empty()
+                            && !resumed
+                            && {
+                                let m = rt.guard();
+                                !m.needs_confirmation(Feed::Standard) && !m.needs_link_retry()
+                            };
+                        batteryhub::scan_inventory(regular, |source| {
+                            rt.guard().deferred_inventory(source)
+                        })
+                    },
                     |plan| plan.scan(),
                 ),
                 Feed::Scheduled => receivers.poll_changes(&plan, triggers),

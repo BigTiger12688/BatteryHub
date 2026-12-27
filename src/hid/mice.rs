@@ -739,6 +739,17 @@ impl Route {
         }
         result.or_else(|| self.link.as_ref()?.status(link?))
     }
+    // The listener and foreground inventory must agree before either one
+    // publishes a reading. A copied rule may still name the original key.
+    pub(super) fn device_key(&self, pair: ProductId, canonical: ProductId) -> String {
+        if self.key.contains(':') {
+            super::custom::native::device_key(pair, &self.key).into_owned()
+        } else {
+            let key = format!("{}:{}", self.key, engine::key(canonical));
+            super::custom::native::device_key(pair, &key).into_owned()
+        }
+    }
+
     fn run(
         &self,
         api: &HidApi,
@@ -762,24 +773,36 @@ impl Route {
                     .is_some_and(|[mask, v]| pair.1 & mask != v)
             });
         let wire = engine::report_by_id(id, &self.report)?;
+        let canonical = model.map_or(pair, |m| m.canonical);
+        let scoped = self.device_key(pair, canonical);
+        let recent = (!wired && self.feature.is_none() && self.feature_send != Some(true))
+            .then(|| super::power::recent(info, self, &wire, id, &scoped))
+            .flatten();
         let _batch = super::traffic::begin(info, 0, None, Some(id));
-        if !super::traffic::reserve() {
+        if recent.is_none() && !super::traffic::reserve() {
             return None;
         }
-        let scan = super::power::begin(info);
+        let shared = recent.is_some();
+        let scan = if shared {
+            None
+        } else {
+            super::power::begin(info)
+        };
         let reusable = self.feature.is_none()
             && self.feature_send != Some(true)
             && self.pairing.is_none()
             && !wire.request.is_empty();
         let mut paired = None;
-        let response = super::session::transaction(info, api, reusable, |d| {
-            let result = self.read(d, &wire, sz.2, wired, timeout)?;
-            if !super::traffic::denied()
-                && let Some(p) = &self.pairing
-            {
-                paired = p.identify(d, info, result.connected && !result.asleep);
-            }
-            Some(result)
+        let response = recent.or_else(|| {
+            super::session::transaction(info, api, reusable, |d| {
+                let result = self.read(d, &wire, sz.2, wired, timeout)?;
+                if !super::traffic::denied()
+                    && let Some(p) = &self.pairing
+                {
+                    paired = p.identify(d, info, result.connected && !result.asleep);
+                }
+                Some(result)
+            })
         });
         if super::traffic::denied() {
             return None;
@@ -788,12 +811,7 @@ impl Route {
             super::meter::result(info, 0, None);
             return None;
         };
-        let canonical = model.map_or(pair, |m| m.canonical);
-        s.key = if self.key.contains(':') {
-            self.key.clone()
-        } else {
-            format!("{}:{}", self.key, engine::key(canonical))
-        };
+        s.key = scoped;
         let mut product = product.as_str();
         if let Some(suffixes) = &self.trim_suffix {
             for suffix in suffixes {
@@ -814,7 +832,8 @@ impl Route {
             };
         }
         if let (Some(p), Some(name)) = (&self.pairing, paired) {
-            s.key = format!("{}:{}", p.prefix, super::opaque(name.as_bytes()));
+            let key = format!("{}:{}", p.prefix, super::opaque(name.as_bytes()));
+            s.key = super::custom::native::device_key(pair, &key).into_owned();
             s.name = name;
         }
         s.kind = self.kind.clone();
@@ -832,7 +851,12 @@ impl Route {
         if let Some(scan) = scan {
             scan.identify(&s, id);
         }
-        super::meter::result(info, 0, Some(&s));
+        if shared {
+            // The listener already counted this report and any physical writes.
+            crate::energy::observe(&s.key, crate::energy::Event::Skipped);
+        } else {
+            super::meter::result(info, 0, Some(&s));
+        }
         Some(s)
     }
 }

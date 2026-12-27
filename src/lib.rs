@@ -561,7 +561,7 @@ static CLI_SESSION: std::sync::OnceLock<std::sync::Mutex<CliSession>> = std::syn
 
 /// One-shot CLI scan, including devices with independent desktop timers.
 pub fn scan() -> Vec<Device> {
-    scan_impl(true, |source| {
+    scan_impl(ScanPass::All, |source| {
         CLI_SESSION
             .get()
             .map(|lock| {
@@ -576,7 +576,7 @@ pub fn scan() -> Vec<Device> {
 
 /// Desktop slow worker. Dedicated HID workers provide the fast readings.
 pub fn scan_slow() -> Vec<Device> {
-    scan_impl(false, |_| Vec::new())
+    scan_impl(ScanPass::Immediate, |_| Vec::new())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -602,8 +602,16 @@ impl InventorySource {
 
 /// Only consult the previous inventory on a worker failure. Never hold
 /// the desktop monitor lock during enumeration or I/O.
-pub fn scan_inventory(on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
-    scan_impl(false, on_failure)
+pub fn scan_inventory(
+    regular: bool,
+    on_failure: impl Fn(InventorySource) -> Vec<Device>,
+) -> Vec<Device> {
+    let pass = if regular {
+        ScanPass::Regular
+    } else {
+        ScanPass::Immediate
+    };
+    scan_impl(pass, on_failure)
 }
 
 /// Additional pass between two normal inventory deadlines. Carry untouched
@@ -698,9 +706,15 @@ impl FollowUp {
     }
 }
 
-fn scan_impl(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanPass {
+    All,
+    Immediate,
+    Regular,
+}
+fn scan_impl(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
     let start = std::time::Instant::now();
-    let devices = collect(all, on_failure);
+    let devices = collect(pass, on_failure);
     trace(&format!(
         "poll elapsed_ms={} devices={} fresh={} offline={}",
         start.elapsed().as_millis(),
@@ -710,8 +724,9 @@ fn scan_impl(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> 
     ));
     devices
 }
-fn collect(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
-    let hid = std::thread::spawn(|| hid::scan_focused(None));
+fn collect(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
+    let all = pass == ScanPass::All;
+    let hid = std::thread::spawn(move || hid::scan_pass(None, pass == ScanPass::Regular));
     let mut devices =
         windows_devices::try_scan().unwrap_or_else(|| on_failure(InventorySource::Windows));
     if all {

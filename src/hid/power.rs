@@ -52,6 +52,14 @@ pub(crate) fn conserve_power(quiet: &std::collections::BTreeSet<Pair>) {
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CHANNELS: Mutex<BTreeMap<Pair, Arc<Channel>>> = Mutex::new(BTreeMap::new());
+thread_local! {
+    // Each inventory has its own short-lived thread. Other scans and workers
+    // never inherit permission to reuse an observation.
+    static REGULAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(super) fn regular_inventory() {
+    REGULAR.set(true);
+}
 
 pub fn enable_power_events() {
     ENABLED.store(true, Ordering::Release);
@@ -81,8 +89,35 @@ struct Traffic {
     scanning: bool,
     finished: Option<Instant>,
     delivered: Option<Reading>,
+    // A stream report already given to the monitor can cover a nearby
+    // scheduled poll, but must never be issued as a second observation.
+    published: Option<(Instant, Reading)>,
 }
 pub(super) struct Scan(Arc<Channel>, Instant);
+pub(super) fn recent(
+    info: &DeviceInfo,
+    route: &mice::Route,
+    wire: &super::models::Wire,
+    rule: &str,
+    key: &str,
+) -> Option<Device> {
+    if !REGULAR.get() || route.stream.is_none() {
+        return None;
+    }
+    let pair = (info.vendor_id(), info.product_id());
+    let channel = CHANNELS.lock().ok()?.get(&pair)?.clone();
+    if channel.path != super::identity::cache_key(info)
+        || !channel.running()
+        || channel.plan.wire != *wire
+        || channel.plan.route != *route
+        || super::traffic::adaptive_limit(key, channel.plan.policy).is_none()
+    {
+        return None;
+    }
+    let d = channel.recent(rule, key, Instant::now())?;
+    channel.running().then_some(d)
+}
+
 pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
     let id = (info.vendor_id(), info.product_id());
     let channel = CHANNELS.lock().ok()?.get(&id)?.clone();
@@ -93,6 +128,7 @@ pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
         let mut traffic = channel.traffic.lock().ok()?;
         traffic.scanning = true;
         traffic.delivered = None;
+        traffic.published = None;
     }
     Some(Scan(channel, Instant::now()))
 }
@@ -127,12 +163,54 @@ impl Drop for Scan {
     }
 }
 impl Channel {
+    fn recent(&self, rule: &str, key: &str, now: Instant) -> Option<Device> {
+        // A stream carries one gauge. It cannot identify a new peer, replace
+        // an inventory of slots, or establish a link required by this route.
+        let route = &self.plan.route;
+        if route.pairing.is_some()
+            || route.ascii_name.is_some()
+            || route.merge == Some(true)
+            || route.sibling.is_some()
+            || (route.link.is_some() && !self.plan.requires_link())
+        {
+            return None;
+        }
+        let mut t = self.traffic.lock().ok()?;
+        if t.scanning || t.rule != rule || t.key.as_deref() != Some(key) {
+            return None;
+        }
+        let mut pending = self.sample.lock().ok()?;
+        let replayed = pending.is_none();
+        let (at, reading) = (*pending).or(t.published)?;
+        if now.checked_duration_since(at)? >= self.plan.fresh().min(Duration::from_secs(2))
+            || t.finished.is_some_and(|end| {
+                at.saturating_duration_since(end)
+                    <= Duration::from_millis(self.plan.stream.read_ms.into())
+            })
+        {
+            return None;
+        }
+        // Consume the handoff just once. A queued physical report retains
+        // its charge, voltage and alert bits. Already delivered data goes
+        // through Monitor's replay path, preserving the original timestamp.
+        *pending = None;
+        t.published = None;
+        let mut d = reading.device(String::new(), "", &route.kind, false);
+        d.replayed = replayed;
+        Some(d)
+    }
+
+    #[cfg(test)]
     fn take_report(&self) -> Option<(Instant, Reading)> {
-        let mut traffic = self.traffic.lock().ok()?;
+        self.take_locked(&mut *self.traffic.lock().ok()?)
+    }
+
+    fn take_locked(&self, traffic: &mut Traffic) -> Option<(Instant, Reading)> {
         if traffic.scanning {
             return None;
         }
         let (time, value) = self.sample.lock().ok()?.take()?;
+        traffic.published = None;
         // Both handles can see one USB reply. Compare the raw fields,
         // not the displayed (possibly calibrated) percentage. A changed
         // voltage or status must get through even on the same tick.
@@ -145,6 +223,43 @@ impl Channel {
             return None;
         }
         Some((time, value))
+    }
+
+    fn event(&self, id: Pair, devices: &[Device]) -> Option<Device> {
+        // Keep mailbox drain and publication atomic with respect to loss
+        // of link and foreground scans. Never restore a revoked receipt.
+        let mut t = self.traffic.try_lock().ok()?;
+        let (time, reading) = self.take_locked(&mut t)?;
+        if time.elapsed() > self.plan.fresh() || custom::configured(id.0, id.1) {
+            return None;
+        }
+        let mut matches = devices.iter().filter(|d| {
+            d.input_id == Some(id)
+                && crate::monitor::Feed::of(&d.key) == crate::monitor::Feed::Standard
+        });
+        let d = matches.next()?;
+        if matches.next().is_some()
+            || t.key.as_ref().is_some_and(|k| k != &d.key)
+            || !d.batteries.is_empty()
+            || !d.level.is_empty()
+            || self.identity != d.battery_identity
+        {
+            return None;
+        }
+        if d.live() && t.key.is_some() && t.finished.is_none_or(|end| time > end) {
+            t.published = Some((time, reading));
+        }
+        Some(refresh(d, reading))
+    }
+
+    fn invalidate_link(&self) {
+        if let Ok(mut traffic) = self.traffic.lock() {
+            traffic.delivered = None;
+            traffic.published = None;
+            if let Ok(mut pending) = self.sample.lock() {
+                pending.take();
+            }
+        }
     }
 
     fn independent(&self, now: Instant) -> Option<String> {
@@ -409,12 +524,7 @@ fn watch(
                         notify_link(id);
                     }
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
-                        if let Ok(mut traffic) = worker.traffic.lock() {
-                            traffic.delivered = None;
-                        }
-                        if let Ok(mut pending) = worker.sample.lock() {
-                            pending.take();
-                        }
+                        worker.invalidate_link();
                         // One negative reply may race a wake-up. Let the standard
                         // driver confirm a sustained loss, not a single frame.
                         if previous.is_some_and(|(_, up)| up)
@@ -665,29 +775,9 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
         if !w.running() || ignored(id.0, id.1) {
             continue;
         }
-        let Some((time, reading)) = w.take_report() else {
-            continue;
-        };
-        if time.elapsed() > w.plan.fresh() || custom::configured(id.0, id.1) {
-            continue;
+        if let Some(event) = w.event(*id, devices) {
+            rows.push(event);
         }
-        let mut matches = devices.iter().filter(|d| {
-            d.input_id == Some(*id)
-                && crate::monitor::Feed::of(&d.key) == crate::monitor::Feed::Standard
-        });
-        let Some(d) = matches.next() else { continue };
-        if matches.next().is_some()
-            || !w
-                .traffic
-                .lock()
-                .is_ok_and(|t| t.key.as_ref().is_none_or(|k| k == &d.key))
-            || !d.batteries.is_empty()
-            || !d.level.is_empty()
-            || w.identity != d.battery_identity
-        {
-            continue;
-        }
-        rows.push(refresh(d, reading));
     }
     rows
 }
@@ -1119,9 +1209,8 @@ mod tests {
         stream.decode(&down, t + PERIOD * 8);
         assert!(!stream.skip(t + PERIOD * 9));
     }
-    #[test]
-    fn listener_distinguishes_own_query_from_external_report() {
-        let channel = Arc::new(Channel {
+    fn test_channel() -> Channel {
+        Channel {
             plan: sample_stream().plan,
             attachment: Default::default(),
             identity: None,
@@ -1129,11 +1218,113 @@ mod tests {
             passive: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             sample: Mutex::default(),
-            traffic: Mutex::new(Traffic {
-                scanning: true,
-                ..Default::default()
-            }),
-        });
+            traffic: Mutex::default(),
+        }
+    }
+
+    #[test]
+    fn a_stream_can_cover_one_timer_without_inventing_a_second_measurement() {
+        let channel = test_channel();
+        let id = (0xda3c, 0xe107);
+        let key = "local-hid:DA3C:E107:rx:receiver";
+        let mut m = crate::monitor::Monitor::default();
+        let device = Device {
+            key: key.into(),
+            name: "Receiver".into(),
+            kind: "mouse".into(),
+            input_id: Some(id),
+            percent: 67,
+            ..Default::default()
+        };
+        m.accept(vec![device.clone()], 100);
+        let now = Instant::now();
+        let rule = "DA3C:E107";
+        *channel.traffic.lock().unwrap() = Traffic {
+            key: Some(key.into()),
+            rule: rule.into(),
+            ..Default::default()
+        };
+        let put = |at, v| *channel.sample.lock().unwrap() = Some((at, v));
+        let fresh = Reading::new(64, false).unwrap();
+        put(now, fresh);
+        let event = channel.event(id, &m.devices).unwrap();
+        assert!(!event.replayed);
+        assert!(m.receive_power(vec![event], 110).is_empty());
+        assert_eq!(m.devices[0].percent, 64);
+        assert!(channel.recent(rule, "rx:receiver", now).is_none());
+        assert!(channel.recent("old", key, now).is_none());
+        let mut same = channel.recent(rule, key, now).unwrap();
+        assert!(same.replayed);
+        same.key = key.into();
+        same.name = device.name.clone();
+        assert!(m.accept(vec![same], 111).is_empty());
+        assert_eq!(m.status()["devices"][0]["lastReadingAt"], 110);
+        assert!(m.devices[0].live());
+        assert!(channel.recent(rule, key, now).is_none());
+        // A newer frame in the mailbox supersedes a previously delivered one.
+        put(now, fresh);
+        assert!(channel.event(id, &m.devices).is_some());
+        put(now, Reading::new(63, true).unwrap().voltage(3890));
+        let new = channel.recent(rule, key, now).unwrap();
+        assert!(!new.replayed && new.charging);
+        assert_eq!((new.percent, new.millivolts), (63, 3890));
+        assert!(channel.event(id, &m.devices).is_none());
+        assert!(channel.recent(rule, key, now).is_none());
+    }
+
+    #[test]
+    fn handoff_stops_on_ambiguous_owner_link_loss_echo_or_expiry() {
+        let channel = test_channel();
+        let id = (0xda3c, 0xe110);
+        let key = "local-hid:DA3C:E110:rx:receiver";
+        let row = Device {
+            key: key.into(),
+            input_id: Some(id),
+            percent: 88,
+            ..Default::default()
+        };
+        let other = Device {
+            key: "rx:receiver".into(),
+            ..row.clone()
+        };
+        let now = Instant::now();
+        *channel.traffic.lock().unwrap() = Traffic {
+            key: Some(key.into()),
+            rule: "new".into(),
+            ..Default::default()
+        };
+        let put =
+            |at| *channel.sample.lock().unwrap() = Some((at, Reading::new(88, false).unwrap()));
+        let recent = |at| channel.recent("new", key, at);
+        put(now);
+        assert!(channel.event(id, std::slice::from_ref(&row)).is_some());
+        put(now);
+        assert!(channel.event(id, &[other.clone(), row.clone()]).is_none());
+        assert!(recent(now).is_none());
+        put(now);
+        assert!(channel.event(id, &[other]).is_none());
+        assert!(recent(now).is_none());
+        put(now);
+        assert!(channel.event(id, &[row]).is_some());
+        put(now);
+        channel.invalidate_link();
+        assert!(recent(now).is_none());
+        assert!(channel.take_report().is_none());
+        put(now);
+        assert!(recent(now + channel.plan.fresh()).is_none());
+        assert!(recent(now + Duration::from_secs(2)).is_none());
+        assert!(recent(now - Duration::from_millis(1)).is_none());
+        channel.traffic.lock().unwrap().scanning = true;
+        assert!(recent(now).is_none());
+        channel.traffic.lock().unwrap().scanning = false;
+        channel.traffic.lock().unwrap().finished = Some(now);
+        assert!(recent(now).is_none());
+    }
+
+    #[test]
+    fn listener_distinguishes_own_query_from_external_report() {
+        let channel = Arc::new(test_channel());
+        channel.traffic.lock().unwrap().scanning = true;
         let now = Instant::now();
         let scan = Scan(channel.clone(), now);
         let put =

@@ -380,8 +380,14 @@ pub fn scan() -> Vec<Device> {
     scan_focused(None).with_fallback(Vec::new)
 }
 pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
+    scan_pass(focus, false)
+}
+pub(crate) fn scan_pass(focus: Option<traffic::Focus>, regular: bool) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
     run_scan(&BUSY, Duration::from_secs(12), move |tx, deadline| {
+        if regular && focus.is_none() {
+            power::regular_inventory();
+        }
         traffic::focus(focus);
         traffic::inventory(deadline, Duration::from_secs(3));
         poll(tx)
