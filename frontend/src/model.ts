@@ -298,6 +298,7 @@ export type Device = {
   level: string
   detail: string
   charging: boolean
+  systemPower?: "battery" | "external" | "unknown"
   asleep: boolean
   cachedAt?: number
   readingState?: "current" | "lastKnown" | "unknown" | "disconnected"

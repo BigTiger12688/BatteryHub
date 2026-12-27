@@ -1,4 +1,9 @@
 export const personalizationLabels = {
+  "多块电池由 Windows 汇总。这里直接显示系统电量，不做二次校准。": "Windows combines multiple batteries. BatteryHub displays the system reading without further calibration.",
+  "本机电池": "System battery",
+  "已接通电源": "Plugged in",
+  "电池供电": "On battery",
+  "电源状态未知": "Power source unknown",
   "申请编号或链接（可选）": "Issue number or link (optional)",
   "规则已保存。请在设备总览中核对实际电量。": "Rule saved. Check the actual battery level on the dashboard.",
   "回到原申请反馈结果": "Report results on the original issue",

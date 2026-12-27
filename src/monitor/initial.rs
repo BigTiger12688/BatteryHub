@@ -36,7 +36,7 @@ fn confirmed(
 
 pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, now: i64) -> Pending {
     let mut waiting = Pending::new();
-    if !d.live() || d.replayed || d.voltage_only {
+    if !d.live() || d.replayed || d.voltage_only || d.key == crate::windows_devices::host::KEY {
         return waiting;
     }
     // A previously withheld zero becomes a first real sample on independent

@@ -35,7 +35,8 @@ import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { type Settings, type Snapshot, call, action, refreshShortcut } from "./model"
 import { t, prepare, localizeMessage } from "./i18n"
-import { Overview } from "./Devices"
+import { Overview, status } from "./Devices"
+import { deviceLevels } from "./Levels"
 import { CapturePage as CaptureView } from "./DeviceCapture"
 import { DeviceLibrary as LibraryView } from "./Library"
 import { Details } from "./Details"
@@ -462,7 +463,7 @@ function App() {
       </main>
       {studied && !chosen && request === undefined && (
         <Analysis key={studied.key} d={studied} close={() => analyze("")} record={snap.settings.record}
-          subtitle={studied.via + " · " + t(studied.live ? "已连接" : studied.asleep ? "休眠" : "未连接")} />
+          subtitle={studied.via + " · " + status(studied, deviceLevels(studied, snap.settings))} />
       )}
       <ContextMenu analyze={analyze} snap={snap} refresh={refresh} busy={busy} route={route} inspect={setInspect}
         history={history} notify={tell} />

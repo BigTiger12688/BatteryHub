@@ -11,6 +11,8 @@
 3. Find the device card and check its name and battery level. Some earbuds report separate levels for the left earbud, right earbud and charging case.
 4. If the device is missing, clear your search and check Hidden and Offline. For a USB receiver, try Custom devices next.
 
+**System battery.** On a Windows laptop, tablet or handheld with a built-in battery, the Dashboard shows the combined level reported by Windows. No profile is needed. The card shows **Charging** only when Windows reports active charging. At a charge limit such as 80%, it shows **Plugged in**. Time on external power does not count toward estimated time on battery.
+
 ### Check battery levels from the taskbar
 
 Hover over the combined icon to see the list of devices in the tray. Click it for the Dashboard. Individual icons show details for their own devices. If an icon is missing, expand the hidden icons near the clock.

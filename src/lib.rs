@@ -109,6 +109,10 @@ pub struct Device {
     pub level: String,
     pub detail: String,
     pub charging: bool,
+    /// AC presence is independent of charging. Some systems hold at a
+    /// configured charge ceiling for hours while drawing external power.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_power: Option<windows_devices::host::Supply>,
     /// Independent charge-complete indication for a single battery. Never
     /// derive this from a percentage, voltage or the top bar of a gauge.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -198,6 +202,7 @@ impl Default for Device {
             level: String::new(),
             detail: String::new(),
             charging: false,
+            system_power: None,
             full: false,
             full_signal: false,
             inferred_full: false,
@@ -248,6 +253,11 @@ pub mod windows_devices;
 pub mod monitor;
 
 impl Device {
+    pub(crate) fn discharge_unconfirmed(&self) -> bool {
+        use windows_devices::host::Supply;
+        !self.charging && matches!(self.system_power, Some(Supply::External | Supply::Unknown))
+    }
+
     pub(crate) fn deferred(key: String) -> Self {
         Self {
             key,
@@ -707,6 +717,7 @@ fn collect(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Ve
     if all {
         devices.extend(crate::hid::poll_scheduled());
         devices.extend(crate::hid::custom::poll());
+        devices.extend(windows_devices::host::read().unwrap_or_default());
     }
     let hid = hid.join().unwrap_or_default();
     // Finish potentially blocking I/O before validating the HID snapshot.

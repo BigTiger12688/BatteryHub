@@ -366,6 +366,26 @@ impl History {
         if now < series.last_reading() || now < series.model_start {
             return false;
         }
+        if device.discharge_unconfirmed() {
+            // Plugged in at a charge ceiling (or unknown AC state) is not
+            // measured discharge. Keep chart values but block both the
+            // online model and chart replay from counting time on mains.
+            let boundary = series.pause();
+            series.break_measurement();
+            let sample = series.samples.back().is_none_or(|p| {
+                now > p.time && (boundary || p.percent != device.percent || now - p.time >= 1800)
+            });
+            if sample {
+                series.samples.push_back(Point {
+                    time: now,
+                    percent: device.percent,
+                    charging: false,
+                    gap: true,
+                });
+                self.trim(now);
+            }
+            return boundary || sample;
+        }
         if series
             .last_observed
             .is_some_and(|last| now - last.time > MAX_GAP)
@@ -466,6 +486,7 @@ impl History {
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
             (series.awaiting_sample && elapsed > 0)
+                || (device.system_power.is_some() && elapsed > 0 && series.interrupted)
                 || elapsed >= 1800
                 || (!device.charging && elapsed >= 600 && last.percent - device.percent >= 3)
                 || (!device.charging && elapsed >= 60 && device.percent - last.percent >= 5)

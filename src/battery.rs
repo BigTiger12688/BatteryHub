@@ -788,6 +788,43 @@ impl Tracker {
             }
         }
     }
+    fn record_system_gauge(&mut self, d: &Device, now: i64) {
+        // Windows aggregates the computer's packs. Record the exact gauge for
+        // analysis, skipping the peripheral calibration and smoothing pipeline.
+        let idle = d.discharge_unconfirmed();
+        if idle {
+            self.study.pause(&d.key, false);
+        }
+        let sample = Sample {
+            time: now,
+            raw: d.percent,
+            mv: 0,
+            charging: d.charging,
+            rejected_curve: None,
+            base_curve: None,
+            local_delta: None,
+            hardware_low: false,
+            rebased: false,
+            candidate: d.percent,
+            display: d.percent,
+            reason: Reason::Report,
+            phase: if d.charging {
+                learning::Phase::Charging
+            } else {
+                learning::Phase::Idle
+            },
+            calibrated: false,
+            voltage_only: false,
+        };
+        self.study
+            .stats(&d.key, "", "Percent", now)
+            .record(sample, String::new(), String::new());
+        // Do not include time spent on AC at a charge limit in discharge rates.
+        if idle {
+            self.study.pause(&d.key, false);
+        }
+    }
+
     pub fn adjust(&mut self, d: &mut Device, now: i64) {
         if d.key.is_empty() {
             return;
@@ -795,6 +832,12 @@ impl Tracker {
         if !d.live() {
             if !d.replayed {
                 self.interrupt(d);
+            }
+            return;
+        }
+        if d.key == crate::windows_devices::host::KEY {
+            if !d.replayed {
+                self.record_system_gauge(d, now);
             }
             return;
         }

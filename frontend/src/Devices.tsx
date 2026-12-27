@@ -77,6 +77,11 @@ export function status(d: Device, levels: Levels, compact = false) {
   if (d.inferredFull) return t("可能已充满")
   if (d.full) return t("已充满")
   if (d.charging) return t("充电中")
+  if (d.systemPower && d.percent > levels[0]) {
+    if (d.systemPower === "external") return t("已接通电源")
+    if (d.systemPower === "battery") return t("电池供电")
+    return t("电源状态未知")
+  }
   if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
@@ -87,7 +92,7 @@ function color(d: Device, low: number) {
   return lowReading(d, low) ? "critical" : "normal"
 }
 function Connection({ d }: { d: Device }) {
-  const Icon = /bluetooth|^bt|ble/i.test(d.via) ? Bluetooth : /usb|hid/i.test(d.via) ? Usb : Radio
+  const Icon = d.systemPower ? Laptop : /bluetooth|^bt|ble/i.test(d.via) ? Bluetooth : /usb|hid/i.test(d.via) ? Usb : Radio
   return d.via ? (
     <span className="via">
       <Icon size={14} aria-hidden />
@@ -357,7 +362,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         const percent = target === "overview" || settings.hover_percent !== false
         let level = known && (percent || stateLabel(d.level)) ? reading : ""
         if (!level && current && known) {
-          level = d.charging || d.full || d.inferredFull || d.hardwareLow || lowReading(d, limits[0])
+          level = d.systemPower || d.charging || d.full || d.inferredFull || d.hardwareLow || lowReading(d, limits[0])
             ? status(d, limits) : t("正常")
         }
         return [level, health, voltage].filter(Boolean).join(" · ")

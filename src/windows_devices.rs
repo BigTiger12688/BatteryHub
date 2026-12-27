@@ -7,6 +7,7 @@ mod controllers;
 mod earbuds;
 mod gatt;
 mod generic;
+pub mod host;
 mod parts;
 mod phonelink;
 pub(crate) mod pnp;

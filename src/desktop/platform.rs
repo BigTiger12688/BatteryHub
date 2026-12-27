@@ -95,6 +95,7 @@ fn startup_invalidation_never_waits_for_a_probe_or_pairs_it_with_a_different_pat
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const DEVICES_CHANGED: u32 = WM_APP + 6;
+const POWER_CHANGED: u32 = WM_APP + 7;
 const DISPLAY_TIMER: usize = 0x42484450;
 /// Keep the whole window, including the drag and resize areas, in one
 /// native clipping region. Older Windows versions ignore these DWM hints.
@@ -491,6 +492,42 @@ fn repeated_tray_launch_sends_nothing_but_shortcuts_select_the_requested_page() 
     }
 }
 
+#[test]
+#[ignore = "requires a live Windows user session"]
+fn probe_local_windows_power_registration() {
+    // SAFETY: A private, message-only window with the stock STATIC procedure.
+    // Exercise the real registration handles and our routing without changing
+    // the power plan or emitting messages to other applications.
+    unsafe {
+        let hwnd = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!hwnd.is_null());
+        let guards = super::host_power::Notifications::register(hwnd);
+        assert!(guards.complete());
+        let mut msg = MSG::default();
+        for kind in [PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE] {
+            assert_eq!(controller(hwnd, WM_POWERBROADCAST, kind as usize, 0), 1);
+            assert_ne!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
+            assert_eq!(msg.message, POWER_CHANGED);
+            assert_eq!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
+        }
+        drop(guards);
+        assert_ne!(DestroyWindow(hwnd), 0);
+    }
+}
+
 /// Window activation, --quit and device arrival work even with the UI hidden.
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Display broadcasts arrive synchronously, often in a burst while Explorer
@@ -502,8 +539,19 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         // SAFETY: an HWND-scoped timer carries no borrowed pointer or callback.
         unsafe { SetTimer(hwnd, DISPLAY_TIMER, 180, None) };
     }
-    if msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize {
-        batteryhub::hid::resume_inventory();
+    if msg == WM_POWERBROADCAST
+        && matches!(
+            w as u32,
+            PBT_APMRESUMEAUTOMATIC | PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE
+        )
+    {
+        if w == PBT_APMRESUMEAUTOMATIC as usize {
+            batteryhub::hid::resume_inventory();
+        }
+        // SAFETY: only a private signal, never forward a borrowed power pointer.
+        unsafe {
+            PostMessageW(hwnd, POWER_CHANGED, 0, 0);
+        }
         return 1;
     }
     // SendMessage bypasses GetMessage. Queue the installer's synchronous exit
@@ -695,6 +743,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
         }
         let mut sources = batteryhub::activity::Sources::default();
         let _inventory = (!demo).then(batteryhub::hid::watch_inventory);
+        let notifications = (!demo).then(|| host_power::Notifications::register(window));
         if !demo {
             register_activity(window);
         }
@@ -727,6 +776,9 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                         battery_alerts::display_changed(&handle);
                     });
                 }
+                POWER_CHANGED if !demo && msg.hwnd == window => {
+                    app.state::<Runtime>().host_power.signal();
+                }
                 DEVICES_CHANGED => {
                     // Device broadcasts also cover unrelated Windows hardware.
                     // They must not override backoff or force a fresh HID sweep.
@@ -739,6 +791,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 }
             }
         }
+        drop(notifications);
         DestroyWindow(window);
     });
 }

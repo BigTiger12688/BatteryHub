@@ -168,8 +168,10 @@ export function Details({
                     )}
                   </div>
                 ) : null}
-                <EnergyDetails energy={d.energy} access={d.hidAccess} saved={d.pref.query_mode} draft={pref.query_mode}
-                  disabled={busy} change={query_mode => patch({ query_mode })} />
+                {d.systemPower
+                  ? <p className="text-xs text-muted">{t("多块电池由 Windows 汇总。这里直接显示系统电量，不做二次校准。")}</p>
+                  : <EnergyDetails energy={d.energy} access={d.hidAccess} saved={d.pref.query_mode} draft={pref.query_mode}
+                      disabled={busy} change={query_mode => patch({ query_mode })} />}
                 {d.reception && <ReceptionInfo data={d.reception} kind={d.kind} />}
                 <div className="grid grid-cols-[1.65fr_1fr] gap-3">
                   <label className="field">

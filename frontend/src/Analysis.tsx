@@ -234,6 +234,8 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
   const info = !record ? t("需先开启电量记录。")
     : f?.reason === "scale" ? t("仅有电量档位，无法估算时间")
     : f?.reason === "offline" ? t("暂无读数")
+    : f?.reason === "externalPower" ? t("已接通电源")
+    : f?.reason === "unknownPower" ? t("电源状态未知")
     : f?.reason === "full" ? ""
     : f?.reason === "changed" ? t("近期耗电速度已变化")
     : f?.trend?.stage === "changed" && !f.charging ? t("近期耗电速度已变化")
@@ -456,7 +458,7 @@ export function Analysis({
                             ))}
                           </div>
                           <div className="an-evidence">
-                            <Metric name={t("读数来源")} value={s.calibrated || s.voltageOnly ? t("电压校准") : t("实机读数")} />
+                            <Metric name={t("读数来源")} value={d.systemPower ? "Windows" : s.calibrated || s.voltageOnly ? t("电压校准") : t("实机读数")} />
                             {s.rejectedCurve != null && (
                               <Metric name={t("电压校准") + " · " + t("未使用")} value={s.rejectedCurve + "%"} />
                             )}
@@ -473,7 +475,7 @@ export function Analysis({
                               </b>
                               {s.phase !== "confirmed" && s.phase !== "settling" && (
                                 <p>
-                                  {explanation(s)}
+                                  {d.systemPower ? t("多块电池由 Windows 汇总。这里直接显示系统电量，不做二次校准。") : explanation(s)}
                                   {s.display !== s.candidate && " · " + t("暂时保留上次读数")}
                                 </p>
                               )}
@@ -483,7 +485,7 @@ export function Analysis({
                         </div>
                         {!pinned && <Prediction forecast={series.forecast} record={record} />}
                         <div className="an-line an-title">
-                          <h3>{t("自动学习")}</h3>
+                          <h3>{d.systemPower ? t("本机电池") : t("自动学习")}</h3>
                           <span>
                             {t("有效采样")} · {series.samples.toLocaleString(dateLocale())}
                           </span>
@@ -505,15 +507,15 @@ export function Analysis({
                             <Timer />
                             <Metric name={t("采样间隔")} value={sec(series.medianSampleSec)} />
                           </div>
-                          {series.gauge && <div><Activity/><Metric name={t("原始电量")} value={({
+                          {!d.systemPower && series.gauge && <div><Activity/><Metric name={t("原始电量")} value={({
                             voltageOnly:t("仅电压"),ordinal:t("格数")+" / "+t("状态码"),coarse:t("分档百分比"),
                             unstable:t("波动较大"),supported:t("原始电量")+" ✓",conflict:t("电压校准")+" ✓"
                           } as Record<string,string>)[series.gauge]??t("样本不足")}/></div>}
-                          {series.calibration && <>
+                          {!d.systemPower && series.calibration && <>
                             <div><Activity/><Metric name={t("优先来源")} value={sourceLabel(series.calibration.preferredSource)}/></div>
                             {s.mv>0 && <div><Activity/><Metric name={t("曲线来源")} value={provenance(series.calibration.curveSource)}/></div>}
                           </>}
-                          {series.anchors && <>
+                          {!d.systemPower && series.anchors && <>
                             <div><Activity/><Metric name={t("校准学习")} value={series.calibration?.learning===false?t("已停用"):series.anchors.winner?sourceLabel(series.anchors.winner):series.adaptive?adaptiveLabel(series.adaptive.state):t("样本不足")}/></div>
                             <div><BatteryCharging/><Metric name={t("设备确认充满")} value={"×"+series.anchors.full}/></div>
                             <div><BatteryMedium/><Metric name={t("硬件低电信号")} value={"×"+series.anchors.low}/></div>
@@ -569,14 +571,14 @@ export function Analysis({
                               </div>
                             </>
                           )}
-                          {numeric && !s.voltageOnly && (
+                          {!d.systemPower && numeric && !s.voltageOnly && (
                             <div>
                               <TrendingUp />
                               <Metric name={t("满格后回落")} value={series.falseTops} />
                             </div>
                           )}
                         </div>
-                        <details>
+                        {!d.systemPower && <details>
                           <summary>
                             {t("更多特征")}
                             <ChevronDown size={15} />
@@ -605,8 +607,8 @@ export function Analysis({
                               <Metric key={i} name={t("未充电时回升") + " · " + fields[i]} value={n} />
                             ),
                           )}
-                        </details>
-                        {series.adaptive && <RangeEvidence data={series.adaptive}/>}
+                        </details>}
+                        {!d.systemPower && series.adaptive && <RangeEvidence data={series.adaptive}/>}
                         {!!series.anchors?.events.length && <details>
                           <summary>{t("校准学习")} · {t("采样记录")} ({series.anchors.events.length})</summary>
                           {[...series.anchors.events].reverse().map(a=><div key={a.at} className="py-2 border-b border-separator">

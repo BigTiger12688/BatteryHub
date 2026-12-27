@@ -361,6 +361,28 @@ async function checkStudioHelp(page) {
   await article.getByRole("button",{name:"Why does one device appear twice?"}).waitFor()
 }
 
+async function checkHostBattery(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(() => window.setDeviceState(1, {
+    key:"windows:system-battery", name:"本机电池", title:"本机电池", via:"Windows",
+    kind:"laptop", icon:"laptop", percent:80, charging:false, systemPower:"external",
+  }))
+  const tile = page.locator('.tile-inner[data-device-key="windows:system-battery"]')
+  const state = tile.locator(".state")
+  await state.filter({hasText:"已接通电源"}).waitFor()
+  assert.equal(await state.locator(".lucide-zap").count(), 0)
+  await page.evaluate(() => window.setDeviceState(1, {systemPower:"battery"}))
+  await state.filter({hasText:"电池供电"}).waitFor()
+  await page.evaluate(() => window.setDeviceState(1, {percent:0}))
+  await state.locator(".lucide-circle-alert").waitFor()
+  await page.evaluate(() => window.setDeviceState(1, {percent:47, systemPower:"external", charging:true}))
+  await state.filter({hasText:"充电中"}).waitFor()
+  await tile.click()
+  await page.getByText("多块电池由 Windows 汇总。", {exact:false}).waitFor()
+  assert.equal(await page.getByText("通信与节能", {exact:true}).count(), 0)
+}
+
 async function checkEditorEntry(page, target) {
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await page.goto("http://127.0.0.1/index.html")
@@ -3453,6 +3475,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await personalization(page)
       await checkDirectCards(page)
       await checkCellLayers(page)
+      await checkHostBattery(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       await checkStandaloneImport(page)

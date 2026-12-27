@@ -375,6 +375,14 @@ impl History {
             f.reason = "offline";
             return f;
         }
+        if d.discharge_unconfirmed() {
+            f.reason = if d.system_power == Some(crate::windows_devices::host::Supply::External) {
+                "externalPower"
+            } else {
+                "unknownPower"
+            };
+            return f;
+        }
         let series = self.series.get(&part_id(&d.key, part));
         if let Some(t) = series.and_then(|s| s.trend.as_ref())
             && t.is_ordinal()
@@ -722,7 +730,7 @@ impl Series {
         self.cycles.freeze(slot, &f, now);
     }
 
-    fn break_measurement(&mut self) {
+    pub(super) fn break_measurement(&mut self) {
         if let Some(t) = &mut self.trend {
             t.pause(false);
         }

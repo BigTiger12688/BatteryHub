@@ -8,6 +8,7 @@ mod desk_bar;
 mod display;
 mod fonts;
 mod game;
+mod host_power;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
 mod platform;
@@ -51,6 +52,7 @@ struct Runtime {
     game_epoch: AtomicU64,
     budget_revision: AtomicU64,
     pollers: Mutex<Vec<thread::Thread>>,
+    host_power: host_power::Wake,
     idle: Mutex<batteryhub::idle::Watcher>,
     launch_history: bool,
 }
@@ -120,6 +122,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     match action {
         "exit" => {
             state.stopped.store(true, Ordering::Release);
+            state.host_power.signal();
             state.guard().close();
             app.exit(0);
         }
@@ -127,6 +130,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             batteryhub::hid::invalidate_inventory();
             batteryhub::hid::traffic::manual_refresh();
             state.manual.fetch_add(1, Ordering::Relaxed);
+            state.host_power.signal();
             state.wake_pollers();
             let _ = app.emit("changed", ());
         }
@@ -413,6 +417,7 @@ fn poller(app: AppHandle, feed: Feed) {
                     |plan| plan.scan(),
                 ),
                 Feed::Scheduled => receivers.poll_changes(&plan, triggers),
+                Feed::SystemPower => unreachable!("system power has a separate listener"),
                 Feed::Custom => {
                     // Snapshot only keys; never hold the monitor lock over USB I/O.
                     let known = rt
@@ -488,7 +493,7 @@ fn poller(app: AppHandle, feed: Feed) {
             };
             normal_deadline = start + base;
             next = match feed {
-                Feed::Standard => unreachable!(),
+                Feed::Standard | Feed::SystemPower => unreachable!(),
                 // Opening and foreground deferral move each receiver's clock.
                 // Keep the fallback scan from running just before its send is due.
                 Feed::Scheduled => receivers.next_due_after(start, Instant::now() + gap, &plan),
@@ -611,7 +616,13 @@ fn snapshot_data(
             }
             row["pendingReading"] = d.pending_until.is_some_and(|t| t > now).into();
             row["title"] = m.settings.name(d).into();
-            if !m.demo && detail_key.as_ref().is_none_or(|key| key == &d.key) {
+            if d.key == batteryhub::windows_devices::host::KEY {
+                row["name"] =
+                    batteryhub::localize::translate(&locale, "本机电池", "System battery").into();
+                if d.system_power.is_none() {
+                    row["systemPower"] = "unknown".into();
+                }
+            } else if !m.demo && detail_key.as_ref().is_none_or(|key| key == &d.key) {
                 let mut report = batteryhub::energy::report(&d.key);
                 if let Some(counts) = d
                     .usb_id
@@ -1735,6 +1746,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         game_epoch: AtomicU64::new(0),
         budget_revision: AtomicU64::new(0),
         pollers: Mutex::default(),
+        host_power: Default::default(),
         idle: Mutex::default(),
         launch_history,
     };
@@ -1795,6 +1807,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
+                host_power::start(handle.clone());
                 for feed in [Feed::Scheduled, Feed::Custom, Feed::Standard] {
                     poller(handle.clone(), feed)
                 }
@@ -1854,6 +1867,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 crate::shell_tray::visibility::shutdown();
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
+                rt.host_power.signal();
                 desk_bar::sync(app);
                 batteryhub::windows_devices::shutdown();
                 rt.guard().close();

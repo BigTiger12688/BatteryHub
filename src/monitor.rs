@@ -496,7 +496,17 @@ impl Settings {
             .get(&device.key)
             .map(|p| p.alias.trim())
             .filter(|s| !s.is_empty())
-            .unwrap_or(&device.name)
+            .unwrap_or_else(|| {
+                if device.key == crate::windows_devices::host::KEY {
+                    static DEFAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                    let locale = self
+                        .language
+                        .as_deref()
+                        .unwrap_or_else(|| DEFAULT.get_or_init(crate::localize::system));
+                    return crate::localize::translate(locale, "本机电池", "System battery");
+                }
+                &device.name
+            })
     }
     pub fn visible(&self, d: &Device) -> bool {
         crate::hid::custom::native::visible(d)
@@ -975,10 +985,13 @@ pub enum Feed {
     Standard,
     Scheduled,
     Custom,
+    SystemPower,
 }
 impl Feed {
     pub fn of(key: &str) -> Self {
-        if crate::hid::scheduled_key(key) {
+        if key == crate::windows_devices::host::KEY {
+            Self::SystemPower
+        } else if crate::hid::scheduled_key(key) {
             Self::Scheduled
         } else if key.starts_with("custom:") {
             Self::Custom
@@ -1016,6 +1029,7 @@ fn clear_telemetry(d: &mut Device) {
     d.full = false;
     d.inferred_full = false;
     d.charging = false;
+    d.system_power = None;
     for cell in &mut d.batteries {
         cell.online = false;
         cell.charging = false;
@@ -1093,12 +1107,12 @@ pub struct Monitor {
     pub demo: bool,
     pub error: Option<String>,
     dir: Option<PathBuf>,
-    cache: [Cache; 3],
+    cache: [Cache; 4],
     charge: crate::battery::Tracker,
     study_saved: i64,
     // Per poller and device. A different poller or a cached response must
     // never count as confirmation that a previously active device went away.
-    checking: [BTreeMap<String, i64>; 3],
+    checking: [BTreeMap<String, i64>; 4],
     observed_inputs: HashSet<String>,
     // Fast retries are only warranted after conflicting activity and link
     // reports, not for every keyboard that sends battery levels infrequently.
@@ -1196,6 +1210,11 @@ impl Monitor {
         }
         let mut devices = vec![];
         for saved_row in normalize_rows(saved, true).into_iter().take(512) {
+            // A portable copy may be started on a different PC. Require the
+            // local OS to confirm a battery before showing a saved host row.
+            if saved_row.key == crate::windows_devices::host::KEY {
+                continue;
+            }
             let restore_single = saved_row.connected && saved_row.batteries.is_empty();
             let mut d = disconnect(saved_row);
             // Recover an empty saved row only for the same known device.
@@ -1565,7 +1584,7 @@ impl Monitor {
             }
         }
         let cache = &mut self.cache[feed as usize];
-        if feed == Feed::Custom && !cache.0.is_empty() {
+        if matches!(feed, Feed::Custom | Feed::SystemPower) && !cache.0.is_empty() {
             // The custom scheduler emits a row or a replay marker for every
             // retained profile. A removed profile must not return from grace.
             let present: HashSet<_> = input.iter().map(|d| d.key.as_str()).collect();
@@ -1586,10 +1605,10 @@ impl Monitor {
             let prior = checking.remove(&old.key);
             let current = if let Some(i) = received.find(&incoming, &old.key) {
                 &mut incoming[i]
-            } else if feed == Feed::Custom {
+            } else if matches!(feed, Feed::Custom | Feed::SystemPower) {
                 self.initial_zeros.remove(&old.key);
                 self.last.remove(&old.key);
-                // Removed and disabled profiles should disappear immediately.
+                // Removed profiles and detached system batteries disappear immediately.
                 self.dirty |= self.history.pause_device(&old.key);
                 self.charge.forget(&old.key);
                 self.alerts.forget(&old.key);
@@ -1771,6 +1790,7 @@ impl Monitor {
                     && self.settings.warn_today
                     && !p.hidden
                     && !d.charging
+                    && !d.discharge_unconfirmed()
                     && d.percent > levels[0]
                     && !hardware_warning(d)
                     && low_alerts
