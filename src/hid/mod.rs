@@ -29,6 +29,7 @@ pub mod traffic;
 
 mod power;
 mod scheduled;
+pub(crate) use flow::interval::idle_timers;
 pub(crate) use power::conserve_power;
 pub use power::{enable_power_events, power_events, take_link_changes};
 pub(crate) mod playstation;
@@ -303,10 +304,15 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
     sync_transports(&api, hardware);
     mice::track_disconnect(&api, &tx);
     mice::poll_families(&api, &tx);
-    for info in poll_targets(&api) {
-        if !blocked(info)
-            && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
-            && let Some(device) = single(&api, info)
+    let mut targets: Vec<_> = poll_targets(&api)
+        .filter(|info| {
+            !blocked(info)
+                && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
+        })
+        .collect();
+    flow::interval::prefer_status_routes(&mut targets);
+    for info in targets {
+        if let Some(device) = single(&api, info)
             && tx.send(device.with_hid(info)).is_err()
         {
             return false;

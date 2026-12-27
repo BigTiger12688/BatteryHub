@@ -693,6 +693,14 @@ impl PollBudget {
             }
             let quiet = self.quiet_channels(now, m, &recent);
             crate::hid::conserve_power(&quiet);
+            // An inactive mouse alone does not mean the user has left.
+            // Suppress routine status writes only with both system-wide
+            // inactivity and the existing receiver-level exclusions.
+            if self.idle {
+                crate::hid::idle_timers(&quiet);
+            } else {
+                crate::hid::idle_timers(&BTreeSet::new());
+            }
         }
     }
     fn targeted(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {

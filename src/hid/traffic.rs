@@ -204,6 +204,11 @@ pub(crate) fn cadence(key: &str, d: Duration) {
         m.cadence = Some(d);
     }
 }
+pub(super) fn manual_pending(now: Instant) -> bool {
+    state()
+        .manual
+        .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+}
 pub fn manual_refresh() {
     state().manual = Some(Instant::now());
 }
@@ -798,6 +803,19 @@ pub(super) fn directory(info: &DeviceInfo) -> Guard {
 }
 pub(crate) fn known(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
     scope(Batch::new(pair, String::new(), Some(key), policy))
+}
+/// Timed flows with an explicit identity can apply user preferences even
+/// before the first successful reply on a different collection.
+pub(super) fn identify(key: &str) {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b
+            && x.decision.is_none()
+            && x.key.is_none()
+            && !key.is_empty()
+        {
+            x.key = Some(key.to_owned());
+        }
+    });
 }
 /// Acquire the transaction lease without recording a hardware read.
 pub(super) fn reserve() -> bool {

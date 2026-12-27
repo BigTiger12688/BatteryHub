@@ -2,12 +2,6 @@
 //! receiver selects exactly one protocol, except the shared VIA/PMO ID.
 #[cfg(test)]
 use super::Reading;
-use super::{DeviceInfo, identity::cache_key};
-use std::{
-    collections::BTreeMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
 
 fn sonix_interface(vid: u16, pid: u16) -> Option<i32> {
     if let super::models::Driver::Sonix { interface } = super::models::lookup(vid, pid)?.driver {
@@ -28,23 +22,6 @@ fn sum(r: &[u8]) -> u8 {
 #[cfg(test)]
 fn sonix_reply(r: &[u8], flow: bool) -> Option<Reading> {
     super::engine::report((0, 0), if flow { "Flow" } else { "Sonix" }).decode(r)
-}
-
-pub(super) fn due(info: &DeviceInfo, seconds: u64) -> bool {
-    due_key(cache_key(info), seconds)
-}
-pub(super) fn due_key(key: String, seconds: u64) -> bool {
-    static NEXT: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
-    let Ok(mut next) = NEXT.lock() else {
-        return false;
-    };
-    let now = Instant::now();
-    next.retain(|_, t| *t > now);
-    if next.contains_key(&key) {
-        return false;
-    }
-    next.insert(key, now + Duration::from_secs(seconds));
-    true
 }
 
 #[cfg(test)]

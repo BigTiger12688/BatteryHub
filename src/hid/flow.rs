@@ -16,6 +16,8 @@ mod cache;
 #[cfg(test)]
 #[path = "flow_headsets_tests.rs"]
 mod headsets_tests;
+#[path = "flow_interval.rs"]
+pub(super) mod interval;
 #[cfg(test)]
 #[path = "flow_known_receivers.rs"]
 mod known_receivers;
@@ -2047,34 +2049,28 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
     if flow.adaptive {
         return sessions::select(api, info, flows, [i, o, f]);
     }
-    if flow.interval.is_some_and(|n| {
-        if flow.min_interval > 0 {
-            !super::boards::due_key(engine::key((info.vendor_id(), info.product_id())), n.into())
-        } else {
-            !super::boards::due(info, n.into())
+    interval::poll(api, info, flow, flows, || {
+        if let Some(sec) = flow.backoff {
+            return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
         }
-    }) {
-        return None;
-    }
-    if let Some(sec) = flow.backoff {
-        return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
-    }
-    let read = || {
-        run(api, info, flow, o, f).or_else(|| {
-            flows
-                .iter()
-                .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
-                .find_map(|other| run(api, info, other, o, f))
-        })
-    };
-    if flow.cache.is_some() {
-        cache::poll(super::identity::cache_key(info), flow, read)
-    } else {
-        read()
-    }
+        let read = || {
+            run(api, info, flow, o, f).or_else(|| {
+                flows
+                    .iter()
+                    .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
+                    .find_map(|other| run(api, info, other, o, f))
+            })
+        };
+        if flow.cache.is_some() {
+            cache::poll(super::identity::cache_key(info), flow, read)
+        } else {
+            read()
+        }
+    })
 }
 pub(super) fn sync_receivers(api: &HidApi, present: impl Fn(&String) -> bool) {
     audio::sync_receivers(api);
+    interval::sync(&present);
     cache::sync(&present);
     sample::sync(present);
 }
