@@ -101,6 +101,188 @@ fn cached_and_repeated_packets_cannot_confirm_or_extend_a_rise() {
 }
 
 #[test]
+fn disjoint_rise_votes_do_not_confirm_a_stale_spike() {
+    for change in [2, 6, 22] {
+        for interruption in 0..5 {
+            let mut t = Tracker::default();
+            let reading = 78 + change;
+            assert_eq!(sample(&mut t, 100, 78), 78);
+            for at in [101, 102] {
+                assert_eq!(sample(&mut t, at, reading), 78);
+            }
+            match interruption {
+                0 => t.adjust(
+                    &mut Device {
+                        connected: false,
+                        ..row("unlisted", -1)
+                    },
+                    103,
+                ),
+                1 => t.adjust(
+                    &mut Device {
+                        asleep: true,
+                        ..row("unlisted", -1)
+                    },
+                    103,
+                ),
+                2 => t.adjust(
+                    &mut Device {
+                        cached_at: Some(101),
+                        ..row("unlisted", reading)
+                    },
+                    103,
+                ),
+                3 => t.interrupt(&row("unlisted", 78)),
+                _ => t.adjust(&mut row("unlisted", -1), 103),
+            }
+            let end = if change < 5 { 720 } else { 202 };
+            assert_eq!(
+                sample(&mut t, end, reading),
+                78,
+                "interruption={interruption}, change={change}"
+            );
+            assert_eq!(sample(&mut t, end + 1, reading), 78);
+            assert_eq!(sample(&mut t, end + 2, 5), 5);
+        }
+    }
+}
+
+#[test]
+fn short_charge_tail_requires_consistent_readings_after_unplug() {
+    for gap in [1, 5, 15, 30, 60, 120, 300, 600] {
+        let mut t = Tracker::default();
+        for k in 1..=6 {
+            t.adjust(
+                &mut Device {
+                    charging: true,
+                    ..row("unlisted", 67)
+                },
+                k * gap,
+            );
+        }
+        let start = 7 * gap;
+        let until = (gap * 2).max(120);
+        for age in (0..=until).step_by(gap as usize) {
+            let n = if age == until { 70 } else { 69 };
+            assert_eq!(
+                sample(&mut t, start + age, n),
+                if age == until { 69 } else { 67 },
+                "gap={gap} age={age}"
+            );
+        }
+        assert_eq!(sample(&mut t, start + until + gap, 12), 12);
+    }
+}
+
+#[test]
+fn charge_tail_cannot_be_inferred_from_noise_replays_or_a_broken_session() {
+    for mode in 0..5 {
+        let mut t = Tracker::default();
+        for at in (0..=150).step_by(30) {
+            t.adjust(
+                &mut Device {
+                    charging: true,
+                    ..row("unlisted", 67)
+                },
+                at,
+            );
+        }
+        for at in (180..=300).step_by(30) {
+            let mut d = row(
+                "unlisted",
+                if mode == 0 || (mode == 4 && at == 210) {
+                    68
+                } else {
+                    69
+                },
+            );
+            match mode {
+                1 if at == 210 => d.connected = false,
+                2 if (210..300).contains(&at) => d.replayed = true,
+                3 if at == 180 => t.interrupt(&d),
+                _ => {}
+            }
+            t.adjust(&mut d, at);
+            if d.connected {
+                assert_eq!(d.percent, 67, "mode {mode} at {at}");
+            }
+        }
+        assert_eq!(sample(&mut t, 301, 65), 65);
+    }
+}
+
+#[test]
+fn disjoint_short_burst_and_one_late_report_cannot_confirm_a_jump() {
+    for gap in [90, 120, 300, 600, 1200] {
+        let mut t = Tracker::default();
+        for at in 0..=15 {
+            assert_eq!(sample(&mut t, at, 41), 41);
+        }
+        for at in [16, 17, 17 + gap] {
+            assert_eq!(sample(&mut t, at, 67), 41, "gap={gap}, at={at}");
+        }
+        assert_eq!(sample(&mut t, gap + 18, 41), 41);
+    }
+}
+
+#[test]
+fn recent_hold_does_not_lock_unchanged_live_readings_across_repeated_cache_gaps() {
+    for period in [15, 30, 90, 300, 600] {
+        let mut t = Tracker::default();
+        assert_eq!(sample(&mut t, 0, 35), 35);
+        for k in 1..=15 {
+            t.interrupt(&row("unlisted", 35));
+            let actual = sample(&mut t, k * period, 65);
+            if k <= 2 {
+                assert_eq!(actual, 35);
+            }
+            if k == 15 {
+                assert_eq!(actual, 65, "gap={period}");
+            }
+        }
+    }
+}
+
+#[test]
+fn short_charge_tail_is_per_cell_and_does_not_infer_charging_or_full() {
+    let mut t = Tracker::default();
+    let part = |name: &str, percent, charging| Component {
+        name: name.into(),
+        percent,
+        charging,
+        ..Default::default()
+    };
+    for k in 0..=10 {
+        let mut d = Device {
+            batteries: vec![
+                part("first", if k < 6 { 62 } else { 64 }, k < 6),
+                part("second", if k < 6 { 41 } else { 42 }, false),
+            ],
+            ..row("headset", 0)
+        };
+        if k % 2 == 1 {
+            d.batteries.reverse();
+        }
+        d.summarize_batteries();
+        t.adjust(&mut d, k * 30);
+        for b in d.batteries {
+            assert_eq!(
+                b.percent,
+                if b.name == "second" {
+                    41
+                } else if k < 10 {
+                    62
+                } else {
+                    64
+                }
+            );
+            assert_eq!(b.charging, b.name == "first" && k < 6);
+            assert!(!b.full && !b.inferred_full);
+        }
+    }
+}
+
+#[test]
 fn voltage_is_not_a_universal_percentage_and_charge_is_never_synthesized() {
     let mut t = Tracker::default();
     for (now, raw, charging, expected) in [

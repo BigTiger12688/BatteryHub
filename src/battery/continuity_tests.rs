@@ -91,6 +91,54 @@ fn continuity_recovery_uses_live_evidence_across_short_wakes() {
     assert_eq!(read(&mut t, 10805, 60, 17, 20), 85);
 }
 #[test]
+fn disjoint_voltage_dips_count_live_time_not_the_sleep_or_cache_gap() {
+    for kind in 0..4 {
+        let mut t = Tracker::default();
+        for at in (0..=60).step_by(5) {
+            assert_eq!(read(&mut t, at, 60, 17, 20), 85);
+        }
+        assert_eq!(read(&mut t, 65, 60, 14, 20), 85);
+        match kind {
+            0 => sleep(&mut t, 70),
+            1 => t.adjust(
+                &mut Device {
+                    cached_at: Some(AT + 65),
+                    ..packet(60, 14, 20)
+                },
+                AT + 70,
+            ),
+            2 => t.adjust(
+                &mut Device {
+                    connected: false,
+                    ..packet(-1, 14, 20)
+                },
+                AT + 70,
+            ),
+            _ => (),
+        }
+        assert_eq!(read(&mut t, 365, 60, 14, 20), 85, "type {kind}");
+        assert_eq!(read(&mut t, 370, 60, 17, 20), 85);
+        for at in (375..=440).step_by(5) {
+            read(&mut t, at, 60, 14, 20);
+        }
+        assert_eq!(read(&mut t, 445, 60, 14, 20), 70);
+        assert_eq!(read(&mut t, 450, 5, 17, 20), 5);
+    }
+}
+
+#[test]
+fn disjoint_voltage_dips_can_still_recover_across_sparse_real_wakes() {
+    let mut t = Tracker::default();
+    assert_eq!(read(&mut t, 0, 60, 17, 20), 85);
+    for wake in 0..12 {
+        let at = 5 + wake * 180;
+        read(&mut t, at, 60, 14, 20);
+        sleep(&mut t, at + 20);
+    }
+    assert_eq!(read(&mut t, 2165, 60, 14, 20), 70);
+}
+
+#[test]
 fn continuity_opposing_gauge_needs_more_than_a_short_burst() {
     let mut t = Tracker::default();
     assert_eq!(read(&mut t, 0, 65, 15, 20), 75);
