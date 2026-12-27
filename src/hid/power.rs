@@ -4,7 +4,7 @@
 use super::{Device, DeviceInfo, HidApi, Reading, blocked, custom, engine, ignored, lengths, mice};
 use crate::energy::{Event, observe};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -55,10 +55,13 @@ static CHANNELS: Mutex<BTreeMap<Pair, Arc<Channel>>> = Mutex::new(BTreeMap::new(
 thread_local! {
     // Each inventory has its own short-lived thread. Other scans and workers
     // never inherit permission to reuse an observation.
-    static REGULAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static RECHECKS: std::cell::RefCell<Option<HashSet<String>>> = const { std::cell::RefCell::new(None) };
 }
-pub(super) fn regular_inventory() {
-    REGULAR.set(true);
+pub(super) fn regular_inventory(keys: HashSet<String>) {
+    RECHECKS.replace(Some(keys));
+}
+fn can_share(key: &str) -> bool {
+    RECHECKS.with_borrow(|keys| keys.as_ref().is_some_and(|due| !due.contains(key)))
 }
 
 pub fn enable_power_events() {
@@ -135,7 +138,7 @@ pub(super) fn recent(
     rule: &str,
     key: &str,
 ) -> Option<Device> {
-    if !REGULAR.get() || route.stream.is_none() {
+    if route.stream.is_none() || !can_share(key) {
         return None;
     }
     let pair = (info.vendor_id(), info.product_id());
@@ -201,7 +204,7 @@ impl Scan {
     }
 
     pub(super) fn resting(&self, pair: Pair, key: &str, rule: &str) -> bool {
-        REGULAR.get()
+        can_share(key)
             && self.quiet_owner(key, rule, Instant::now())
             && self.channel.running()
             && !custom::blocks_auxiliary(pair)
@@ -1481,6 +1484,18 @@ mod tests {
         assert!(!plan.selects(other, &plan.wire));
         assert!(Plan::load(pair, usage, 1, (0, 0, 65), "").is_none());
         assert!(Plan::load(pair, (0xff02, 3), 1, (17, 17, 65), "").is_none());
+    }
+
+    #[test]
+    fn a_pending_receiver_does_not_force_another_stream_to_query_again() {
+        assert!(!can_share("other"));
+        regular_inventory(HashSet::from(["retry".to_owned(), "confirm".to_owned()]));
+        assert!(!can_share("retry"));
+        assert!(!can_share("confirm"));
+        assert!(can_share("other"));
+        assert!(!thread::spawn(|| can_share("other")).join().unwrap());
+        RECHECKS.replace(None);
+        assert!(!can_share("other"));
     }
 
     #[test]

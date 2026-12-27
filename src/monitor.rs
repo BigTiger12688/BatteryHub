@@ -2011,6 +2011,16 @@ impl Monitor {
         !self.checking[feed as usize].is_empty()
     }
 
+    /// A timer can coincide with another receiver's confirmation. Only the
+    /// outstanding keys require independent evidence from this inventory.
+    pub fn inventory_rechecks(&self) -> HashSet<String> {
+        self.checking[Feed::Standard as usize]
+            .keys()
+            .chain(&self.link_retries)
+            .cloned()
+            .collect()
+    }
+
     /// Stored offline devices from previous sessions shouldn't cause extra
     /// scans. Only watch inputs seen by the standard poller this session.
     pub fn needs_wake_scan(&self) -> bool {
@@ -3933,6 +3943,7 @@ mod tests {
         }
         m.settings.edit("h").hidden = true;
         m.link_retries.insert("a".into());
+        assert_eq!(m.inventory_rechecks(), HashSet::from(["a".to_owned()]));
         let focused = m.follow_up(false);
         assert_eq!(focused.hid.pairs.into_iter().collect::<Vec<_>>(), [(17, 0)]);
         let resumed = m.follow_up(true);
@@ -3965,10 +3976,12 @@ mod tests {
         };
         m.accept(vec![a.clone(), b.clone()], start);
         m.accept(vec![a.clone(), disconnect(b.clone())], start + 60);
+        assert_eq!(m.inventory_rechecks(), HashSet::from([b.key.clone()]));
         let focus = m.follow_up(false);
         assert!(focus.hid.pairs.contains(&(11, 22)));
         assert!(!focus.hid.pairs.contains(&(11, 21)));
         assert!(m.accept(focus.complete(vec![b]), start + 63).is_empty());
+        assert!(m.inventory_rechecks().is_empty());
         let current = m.devices.iter().find(|d| d.key == a.key).unwrap();
         assert!(current.live() && current.millivolts == 4000);
         assert_eq!(m.last[&a.key].time, Some(start + 60));

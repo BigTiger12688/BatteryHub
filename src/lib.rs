@@ -591,7 +591,7 @@ pub fn scan() -> Vec<Device> {
 
 /// Desktop slow worker. Dedicated HID workers provide the fast readings.
 pub fn scan_slow() -> Vec<Device> {
-    scan_impl(ScanPass::Immediate, |_| Vec::new())
+    scan_impl(ScanPass::Standard(None), |_| Vec::new())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -615,18 +615,13 @@ impl InventorySource {
     }
 }
 
-/// Only consult the previous inventory on a worker failure. Never hold
-/// the desktop monitor lock during enumeration or I/O.
+/// Only routine timers may share a fresh stream sample. Pass their pending
+/// checks by value so enumeration and I/O never hold the monitor lock.
 pub fn scan_inventory(
-    regular: bool,
+    rechecks: Option<std::collections::HashSet<String>>,
     on_failure: impl Fn(InventorySource) -> Vec<Device>,
 ) -> Vec<Device> {
-    let pass = if regular {
-        ScanPass::Regular
-    } else {
-        ScanPass::Immediate
-    };
-    scan_impl(pass, on_failure)
+    scan_impl(ScanPass::Standard(rechecks), on_failure)
 }
 
 /// Additional pass between two normal inventory deadlines. Carry untouched
@@ -721,11 +716,9 @@ impl FollowUp {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ScanPass {
     All,
-    Immediate,
-    Regular,
+    Standard(Option<std::collections::HashSet<String>>),
 }
 fn scan_impl(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
     let start = std::time::Instant::now();
@@ -740,8 +733,11 @@ fn scan_impl(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>
     devices
 }
 fn collect(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
-    let all = pass == ScanPass::All;
-    let hid = std::thread::spawn(move || hid::scan_pass(None, pass == ScanPass::Regular));
+    let (all, rechecks) = match pass {
+        ScanPass::All => (true, None),
+        ScanPass::Standard(keys) => (false, keys),
+    };
+    let hid = std::thread::spawn(move || hid::scan_pass(None, rechecks));
     let mut devices =
         windows_devices::try_scan().unwrap_or_else(|| on_failure(InventorySource::Windows));
     if all {

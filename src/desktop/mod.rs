@@ -423,12 +423,9 @@ fn poller(app: AppHandle, feed: Feed) {
                             && !device_changed
                             && !windows_changed
                             && links.is_empty()
-                            && !resumed
-                            && {
-                                let m = rt.guard();
-                                !m.needs_confirmation(Feed::Standard) && !m.needs_link_retry()
-                            };
-                        batteryhub::scan_inventory(regular, |source| {
+                            && !resumed;
+                        let rechecks = regular.then(|| rt.guard().inventory_rechecks());
+                        batteryhub::scan_inventory(rechecks, |source| {
                             rt.guard().deferred_inventory(source)
                         })
                     },

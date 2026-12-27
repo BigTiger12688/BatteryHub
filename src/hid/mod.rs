@@ -388,13 +388,18 @@ pub fn scan() -> Vec<Device> {
     scan_focused(None).with_fallback(Vec::new)
 }
 pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
-    scan_pass(focus, false)
+    scan_pass(focus, None)
 }
-pub(crate) fn scan_pass(focus: Option<traffic::Focus>, regular: bool) -> ScanResult {
+pub(crate) fn scan_pass(
+    focus: Option<traffic::Focus>,
+    rechecks: Option<std::collections::HashSet<String>>,
+) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
     run_scan(&BUSY, Duration::from_secs(12), move |tx, deadline| {
-        if regular && focus.is_none() {
-            power::regular_inventory();
+        if focus.is_none()
+            && let Some(keys) = rechecks
+        {
+            power::regular_inventory(keys);
         }
         traffic::focus(focus);
         traffic::inventory(deadline, Duration::from_secs(3));
