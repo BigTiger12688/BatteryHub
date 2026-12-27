@@ -24,6 +24,34 @@ pub(crate) fn scheduled_key(key: &str) -> bool {
         .any(|d| key.starts_with(&d.spec.identity))
 }
 impl SharedInput {
+    // A composite receiver can expose several collections with the same
+    // usage but different report sizes. Only a proven mismatch may be
+    // excluded. A missing descriptor leaves ownership unresolved (None).
+    fn single_candidate<T>(
+        &self,
+        candidates: &[T],
+        partial: bool,
+        mut sizes: impl FnMut(&T) -> Option<(u16, u16, u16)>,
+    ) -> Option<bool> {
+        if partial {
+            return None;
+        }
+        if candidates.len() == 1 {
+            return Some(true);
+        }
+        let mut found = false;
+        for candidate in candidates {
+            let sizes = sizes(candidate)?;
+            if self.accepts(self.product.0, self.product.1, self.collection, sizes) {
+                if found {
+                    return Some(false);
+                }
+                found = true;
+            }
+        }
+        Some(found)
+    }
+
     fn attach(&self, reading: Device, personal: bool) -> Device {
         let mut device = reading.with_product(self.product);
         if personal {
@@ -66,25 +94,33 @@ impl SharedInput {
         let report =
             super::engine::report_by_id(&super::engine::key(self.product), &self.template)?;
         for part in &report.frames {
-            let value = part.decode(r)?;
-            let online = part.online(r);
-            let level = value.percent;
-            let charging = online && value.charging;
-            let muted = online && part.muted(r);
-            let percent = if online { i32::from(level) } else { -1 };
+            // Keep the frame's header, checksum and explicit global limits.
+            // An absent cell need not supply a valid percentage or voltage.
+            if !part.accepts(r) {
+                return None;
+            }
+            let name = part.label.clone()?;
+            if !part.online(r) {
+                d.batteries.push(Component {
+                    name,
+                    percent: -1,
+                    online: false,
+                    ..Default::default()
+                });
+                continue;
+            }
+            let value = part.fields(r)?;
             d.batteries.push(Component {
-                name: part.label.clone()?,
-                low_signal: online && value.low,
-                millivolts: if online { value.mv.into() } else { 0 },
-                percent,
-                level: String::new(),
-                status: String::new(),
-                charging,
-                muted,
-                online,
-                inferred_full: false,
+                name,
+                low_signal: value.low,
+                millivolts: value.mv.into(),
+                percent: value.percent.into(),
+                charging: value.charging,
+                muted: part.muted(r),
+                online: true,
                 full_signal: value.full.is_some(),
-                full: online && value.full == Some(true),
+                full: value.full.unwrap_or(false),
+                ..Default::default()
             });
         }
         d.battery_summary = crate::BatterySummary::FirstLowest;
@@ -114,6 +150,17 @@ pub struct ReceiverSchedule {
     attempts: BTreeMap<String, (Instant, Duration)>,
     links: BTreeMap<String, Receiver>,
     selected: BTreeMap<(u16, u16), Decoder>,
+}
+
+struct Port<'a> {
+    info: &'a hidapi::DeviceInfo,
+    key: String,
+    layout: std::cell::OnceCell<Option<(u16, u16, u16)>>,
+}
+impl Port<'_> {
+    fn sizes(&self) -> Option<(u16, u16, u16)> {
+        *self.layout.get_or_init(|| lengths(self.info))
+    }
 }
 
 // Keep only the decoders for receivers in the last complete inventory. A
@@ -292,6 +339,27 @@ impl ReceiverSchedule {
         self.links.remove(&key);
         Device::deferred(key)
     }
+    // Missing descriptor data is not a change of decoder. Keep the last
+    // selected rule and never switch queries based on a partial inventory.
+    fn unresolved(
+        &mut self,
+        key: String,
+        now: Instant,
+        default: Duration,
+        plan: &QueryPlan,
+        refresh: bool,
+    ) -> Device {
+        let base = self.attempts.get(&key).map_or(default, |&(_, base)| base);
+        if self.due(&key, now, base, plan, refresh) {
+            self.interrupted(key)
+        } else {
+            Device {
+                key,
+                replayed: true,
+                ..Default::default()
+            }
+        }
+    }
     fn unavailable(&mut self) -> Vec<Device> {
         // Discovery failed. There is no evidence of removal and no usable
         // handle until enumeration recovers. Keep the last poll deadlines.
@@ -332,7 +400,11 @@ impl ReceiverSchedule {
                     .entry(pair)
                     .or_insert_with(|| (input, Vec::new()))
                     .1
-                    .push(info);
+                    .push(Port {
+                        info,
+                        key: format!("{}{}", input.spec.identity, opaque(info.path().to_bytes())),
+                        layout: Default::default(),
+                    });
             }
         }
         // Preserve the original inventory through lazy profile loading. A
@@ -374,17 +446,49 @@ impl ReceiverSchedule {
             if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
-            let custom = if receivers.len() == 1 && !partial.contains(&input.product) {
-                super::custom::override_for(input)
-            } else {
-                None
-            };
+            let guard = profile_policy::reserve(input.product);
+            let mut custom = super::custom::override_for(input);
+            if custom.is_some() {
+                let now = Instant::now();
+                let force = refresh.includes(input.product);
+                let probe = std::cell::OnceCell::new();
+                let single =
+                    input.single_candidate(&receivers, partial.contains(&input.product), |port| {
+                        if let Some(size) = super::discovery::cached_lengths(port.info, &api) {
+                            return Some(size);
+                        }
+                        let due = *probe.get_or_init(|| {
+                            receivers.iter().any(|p| {
+                                self.attempts.get(&p.key).is_none_or(|&(_, base)| {
+                                    self.eligible(&p.key, now, base, plan, force)
+                                })
+                            })
+                        });
+                        (guard.is_ok() && due && stamp.current())
+                            .then(|| port.sizes())
+                            .flatten()
+                    });
+                match single {
+                    Some(true) => (),
+                    Some(false) => custom = None,
+                    None => {
+                        let period = super::custom::selected_interval(input, custom.as_ref());
+                        for port in receivers {
+                            present.insert(port.key.clone());
+                            out.push(self.unresolved(port.key, now, period, plan, force));
+                        }
+                        if let Some(previous) = self.selected.remove(&input.product) {
+                            selected.insert(input.product, previous);
+                        }
+                        continue;
+                    }
+                }
+            }
             // A shared personal decoder owns this scheduled read. Hiding the
             // factory rule must not disable its transport or start a second poller.
             if custom.is_none() && super::custom::native::disabled(input.product) {
                 continue;
             }
-            let guard = profile_policy::reserve(input.product);
             let interval = super::custom::selected_interval(input, custom.as_ref());
             let timeout = custom.as_ref().map_or_else(
                 || super::engine::timeout(input.product, 750),
@@ -402,11 +506,12 @@ impl ReceiverSchedule {
                 .as_ref()
                 .and_then(|rule| rule.request())
                 .unwrap_or(&decoder.template.request);
-            for info in receivers {
+            for mut port in receivers {
+                let info = port.info;
                 if !stamp.current() {
                     return self.unavailable();
                 }
-                let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
+                let key = std::mem::take(&mut port.key);
                 present.insert(key.clone());
                 let policy = custom
                     .as_ref()
@@ -463,7 +568,7 @@ impl ReceiverSchedule {
                     });
                     continue;
                 }
-                let Some(size) = lengths(info) else {
+                let Some(size) = port.sizes() else {
                     out.push(self.interrupted(key));
                     continue;
                 };
@@ -955,6 +1060,95 @@ mod tests {
         r[9] = 63;
         let tie = decode(&r, "test").unwrap();
         assert_eq!((tie.percent, tie.charging), (63, true));
+    }
+
+    #[test]
+    fn only_matching_collections_participate_in_personal_receiver_selection() {
+        let input = target();
+        let good = Some((input.report.1, input.output.len() as u16, 0));
+        let other = Some((8, 8, 0));
+        let one = |ports: &[_]| input.single_candidate(ports, false, |size| *size);
+        assert_eq!(one(&[good, other]), Some(true));
+        assert_eq!(one(&[other, good]), Some(true));
+        assert_eq!(one(&[other, good, other]), Some(true));
+        assert_eq!(one(&[good, good]), Some(false));
+        assert_eq!(one(&[other, other]), Some(false));
+        assert_eq!(one(&[good, None]), None);
+        assert_eq!(one(&[None, good]), None);
+        assert_eq!(one(&[]), Some(false));
+        // The normal path still waits for admission. It must not open
+        // anything just to choose the personal interval or query.
+        assert_eq!(
+            input.single_candidate(&[good], false, |_| panic!("early descriptor")),
+            Some(true)
+        );
+        assert_eq!(
+            input.single_candidate(&[good, other], true, |_| panic!("incomplete list")),
+            None
+        );
+    }
+
+    #[test]
+    fn unreadable_sibling_cannot_reset_the_personal_deadline() {
+        let mut schedule = ReceiverSchedule::default();
+        let plan = QueryPlan::default();
+        let start = Instant::now();
+        let interval = Duration::from_secs(60);
+        let other = Duration::from_secs(3);
+        assert!(schedule.due("target", start, interval, &plan, false));
+        for second in 1..=120 {
+            let now = start + Duration::from_secs(second);
+            let row = schedule.unresolved("target".into(), now, other, &plan, false);
+            assert!(row.replayed);
+            assert_eq!(row.poll_deferred, second % 60 == 0);
+            assert_eq!(schedule.attempts["target"].1, interval);
+        }
+        let now = start + Duration::from_secs(121);
+        assert!(
+            schedule
+                .unresolved("target".into(), now, other, &plan, true)
+                .poll_deferred
+        );
+        assert!(!schedule.due("target", now, interval, &plan, false));
+    }
+
+    #[test]
+    fn offline_placeholder_cannot_hide_a_valid_peer_or_weaken_packet_checks() {
+        let mut rules = profile_policy::Registry::build(&super::super::engine::snapshot());
+        let mut input = rules.inputs.remove(&(VID, RX)).unwrap();
+        let decoder = Arc::get_mut(&mut input).unwrap();
+        // The base fixture has stricter all-frame limits. A different
+        // protocol only defines a range for cells marked online.
+        let mut r = sample();
+        r[10] = 255;
+        assert!(decoder.decode(&r, "test").is_none());
+        decoder.spec.limits.retain(|(i, _)| *i != 9 && *i != 10);
+        for placeholder in 101..=255 {
+            r[10] = placeholder;
+            let d = decoder.decode(&r, "test").unwrap();
+            assert_eq!(d.percent, 96);
+            assert!(!d.batteries[1].online);
+            assert_eq!(d.batteries[1].percent, -1);
+            r[8] = 1;
+            assert!(decoder.decode(&r, "test").is_none());
+            r[8] = 0;
+        }
+        r[7] = 0;
+        r[9] = 255;
+        let d = decoder.decode(&r, "test").unwrap();
+        assert!(!d.connected && d.percent == -1);
+        assert!(
+            d.batteries
+                .iter()
+                .all(|b| !b.online && !b.low_signal && !b.full && !b.charging)
+        );
+        r[8] = 2;
+        assert!(decoder.decode(&r, "test").is_none());
+        r[8] = 1;
+        r[10] = 0;
+        assert_eq!(decoder.decode(&r, "test").unwrap().percent, 0);
+        r[1] ^= 1;
+        assert!(decoder.decode(&r, "test").is_none());
     }
 
     #[test]

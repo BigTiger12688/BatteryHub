@@ -629,6 +629,12 @@ pub(super) fn live_descriptor(info: &DeviceInfo, api: &HidApi) -> Option<Arc<Des
     with_live_entry(info, api, |_, entry| entry.descriptor.clone())
 }
 
+/// Only consult the descriptor belonging to this exact enumeration. This
+/// path must not open a device that is not due to be queried.
+pub(super) fn cached_lengths(info: &DeviceInfo, api: &HidApi) -> Option<Sizes> {
+    with_live_entry(info, api, |_, entry| entry.sizes.get().copied()).flatten()
+}
+
 // A reused device path and release number do not prove continuity across
 // unplug, suspend or a rule replacement. Compare at dispatch and completion.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -971,6 +977,7 @@ mod tests {
             .find(|d| lengths(d).is_some())
             .unwrap();
         let sizes = lengths(first).unwrap();
+        assert_eq!(cached_lengths(first, &initial), Some(sizes));
         let path = first.path().to_str().unwrap().to_ascii_lowercase();
         assert_eq!(current().unwrap().entries[&path].sizes.get(), Some(&sizes));
         let n = current().unwrap().paths.len();
@@ -984,6 +991,7 @@ mod tests {
                     for _ in 0..100 {
                         assert!(Arc::ptr_eq(&initial, &api().unwrap()));
                         assert_eq!(lengths(first), Some(sizes));
+                        assert_eq!(cached_lengths(first, &initial), Some(sizes));
                     }
                 });
             }
