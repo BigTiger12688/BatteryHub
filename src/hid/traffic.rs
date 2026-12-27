@@ -646,10 +646,28 @@ pub(super) fn inventory(deadline: Instant, reserve: Duration) {
 pub(super) fn inventory_live() -> bool {
     SCAN_END.get().is_none_or(|end| Instant::now() < end)
 }
+pub(super) fn check_deadline() -> Option<()> {
+    inventory_live().then_some(())
+}
+#[cfg(test)]
+pub(super) fn test_expiry(run: impl FnOnce(fn())) {
+    let previous = SCAN_END.replace(None);
+    run(|| SCAN_END.set(Some(Instant::now())));
+    SCAN_END.set(previous);
+}
 pub(super) fn inventory_wait(requested: Duration) -> Duration {
     SCAN_END.get().map_or(requested, |end| {
         requested.min(end.saturating_duration_since(Instant::now()))
     })
+}
+// Only for optional follow-ups. Never shorten an enter/leave pair or the
+// draining of a request already submitted to the device.
+pub(super) fn wait_for_retry(ms: u64) -> Option<()> {
+    let delay = inventory_wait(Duration::from_millis(ms));
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    check_deadline()
 }
 pub(super) fn may_transfer() -> bool {
     inventory_live() || CURRENT.with_borrow_mut(|b| b.as_mut().is_some_and(Batch::allow_completion))
@@ -1353,6 +1371,7 @@ mod tests {
             super::super::access::opening(pair, || panic!("late open"), |_: &()| false).is_none()
         );
         assert_eq!(inventory_wait(Duration::from_secs(5)), Duration::ZERO);
+        assert!(wait_for_retry(0).is_none() && wait_for_retry(1000).is_none());
         assert!(
             super::super::endpoints::retry_window::<u8>(
                 300,
@@ -1377,6 +1396,7 @@ mod tests {
         GAP_BUDGET.set(None);
         SCAN_END.set(None);
         assert!(inventory_live());
+        assert!(wait_for_retry(0).is_some());
         let meter = snapshot(key).unwrap();
         assert_eq!((meter.sends, meter.failures), (1, 0));
         forget(Some(key));

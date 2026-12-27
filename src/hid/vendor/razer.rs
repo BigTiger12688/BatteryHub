@@ -301,6 +301,7 @@ impl<'a> Queries<'a> {
         let mut send = true;
         let mut r = vec![0; req.len()];
         for _ in 0..self.policy.attempts {
+            crate::hid::traffic::check_deadline()?;
             r.fill(0);
             r[0] = req[0];
             if transfer(send.then_some(req.as_slice()), delay, &mut r)? != req.len() {
@@ -513,6 +514,36 @@ mod tests {
         }
         assert!(count >= 247);
     }
+    #[test]
+    fn expired_busy_reply_stops_both_retransmission_and_extra_reads() {
+        for resend in [false, true] {
+            let mut cfg = config();
+            let Radio::Directory(d) = cfg.radio.as_deref_mut().unwrap() else {
+                panic!()
+            };
+            d.resend_busy = resend;
+            d.attempts = 4;
+            let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+            crate::hid::traffic::test_expiry(|expire| {
+                let mut calls = 0;
+                let result = q.exchange_with(
+                    &q.level,
+                    Some(0x9f),
+                    |send, _, reply| {
+                        calls += 1;
+                        reply.copy_from_slice(send.unwrap());
+                        reply[1] = 1;
+                        expire();
+                        Some(reply.len())
+                    },
+                    |_| Some(()),
+                );
+                assert!(result.is_none());
+                assert_eq!(calls, 1);
+            });
+        }
+    }
+
     #[test]
     fn busy_retry_waits_without_sending_and_rejects_foreign_frames() {
         let mut cfg = config();

@@ -1727,7 +1727,7 @@ impl Flow {
                 let retry =
                     |r: &[u8]| !step.retry_on.is_empty() && matches(&[r.to_vec()], &step.retry_on);
                 for a in 0..step.attempts {
-                    if crate::hid::traffic::denied() {
+                    if !super::traffic::inventory_live() || crate::hid::traffic::denied() {
                         return None;
                     }
                     if a > 0 {
@@ -2254,6 +2254,7 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
     transaction(api, info, flow, o, f)
 }
 fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
+    super::traffic::check_deadline()?;
     if let Some(p) = flow.presence {
         return presence::run(api, info, flow, p);
     }
@@ -2568,7 +2569,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                     return Some(first);
                 }
                 for delay in delays {
-                    thread::sleep(Duration::from_millis((*delay).into()));
+                    super::traffic::wait_for_retry((*delay).into())?;
                     if let Some(v) = send((*short).into()).filter(positive) {
                         return Some(v);
                     }
@@ -2594,7 +2595,10 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             }
             if let Some([at, busy, success]) = step.status {
                 let mut send = true;
-                for _ in 0..step.reads? {
+                for attempt in 0..step.reads? {
+                    if attempt > 0 && !super::traffic::inventory_live() {
+                        return None;
+                    }
                     if send {
                         dev.monitor_set(q).ok()?
                     }
@@ -3059,6 +3063,23 @@ mod tests {
         r[4] = 255;
         assert!(replay(&f, &[&r]).is_none());
     }
+    #[test]
+    fn expired_exchange_skips_retries_and_alternate_framing() {
+        let mut flow = route("320F:50C3", 0);
+        flow.steps[0].attempts = 3;
+        flow.steps[0].alternate = vec![1, 2, 3, 4];
+        crate::hid::traffic::test_expiry(|expire| {
+            let mut calls = 0;
+            let result = flow.execute(|_, _, _, _| {
+                calls += 1;
+                expire();
+                None
+            });
+            assert!(result.is_none());
+            assert_eq!(calls, 1);
+        });
+    }
+
     #[test]
     fn conditional_voltage_and_counter_echo() {
         let mut r = [0; 27];

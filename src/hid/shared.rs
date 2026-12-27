@@ -175,13 +175,14 @@ impl Probe {
             return None;
         }
         for step in &self.steps {
+            super::traffic::check_deadline()?;
             let mut data = vec![0; len];
             data.get_mut(..step.request.len())?
                 .copy_from_slice(&step.request);
             d.monitor_set(&data).ok()?;
             let mut ready = false;
             for _ in 0..self.attempts {
-                thread::sleep(Duration::from_millis(self.wait_ms.into()));
+                super::traffic::wait_for_retry(self.wait_ms.into())?;
                 let reply = feature(d, len, &self.status, self.delay_ms.into())?;
                 if !matches_bytes(&reply, &self.require) {
                     return None;
@@ -195,6 +196,7 @@ impl Probe {
                 return None;
             }
         }
+        super::traffic::check_deadline()?;
         self.decode(&feature(d, len, &self.result, self.delay_ms.into())?)
     }
 }

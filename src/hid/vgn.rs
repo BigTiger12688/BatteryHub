@@ -146,6 +146,7 @@ impl Link {
         let mut saved = false;
         let mut step = 0;
         let result = self.confirm(|delay| {
+            super::traffic::check_deadline()?;
             let index = step;
             step += 1;
             if delay > 0
@@ -169,6 +170,7 @@ impl Link {
                 saved = true;
                 return None;
             }
+            super::traffic::check_deadline()?;
             let reply = ask(if delay == 0 {
                 self.timeout
             } else {
@@ -179,7 +181,11 @@ impl Link {
         });
         // A dropped last reply still has the unused attempt. One negative
         // alone, even following a long sleep, cannot establish a disconnection.
-        if saved && unanswered && result == LinkState::Unconfirmed {
+        if saved
+            && unanswered
+            && result == LinkState::Unconfirmed
+            && super::traffic::inventory_live()
+        {
             match ask(self.retry_timeout) {
                 Some(true) => LinkState::Online,
                 Some(false) => LinkState::Offline,
@@ -436,6 +442,32 @@ mod tests {
             LinkState::Online
         );
         assert_eq!(delays, [0, 41, 64]);
+    }
+
+    #[test]
+    fn expiry_during_radio_confirmation_is_not_a_second_negative_vote() {
+        let protocol = link();
+        for during_wait in [false, true] {
+            crate::hid::traffic::test_expiry(|expire| {
+                let mut sent = 0;
+                let result = protocol.exchange(
+                    || false,
+                    |_| {
+                        sent += 1;
+                        if !during_wait {
+                            expire();
+                        }
+                        Some(false)
+                    },
+                    |_, _| {
+                        expire();
+                        None
+                    },
+                );
+                assert_eq!(sent, 1);
+                assert_eq!(result, LinkState::Unconfirmed);
+            });
+        }
     }
 
     #[test]

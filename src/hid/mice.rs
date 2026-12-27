@@ -627,6 +627,7 @@ impl Route {
         }
         let mut buf = vec![0; len];
         for attempt in 0..f.attempts {
+            super::traffic::check_deadline()?;
             if attempt > 0 {
                 super::traffic::retry();
             }
@@ -637,7 +638,7 @@ impl Route {
                 continue;
             }
             for &wait in &f.waits {
-                thread::sleep(Duration::from_millis(wait.into()));
+                super::traffic::wait_for_retry(wait.into())?;
                 buf.fill(0);
                 buf[0] = f.report_id;
                 let Ok(n) = d.monitor_get(&mut buf) else {
@@ -662,13 +663,14 @@ impl Route {
                         .as_ref()
                         .is_some_and(|t| self.data(r).is_some_and(|bytes| matches_bytes(bytes, t)))
                 {
-                    thread::sleep(Duration::from_millis(f.retry_ms.unwrap_or_default().into()));
+                    super::traffic::wait_for_retry(f.retry_ms.unwrap_or_default().into())?;
                     break;
                 }
                 return Some(dev);
             }
         }
         let q = f.queue.as_ref()?;
+        super::traffic::check_deadline()?;
         d.monitor_set(&q.request).ok()?;
         thread::sleep(Duration::from_millis(q.delay_ms.into()));
         buf.fill(0);
@@ -698,6 +700,7 @@ impl Route {
         {
             return self.link.as_ref()?.status(status);
         }
+        super::traffic::check_deadline()?;
         let result = if let Some(f) = &self.feature {
             self.read_feature(d, f, w, size, wired)
         } else {
@@ -710,6 +713,7 @@ impl Route {
                 let timeout = timeout.unwrap_or(*t).into();
                 let decode = |r: &[u8]| self.decode(w, r, wired);
                 let send = |wait| {
+                    super::traffic::check_deadline()?;
                     if i > 0 {
                         super::traffic::retry();
                     }

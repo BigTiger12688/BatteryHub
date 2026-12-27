@@ -401,6 +401,7 @@ impl Session<'_> {
         params: &[u8],
         timeout_ms: u64,
     ) -> Option<Reply> {
+        super::traffic::check_deadline()?;
         let (endpoint, target) = self
             .endpoints
             .iter()
@@ -629,6 +630,9 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
         let mut retry = p.retry_ping;
         let mut visited = [false; 256];
         for &slot in p.slots(bt, receiver, direct_ping.as_ref().map(|(_, r)| r)) {
+            if !super::traffic::inventory_live() {
+                break;
+            }
             if std::mem::replace(&mut visited[usize::from(slot)], true) {
                 continue;
             }
@@ -677,7 +681,11 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 ..Device::default()
             };
             let mut ping = initial.or_else(|| session.ping(slot));
-            if ping.is_none() && retry && !super::traffic::denied() {
+            if ping.is_none()
+                && retry
+                && !super::traffic::denied()
+                && super::traffic::inventory_live()
+            {
                 retry = false;
                 super::traffic::retry();
                 ping = session.ping(slot)

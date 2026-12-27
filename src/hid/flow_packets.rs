@@ -86,7 +86,12 @@ impl Link<'_> {
         };
         for a in 0..s.attempts {
             if a > 0 {
-                thread::sleep(Duration::from_millis(s.retry_delay.into()))
+                if std::ptr::eq(s, self.close) {
+                    // Drop must still complete the negotiated close.
+                    thread::sleep(Duration::from_millis(s.retry_delay.into()))
+                } else {
+                    crate::hid::traffic::wait_for_retry(s.retry_delay.into())?;
+                }
             }
             self.ctrl.write(&bytes)?;
             let reply = self.ctrl.input(id, self.size)?;

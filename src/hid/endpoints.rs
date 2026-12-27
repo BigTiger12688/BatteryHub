@@ -366,6 +366,12 @@ impl Endpoint {
         mut reject_signature: impl FnMut(),
         mut ask: impl FnMut(&[u8], u64, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
+        // Every directory, battery or fallback request here is independent.
+        // The previous request may have consumed the caller's whole budget.
+        let mut ask = |q: &[u8], ms, accept: &dyn Fn(&[u8]) -> bool| {
+            super::traffic::check_deadline()?;
+            ask(q, ms, accept)
+        };
         let mut wired = self.wired;
         let mut pid = id.1;
         if let Some(d) = &self.directory {
@@ -695,6 +701,22 @@ mod tests {
             Some(42)
         );
     }
+    #[test]
+    fn an_expired_directory_read_cannot_probe_the_child_or_retry() {
+        for reply in [None, Some(vec![178, 1, 52, 52, 160, 8, 1])] {
+            crate::hid::traffic::test_expiry(|expire| {
+                let mut calls = 0;
+                run(0xd030, 0xff60, |q, _| {
+                    calls += 1;
+                    assert_eq!(q, [0, 178]);
+                    expire();
+                    reply.clone()
+                });
+                assert_eq!(calls, 1);
+            });
+        }
+    }
+
     #[test]
     fn bridge_timeout_and_empty_are_distinct() {
         let mut waits = vec![];

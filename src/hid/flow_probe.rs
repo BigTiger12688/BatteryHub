@@ -26,7 +26,7 @@ impl Probe {
             crate::hid::meter::active();
             d.monitor_set(&s.request).ok()?;
             for _ in 0..s.reads? {
-                thread::sleep(Duration::from_millis(s.delay.into()));
+                crate::hid::traffic::wait_for_retry(s.delay.into())?;
                 let mut r = vec![0; f.into()];
                 r[0] = s.request[0];
                 let n = d.monitor_get(&mut r).ok()?;
@@ -49,6 +49,7 @@ impl Probe {
         });
         let mut readers = vec![];
         for input in inputs {
+            crate::hid::traffic::check_deadline()?;
             if trigger {
                 if let Ok(reader) = crate::hid::access::open(input, api) {
                     readers.push(reader)
@@ -68,8 +69,9 @@ impl Probe {
         }
         if trigger && !readers.is_empty() {
             let (tail, commands) = route.steps.split_last()?;
-            thread::sleep(Duration::from_millis(tail.delay.into()));
+            crate::hid::traffic::wait_for_retry(tail.delay.into())?;
             for a in 0..tail.attempts {
+                crate::hid::traffic::check_deadline()?;
                 for s in commands
                     .iter()
                     .take(if a == 0 { commands.len() } else { 1 })
@@ -87,6 +89,7 @@ impl Probe {
                     );
                 while Instant::now() < until {
                     for reader in &readers {
+                        crate::hid::traffic::check_deadline()?;
                         if let Some(dev) = read_until(reader, 50, |r| {
                             route.execute(|s, _, _, test| {
                                 if s.op == Op::Feature {
@@ -174,6 +177,7 @@ impl Queue {
                 return None;
             }
             let receive = || {
+                crate::hid::traffic::check_deadline()?;
                 let mut r = vec![0; s.size.into()];
                 *r.first_mut()? = q[0];
                 (d.monitor_get(&mut r).ok()? == r.len()).then_some(r)
@@ -190,7 +194,7 @@ impl Queue {
                     thread::sleep(delay)
                 }
             }
-            if Instant::now() >= end {
+            if Instant::now() >= end || !crate::hid::traffic::inventory_live() {
                 return None;
             }
             d.monitor_set(q).ok()?;
@@ -209,6 +213,7 @@ impl Queue {
                     stale = stale.saturating_add(1);
                     if stale >= u16::from(self.stale)
                         && sent < s.attempts
+                        && crate::hid::traffic::inventory_live()
                         && Instant::now() + Duration::from_millis(self.margin.into()) < end
                     {
                         d.monitor_set(q).ok()?;
