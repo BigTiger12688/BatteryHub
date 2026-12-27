@@ -802,7 +802,7 @@ impl Route {
                 if !super::traffic::denied()
                     && let Some(p) = &self.pairing
                 {
-                    paired = p.identify(d, info, result.connected && !result.asleep);
+                    paired = p.identify(d, info, &result);
                 }
                 Some(result)
             })
@@ -863,34 +863,56 @@ impl Route {
         Some(s)
     }
 }
-impl Pair {
-    fn identify(&self, d: &HidDevice, info: &DeviceInfo, awake: bool) -> Option<String> {
-        #[derive(Default)]
-        struct Cached {
-            revision: u64,
-            silent: bool,
-            model: Option<u8>,
+#[derive(Default)]
+struct PairState {
+    model: Option<u8>,
+    silent: bool,
+    unlinked: bool,
+}
+
+static KNOWN: super::attached::Attached<PairState> = super::attached::Attached::new();
+
+pub(super) fn sync_receivers(present: &impl Fn(&String) -> bool) {
+    KNOWN.sync(present);
+}
+
+impl PairState {
+    fn identify(
+        &mut self,
+        status: &Device,
+        read: impl FnOnce() -> Option<Option<u8>>,
+    ) -> Option<u8> {
+        if !status.connected {
+            // Keep the old identity on the offline row. Only a new positive
+            // link, not an ambiguous timeout, may re-arm an unanswered probe.
+            self.unlinked |= !status.no_response;
+            return self.model;
         }
-        static KNOWN: Mutex<BTreeMap<String, Cached>> = Mutex::new(BTreeMap::new());
-        let mut map = KNOWN.lock().ok()?;
-        let cache = map.entry(super::identity::cache_key(info)).or_default();
-        let revision = super::custom::native::revision();
-        if cache.revision != revision {
-            *cache = Cached {
-                revision,
-                ..Default::default()
-            };
+        if status.asleep || status.no_response {
+            return self.model;
         }
-        let Cached { silent, model, .. } = cache;
-        if awake && !*silent {
-            match query(d, &self.request, self.timeout.into(), |r| {
-                self.frame.accepts(r).then(|| self.frame.raw(r))
-            }) {
-                Some(m) => *model = m,
-                None => *silent = true,
+        if self.unlinked {
+            *self = Self::default();
+        }
+        if !self.silent {
+            match read() {
+                Some(model) => self.model = model,
+                None => self.silent = true,
             }
         }
-        self.names.get(&(*model)?.to_string()).cloned()
+        self.model
+    }
+}
+
+impl Pair {
+    fn identify(&self, d: &HidDevice, info: &DeviceInfo, status: &Device) -> Option<String> {
+        let state = KNOWN.get(super::identity::cache_key(info));
+        let model = state.lock().ok()?.identify(status, || {
+            query(d, &self.request, self.timeout.into(), |r| {
+                self.frame.accepts(r).then(|| self.frame.raw(r))
+            })
+        })?;
+        self.names.get(&model.to_string()).cloned()
     }
 }
 pub(super) fn discovery(id: ProductId, scope: Scope) -> Option<String> {
@@ -1128,6 +1150,29 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pair_probe_can_recover_after_loss_without_repeating_on_uncertain_status() {
+        let mut pair = PairState::default();
+        let on = Device {
+            percent: 68,
+            ..Default::default()
+        };
+        let mut off = Device {
+            connected: false,
+            no_response: true,
+            ..Default::default()
+        };
+        assert_eq!(pair.identify(&on, || Some(Some(9))), Some(9));
+        assert_eq!(pair.identify(&on, || None), Some(9));
+        assert_eq!(pair.identify(&off, || panic!("unexpected query")), Some(9));
+        assert_eq!(pair.identify(&on, || panic!("duplicate query")), Some(9));
+        off.no_response = false;
+        assert_eq!(pair.identify(&off, || panic!("unexpected query")), Some(9));
+        assert_eq!(pair.identify(&on, || Some(Some(7))), Some(7));
+        assert_eq!(pair.identify(&off, || panic!("unexpected query")), Some(7));
+        assert_eq!(pair.identify(&on, || None), None);
+    }
 
     fn route(id: &str) -> Route {
         engine::config(id).wireless.unwrap().routes.remove(0)

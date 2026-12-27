@@ -1,6 +1,7 @@
 //! Stateful GET_REPORT stream assembly. Framing and reply selection come from the route.
 use super::*;
-use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+use crate::hid::attached::Attached;
+use std::time::Instant;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Pipe {
@@ -54,6 +55,7 @@ impl Pipe {
                 .as_ref()
                 .is_none_or(|k| self.text.is_some() && !k.is_empty())
             && valid(&self.ack, 1)
+            && self.silent.as_ref().is_none_or(|(count, _)| *count > 0)
             && self
                 .text
                 .as_ref()
@@ -133,18 +135,64 @@ impl Stream {
         None
     }
 }
-static HEALTH: Mutex<BTreeMap<(u16, u16), (Instant, u8)>> = Mutex::new(BTreeMap::new());
+#[derive(Default)]
+struct Health {
+    first_level: Option<Instant>,
+    empty_polls: u8,
+}
+
+static HEALTH: Attached<Health> = Attached::new();
+
+pub(super) fn sync(present: &impl Fn(&String) -> bool) {
+    HEALTH.sync(present);
+}
+
+impl Health {
+    fn observe(&mut self, pipe: &Pipe, device: &mut Device, empty: bool, now: Instant) {
+        self.empty_polls = if empty {
+            self.empty_polls.saturating_add(1)
+        } else {
+            0
+        };
+        if let Some((limit, msg)) = &pipe.silent
+            && self.empty_polls >= *limit
+        {
+            self.first_level = None;
+            device.asleep = true;
+            device.detail.clone_from(msg);
+        }
+        if device.asleep {
+            device.percent = -1;
+            device.charging = false;
+            return;
+        }
+        // Idle time with an empty receiver is not time since the gauge
+        // appeared. Preserve an explicit critical signal at any age.
+        if pipe.zero_delay > 0 && device.live() {
+            let first = *self.first_level.get_or_insert(now);
+            if device.percent == 0
+                && !device.low_signal
+                && now.saturating_duration_since(first).as_secs() < u64::from(pipe.zero_delay)
+            {
+                device.percent = -1;
+                device.recheck_at = Some(first + Duration::from_secs(pipe.zero_delay.into()));
+            }
+        }
+    }
+}
+
 pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> {
-    let id = (info.vendor_id(), info.product_id());
     let p = f.steps.last()?.pipe.as_ref()?;
     if p.exclude_suffix.as_ref().is_some_and(|v| {
         super::super::product(info, "")
             .to_ascii_lowercase()
             .ends_with(v)
     }) {
-        HEALTH.lock().ok()?.remove(&id);
+        HEALTH.forget(&crate::hid::identity::cache_key(info));
         return None;
     }
+    let health = (p.zero_delay > 0 || p.silent.is_some())
+        .then(|| HEALTH.get(crate::hid::identity::cache_key(info)));
     let input = if p.output {
         Some(crate::hid::access::open(info, api).ok()?)
     } else {
@@ -242,33 +290,86 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
             d.name = format!("{prefix} {}", d.name)
         }
     }
-    if p.zero_delay > 0 || p.silent.is_some() {
-        let mut health = HEALTH.lock().ok()?;
-        let (first, count) = health.entry(id).or_insert((Instant::now(), 0));
-        *count = if frames > 0 && frames == empty {
-            count.saturating_add(1)
-        } else {
-            0
-        };
-        if let Some((limit, msg)) = &p.silent
-            && *count >= *limit
-        {
-            d.asleep = true;
-            d.detail = msg.clone()
-        }
-        if d.percent == 0 && first.elapsed().as_secs() < u64::from(p.zero_delay) {
-            d.asleep = true
-        }
-        if d.asleep {
-            d.percent = -1;
-            d.charging = false
-        }
+    if let Some(health) = health {
+        health
+            .lock()
+            .ok()?
+            .observe(p, &mut d, frames > 0 && frames == empty, Instant::now());
     }
     Some(d)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn startup_policy() -> Pipe {
+        let file = engine::BASE.configs.load("3329:4B19").unwrap();
+        file.flows[0].steps.last().unwrap().pipe.clone().unwrap()
+    }
+
+    #[test]
+    fn a_replacement_does_not_inherit_elapsed_time_or_generate_a_false_alarm() {
+        let p = startup_policy();
+        let mut m = crate::monitor::Monitor::default();
+        m.settings.low_alerts = true;
+        let states = Attached::<Health>::new();
+        let now = Instant::now();
+        let sample = |key: &str, secs: u64, percent| {
+            let mut d = Device {
+                key: "control:startup".into(),
+                percent,
+                usb_id: Some((2, 3)),
+                ..Default::default()
+            };
+            states.get(key.into()).lock().unwrap().observe(
+                &p,
+                &mut d,
+                false,
+                now + Duration::from_secs(secs),
+            );
+            d
+        };
+        assert!(sample("slot-a", 0, 61).live());
+        for sec in [120, 150] {
+            let d = sample("slot-b", sec, 0);
+            assert!(d.awaiting_level());
+            assert_eq!(d.recheck_at, Some(now + Duration::from_secs(210)));
+            assert!(m.accept(vec![d], sec as i64 + 1000).is_empty());
+            assert!(!m.devices[0].live());
+        }
+        assert!(sample("slot-a", 150, 0).live());
+        assert!(m.accept(vec![sample("slot-b", 172, 67)], 1172).is_empty());
+        assert_eq!(m.devices[0].percent, 67);
+        assert!(sample("slot-b", 210, 0).live());
+        states.sync(&|p| p != "slot-b");
+        assert!(sample("slot-b", 220, 0).awaiting_level());
+    }
+
+    #[test]
+    fn no_gauge_does_not_start_the_clock_and_a_critical_signal_bypasses_it() {
+        let p = startup_policy();
+        let mut state = Health::default();
+        let now = Instant::now();
+        let mut d = Device {
+            asleep: true,
+            ..Default::default()
+        };
+        state.observe(&p, &mut d, true, now);
+        assert!(state.first_level.is_none() && d.detail.is_empty());
+        state.observe(&p, &mut d, true, now + Duration::from_secs(60));
+        assert!(!d.detail.is_empty() && state.first_level.is_none());
+        let mut zero = Device {
+            percent: 0,
+            ..Default::default()
+        };
+        let mut critical = zero.clone();
+        critical.low_signal = true;
+        state.observe(&p, &mut zero, false, now + Duration::from_secs(120));
+        assert!(zero.awaiting_level());
+        state.observe(&p, &mut critical, false, now + Duration::from_secs(121));
+        assert!(critical.live() && critical.low_signal);
+        assert_eq!(state.empty_polls, 0);
+    }
+
     #[test]
     fn stealth_600_retains_level_while_waiting_for_optional_power_fragment() {
         let cfg = engine::config("10F5:2232");

@@ -2,6 +2,7 @@
 //! guess a protocol. See README.md for transport assumptions and attribution.
 
 pub mod access;
+mod attached;
 mod autodetect;
 mod boards;
 pub mod custom;
@@ -277,6 +278,7 @@ fn sync_transports(api: &HidApi, hardware: u64) {
     });
     let present = |key: &String| paths.contains(key);
     endpoints::sync(present);
+    mice::sync_receivers(&present);
     flow::sessions::sync(present);
     vendor::sync(present);
     gaming::sync_handles(present);

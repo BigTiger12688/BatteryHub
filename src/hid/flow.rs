@@ -2099,8 +2099,19 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
         }
     })
 }
+#[derive(Default)]
+struct Observations {
+    name: Option<String>,
+    trend: super::special::Trend,
+}
+
+static OBSERVED: super::attached::Attached<Observations> = super::attached::Attached::new();
+
 pub(super) fn sync_receivers(api: &HidApi, present: impl Fn(&String) -> bool) {
     audio::sync_receivers(api);
+    OBSERVED.sync(&present);
+    signature::sync(&present);
+    pipes::sync(&present);
     interval::sync(&present);
     peer::sync(&present);
     settle::sync(&present);
@@ -2354,6 +2365,8 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     } else {
         None
     };
+    let observations = (!flow.identity_names.is_empty() || flow.trend.is_some())
+        .then(|| OBSERVED.get(super::identity::cache_key(info)));
     let dev = match crate::hid::access::open(info, api) {
         Ok(d) => d,
         Err(_) => {
@@ -2704,28 +2717,21 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 ..Device::default()
             })
         })?;
-    if !flow.identity_names.is_empty() {
-        use std::{collections::BTreeMap, sync::Mutex};
-        static NAMES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
-        let path = super::identity::cache_key(info);
-        let mut names = NAMES.lock().ok()?;
-        if d.name != flow.name {
-            names.insert(path, d.name.clone());
-        } else if let Some(name) = names.get(&path) {
-            d.name.clone_from(name)
+    if let Some(observations) = observations {
+        let mut state = observations.lock().ok()?;
+        if !flow.identity_names.is_empty() {
+            if d.name != flow.name {
+                state.name = Some(d.name.clone());
+            } else if let Some(name) = &state.name {
+                d.name.clone_from(name);
+            }
         }
-    }
-    if let Some(params) = flow.trend
-        && d.percent >= 0
-    {
-        use std::{collections::BTreeMap, sync::Mutex};
-        static TRENDS: Mutex<BTreeMap<String, super::special::Trend>> = Mutex::new(BTreeMap::new());
-        d.charging = TRENDS
-            .lock()
-            .ok()?
-            .entry(super::identity::cache_key(info))
-            .or_default()
-            .update(d.millivolts.try_into().ok()?, params);
+        if let Some(params) = flow.trend
+            && d.live()
+            && d.millivolts > 0
+        {
+            d.charging = state.trend.update(d.millivolts.try_into().ok()?, params);
+        }
     }
     if d.asleep && flow.wired {
         d.via = super::CABLE.into();

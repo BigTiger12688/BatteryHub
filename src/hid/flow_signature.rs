@@ -1,5 +1,12 @@
 use super::*;
-use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+use crate::hid::attached::Attached;
+use std::time::Instant;
+static ATTEMPTS: Attached<Attempts> = Attached::new();
+
+pub(super) fn sync(present: &impl Fn(&String) -> bool) {
+    ATTEMPTS.sync(present);
+}
+
 #[derive(Default)]
 struct Attempts {
     answered: bool,
@@ -50,7 +57,6 @@ impl Signature {
         })
     }
     pub(super) fn run(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
-        static ATTEMPTS: Mutex<BTreeMap<String, Attempts>> = Mutex::new(BTreeMap::new());
         if let Some([page, usage, iface]) = self.sibling {
             let p = super::super::special::sibling(api, c, page, Some(usage))?;
             if p.interface_number() != i32::from(iface) || !matches!(lengths(p), Some((0, 0, 1..)))
@@ -58,12 +64,11 @@ impl Signature {
                 return None;
             }
         }
-        let id = super::super::opaque(c.path().to_bytes());
-        if ATTEMPTS
+        let attempts = ATTEMPTS.get(super::super::identity::cache_key(c));
+        if attempts
             .lock()
             .ok()?
-            .get(&id)
-            .and_then(|a| a.retry)
+            .retry
             .is_some_and(|t| Instant::now() < t)
         {
             return None;
@@ -100,11 +105,12 @@ impl Signature {
                 |r| test(r).then(|| r.to_vec()),
             )
         });
-        ATTEMPTS.lock().ok()?.entry(id).or_default().record(
-            result.is_some(),
-            Instant::now(),
-            self.backoff,
-        );
+        if !super::super::traffic::denied() {
+            attempts
+                .lock()
+                .ok()?
+                .record(result.is_some(), Instant::now(), self.backoff);
+        }
         let mut v = result?;
         if let Some(n) = name {
             v.name = n.to_string()
