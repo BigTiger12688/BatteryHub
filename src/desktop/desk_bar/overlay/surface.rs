@@ -141,6 +141,9 @@ impl Surface {
             let raise = rect != self.rect
                 || first
                 || foreground != self.foreground
+                // The OS can drop topmost status while leaving both windows,
+                // focus and the last rendered pixels unchanged.
+                || GetWindowLongW(self.handle, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
                 || covered_by_game(self.handle, foreground, rect);
             if raise && !self.raise(rect) {
                 return false;
@@ -214,7 +217,7 @@ impl Drop for Surface {
 }
 
 #[cfg(test)]
-pub(super) fn verify_reorder(hud: &Surface) {
+pub(super) fn verify_reorder(hud: &mut Surface) {
     let other = Surface::create(false).unwrap();
     assert!(other.raise(hud.rect));
     // SAFETY: both HWNDs are test-owned on the private desktop.
@@ -225,4 +228,36 @@ pub(super) fn verify_reorder(hud: &Surface) {
     assert!(hud.raise(hud.rect));
     assert!(!above(hud.handle, other.handle));
     assert!(above(other.handle, hud.handle));
+
+    // Force a real demotion with unchanged pixels, geometry and focus.
+    let frame = hud.painted.clone().unwrap();
+    let (rect, opacity) = (hud.rect, hud.opacity);
+    // SAFETY: reposition only this private test surface.
+    unsafe {
+        assert_ne!(
+            SetWindowPos(
+                hud.handle,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+            ),
+            0
+        );
+        assert_eq!(
+            GetWindowLongW(hud.handle, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST,
+            0
+        );
+        assert!(hud.update(frame.clone(), rect, opacity));
+        assert_ne!(
+            GetWindowLongW(hud.handle, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST,
+            0
+        );
+    }
+    // A healthy HUD must not continuously displace unrelated topmost tools.
+    assert!(other.raise(rect));
+    assert!(hud.update(frame, rect, opacity));
+    assert!(above(hud.handle, other.handle));
 }
