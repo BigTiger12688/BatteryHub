@@ -3,7 +3,7 @@ import { Button, Disclosure, Input, Label, ListBox, Select, Switch, TextArea, Te
 import { Plus, SlidersHorizontal, Trash2 } from "lucide-react"
 import { t } from "./i18n"
 import type { Cell } from "./model"
-import { cellUnavailable, formatCellStatus, formatReading, stateLabel } from "./reading"
+import { cellSummary, formatReading, stateLabel } from "./reading"
 import {
   addPart,
   deviceStatuses,
@@ -38,24 +38,12 @@ const flagHint = () =>
     "Only enable flags your device reports. Use one bit per flag, such as 01, 02 or 04. Invert a flag if zero means active.",
   )
 
-function valueText(c: Cell) {
-  if (cellUnavailable(c)) return formatCellStatus(c)
-  const state = formatCellStatus(c)
-  const reading = formatReading(c)
-  return [
-    reading,
-    (c.full || c.charging || (c.status && c.status !== "normal")) && state !== reading && state,
-    c.muted && t("已静音"),
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
-export function PartReadings({ cells, kind }: { cells: Cell[]; kind: string }) {
+export function PartReadings({ cells, kind, parts }: { cells: Cell[]; kind: string; parts?: PartDraft[] }) {
   return (
     <div className="multi-readings">
-      {cells.map((c) => (
+      {cells.map((c, i) => (
         <span key={c.name}>
-          {partName(c.name, kind)} <b>{valueText(c)}</b>
+          {partName(c.name, kind)} <b>{cellSummary(c, parts?.[i], true)}</b>
         </span>
       ))}
     </div>
@@ -379,7 +367,7 @@ export function MultiEditor({
               onPress={() => select(i)}
             >
               <strong>{partName(p.name.trim(), kind) || "#" + (i + 1)}</strong>
-              <span>{c ? valueText(c) : positions() + " " + (p.offset || "?")}</span>
+              <span>{c ? cellSummary(c, p, true) : positions() + " " + (p.offset || "?")}</span>
             </Button>
           )
         })}
@@ -683,7 +671,8 @@ export function MultiEditor({
                   "Uses these bytes only. No device access.",
                 )}
               </span>
-              {reading.batteries?.some((c) => c.status) && <PartReadings kind={kind} cells={reading.batteries} />}
+              {reading.batteries?.some((c, i) => c.status || parts[i]?.charge) &&
+                <PartReadings kind={kind} cells={reading.batteries} parts={parts} />}
             </>
           ) : (
             local(

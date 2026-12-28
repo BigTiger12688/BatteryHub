@@ -49,7 +49,7 @@ import {
 } from "lucide-react"
 import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
-import { formatReading } from "./reading"
+import { formatReading, trialChargeLabel } from "./reading"
 import inputSample from "../../docs/custom-device.input.json"
 import featureSample from "../../docs/custom-device.example.json"
 
@@ -301,7 +301,7 @@ function Toggle({
     </Switch>
   )
 }
-function Result({ r, simulated, charging, kind }: { kind: string; r: Reading; simulated: boolean; charging: boolean }) {
+function Result({ r, simulated, draft }: { r: Reading; simulated: boolean; draft: Draft }) {
   const Icon = r.charging ? BatteryCharging : BatteryMedium
   return (
     <div
@@ -312,9 +312,9 @@ function Result({ r, simulated, charging, kind }: { kind: string; r: Reading; si
       {simulated ? t("模拟结果") : t("实机读数")}
       <strong className="text-base tabular-nums">{formatReading(r)}</strong>
       {r.batteries?.length ? (
-        <PartReadings kind={kind} cells={r.batteries} />
+        <PartReadings kind={draft.kind} cells={r.batteries} parts={draft.batteries} />
       ) : (
-        charging && (r.charging ? t("充电中") : t("未充电"))
+        trialChargeLabel(r, { charge: draft.charging })
       )}
     </div>
   )
@@ -1188,7 +1188,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                 <p className={caption}>
                   {t("填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。")}
                 </p>
-                {preview && <Result kind={draft.kind} r={preview} simulated charging={draft.charging} />}
+                {preview && <Result draft={draft} r={preview} simulated />}
                 {draft.calibration?.reportedLevel!=="voltageOnly" && <div className="grid grid-cols-2 gap-4 border-t border-separator pt-4 @3xl:grid-cols-4">
                   {field("offset", t("电量位置"), t("从 1 开始数，第 0 字节是报告 ID。"), "1", 3)}
                   {field("mask", t("电量掩码"), t("十六进制。FF 读取整个字节。"), "FF")}
@@ -1315,7 +1315,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                 </Button>
               </div>
             )}
-            {verified && <Result kind={draft.kind} r={verified} simulated={false} charging={draft.charging} />}
+            {verified && <Result draft={draft} r={verified} simulated={false} />}
             {current && (
               <div className="flex flex-wrap items-center gap-2">
                 <Chip size="sm" color={current.enabled ? "success" : "default"}>
@@ -1567,7 +1567,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
               <p>{confirm && help[confirm]}</p>
               {confirm === "test" && current?.enabled && <p>{help.save}</p>}
               {confirm === "enable" && verified && (
-                <Result kind={draft.kind} r={verified} simulated={false} charging={draft.charging} />
+                <Result draft={draft} r={verified} simulated={false} />
               )}
             </AlertDialog.Body>
             <AlertDialog.Footer>

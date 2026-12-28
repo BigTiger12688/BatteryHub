@@ -67,13 +67,15 @@ export function cellReporting(cell: Pick<Cell, "online" | "status" | "percent">)
   return !cellUnavailable(cell) && Number.isInteger(cell.percent) && cell.percent >= 0 && cell.percent <= 100
 }
 
+function chargeStatus(reading: Reading & Partial<Cell>) {
+  if (reading.full || reading.reportedFull) return t("已充满")
+  if (reading.inferred_full) return t("可能已充满")
+  if (reading.charging || reading.level === "Charging") return t("充电中")
+}
+
 export function formatCellStatus(cell: Cell) {
   const unavailable = cellUnavailable(cell)
-  if (unavailable) return t(unavailable)
-  if (cell.full) return t("已充满")
-  if (cell.inferred_full) return t("可能已充满")
-  if (cell.charging || cell.level === "Charging") return t("充电中")
-  return t("在线")
+  return unavailable ? t(unavailable) : chargeStatus(cell) ?? t("在线")
 }
 
 export function cellReading(cell: Cell, showValue = true) {
@@ -84,9 +86,30 @@ export function cellReading(cell: Cell, showValue = true) {
   return t("暂无读数")
 }
 
-export function cellSummary(cell: Cell) {
+type TrialField = {
+  charge?: { offset: number | string; mask: number | string } | boolean
+  status?: { states: { label: string }[] }
+}
+
+// A false charging flag is also the decoder's default for a percentage-only
+// profile. Only a configured charge bit or an explicit normal/charging pair
+// makes the negative observation meaningful.
+export function trialChargeLabel(reading: Reading & Partial<Cell>, field?: TrialField) {
+  const { online = true, status, percent, charging } = reading
+  if (!cellReporting({ online, status, percent })) return
+  const label = chargeStatus(reading)
+  if (label || charging !== false) return label
+  if (field?.charge && (!status || status === "normal")) return t("未充电")
+  const states = field?.status?.states
+  if (status === "normal" && states?.some(s => s.label === "normal") && states.some(s => s.label === "charging"))
+    return t("未充电")
+}
+
+export function cellSummary(cell: Cell, field?: TrialField, compact = false) {
   const reading = cellReading(cell)
-  const status = formatCellStatus(cell)
-  return [reading, status !== reading && status, !cellUnavailable(cell) && cell.muted && t("已静音")]
-    .filter(Boolean).join(" ")
+  const charge = trialChargeLabel(cell, field)
+  const status = charge ?? formatCellStatus(cell)
+  const showStatus = !compact || charge || (cell.status && cell.status !== "normal")
+  return [reading, showStatus && status !== reading && status, !cellUnavailable(cell) && cell.muted && t("已静音")]
+    .filter(Boolean).join(compact ? " · " : " ")
 }

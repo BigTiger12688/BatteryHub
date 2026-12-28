@@ -23,7 +23,7 @@ import {ProfileEditor} from "./ProfileEditor"
 import {DeviceRequest} from "./DeviceRequest"
 import {agrees} from "./DeviceTrial"
 import {prepare, t} from "./i18n"
-import {cellName, cellReading, cellSummary, formatReading, stateLabel} from "./reading"
+import {cellName, cellReading, cellSummary, formatReading, stateLabel, trialChargeLabel} from "./reading"
 import {stages} from "./thresholds"
 import "./styles.css"
 
@@ -118,6 +118,8 @@ if (p.has("paired")) {
     formatReading({percent:100,level:"Full",full:true,reportedFull:false}),
     cellSummary({online:true,percent:100,level:"Full",full:true}),
     cellSummary({online:true,percent:20,level:"Charging",charging:true}),
+    trialChargeLabel({online:true,percent:100,status:"normal",charging:false},
+      {status:{states:[{label:"normal"},{label:"charging"}]}}),
     ...["sleeping","offline","error","unknown"].map(status=>cellReading({...bad,status})),
     cellReading({online:true,percent:-1}), cellReading({online:true,percent:0}),
     ...["可能已充满","等待读数","上次电量","暂无电量记录","满格或已充满","区分 0% 和“暂无读数”"].map(t),
@@ -380,6 +382,7 @@ try {
       ["电量耗尽","Empty"],["电量极低","Critical"],["电量低","Low"],["正常","Normal"],
       ["电量适中","Medium"],["电量较高","High"],["电量充足","Good"],["满格","Full bars"],["充电中","Charging"],
       ["已充满","Fully charged"],["满格","Full bars"],["已充满","Fully charged"],["充电中","Charging"],
+      ["未充电","Not charging"],
       ["休眠","Asleep"],["离线","Offline"],["设备异常","Device error"],["未知","Unknown"],
       ["暂无读数","No readings"],["0%","0%"],["可能已充满","Likely fully charged"],
       ["等待读数","Waiting for a battery reading"],["上次电量","Last known"],["暂无电量记录","No battery history"],

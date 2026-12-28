@@ -531,7 +531,8 @@ function Session({
           )}
         </div>
         <Feedback message={localizeMessage(job.log.at(-1) ?? "")} />
-        {!!job.tested?.batteries?.length && <PartLevels kind={kind} cells={job.tested.batteries} />}
+        {!!job.tested?.batteries?.length &&
+          <PartLevels kind={kind} cells={job.tested.batteries} parts={job.profile?.source.batteries} />}
         {!!job.profile && (
           <>
             <div className="bh-bar">

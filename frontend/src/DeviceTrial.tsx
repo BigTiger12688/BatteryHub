@@ -1,5 +1,5 @@
 import { ExportProfile } from "./ExportProfile"
-import { useMemo, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { RuleDialog, libraryFileId, type NativeRule } from "./RuleDialog"
 import { Button, Input, Modal, TextArea } from "@heroui/react"
 import { ArrowLeft, Check, Copy, ExternalLink, Trash2, Upload } from "lucide-react"
@@ -7,7 +7,7 @@ import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 import { copy } from "./clipboard"
 import type { Profile, Reading } from "./multiProfile"
-import { cellName, cellUnavailable, formatReading, cellSummary, stateLabel } from "./reading"
+import { cellName, cellUnavailable, formatReading, cellSummary, stateLabel, trialChargeLabel } from "./reading"
 import { ConfirmTaskQuery, hasQuery } from "./ReportPlan"
 
 type Candidate = { profile: Profile; fingerprint: string }
@@ -24,6 +24,17 @@ const pair = (p: Profile) => hex(p.source.vid) + ":" + hex(p.source.pid)
 const MAX = 65536
 const MAX_SAMPLES = 32
 const cellsOf = (r: Reading) => r.batteries?.length ? r.batteries : [{ ...r, online: true }]
+export function sampleSummary(reading: Reading, profile: Profile) {
+  const { source, kind } = profile
+  if (!source.batteries) {
+    const value = formatReading(reading)
+    const charge = trialChargeLabel(reading, source)
+    return charge && charge !== value ? value + " " + charge : value
+  }
+  return reading.batteries?.map((cell, i) =>
+    cellName(cell.name, kind) + " " + cellSummary(cell, source.batteries[i]),
+  ).join(" · ") || formatReading(reading)
+}
 type TrialCell = ReturnType<typeof cellsOf>[number]
 // Named readings can omit an empty status code yet still carry independent flags.
 const hasValue = (cell?: { online: boolean; status?: string; level?: string; percent: number }) =>
@@ -134,6 +145,14 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
   const id = issueId(issueText)
   const release = samples.find((s) => s.result)?.result?.release
   const current = samples.at(-1)
+  const readout = useRef<HTMLDivElement>(null)
+  const errorMessage = useRef<HTMLParagraphElement>(null)
+  // In a short dialog the action stays visible while the last sample can
+  // scroll out of sight. Don't scroll again while the user enters a reference.
+  useLayoutEffect(() => {
+    const target = error ? errorMessage.current : readout.current
+    target?.scrollIntoView({ block: "nearest" })
+  }, [current?.result, error])
   const valid = current?.result && cellsOf(current.result.reading).map((cell, i) => agrees(cell, current.references[i]))
   const report = candidate ? evidence(version, id, candidate, samples) : ""
   const matches = covered(samples, candidate?.profile.source.batteries?.length ?? 1)
@@ -330,7 +349,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                     </p>
                     {current?.result && (
                       <div className="grid gap-3">
-                        <div className="rounded-xl bg-surface-secondary p-3" role="status">
+                        <div ref={readout} className="rounded-xl bg-surface-secondary p-3" role="status">
                           <div className="flex flex-wrap justify-between gap-2">
                             <span>
                               {t("实机读数")} · {samples.length}/{MAX_SAMPLES}
@@ -341,12 +360,12 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                             <div key={i} className="mt-1 flex flex-wrap justify-between gap-2">
                               <span className="break-all">{cellName(cell.name, candidate.profile.kind)}</span>
                               <span>
-                                {cellSummary(cell)}
+                                {cellSummary(cell, candidate.profile.source.batteries?.[i])}
                               </span>
                             </div>
                           ))}
                           {!candidate.profile.source.batteries && candidate.profile.source.charge && (
-                            <p>{current.result.reading.charging ? t("充电中") : t("未充电")}</p>
+                            <p>{trialChargeLabel(current.result.reading, candidate.profile.source)}</p>
                           )}
                         </div>
                         {current.references.map((value, index) => (
@@ -402,8 +421,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                             {samples.map((s, i) => (
                               <li key={i} className="flex flex-wrap items-center gap-2 break-words text-xs">
                                 <strong>#{i + 1}</strong>
-                                <span>{s.result ? (s.result.reading.batteries?.map((cell) =>
-                                  cellName(cell.name, candidate.profile.kind) + " " + cellSummary(cell)).join(" · ") || formatReading(s.result.reading)) : s.failure}</span>
+                                <span>{s.result ? sampleSummary(s.result.reading, candidate.profile) : s.failure}</span>
                                 <span className="min-w-0 flex-1 break-all">{s.references.join(" · ")}</span>
                                 <span>
                                   {s.verdict === "match" ? t("一致") : s.verdict === "mismatch" ? t("不一致") : ""}
@@ -441,7 +459,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                   </>
                 )}
                 {error && (
-                  <p role="alert" className="break-words text-sm">
+                  <p ref={errorMessage} role="alert" className="break-words text-sm">
                     {error}
                   </p>
                 )}

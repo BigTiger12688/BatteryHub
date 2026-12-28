@@ -16,7 +16,8 @@ import {
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { call, type Cell, type Device } from "./model"
-import { cellReading, cellUnavailable, formatCellStatus, formatReading } from "./reading"
+import type { Profile } from "./multiProfile"
+import { cellReading, cellUnavailable, formatCellStatus, formatReading, trialChargeLabel } from "./reading"
 import { copy } from "./clipboard"
 import { PartsPicker, say, buildTitle, deviceKinds, partName, partLimit, resolveNames } from "./PartsPicker"
 import { localizeMessage, t } from "./i18n"
@@ -33,11 +34,11 @@ export type LabSelection = {
   slots?: number[]
   kind?: string
 }
-type Result = { profile: unknown; packets: (string | string[])[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
-export function PartLevels({ cells, kind }: { cells: Cell[]; kind: string }) {
+type Result = { profile: Profile; packets: (string | string[])[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
+export function PartLevels({ cells, kind, parts }: { cells: Cell[]; kind: string; parts?: Profile["source"]["batteries"] }) {
   return (
     <div className="part-levels">
-      {cells.map((cell) => (
+      {cells.map((cell, i) => (
         <div key={cell.name}>
           <div>
             <strong>{partName(cell.name, kind)}</strong>
@@ -51,7 +52,7 @@ export function PartLevels({ cells, kind }: { cells: Cell[]; kind: string }) {
               </>
             )}
             {!cellUnavailable(cell) && cell.charging && !cell.full && <PlugZap size={14} />}
-            {cellReading(cell) !== formatCellStatus(cell) && formatCellStatus(cell)}
+            {cellReading(cell) !== formatCellStatus(cell) && (trialChargeLabel(cell, parts?.[i]) ?? formatCellStatus(cell))}
           </span>
         </div>
       ))}
@@ -208,7 +209,7 @@ export function ProfileLab({
               )}
             </div>
             <div aria-live="polite">
-              <PartLevels kind={reading.kind} cells={reading.batteries ?? []} />
+              <PartLevels kind={reading.kind} cells={reading.batteries ?? []} parts={result.profile.source.batteries} />
               <div className="lab-lowest">
                 {reading.connected && reading.percent >= 0 ? (
                   <>
@@ -277,7 +278,7 @@ export function ProfileLab({
               onPress={() => {
                 const name =
                   kind === "other" ? t("自定义设备") : deviceKinds().find(([id]) => id === kind)?.[1]
-                const profile = custom ? { ...(result.profile as object), name } : result.profile
+                const profile = custom ? { ...result.profile, name } : result.profile
                 edit(profile, packet, { example, index, components, kind, slots })
               }}
             >

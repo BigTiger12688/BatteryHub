@@ -510,6 +510,69 @@ async function checkEditorEntry(page, target) {
   await visiblePage()
 }
 
+async function checkTrialReadout(page) {
+  const size = page.viewportSize()
+  await page.setViewportSize({width:480, height:360})
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__, invoke = api.invoke
+    let reads = 0
+    api.invoke = async (cmd, args, ...rest) => {
+      if (cmd === "action" && args.name === "requestDevices") return []
+      if (cmd === "profiles" && args.action === "trialProfile") {
+        const profile = JSON.parse(args.data.json)
+        return {profile, fingerprint:"a".repeat(64)}
+      }
+      if (cmd === "profiles" && args.action === "trialRead") {
+        if (!args.data.confirmQuery || !args.data.confirm) throw Error("Missing consent")
+        if (++reads === 3) throw Error("设备读取超时")
+        const charging = reads === 2
+        const cell = {name:"Main", online:true, percent:100, charging}
+        return {reading:{percent:100, charging, batteries:[cell]}, release:0x0100}
+      }
+      return invoke.call(api, cmd, args, ...rest)
+    }
+    window.restoreTrialBridge = () => { api.invoke = invoke }
+    window.fire("route", "support")
+  })
+  try {
+    const dialog = page.getByRole("dialog").last()
+    const click = name => dialog.getByRole("button", {name, exact:true}).click()
+    await click("试用候选配置")
+    await dialog.locator("#trial-issue").fill("123")
+    const profile = {
+      name:"Test keyboard", kind:"keyboard", intervalSec:60,
+      source:{
+        type:"input", vid:0x1234, pid:0x5678, usagePage:0xff01, usage:1, reportId:1, length:4, prefix:[2],
+        query:{type:"output", bytes:[1,2,0,0], timeoutMs:500},
+        batteries:[{name:"Main", encoding:"u8", mask:255, offset:2, min:0, max:100, inverted:false,
+          charge:{offset:3, mask:4}}],
+      },
+    }
+    await dialog.locator("#trial-json").fill(JSON.stringify(profile))
+    await click("验证并导入")
+    for (const label of ["100% 未充电", "100% 充电中", "设备读取超时"]) {
+      await click("核对查询并试读")
+      await page.getByRole("alertdialog").getByRole("button",{name:"允许本次查询"}).click()
+      const result = dialog.getByText(label, {exact:true})
+      await result.waitFor()
+      // Playwright's visible state also matches text outside a scrollport.
+      assert(await result.evaluate(el => new Promise(resolve => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect()
+          resolve(entry.intersectionRatio > 0.99)
+        })
+        observer.observe(el)
+      })), label)
+      if (label.startsWith("100%")) await dialog.locator("#trial-ref-0").fill("100%")
+    }
+    await click("关闭")
+    await dialog.waitFor({state:"detached"})
+  } finally {
+    await page.evaluate(() => window.restoreTrialBridge())
+    await page.setViewportSize(size)
+  }
+}
+
 async function checkStandaloneImport(page) {
   // This receiver isn't in the installed library, nor attached to the PC.
   const profile = {
@@ -3683,6 +3746,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       await checkStandaloneImport(page)
+      await checkTrialReadout(page)
       await checkStudioHelp(page)
       await checkDecorations(page)
       await checkPageRecovery(page)
