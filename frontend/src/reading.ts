@@ -1,7 +1,7 @@
 import type { Cell, Device } from "./model"
 import { t } from "./i18n"
 
-type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; batteries?: Cell[] }
+type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; reportedFull?: boolean; batteries?: Cell[] }
 
 export function cellName(name: string, kind: string) {
   if (kind !== "headset") return name
@@ -23,14 +23,15 @@ export function stateLabel(level?: string): string | undefined {
   }
 }
 
-export function formatReading({ level, percent, charging, full, batteries }: Reading) {
+export function formatReading({ level, percent, charging, full, reportedFull, batteries }: Reading) {
   if (level === "Full") {
     // A receiver may report the top level before the separate charge status
-    // changes. Match the same component as Device::reported_full in Rust.
+    // changes. Prefer the native aggregate decision for multi-part devices;
+    // individual cells and older snapshots still use their existing signals.
     const selected = batteries?.find((cell) =>
       cell.online && cell.level === level && cell.percent === percent && cell.charging === charging,
     )
-    if (full ?? selected?.full) return t("已充满")
+    if (reportedFull ?? full ?? selected?.full) return t("已充满")
   }
   if (level) return stateLabel(level) ?? level
   return percent >= 0 && percent <= 100 ? percent + "%" : t("暂无读数")
