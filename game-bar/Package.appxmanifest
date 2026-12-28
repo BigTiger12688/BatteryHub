@@ -4,7 +4,7 @@
  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
  IgnorableNamespaces="uap uap3 mp">
-  <Identity Name="BigTiger.BatteryHub.GameBar" Publisher="CN=BigTiger.BatteryHub.GameBar" Version="1.0.2.0" />
+  <Identity Name="BigTiger.BatteryHub.GameBar" Publisher="CN=BigTiger.BatteryHub.GameBar" Version="1.1.0.0" />
   <mp:PhoneIdentity PhoneProductId="c46860cf-0643-4a8c-ba97-80cfc3bb8c6c" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>BatteryHub Game Bar</DisplayName>
@@ -16,7 +16,7 @@
   <Applications>
     <Application Id="Widget" Executable="$targetnametoken$.exe" EntryPoint="BatteryHubWidget.App">
       <uap:VisualElements DisplayName="BatteryHub Game Bar" Description="BatteryHub"
-        Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png" BackgroundColor="transparent" />
+        Square44x44Logo="Assets\Square44x44Logo.png" Square150x150Logo="Assets\Square150x150Logo.png" AppListEntry="none" BackgroundColor="transparent" />
       <Extensions>
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="microsoft.gameBarUIExtension" Id="Batteries" DisplayName="BatteryHub" Description="BatteryHub" PublicFolder="GameBar">

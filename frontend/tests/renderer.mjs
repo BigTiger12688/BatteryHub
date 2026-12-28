@@ -161,6 +161,10 @@ function installMock() {
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
         return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array(16*16*4).fill(128)])}
       }
+      if (cmd==="game_bar_widget") {
+        if (args.action!=="check") window.widgetAction=args.action
+        return window.widgetState ?? "ready"
+      }
       if (cmd==="game_overlay_action") {
         const edge=args.action.startsWith("signal")
         const preview=edge || ["preview","place"].includes(args.action)
@@ -355,7 +359,8 @@ async function checkStudioHelp(page) {
     await article.getByRole("heading",{name:title,exact:true}).waitFor()
     const sounds=await article.innerText()
     assert(sounds.includes("%LOCALAPPDATA%\\BatteryHub-Rust\\sounds"))
-    assert(sounds.includes("Ctrl + Alt + B"))
+    assert(sounds.includes(locale==="en"?"Enable the overlay shortcut":locale==="zh-TW"?"啟用浮窗快速鍵":"开启浮窗快捷键"))
+    assert(!sounds.includes("Ctrl + Alt + B"), "The overlay shortcut is opt-in")
     await input.fill("")
   }
   await page.locator(".help-tree button").filter({hasText:"Frequently asked questions"}).click()
@@ -3009,6 +3014,25 @@ async function personalization(page) {
   assert.equal(await game.locator("[data-style-files]").count(),0)
   assert.equal((await config()).monitor,"second")
   assert.deepEqual((await config()).edge_devices,selectedTriggers)
+  const output = game.locator(".game-output")
+  await output.getByRole("button",{name:"打开并定位"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"open")
+  for (const [name, key] of [["桌面浮窗","desktop"],["Xbox Game Bar","gamebar"],["自动切换","auto"]]) {
+    await output.locator(".select__trigger").click()
+    await page.getByRole("option",{name,exact:true}).click()
+    await page.waitForFunction(v=>window.preferences.game_overlay.backend===v,key)
+    assert.equal((await config()).monitor,"second")
+    assert.deepEqual((await config()).edge_devices,selectedTriggers)
+    assert.equal(await output.getByRole("button",{name:"打开并定位"}).count(),key==="desktop"?0:1)
+  }
+  for (const [state, name] of [["missing","Xbox Game Bar"],["install","BatteryHub"]]) {
+    await page.evaluate(state=>window.widgetState=state,state)
+    await output.getByRole("button",{name:"刷新"}).click()
+    await output.getByRole("button",{name:"安装或更新 · "+name}).click()
+    assert.equal(await page.evaluate(()=>window.widgetAction),"install")
+  }
+  await page.evaluate(()=>window.widgetState="ready")
+  await output.getByRole("button",{name:"刷新"}).click()
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const panel of [game,edge]) {

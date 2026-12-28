@@ -246,6 +246,22 @@ pub(super) async fn preview_island(
 }
 
 #[tauri::command]
+pub(super) async fn game_bar_widget(
+    app: AppHandle,
+    action: String,
+) -> Result<&'static str, String> {
+    let state = overlay::game_bar::manage(&action)?;
+    if action == "open" {
+        app.state::<Bar>()
+            .hud
+            .opening
+            .store(true, Ordering::Release);
+        sync(&app);
+    }
+    Ok(state)
+}
+
+#[tauri::command]
 pub(super) fn game_overlay_action(app: AppHandle, action: String) -> Result<(), String> {
     app.state::<Bar>().hud.request(&action)?;
     sync(&app);
@@ -955,6 +971,7 @@ fn run(app: AppHandle) {
         if switched {
             foreground::acknowledge_foreground_change();
             island.foreground_changed();
+            hud.foreground_changed();
             game::quiet(&app);
             if desktop.drag.is_some() && game::fullscreen() {
                 desktop.drag = None;
@@ -1033,6 +1050,7 @@ fn run(app: AppHandle) {
             let m = rt.guard();
             let s = &m.settings;
             let needed = s.game_mode == "auto"
+                || (s.game_overlay.enabled && s.game_overlay.backend != "desktop")
                 || s.island.enabled
                 || (s.shortcuts_enabled && s.shortcuts.configured())
                 || !desktop.entries.is_empty()

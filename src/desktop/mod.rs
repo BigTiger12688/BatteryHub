@@ -1899,6 +1899,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::suggest_shortcut,
         desk_bar::retry_shortcuts,
         desk_bar::game_overlay_action,
+        desk_bar::game_bar_widget,
         desk_bar::preview_game_overlay,
         design_files::export_design_file,
         design_files::pick_design_file,

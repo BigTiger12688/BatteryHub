@@ -142,3 +142,14 @@
   .game-actions { flex: 1 1 auto }
   .game-actions .button { flex: 1 1 auto }
 }
+
+.game-output { display: grid; gap: 10px; font-size: 13px; overflow-wrap: anywhere }
+.game-output-choice { flex: 0 1 250px; min-width: 0; max-width: 100% }
+.game-output-choice .select { width: 100% }
+.game-output-help { flex: 1 1 290px; min-width: 0 }
+.game-output-help p:not([role]) { color: var(--muted); line-height: 1.55; margin-top: 3px }
+.game-output .game-actions { max-width: 100% }
+.game-output .button { max-width: 100%; overflow-wrap: anywhere }
+@container game (max-width: 440px) {
+  .game-output-choice { flex-basis: 100% }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Button, Card, Label, ListBox, Select, Slider, Switch, Tabs } from "@heroui/react"
 import {
-  BatteryCharging, Check, CircleDot, Clock3, Eye, Keyboard, Monitor, Move, Scan,
+  BatteryCharging, Download, RefreshCw, Check, CircleDot, Clock3, Eye, Keyboard, Monitor, Move, Scan,
   Palette, RotateCcw, SlidersHorizontal, X, type LucideIcon,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
@@ -21,7 +21,7 @@ import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import "./game-overlay.css"
 
 const defaults: GameOverlay = {
-  enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
+  backend: "auto", enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
   appearance: "theme", background: "#1B1B1B", foreground: "#FFFFFF",
   edge: true, edge_length: 72, edge_thickness: 4, edge_side: "top", edge_offset: 5000,
   edge_monitors: null, edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
@@ -110,6 +110,66 @@ export function ShortcutControl({ value, set }: { value: string; set: (s:string)
     </div>
     {!rest.length && <p><bdi dir="ltr">{first} + {key}</bdi> · {t("全局快捷键可能覆盖其他软件或游戏的按键。")}</p>}
   </>
+}
+
+type WidgetState = "ready" | "missing" | "install"
+function OverlayOutput({ c, patch, status }: Pane & {status: Snapshot["gameOverlay"]}) {
+  const [widget, setWidget] = useState<WidgetState>()
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const request = useRef(0)
+  async function run(action: "open" | "check" | "install") {
+    const id = ++request.current
+    setBusy(true)
+    setFailed(false)
+    try {
+      const next = await call<WidgetState>("game_bar_widget", { action })
+      if (id === request.current) setWidget(next)
+    } catch {
+      if (id === request.current) setFailed(true)
+    } finally {
+      if (id === request.current) setBusy(false)
+    }
+  }
+  useEffect(() => {
+    const check = () => void run("check")
+    check()
+    window.addEventListener("focus",check)
+    return () => { window.removeEventListener("focus",check); request.current++ }
+  }, [])
+  const desktop = c.backend === "desktop"
+  const ready = widget === "ready"
+  const name = widget === "missing" ? "Xbox Game Bar" : "BatteryHub"
+  return <div className="game-output">
+    <div className="game-inline">
+      <strong>{t("浮窗显示方式")}</strong>
+      <div className="game-output-choice">
+        <Choose label={t("浮窗显示方式")} value={c.backend}
+          choices={[["auto",t("自动切换")],["desktop",t("桌面浮窗")],["gamebar","Xbox Game Bar"]]}
+          set={value => patch({backend:value as GameOverlay["backend"]})} />
+      </div>
+    </div>
+    {!desktop && <div className="game-inline">
+      <div className="game-output-help">
+        <strong>{ready ? "Xbox Game Bar" : name}</strong>
+        {ready && <p>{t("在桌面按 Win+G，拖动小组件并固定。收起后按游戏设置显示。")}</p>}
+        {widget === "install" && <p>{t("小组件随商店版 BatteryHub 安装和更新。")}</p>}
+        <p>{c.backend === "gamebar" && t("按小组件位置显示")}{c.backend === "gamebar" && " · "}{t("未固定或不可用时，使用桌面浮窗。")}</p>
+        {failed && <p role="alert" className="text-danger">{t("无法打开，请重试。")}</p>}
+      </div>
+      <div className="game-actions">
+        {widget && <Button size="sm" variant="secondary" isDisabled={busy}
+          onPress={() => void run(ready ? "open" : "install")}>
+          {ready ? <Move size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+          {ready ? t("打开并定位") : t("安装或更新") + " · " + name}
+        </Button>}
+        <Button size="sm" isIconOnly variant="ghost" isDisabled={busy} aria-label={t("刷新")} onPress={() => void run("check")}>
+          <RefreshCw size={15} aria-hidden />
+        </Button>
+      </div>
+    </div>}
+    {status?.positioning && <span className="game-hint" data-active="true" role="status">Xbox Game Bar · {t("正在试显")}</span>}
+  </div>
 }
 
 function Behaviour({ c, patch, status, action, defaultKey, keysEnabled }: Pane & {
@@ -349,13 +409,13 @@ function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
   if (s?.failed) return t("无法创建浮窗，请重试。")
   const outputs = s?.edge_displays?.join(", ") || s?.display
-  if (s?.edge && s.visible && !s.shown) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + outputs
+  if (s?.edge && s.visible && !s.shown) return (s.game_bar_edge ? "Xbox Game Bar · " : "") + t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + outputs
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
   if (s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
   if (s?.visible) {
     const totals = s.shown < s.total ? " · " + s.shown + " / " + s.total : ""
-    const edge = s.edge ? " · " + t("低电指示条已亮起") + " · " + t("显示器") + " " + outputs : ""
-    return t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals + edge
+    const edge = s.edge ? " · " + (s.game_bar_edge ? "Xbox Game Bar · " : "") + t("低电指示条已亮起") + " · " + t("显示器") + " " + outputs : ""
+    return (s.game_bar ? "Xbox Game Bar · " : "") + t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals + edge
   }
   if (!c.enabled) return t("浮窗已关闭，仍可试显和定位。")
   if (!snap.gameActive) return t(snap.settings.game_mode === "auto"
@@ -416,6 +476,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
     </div>
+    <OverlayOutput c={c} patch={patch} status={status} />
     <div className="game-stage">
       {selected.length > 0 ? <div className="game-demo" style={{ opacity:c.opacity/100 }} aria-hidden>
         <NativeBadgePreview command="preview_game_overlay"
@@ -454,7 +515,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
       <Tabs.Panel id="style"><Placement c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="devices"><Devices c={c} patch={patch} devices={devices} /></Tabs.Panel>
     </Tabs>
-    <p className="game-foot">{t("平时鼠标可穿透。建议使用窗口化或无边框全屏，独占全屏可能遮住浮窗。")}</p>
+    {c.backend === "desktop" && <p className="game-foot">{t("平时鼠标可穿透。建议使用窗口化或无边框全屏，独占全屏可能遮住浮窗。")}</p>}
   </Card>
   <EdgeSettings c={c} current={current} patch={patch} devices={devices} status={status} action={action}
     alerts={snap.settings.low_alerts !== false} />

@@ -1,6 +1,6 @@
 //! The game overlay shares only a GUI thread with taskbar devices. It stays
 //! top-level, never attaches to a game or changes the foreground application.
-mod game_bar;
+pub(super) mod game_bar;
 mod layout;
 mod policy;
 mod surface;
@@ -29,6 +29,9 @@ use windows_sys::Win32::{
 
 #[derive(Default, serde::Serialize, PartialEq, Eq)]
 struct Status {
+    game_bar: bool,
+    game_bar_edge: bool,
+    positioning: bool,
     visible: bool,
     preview: bool,
     editing: bool,
@@ -47,6 +50,7 @@ struct Status {
 
 #[derive(Default)]
 pub(super) struct Shared {
+    pub opening: std::sync::atomic::AtomicBool,
     command: Mutex<Option<Action>>,
     state: Mutex<Status>,
 }
@@ -77,11 +81,11 @@ impl Shared {
             return true;
         }
         let rt = app.state::<Runtime>();
-        if !rt.game_active.load(Ordering::Acquire) {
-            return false;
-        }
         let m = rt.guard();
-        m.settings.game_overlay.enabled || m.settings.game_overlay.edge
+        let c = &m.settings.game_overlay;
+        self.opening.load(Ordering::Acquire)
+            || (c.backend != "desktop" && c.enabled)
+            || (rt.game_active.load(Ordering::Acquire) && (c.enabled || c.edge))
     }
 
     pub fn status(&self) -> serde_json::Value {
@@ -279,6 +283,8 @@ impl KeyDelivery {
 #[derive(Default)]
 pub(super) struct Overlay {
     game_bar: game_bar::Publisher,
+    route: game_bar::Route,
+    opening_until: Option<Instant>,
     window: Option<Surface>,
     edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
@@ -299,6 +305,14 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
+    pub fn foreground_changed(&mut self) {
+        // Win+G can cause a foreground event before its widget is activated.
+        // Recheck after the shell has created the view. Never query a device.
+        if self.config.enabled && self.config.backend != "desktop" && !self.active {
+            self.opening_until
+                .get_or_insert(Instant::now() + Duration::from_millis(700));
+        }
+    }
     pub fn testing(&self) -> bool {
         self.policy.testing()
     }
@@ -471,6 +485,60 @@ impl Overlay {
         false
     }
 
+    fn share(&mut self, app: &AppHandle, now: Instant, show: bool) {
+        self.route = game_bar::Route::default();
+        if self.config.backend == "desktop" || self.policy.testing() {
+            self.game_bar.clear();
+            return;
+        }
+        if show
+            && self
+                .scanned
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
+        {
+            self.screens = screens::list(false);
+            self.scanned = Some(now);
+        }
+        let selected = if show {
+            target(
+                &self.screens,
+                &self.config.monitor,
+                if self.config.monitor.is_empty() {
+                    foreground()
+                } else {
+                    None
+                },
+            )
+            .0
+        } else {
+            0
+        };
+        let edges = if self.signal != Severity::Normal {
+            edge_targets(
+                &self.screens,
+                self.config.edge_monitors.as_deref(),
+                selected,
+            )
+            .0
+        } else {
+            vec![]
+        };
+        let out = game_bar::Output {
+            config: &self.config,
+            tiles: &self.tiles,
+            level: self.signal,
+            screens: &self.screens,
+            selected,
+            edges: &edges,
+        };
+        self.route = self.game_bar.send(out, || {
+            // A Game Bar edit session can preview live readings on the desktop.
+            // Never query hardware or show sample data there.
+            let rt = app.state::<Runtime>();
+            let m = rt.guard();
+            badges(&m)
+        });
+    }
     fn paint(&mut self, status: &mut Status, now: Instant) -> bool {
         let pin = self.policy.editing() && self.window.as_ref().is_some_and(|w| w.interactive);
         let pinned = pin
@@ -500,13 +568,21 @@ impl Overlay {
         if self.signal == Severity::Normal {
             self.edge_windows.clear();
         } else {
-            let (outputs, missing) =
-                edge_targets(&self.screens, self.config.edge_monitors.as_deref(), index);
+            let (outputs, missing) = edge_targets(
+                &self.screens,
+                self.config.edge_monitors.as_deref(),
+                self.route.edge.unwrap_or(index),
+            );
             status.edge_fallback = missing || (self.config.edge_monitors.is_none() && fallback);
             self.edge_windows
                 .retain(|id, _| outputs.iter().any(|&i| &self.screens[i].id == id));
             for i in outputs {
                 let output = &self.screens[i];
+                if self.route.edge == Some(i) {
+                    self.edge_windows.remove(&output.id);
+                    status.edge_displays.push(output.number(i));
+                    continue;
+                }
                 let Some(edge) = Frame::signal(&self.config, output.dpi, output.area, self.signal)
                 else {
                     self.edge_windows.remove(&output.id);
@@ -530,12 +606,31 @@ impl Overlay {
                     status.failed = true;
                 }
             }
+            if let Some(i) = self.route.edge
+                && let Some(screen) = self.screens.get(i)
+            {
+                // A manually pinned widget can follow a different monitor.
+                if !status.edge_displays.contains(&screen.number(i)) {
+                    status.edge_displays.push(screen.number(i));
+                }
+                status.game_bar_edge = true;
+            }
             status.edge = !status.edge_displays.is_empty();
             status.visible = status.edge;
         }
         if self.tiles.is_empty() {
             self.window = None;
             return status.visible;
+        }
+        if let Some(i) = self.route.hud
+            && let Some(screen) = self.screens.get(i)
+        {
+            self.window = None;
+            status.game_bar = true;
+            status.display = Some(screen.number(i));
+            status.visible = true;
+            status.shown = self.route.count;
+            return true;
         }
         let editing = self.policy.editing();
         let strip = self.edge_windows.get(&s.id).map(|edge| edge.rect);
@@ -574,6 +669,10 @@ impl Overlay {
         let bar = app.state::<Bar>();
         let shared = &bar.hud;
         let now = Instant::now();
+        if shared.opening.swap(false, Ordering::AcqRel) {
+            self.opening_until = Some(now + Duration::from_secs(8));
+            self.changed = true;
+        }
         let command = shared
             .command
             .lock()
@@ -684,13 +783,13 @@ impl Overlay {
                     bar.game_chord.store(self.hotkey.chord(), Ordering::Release);
                 }
             }
-            // Forward only the normal live HUD. Sample data and placement
-            // previews stay in the local editor.
-            let live = self.active && self.config.enabled && !self.policy.testing();
-            self.game_bar
-                .publish(&self.config, if live { &self.tiles } else { &[] });
             let show = !self.tiles.is_empty() || self.signal != Severity::Normal;
+            self.share(app, now, show);
+            if self.route.positioning || self.opening_until.is_some_and(|until| now >= until) {
+                self.opening_until = None;
+            }
             let mut status = Status {
+                positioning: self.route.positioning,
                 hotkey: self.hotkey.bound(),
                 conflict: self.hotkey.conflict(),
                 suppressed: self.policy.suppressed,
@@ -700,7 +799,15 @@ impl Overlay {
             if show && !self.paint(&mut status, now) {
                 status.failed = true;
             }
-            self.next = show.then_some(now + Duration::from_secs(1));
+            self.next = if self.route.pending || self.opening_until.is_some() {
+                Some(now + Duration::from_millis(250))
+            } else if self.route.connected && !show {
+                // Win+G can reopen the pinned widget without changing foreground.
+                // Check only its shared control header. No hardware or monitor scan.
+                Some(now + Duration::from_millis(500))
+            } else {
+                show.then_some(now + Duration::from_secs(1))
+            };
             if !status.visible {
                 self.window = None;
                 self.edge_windows.clear();

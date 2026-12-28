@@ -26,6 +26,7 @@
     <Compile Include="App.xaml.cs" />
     <Compile Include="BatteryView.cs" />
     <AppxManifest Include="Package.appxmanifest" />
+    <Content Include="BatteryHubWidget.v2" />
     <Content Include="Assets\*.png" />
     <PackageReference Include="Microsoft.Gaming.XboxGameBar" Version="7.3.2607010" />
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform" Version="6.2.14" />

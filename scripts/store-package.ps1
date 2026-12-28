@@ -75,6 +75,7 @@ try {
             $icon.Dispose()
         }
     }
+    & "$PSScriptRoot/store-widget.ps1" -Stage $stage.FullName -MakeAppx $tools.FullName
     $output = New-Item -ItemType Directory -Path 'dist/store' -Force
     $msix = Join-Path $output.FullName "BatteryHub-$storeVersion-x64.msix"
     & $tools.FullName pack /d $stage.FullName /p $msix /o /l
@@ -93,7 +94,13 @@ try {
     if ($packed.Package.Identity.Version -ne $storeVersion -or
         $packed.Package.Identity.Name -cne 'BigTiger.BatteryHubbyBigTiger' -or
         $packed.Package.Identity.Publisher -cne 'CN=58B631CD-0857-48C6-8421-18B89975C5C3' -or
-        @(Get-ChildItem $verify -Recurse -Filter '*.exe').Count -ne 1) { throw 'Unexpected Store identity or payload' }
+        @(Get-ChildItem $verify -Recurse -Filter '*.exe').Count -ne 2 -or
+        !(Test-Path (Join-Path $verify 'BatteryHubWidget.exe')) -or
+        (Get-Content -LiteralPath (Join-Path $verify 'BatteryHubWidget.v2') -Raw).Trim() -cne 'BatteryHub.Hud.v2' -or
+        @($packed.Package.Applications.Application).Count -ne 2 -or
+        !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='BatteryHub' and @Executable='BatteryHub.exe']//*[local-name()='StartupTask' and @TaskId='BatteryHubLogin' and @Enabled='false']") -or
+        !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='Widget' and @Executable='BatteryHubWidget.exe']/*[local-name()='VisualElements' and @AppListEntry='none']") -or
+        !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='Widget']//*[local-name()='AppExtension' and @Id='Batteries' and @Name='microsoft.gameBarUIExtension']")) { throw 'Unexpected Store identity or payload' }
     Get-FileHash -Algorithm SHA256 -LiteralPath $msix
     if ($env:GITHUB_OUTPUT) { "package=$msix" | Add-Content -LiteralPath $env:GITHUB_OUTPUT }
 } finally {

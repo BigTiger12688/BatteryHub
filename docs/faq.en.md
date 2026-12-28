@@ -38,6 +38,8 @@ Assign a hold shortcut under **Settings → Shortcuts**, then choose the seconda
 
 Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
 
+Position the widget before starting a game. With a Microsoft Store build that includes the widget, select Auto or Xbox Game Bar in Game mode and use the positioning button. On the desktop, press Win + G, open BatteryHub, drag it to the desired screen and pin it. The widget shows available readings or a placeholder. Closing Game Bar ends positioning. In games, your overlay settings apply. The desktop overlay keeps its own position.
+
 ### Why does a saved shortcut stop working during a game?
 
 Desktop shortcuts pause in full screen or Game mode. Hold-to-view still works. Game overlay bindings are registered only while Game mode and its overlay are both active. Choose a different combination if another app owns it. The second modifier is optional.

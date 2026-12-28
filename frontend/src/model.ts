@@ -69,6 +69,7 @@ export type BatteryIsland = {
 }
 
 export type GameOverlay = {
+  backend: "auto" | "desktop" | "gamebar"
   enabled: boolean
   edge: boolean
   edge_length: number
@@ -380,6 +381,7 @@ export type Snapshot = {
   hoverKey?: string | null
   gameActive?: boolean
   gameOverlay?: {
+    game_bar?: boolean; game_bar_edge?: boolean; positioning?: boolean
     visible: boolean; preview: boolean; editing: boolean; suppressed: boolean; edge: boolean
     hotkey: boolean; conflict: boolean; display: number | null; fallback: boolean
     shown: number; total: number; failed: boolean

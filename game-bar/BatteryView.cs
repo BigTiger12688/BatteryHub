@@ -16,9 +16,9 @@ namespace BatteryHubWidget
     // are received. The widget never opens device handles or a network socket.
     sealed class BatteryView : Grid, IDisposable
     {
-        const string Channel = "BatteryHub.Hud.v1";
+        const string Channel = "BatteryHub.Hud.v2";
         const int Capacity = 64 + 1536 * 768 * 4;
-        const int Magic = 0x42485731;
+        const int Magic = 0x42485732;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern IntPtr CreateFileMappingFromApp(IntPtr file, IntPtr security, uint protection, ulong size, string name);
@@ -32,12 +32,13 @@ namespace BatteryHubWidget
         readonly TextBlock hint = new TextBlock {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 16, Text = "BatteryHub  ·  —",
+            FontSize = 16, Text = "⠿   BatteryHub   —",
             Foreground = new SolidColorBrush(Colors.White),
         };
-        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         IntPtr section, data;
-        int last;
+        int last, displayTick;
+        double lastScale;
         bool disposed;
         WriteableBitmap bitmap;
         byte[] pixels;
@@ -46,6 +47,7 @@ namespace BatteryHubWidget
         {
             widget = owner;
             Background = new SolidColorBrush(Colors.Transparent);
+            hint.Padding = new Thickness(14, 7, 14, 7);
             Children.Add(image);
             Children.Add(hint);
             timer.Tick += Read;
@@ -70,6 +72,7 @@ namespace BatteryHubWidget
                 data = MapViewOfFileFromApp(section, 6, 0, new UIntPtr(Capacity));
             if (data == IntPtr.Zero) { Stop(); return; }
             Marshal.WriteInt32(data, 0, Magic);
+            displayTick = unchecked(Environment.TickCount - 2000);
             timer.Start();
             Read(null, null);
         }
@@ -80,8 +83,28 @@ namespace BatteryHubWidget
             return Math.Max(0, Math.Min(1, value > 1 ? value / 100 : value));
         }
 
+        // Match EnumDisplayDevices' monitor interface without exporting the path.
+        // Older shells and cloned displays may not provide a single monitor.
+        static int MonitorKey()
+        {
+            try
+            {
+                var regions = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView().GetDisplayRegions();
+                if (regions.Count != 1) return 0;
+                string id = regions[0].DisplayMonitorDeviceId;
+                if (string.IsNullOrEmpty(id)) return 0;
+                uint key = 2166136261;
+                foreach (char ch in id.ToUpperInvariant())
+                    key = unchecked((key ^ ch) * 16777619);
+                return unchecked((int)key);
+            }
+            catch (Exception) { return 0; }
+        }
+
         void Clear(bool hidden)
         {
+            if (data != IntPtr.Zero && last != 0) Marshal.WriteInt32(data, 44, 0);
+            if (last == 0 && hint.Visibility == (hidden ? Visibility.Collapsed : Visibility.Visible)) return;
             image.Source = null;
             bitmap = null;
             pixels = null;
@@ -96,7 +119,14 @@ namespace BatteryHubWidget
             Marshal.WriteInt32(data, 4, (int)Math.Max(96, Math.Min(1536, ActualWidth * scale)));
             Marshal.WriteInt32(data, 8, (int)Math.Max(48, Math.Min(768, ActualHeight * scale)));
             Marshal.WriteInt32(data, 12, (int)Math.Round(96 * scale));
-            Marshal.WriteInt32(data, 40, Environment.TickCount);
+            int now = Environment.TickCount;
+            if (scale != lastScale || unchecked((uint)(now - displayTick)) >= 1500)
+            {
+                Marshal.WriteInt32(data, 56, MonitorKey());
+                displayTick = now;
+                lastScale = scale;
+                if (bitmap != null) SetBudget(scale);
+            }
             var pinnedOnly = widget.GameBarDisplayMode == XboxGameBarDisplayMode.PinnedOnly;
             var opacity = widget.RequestedOpacity;
             // The installed Game Bar reports 1.0 when fully opaque. Some SDK
@@ -104,22 +134,26 @@ namespace BatteryHubWidget
             Opacity = pinnedOnly ? NormalizeOpacity(opacity) : 1;
             Marshal.WriteInt32(data, 48, (int)Math.Round(Opacity * 100));
             Marshal.WriteInt32(data, 52, (pinnedOnly ? 1 : 0) | (widget.Pinned ? 2 : 0));
-            Marshal.WriteInt32(data, 56, (int)image.ActualWidth);
-            Marshal.WriteInt32(data, 60, (int)image.ActualHeight);
+            Marshal.WriteInt32(data, 60, image.ActualWidth > 0 && image.ActualHeight > 0 ? 1 : 0);
+            Thread.MemoryBarrier();
+            Marshal.WriteInt32(data, 40, now);
             int seq = Marshal.ReadInt32(data, 16);
             Thread.MemoryBarrier();
             int tick = Marshal.ReadInt32(data, 36);
-            if (tick == 0 || unchecked((uint)(Environment.TickCount - tick)) > 4500)
+            if (seq == 0 || unchecked((uint)(now - tick)) > 3000)
             {
                 Clear(pinnedOnly);
                 return;
             }
-            if ((seq & 1) != 0 || seq == last) return;
+            if ((seq & 1) != 0) return;
+            // A positioning frame must never leak into gameplay or onto an idle desktop.
+            if (pinnedOnly && Marshal.ReadInt32(data, 28) == 3) { Clear(true); return; }
+            if (seq == last) return;
             int width = Marshal.ReadInt32(data, 20), height = Marshal.ReadInt32(data, 24);
             int state = Marshal.ReadInt32(data, 28);
-            if (state != 1 || width < 1 || width > 1536 || height < 1 || height > 768)
+            if ((state != 1 && state != 3) || width < 1 || width > 1536 || height < 1 || height > 768)
             {
-                Clear(state == 2);
+                Clear(pinnedOnly);
                 return;
             }
             int size = width * height * 4;
@@ -131,6 +165,7 @@ namespace BatteryHubWidget
             if (bitmap == null || bitmap.PixelWidth != width || bitmap.PixelHeight != height)
                 bitmap = new WriteableBitmap(width, height);
             using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels, 0, size);
+            SetBudget(scale);
             image.Source = bitmap;
             bitmap.Invalidate();
             image.Opacity = Math.Max(0, Math.Min(1, alpha / 100.0));
@@ -139,13 +174,20 @@ namespace BatteryHubWidget
             Marshal.WriteInt32(data, 44, seq);
         }
 
+        void SetBudget(double scale)
+        {
+            // Avoid stretching a native pixel image to fill a large host window.
+            image.MaxWidth = bitmap.PixelWidth / Math.Max(1, scale);
+            image.MaxHeight = bitmap.PixelHeight / Math.Max(1, scale);
+        }
+
         void Stop()
         {
             timer.Stop();
+            Clear(false);
             if (data != IntPtr.Zero) UnmapViewOfFile(data);
             if (section != IntPtr.Zero) CloseHandle(section);
             data = section = IntPtr.Zero;
-            Clear(false);
         }
 
         public void Dispose()

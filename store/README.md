@@ -42,3 +42,7 @@ In the Entra app registration, open **Certificates & secrets → Federated crede
 Use `gh api repos/BigTiger12688/BatteryHub/actions/oidc/customization/sub` to check the prefix. This repository uses [immutable subject claims](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims), which include numeric owner and repository IDs. Keep the exact spelling and case. Review workflows allowed to use the environment, since they can act with the publisher's permissions if granted `id-token: write`.
 
 Each run exchanges its short-lived GitHub assertion for a Store access token. No client secret is required. If the check fails, verify the environment's branch policy, the federated subject, and the Partner Center role before retrying.
+
+## Xbox Game Bar
+
+The x64 package includes a second, hidden application for the [Game Bar widget](../game-bar/README.md). Install the Visual Studio 2022 UWP C# and .NET Native build tools and Windows SDK 10.0.26100 on the builder. The packaging script restores the widget SDK, builds against the final package identity and merges its runtime dependencies and extension registrations. Keep the desktop app and its startup task in the same manifest. Verify pinning after upgrades. Uninstalling this MSIX removes both apps.
