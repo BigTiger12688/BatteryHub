@@ -364,13 +364,13 @@ impl Endpoint {
         file: &str,
         raw: &str,
         mut reject_signature: impl FnMut(),
-        mut ask: impl FnMut(&[u8], u64, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
+        mut ask: impl FnMut(&[u8], u64, &dyn Fn(&[u8]) -> bool, bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
         // Every directory, battery or fallback request here is independent.
         // The previous request may have consumed the caller's whole budget.
-        let mut ask = |q: &[u8], ms, accept: &dyn Fn(&[u8]) -> bool| {
+        let mut ask = |q: &[u8], ms, accept: &dyn Fn(&[u8]) -> bool, paced: bool| {
             super::traffic::check_deadline()?;
-            ask(q, ms, accept)
+            ask(q, ms, accept, paced)
         };
         let mut wired = self.wired;
         let mut pid = id.1;
@@ -381,7 +381,7 @@ impl Endpoint {
                     && check(r, &d.accept)
                     && (!d.skip_invalid || select(r).is_some())
             };
-            match (0..d.attempts).find_map(|_| ask(&d.request, d.timeout.into(), &accept)) {
+            match (0..d.attempts).find_map(|_| ask(&d.request, d.timeout.into(), &accept, false)) {
                 Some(r) => pid = select(&r)?,
                 None if d.direct_on_timeout => wired = true,
                 None => return None,
@@ -396,7 +396,7 @@ impl Endpoint {
             .key
             .replace("{pid}", &format!("{pid:04X}"))
             .replace("{id}", &engine::key(id));
-        let mut run = |p: &Packet| ask(&p.request, p.timeout.into(), &|r| p.accepts(r));
+        let mut run = |p: &Packet| ask(&p.request, p.timeout.into(), &|r| p.accepts(r), false);
         if let Some(probe) = &self.probe {
             let first = run(probe);
             for b in &self.branches {
@@ -473,10 +473,14 @@ impl Endpoint {
                 r.starts_with(&self.prefix) && r.len() > self.prefix.len()
             }
         };
-        let result = plan
-            .waits
-            .iter()
-            .find_map(|ms| ask(&wire.request, timeout.unwrap_or(*ms).into(), &accept));
+        let result = plan.waits.iter().find_map(|ms| {
+            ask(
+                &wire.request,
+                timeout.unwrap_or(*ms).into(),
+                &accept,
+                timeout.is_none() && plan.waits.len() == 2,
+            )
+        });
         let mut device = if result.is_some() || !self.fallback.is_empty() {
             if result.as_deref().is_some_and(stock) {
                 reject_signature();
@@ -492,7 +496,7 @@ impl Endpoint {
             {
                 let mut replies = Vec::new();
                 for p in &self.fallback {
-                    replies.push(ask(&p.request, p.timeout.into(), &|r| p.accepts(r))?)
+                    replies.push(ask(&p.request, p.timeout.into(), &|r| p.accepts(r), false)?)
                 }
                 let b = self.branches.first()?;
                 let r = replies.first()?;
@@ -613,7 +617,13 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
     if !super::traffic::reserve() {
         return None;
     }
-    let mut unanswered: Option<Vec<u8>> = None;
+    // Learn only on multi-stage, retriable, descriptor-selected reads.
+    // Never modify a configured timeout or the number of allowed writes.
+    let handle = (e.directory.is_some() && cfg.timeout_ms.is_none() && !super::access::probing())
+        .then(|| super::discovery::session(info, api))
+        .flatten();
+    let mut unanswered: Option<(Vec<u8>, u64)> = None;
+    let mut directory_done = false;
     let result = super::session::transaction(info, api, e.probe.is_none(), |d| {
         e.execute(
             id,
@@ -626,24 +636,60 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
                     rejected.reject(k.clone(), revision, e)
                 }
             },
-            |q, ms, accept| {
+            |q, ms, accept, paced| {
                 use super::traffic::MonitorIo as _;
-                let retry = unanswered.take().as_deref() == Some(q);
+                let previous = unanswered.take().filter(|(prior, _)| prior == q);
+                let retry = previous.is_some();
                 let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
+                let follow = directory_done && paced;
+                let pacing = handle.as_ref().map(|h| &h.pacing);
+                let credit = if follow && !retry {
+                    pacing
+                        .and_then(|p| p.lock().ok())
+                        .map_or(0, |p| p.credit(revision, q, ms))
+                } else {
+                    0
+                };
+                if follow && !retry && handle.is_some() {
+                    // Discard queued frames from the completed directory command.
+                    // Arm the interrupt read before writing the next request.
+                    if !super::session::ready(d) {
+                        return None;
+                    }
+                }
+                let mut sent = false;
                 let mut send = |wait| {
                     super::meter::active();
                     super::traffic::attempt(retry, || d.monitor_write(q)).ok()?;
+                    sent = true;
                     let value = super::read_until(d, wait, decode);
                     if value.is_none() {
-                        unanswered = Some(q.to_vec());
+                        unanswered = Some((q.to_vec(), credit));
                     }
                     value
                 };
-                if retry {
-                    retry_window(ms, |t| super::listen_until(d, t, decode, false), send)
+                let started = std::time::Instant::now();
+                let value = if let Some((_, saved)) = previous {
+                    retry_window(
+                        ms + saved,
+                        |t| super::listen_until(d, t, decode, false),
+                        send,
+                    )
                 } else {
-                    send(ms)
+                    send(ms - credit)
+                };
+                if follow
+                    && (retry || value.is_some())
+                    && let Some(mut p) = pacing.and_then(|p| p.lock().ok())
+                {
+                    p.observe(
+                        revision,
+                        q,
+                        retry && sent && value.is_some() && started.elapsed().as_millis() < 350,
+                    );
                 }
+                directory_done = e.directory.is_some() && (directory_done || value.is_some());
+                value
             },
         )
     });
@@ -675,7 +721,7 @@ mod tests {
             &engine::key(id),
             "Keychron Link",
             || {},
-            |q, t, ok| ask(q, t).filter(|r| ok(r)),
+            |q, t, ok, _| ask(q, t).filter(|r| ok(r)),
         )
     }
     #[test]
@@ -820,7 +866,7 @@ mod tests {
             "3434:D030",
             "",
             || {},
-            |q, t, _| {
+            |q, t, _, _| {
                 sent.push((q.to_vec(), t));
                 Some(vec![178, 1, 52, 52, 160, 8, 1])
             },
@@ -881,7 +927,7 @@ mod tests {
                 &key,
                 "",
                 || panic!("timeout cannot reject a device"),
-                |_, _, _| {
+                |_, _, _, _| {
                     timeouts += 1;
                     None
                 }
@@ -897,7 +943,7 @@ mod tests {
                 &key,
                 "",
                 || cache.reject("p1".into(), 2, &e),
-                |_, _, check| check(data).then(|| data.to_vec()),
+                |_, _, check, _| check(data).then(|| data.to_vec()),
             )
         };
         assert!(test(&raw, &mut cache).is_none());
@@ -937,7 +983,7 @@ mod tests {
                     &key,
                     "",
                     || panic!("unexpected signature check"),
-                    |q, _, accept| {
+                    |q, _, accept, _| {
                         count += 1;
                         if count <= 2 {
                             assert_eq!(q.len(), usize::from(size));

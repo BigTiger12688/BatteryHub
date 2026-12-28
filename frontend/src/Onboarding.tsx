@@ -62,8 +62,8 @@ const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles",
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: Pick<Device, "vid" | "pid">) => hex(d.vid) + ":" + hex(d.pid)
 
-export function Onboarding({ demo, help, request }: { demo: boolean; help: () => void; request: (ids: string) => void }) {
-  const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
+export function Onboarding({ demo, help, request, startImport }: { startImport?: boolean; demo: boolean; help: () => void; request: (ids: string) => void }) {
+  const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">(startImport ? "import" : "auto")
   const [draft, setDraft] = useState<{ profile: unknown; packet: string }>()
   const [selection, setSelection] = useState<LabSelection>()
   function startLab(custom: boolean) {
@@ -263,6 +263,19 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
               </div>
             </Card>
           )}
+          <div className="bh-bar">
+            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("import")}>
+              <FileJson size={15} />
+              {t("导入配置")}
+            </Button>
+            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => void run("community", () => action("communityProfiles"))}>
+              <Share2 size={15} />{t("配置分享中心")}
+            </Button>
+            <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => open("advanced")}>
+              <SlidersHorizontal size={15} />
+              {t("高级管理")}
+            </Button>
+          </div>
           <Card className="bh-panel">
             <div className="bh-bar">
               <h2 className="mr-auto">{t("选择设备")}</h2>
@@ -337,19 +350,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
               </div>
             )}
           </Card>
-          <div className="bh-bar">
-            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("import")}>
-              <FileJson size={15} />
-              {t("导入配置")}
-            </Button>
-            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => void run("community", () => action("communityProfiles"))}>
-              <Share2 size={15} />{t("配置分享中心")}
-            </Button>
-            <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => open("advanced")}>
-              <SlidersHorizontal size={15} />
-              {t("高级管理")}
-            </Button>
-          </div>
           <details>
             <summary className="cursor-pointer text-sm text-muted">{local("手动搭建与示例","手動建立與範例","Manual setup and examples")}</summary>
             <div className="bh-bar mt-3">

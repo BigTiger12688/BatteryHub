@@ -43,7 +43,7 @@ export type DesktopKey = "overview" | "history" | "settings" | "island" | "quick
   | "profiles" | "library" | "capture" | "help" | "support"
 export type SoundTones = Partial<Record<SoundEvent, string>>
 export type SoundProfile = SoundPlayback & {
-  enabled: boolean; volume: number; tone: string; charge: boolean; event_tones?: SoundTones
+  enabled: boolean; volume: number; soften?: boolean; tone: string; charge: boolean; event_tones?: SoundTones
 }
 export type BatteryIsland = {
   enabled: boolean
@@ -98,6 +98,7 @@ export type Settings = {
   adaptive_poll: boolean
   levels: Levels
   low_alerts: boolean
+  welcome?: boolean
   system_notifications: boolean
   full: boolean
   record: boolean
@@ -264,6 +265,7 @@ export type Energy = {
   skipped: number
   wakeRisk: number
   lastQuery: number | null
+  baseIntervalSec?: number | null
   intervalSec: number | null
   supplementalMs?: number | null
   supplementalPaused?: boolean
@@ -362,6 +364,7 @@ export type UpdateResult = {
   downloadError?: string
 }
 export type Snapshot = {
+  undoPreferences?: boolean
   shortcuts?: Partial<Record<DesktopKey,"active" | "conflict" | "paused">>
   hoverKey?: string | null
   gameActive?: boolean

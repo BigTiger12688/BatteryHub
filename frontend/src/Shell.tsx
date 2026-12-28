@@ -135,6 +135,7 @@ function App() {
   const [navigation] = useState(() => new NativeNavigation())
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
+  const [startImport, setStartImport] = useState(false)
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>()
   const [readyPage, setReadyPage] = useState<ConfigPage | "failed">()
   const [study, analyze] = useState("")
@@ -174,6 +175,8 @@ function App() {
     }
   }, [canRelease, page, selected])
   const route = useCallback((to: string) => {
+    setStartImport(to === "import")
+    if (to === "import") to = "profiles"
     if (to === "capture") pickUsb(current => current ?? {})
     if (to === "support") {
       setRequest("")
@@ -423,7 +426,7 @@ function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: mode === "off" ? 0 : mode === "full" ? .22 : .09, ease: "easeOut" }}
           >
-            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling}
+            {page === "overview" && <Overview route={route} save={save} devices={snap.devices} polling={snap.polling}
               updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
             {configurationPage(page) && readyPage === "failed" && (
               <Button variant="secondary" onPress={() => {
@@ -443,7 +446,7 @@ function App() {
             {page === "island" && readyPage === "island" && <IslandSettings snap={snap} save={save} />}
             {page === "profiles" && (
               <>
-                <Onboarding demo={snap.demo} help={help} request={setRequest} />
+                <Onboarding startImport={startImport} demo={snap.demo} help={help} request={setRequest} />
                 <p role="note" className="mt-4 flex items-start gap-2 text-[13px] leading-6 text-muted">
                   <Lightbulb size={16} className="mt-1 shrink-0" aria-hidden />
                   <span className="min-w-0 wrap-anywhere">

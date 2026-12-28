@@ -183,7 +183,7 @@ function diagnostics(data: Energy, saved: Interaction) {
       failed: data.failed, skipped: data.skipped, wakeRisk: data.wakeRisk,
     },
     polling: {
-      intervalSec: data.intervalSec, conserving: data.conserving,
+      baseIntervalSec: data.baseIntervalSec, intervalSec: data.intervalSec, conserving: data.conserving,
       supplementalMs: data.supplementalMs, supplementalPaused: data.supplementalPaused,
     },
     hidAccess: data.hidAccess ? {
@@ -272,6 +272,9 @@ function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
     <div className="text-xs leading-5 space-y-3 tabular-nums">
       <div className="flex flex-wrap gap-x-3 justify-between text-muted">
         <div className="min-w-0">
+          {!paused && data.baseIntervalSec != null && data.baseIntervalSec !== data.intervalSec && <p>
+            {t("基础间隔")} · <bdi>{data.baseIntervalSec.toLocaleString(locale)} {t("秒")}</bdi>
+          </p>}
           {!paused && data.intervalSec != null && <p>
             {data.conserving ? t("减少轮询") : t("常规轮询")} · <bdi>{data.intervalSec.toLocaleString(locale)} {t("秒")}</bdi>
           </p>}

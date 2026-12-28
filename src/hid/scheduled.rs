@@ -198,6 +198,8 @@ pub(super) fn levels(d: &Device) -> Levels {
         muted: false,
         status: if d.asleep {
             "sleeping".into()
+        } else if !d.connected && d.batteries.is_empty() && d.percent < 0 {
+            "offline".into()
         } else {
             String::new()
         },

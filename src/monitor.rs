@@ -245,6 +245,9 @@ pub struct Settings {
     pub game_sound: sounds::SoundProfile,
     pub hover: bool,
     pub pinned: bool,
+    pub standard_portable: bool,
+    pub welcome: bool,
+    pub tray_tip: bool,
     pub hover_percent: bool,
     pub card_runtime: bool,
     pub hover_runtime: bool,
@@ -305,6 +308,9 @@ impl Default for Settings {
             game_sound: sounds::SoundProfile::game(),
             hover: true,
             pinned: false,
+            standard_portable: false,
+            welcome: false,
+            tray_tip: false,
             hover_percent: true,
             card_runtime: true,
             hover_runtime: true,
@@ -405,8 +411,66 @@ impl Settings {
             .unwrap_or(self.levels)
     }
 
+    /// Serde defaults intentionally retain the behaviour of older partial files.
+    /// The interactive installer may have written just the selected language.
+    pub fn first_run() -> Self {
+        let mut s = Self {
+            standard_portable: true,
+            welcome: true,
+            tray_tip: true,
+            game_mode: "auto".into(),
+            show_offline_icons: false,
+            ..Self::default()
+        };
+        s.normal_sound.soften = true;
+        s.game_overlay.edge = false;
+        s.island.visibility = "events".into();
+        s.island.hover_ms = 250;
+        s.island.show_offline = false;
+        for event in ["low", "full", "likely_full"] {
+            s.normal_sound
+                .event_tones
+                .insert(event.into(), "mute".into());
+        }
+        s
+    }
+
     fn read_from(dir: &Path) -> io::Result<Self> {
-        let mut s: Self = load(&dir.join("settings.json"))?;
+        Self::load_preferences(dir).map(|(settings, _)| settings)
+    }
+
+    fn load_preferences(dir: &Path) -> io::Result<(Self, bool)> {
+        let mut initialize = false;
+        let path = dir.join("settings.json");
+        let mut s: Self = match fs::read(&path) {
+            Ok(bytes) => {
+                if bytes.len() < 512
+                    && let Ok(map) =
+                        serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+                    && map.keys().all(|key| key == "language")
+                    && !dir.join("history.json").exists()
+                    && !dir.join("status.json").exists()
+                {
+                    initialize = true;
+                    let mut fresh = Self::first_run();
+                    fresh.language = serde_json::from_slice::<Self>(&bytes)
+                        .map_err(io::Error::other)?
+                        .language;
+                    fresh
+                } else {
+                    serde_json::from_slice(&bytes).map_err(io::Error::other)?
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if dir.join("history.json").exists() || dir.join("status.json").exists() {
+                    Self::default()
+                } else {
+                    initialize = true;
+                    Self::first_run()
+                }
+            }
+            Err(e) => return Err(e),
+        };
         if !s.normal_sound.valid() {
             s.normal_sound = Default::default();
         }
@@ -457,7 +521,7 @@ impl Settings {
         ] {
             icon_layout::restore_artwork(layout, image, false);
         }
-        Ok(s)
+        Ok((s, initialize))
     }
     pub fn load_current() -> Self {
         Self::read_from(&data_dir()).unwrap_or_default()
@@ -1188,7 +1252,7 @@ impl Monitor {
     }
 
     fn from_dir(dir: PathBuf) -> io::Result<Self> {
-        let mut settings = Settings::read_from(&dir)?;
+        let (mut settings, settings_dirty) = Settings::load_preferences(&dir)?;
         settings.interval = settings.interval.clamp(5, 3600);
         let mut history: History = load(&dir.join("history.json"))?;
         let model_path = dir.join("runtime-learning.json");
@@ -1248,6 +1312,7 @@ impl Monitor {
         Ok(Self {
             last,
             purge_learning: !settings.record,
+            settings_dirty,
             settings,
             devices,
             history,
@@ -2325,6 +2390,30 @@ impl Monitor {
         self.persist(false)
     }
 
+    pub fn backup_preferences(&self, patch: &serde_json::Value) -> io::Result<()> {
+        if self.demo {
+            return Ok(());
+        }
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Read-only"))?;
+        save(&dir.join("preferences-before-reset.json"), patch)
+    }
+
+    pub fn has_preferences_backup(&self) -> bool {
+        self.dir
+            .as_ref()
+            .is_some_and(|d| d.join("preferences-before-reset.json").is_file())
+    }
+    pub fn previous_preferences(&self) -> io::Result<serde_json::Value> {
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Read-only"))?;
+        load(&dir.join("preferences-before-reset.json"))
+    }
+
     pub fn persist(&mut self, settings_changed: bool) {
         self.sort();
         if !self.settings.record && settings_changed {
@@ -2471,6 +2560,55 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn first_background_save_retains_first_run_settings_without_a_ui_edit() {
+        let dir =
+            std::env::temp_dir().join(format!("batteryhub-first-save-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        Settings::save_language(&dir, Some("de")).unwrap();
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        assert!(m.settings_dirty);
+        m.persist(false);
+        let again = Monitor::from_dir(dir.clone()).unwrap();
+        assert!(
+            !again.settings_dirty && again.settings.standard_portable && again.settings.welcome
+        );
+        assert_eq!(again.settings.game_mode, "auto");
+        assert_eq!(again.settings.language.as_deref(), Some("de"));
+        for path in std::fs::read_dir(&dir).unwrap() {
+            std::fs::remove_file(path.unwrap().path()).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn first_run_is_distinct_from_legacy_serde_defaults() {
+        let d = std::env::temp_dir().join(format!("batteryhub-first-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("settings.json");
+        let fresh = Settings::read_from(&d).unwrap();
+        assert_eq!(fresh.game_mode, "auto");
+        assert!(
+            !fresh.game_overlay.edge && !fresh.game_overlay.enabled && fresh.game_overlay.valid()
+        );
+        assert!(fresh.island.valid() && !fresh.island.enabled && !fresh.show_offline_icons);
+        assert!(fresh.normal_sound.valid() && fresh.shortcuts.valid(None));
+        Settings::save_language(&d, Some("de")).unwrap();
+        let setup = Settings::read_from(&d).unwrap();
+        assert_eq!(setup.language.as_deref(), Some("de"));
+        assert_eq!(setup.game_mode, "auto");
+        std::fs::write(&path, br#"{"interval":90,"language":"de"}"#).unwrap();
+        let old = Settings::read_from(&d).unwrap();
+        assert_eq!(old.game_mode, "off");
+        assert!(
+            old.game_overlay.edge
+                && old.show_offline_icons
+                && old.normal_sound.event_tones.is_empty()
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(d).unwrap();
     }
 
     #[test]

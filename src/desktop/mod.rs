@@ -683,9 +683,11 @@ fn snapshot_data(
             row
         })
         .collect();
+    let can_undo = !hover && page.as_deref() == Some("settings") && m.has_preferences_backup();
     let (minimum, updated, demo, error) = (m.minimum(), m.updated, m.demo, m.error.clone());
     drop(m);
     let mut result = json!({
+        "undoPreferences": can_undo,
         "hoverKey": hover_key,
         "minimum": minimum,
         "updates": (!hover).then(|| state.checks.lock().unwrap_or_else(|e|e.into_inner()).view()),
@@ -1125,7 +1127,7 @@ fn layout_runtime(layouts: &str, page: Option<&str>, hover_key: Option<&str>) ->
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     let mut obj = json!(m.settings);
     for (k, v) in patch.as_object().ok_or("无效的设置")? {
-        if k == "devices" || obj.get(k).is_none() {
+        if matches!(k.as_str(), "devices" | "standard_portable") || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
         if matches!(
@@ -1192,13 +1194,94 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     m.settings = s;
     Ok(())
 }
+// Reset only the selected groups. Never restore drivers, device exclusions,
+// imported designs, device-specific overrides or retention via a preset.
+fn preference_groups() -> [(&'static str, &'static str); 8] {
+    [
+        ("theme", "dark theme_dark theme_light motion"),
+        (
+            "tray",
+            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_position hover pinned hover_percent card_runtime hover_runtime",
+        ),
+        ("game", "game_mode game_performance game_hide game_overlay"),
+        ("island", "island"),
+        ("keys", "shortcuts quick_view"),
+        (
+            "alerts",
+            "levels low_alerts system_notifications full warn_today normal_sound game_sound",
+        ),
+        ("monitor", "interval adaptive_poll idle_minutes"),
+        (
+            "updates",
+            "auto_update auto_library auto_apply_library download_update check_hours preview_updates",
+        ),
+    ]
+}
+
+fn preference_patch(
+    m: &Monitor,
+    groups: &[String],
+    restore: bool,
+) -> Result<(Value, Value), String> {
+    let old = json!(m.settings);
+    let source = if restore {
+        m.previous_preferences().map_err(|e| e.to_string())?
+    } else {
+        json!(Settings::first_run())
+    };
+    let mut next = json!({});
+    let mut backup = json!({});
+    for (name, keys) in preference_groups() {
+        if !restore && !groups.iter().any(|g| g == name) {
+            continue;
+        }
+        for key in keys.split_whitespace() {
+            if let Some(value) = source.get(key) {
+                next[key] = value.clone();
+                backup[key] = old[key].clone();
+            }
+        }
+    }
+    if next.as_object().is_none_or(|map| map.is_empty()) {
+        return Err("暂无备份".into());
+    }
+    Ok((next, backup))
+}
+
 // A preference can open a pinned WebView2 window. Dispatch outside the IPC
 // handler so WebView2 never has to initialize inside another webview callback.
 #[tauri::command]
-async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
+async fn settings(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, Runtime>,
+    patch: Value,
+) -> Result<(), String> {
+    let mut patch = patch;
     let error = {
         let mut m = state.guard();
-        patch_settings(&mut m, &patch)?;
+        if let Some(request) = patch.get("resetGroups") {
+            if window.label() != "main" {
+                return Err("无效的设置".into());
+            }
+            let restore = request == "undo";
+            let groups: Vec<String> = if restore {
+                vec![]
+            } else {
+                serde_json::from_value(request.clone()).map_err(|e| e.to_string())?
+            };
+            let (next, backup) = preference_patch(&m, &groups, restore)?;
+            let old = m.settings.clone();
+            patch_settings(&mut m, &next)?;
+            if let Err(e) = m.backup_preferences(&backup) {
+                m.settings = old;
+                m.settings.configure_drivers();
+                return Err(e.to_string());
+            }
+            patch = next;
+        } else {
+            patch_settings(&mut m, &patch)?;
+        }
         if patch.get("idle_minutes").is_some() {
             update_idle(&state, &m);
         }
@@ -1712,7 +1795,13 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         return Ok(());
     }
     #[cfg(not(feature = "ms-store"))]
-    if elevate && !tray {
+    // Verify the account *before* inspecting preferences. A fresh portable
+    // session monitors with its existing token. Installed tasks and upgrades
+    // keep their original launch contract. USB capture remains opt-in.
+    if elevate
+        && !tray
+        && (login::installed().unwrap_or(false) || !Settings::load_current().standard_portable)
+    {
         // A shortcut always points at the app. Reuse an approved logon task
         // only for a normal launch. CLI clients and diagnostics never use it.
         if !std::env::args_os().any(|arg| arg == "--trace" || arg == "--experimental")
@@ -1852,6 +1941,22 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 }
                 if win.label() == "main" {
                     window_lifecycle::hide(win);
+                    let app = win.app_handle();
+                    let rt = app.state::<Runtime>();
+                    if !game::quiet(app) && alert_placement::allowed() {
+                        let tip = {
+                            let mut m = rt.guard();
+                            if !m.demo && m.settings.tray_tip {
+                                m.settings.tray_tip = false;
+                                m.persist(true);
+                                Some(language(&m.settings))
+                            } else { None }
+                        };
+                        if let Some(locale) = tip {
+                            let body = batteryhub::localize::translate(&locale, "仍在后台监测。右键点击托盘图标可退出。", "Monitoring continues in the background. Right-click the tray icon to quit.");
+                            crate::shell_tray::notify(app, "BatteryHub", body);
+                        }
+                    }
                 } else {
                     let _ = win.hide();
                 }
@@ -2054,6 +2159,31 @@ mod personalization_tests {
             serde_json::from_value(json!({"dark":null,"theme_dark":"ship"})).unwrap();
         assert_eq!(system.dark, None);
         assert_eq!(system.theme_dark, "ship");
+    }
+
+    #[test]
+    fn selective_reset_uses_first_run_values_and_preserves_private_data() {
+        let mut m = Monitor::open(true);
+        m.settings.edit("personal").alias = "Mine".into();
+        m.settings.interval = 123;
+        m.settings.language = Some("es".into());
+        m.settings.record = false;
+        let (next, undo) = preference_patch(&m, &["game".into(), "alerts".into()], false).unwrap();
+        patch_settings(&mut m, &next).unwrap();
+        assert_eq!(m.settings.game_mode, "auto");
+        assert!(!m.settings.game_overlay.edge);
+        assert_eq!(m.settings.interval, 123);
+        assert!(!m.settings.record);
+        assert_eq!(m.settings.language.as_deref(), Some("es"));
+        assert_eq!(m.settings.pref("personal").alias, "Mine");
+        patch_settings(&mut m, &undo).unwrap();
+        assert_eq!(m.settings.game_mode, "off");
+        assert!(!undo.as_object().unwrap().contains_key("devices"));
+        for (_, keys) in preference_groups() {
+            for key in keys.split_whitespace() {
+                assert!(json!(m.settings).get(key).is_some(), "{key}");
+            }
+        }
     }
 
     #[test]

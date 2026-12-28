@@ -136,6 +136,13 @@ function Profile({ field, config, patch, entries, player }: {
       <Slider.Output>{({ state }) => state.values[0] + "%"}</Slider.Output>
       <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
     </Slider>
+    {!game && <div className="sound-heading">
+      <span className="min-w-0 wrap-anywhere">{t("分级音量")}</span>
+      <Switch aria-label={t("分级音量")} isSelected={config.soften ?? false}
+        onChange={soften => patch({soften})}>
+        <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+      </Switch>
+    </div>}
     <div className="sound-heading">
       <span>{t("循环播放")}</span>
       <Switch aria-label={modeName(field) + " · " + t("循环播放")} isSelected={config.loop_enabled}
@@ -278,12 +285,15 @@ function EventSounds({ profiles, settings, entries, player, assign, device }: {
       {events.map(event=>{
         const label = t(eventNames[event])
         const uid=field+":event:"+event+(device?":"+device.key:"")
+        const volume = field === "normal_sound" && profile.soften && profile.volume > 0 && (event === "critical" || event === "charge_limit")
+          ? Math.max(1, Math.round(profile.volume * 5 / 7)) : profile.volume
         const fallback=device ? specific ?? profile.event_tones?.[event] ?? profile.tone : profile.tone
         return <div key={event} className="sound-event" data-event={event}>
-          <span>{label}{!available(event) && <small>{t("已关闭")}</small>}</span>
+          <span>{label}{!available(event) ? <small>{t("已关闭")}</small>
+            : (choices?.[event] ?? fallback) !== "mute" && volume !== profile.volume && <small>{volume}%</small>}</span>
           <ToneSelect uid={uid} name={(device ? device.name+" · " : "")+modeName(field)+" · "+label}
             value={choices?.[event] ?? "inherit"} fallback={fallback} inheritedLabel={device?t("跟随上级"):undefined}
-            volume={profile.volume} entries={entries} player={player} set={tone=>edit(event,tone,uid)} />
+            volume={volume} entries={entries} player={player} set={tone=>edit(event,tone,uid)} />
         </div>
       })}
     </div>

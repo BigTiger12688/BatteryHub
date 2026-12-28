@@ -134,6 +134,7 @@ impl Playback {
 pub struct SoundProfile {
     pub enabled: bool,
     pub volume: u8,
+    pub soften: bool,
     pub tone: String,
     // An empty object is part of the settings schema: the desktop patch
     // handler accepts only fields present in the serialized profile.
@@ -148,6 +149,7 @@ impl Default for SoundProfile {
         Self {
             enabled: true,
             volume: 35,
+            soften: false,
             tone: "drop".into(),
             event_tones: BTreeMap::new(),
             charge: true,
@@ -161,6 +163,7 @@ impl SoundProfile {
         Self {
             enabled: false,
             volume: 18,
+            soften: false,
             tone: "wood".into(),
             event_tones: BTreeMap::new(),
             charge: false,
@@ -207,7 +210,13 @@ impl SoundProfile {
                 .filter(|tone| !tone.is_empty())
                 .unwrap_or(&self.tone)
         });
-        valid(tone).then_some((tone, self.volume))
+        let volume =
+            if self.soften && !game && matches!(event, Alert::Critical | Alert::ChargeLimit) {
+                ((u16::from(self.volume) * 5 + 3) / 7).max(1) as u8
+            } else {
+                self.volume
+            };
+        valid(tone).then_some((tone, volume))
     }
 }
 impl Settings {
@@ -267,6 +276,22 @@ mod tests {
         );
         s.low_alerts = false;
         assert!(s.alert_sound("kbd", Alert::Low, true).is_none());
+    }
+    #[test]
+    fn new_install_uses_quiet_first_and_full_alerts() {
+        let mut s = Settings::first_run();
+        s.edit("dev").charge_limit = 80;
+        for (event, expected) in [
+            (Alert::Low, None),
+            (Alert::Full, None),
+            (Alert::LikelyFull, None),
+            (Alert::Critical, Some(25)),
+            (Alert::Emergency, Some(35)),
+            (Alert::ChargeLimit, Some(25)),
+        ] {
+            assert_eq!(s.alert_sound("dev", event, false).map(|(_, v)| v), expected);
+            assert_eq!(s.alert_sound("dev", event, true), None);
+        }
     }
     #[test]
     fn every_notification_resolves_its_own_sound_and_game_only_plays_low_battery_alerts() {

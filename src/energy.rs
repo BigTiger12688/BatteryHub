@@ -162,6 +162,7 @@ struct Meter {
     query: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<crate::hid::traffic::Diagnostic>,
+    base_interval: Option<u64>,
     interval: Option<u64>,
     conserving: bool,
     supplement: Option<(u16, bool)>,
@@ -368,6 +369,7 @@ impl Meter {
         s.part = parts;
     }
     fn cadence(&mut self, base: Duration, effective: Duration) {
+        self.base_interval = Some(base.as_secs());
         let interval = Some(effective.as_secs());
         let conserving = effective > base;
         if self.interval != interval || self.conserving != conserving {
@@ -423,6 +425,7 @@ impl Meter {
             "cached":totals[3],"skipped":totals[4],"wakeRisk":totals[5],
             "lastQuery":self.query.filter(|q| *q <= t),
             "transport":self.transport,
+            "baseIntervalSec":self.base_interval.filter(|_|totals[0]>0),
             "intervalSec":self.interval.filter(|_|totals[0]>0),
             "supplementalMs":self.supplement.map(|v|v.0),
             "supplementalPaused":self.supplement.is_some_and(|v|v.1),

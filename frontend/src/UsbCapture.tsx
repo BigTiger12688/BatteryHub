@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { Usb } from "lucide-react"
 import { action } from "./model"
-import { localizeMessage } from "./i18n"
+import { t, localizeMessage } from "./i18n"
 import { local } from "./multiProfile"
 import { microsoftStore } from "./distribution"
 
@@ -157,11 +157,7 @@ function driverMessage(status: UsbCapability["reason"]) {
     "USBPcap 已安裝，但驅動程式尚未生效。請依安裝精靈的提示重新啟動電腦，無需重複安裝。一般讀取不受影響。",
     "USBPcap is installed but the driver is inactive. Restart Windows as directed by the installer. You don’t need to reinstall it. Regular reads are still available.",
   )
-  if (status === "access") return local(
-    "无法访问 USBPcap。请从托盘退出 BatteryHub，重新打开并确认管理员权限。",
-    "無法存取 USBPcap。請從系統匣結束 BatteryHub，重新開啟並確認系統管理員權限。",
-    "Cannot access USBPcap. Exit BatteryHub from the tray, reopen it and accept the administrator prompt.",
-  )
+  if (status === "access") return t("抓包需要管理员权限。请从托盘退出，再右键以管理员身份运行 BatteryHub。")
   return local(
     "当前设备不支持观察厂商通信，仍可读取已选报告。",
     "目前裝置不支援觀察廠商通訊，仍可讀取所選報告。",

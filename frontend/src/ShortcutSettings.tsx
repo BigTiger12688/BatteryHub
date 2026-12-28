@@ -16,7 +16,7 @@ const actions: Binding[] = [
   ["refresh","刷新设备","R"],
 ]
 const pages: Binding[] = [
-  ["overview","设备总览","O"], ["game_page","游戏模式","G"], ["island_page","灵动岛","D"],
+  ["overview","设备总览","B"], ["game_page","游戏模式","G"], ["island_page","灵动岛","D"],
   ["history","电量历史","H"], ["profiles","自定义设备","C"], ["capture","USB 抓包","U"],
   ["library","设备库","V"], ["help","使用帮助","F1"],
   ["support","申请设备支持","A"], ["settings","设置","S"],
@@ -109,6 +109,9 @@ export function ShortcutSettings({ snap, save }: Props) {
           <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
         </Switch>
       </div>
+      {!chord && ["quick","overview","refresh","game_page"].includes(action)
+        && !shortcutInUse("Ctrl+Alt+"+preferred, Object.values(assigned)) &&
+        <span className="text-xs text-muted">{t("建议快捷键")} · <bdi dir="ltr">Ctrl+Alt+{preferred}</bdi></span>}
       {chord && <ShortcutControl value={chord} set={change}/>}
       {action==="island" && chord && !s.island?.enabled && <p>{t("启用灵动岛后生效。")}</p>}
       {hud && game?.mode==="shortcut" && <p>{t("按键查看")} · {t("浮窗快捷键")}</p>}

@@ -459,7 +459,10 @@ pub(super) fn play_new(app: &AppHandle, notices: &[Notice]) {
     if notices.is_empty() {
         return;
     }
-    super::sounds::on_alerts(app, notices, quiet(app));
+    let game = quiet(app);
+    if game || alert_placement::allowed() {
+        super::sounds::on_alerts(app, notices, game);
+    }
 }
 pub(super) fn submit(app: &AppHandle, notice: Notice) {
     let Some(notice) = defer(app, notice) else {

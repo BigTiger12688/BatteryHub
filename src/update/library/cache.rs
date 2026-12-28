@@ -260,6 +260,25 @@ pub(super) fn previous_data(
     let data = previous.reassemble(&previous.folder(dir)).ok()?;
     previous.verify(&data).ok()
 }
+// Indexers may still hold one of the many newly created rule files after
+// the shorter single-file backoff. Retry only publication of a new generation.
+// Never extend the interval in which an existing generation is being repaired.
+fn publish_new(stage: &Path, dest: &Path) -> std::io::Result<()> {
+    for attempt in 0..3 {
+        match super::super::rename_retry(stage, dest) {
+            Err(e)
+                if attempt < 2
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+                    && matches!(dest.try_exists(), Ok(false)) =>
+            {
+                continue;
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
 pub(super) fn stage_files(
     dir: &Path,
     dest: &Path,
@@ -276,7 +295,7 @@ pub(super) fn stage_files(
 
     let result = m.split(&stage, bytes).and_then(|_| {
         if !dest.try_exists().map_err(io_error)? {
-            return super::super::rename_retry(&stage, dest).map_err(io_error);
+            return publish_new(&stage, dest).map_err(io_error);
         }
         // Never partially delete an existing generation during repair.
         // Windows can refuse a directory rename while one member is busy.
@@ -313,6 +332,37 @@ fn rule_names_stay_in_the_rules_directory() {
         filename(r#"{"product":"ABCD:0123"}"#).unwrap(),
         "ABCD-0123.json"
     );
+}
+
+#[test]
+fn locked_generation_is_published_after_transient_indexing_without_rewriting() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!(
+        "batteryhub-stage-lock-{}",
+        getrandom::u64().unwrap()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let stage = dir.join("stage");
+    let dest = dir.join("published");
+    fs::create_dir(&stage).unwrap();
+    fs::write(stage.join("member"), b"verified").unwrap();
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(0x02000000) // FILE_FLAG_BACKUP_SEMANTICS opens a directory.
+        .open(&stage)
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        drop(handle);
+    });
+    let result = publish_new(&stage, &dest);
+    release.join().unwrap();
+    result.unwrap();
+    assert_eq!(fs::read(dest.join("member")).unwrap(), b"verified");
+    fs::remove_file(dest.join("member")).unwrap();
+    fs::remove_dir(dest).unwrap();
+    fs::remove_dir(dir).unwrap();
 }
 
 #[test]

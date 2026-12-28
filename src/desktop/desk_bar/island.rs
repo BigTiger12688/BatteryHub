@@ -256,7 +256,7 @@ impl Island {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let m = rt.guard();
-        if !m.settings.island.enabled || game::hide_overlays(rt, &m.settings) {
+        if !m.settings.island.enabled || game::hide_all_outputs(rt, &m.settings) {
             drop(m);
             *self = Self {
                 initialized: true,
@@ -440,7 +440,13 @@ impl Island {
         let due = self.check.is_none_or(|at| now >= at);
         if due || self.pending.is_some() || toggle || (self.surface.is_none() && self.ui.pulsing())
         {
-            self.fullscreen = game::fullscreen();
+            if self.screen.is_none() {
+                self.screen = target(&screens::list(false), &view.config.monitor).cloned();
+            }
+            self.fullscreen = match (game::fullscreen_bounds(), &self.screen) {
+                (Some(rect), Some(screen)) => screen.area.overlaps(Bounds::from(rect)),
+                _ => game::fullscreen(),
+            };
             self.check = Some(now + Duration::from_secs(1));
         }
         let delay = self.check.map_or(1000, |at| {

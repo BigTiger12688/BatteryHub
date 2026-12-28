@@ -12,8 +12,48 @@ pub(super) struct Pool(Mutex<BTreeMap<usize, Slot>>);
 type Stored<T> = (u64, Instant, T);
 #[derive(Default)]
 pub(super) struct Handles {
+    pub(super) pacing: Mutex<RetryPacing>,
     input: Mutex<Option<Stored<HidDevice>>>,
     control: Mutex<Option<Stored<std::os::windows::io::OwnedHandle>>>,
+}
+/// A successful first answer, late response, slow retry, unplug or rule change
+/// cancels the learned split. The total reply budget remains unchanged.
+#[derive(Default)]
+pub(super) struct RetryPacing {
+    revision: u64,
+    request: Vec<u8>,
+    consecutive: u8,
+    last: Option<Instant>,
+}
+impl RetryPacing {
+    fn same(&self, revision: u64, q: &[u8]) -> bool {
+        self.revision == revision
+            && self.request == q
+            && self
+                .last
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(300))
+    }
+    pub(super) fn credit(&self, revision: u64, q: &[u8], ms: u64) -> u64 {
+        if ms >= 1000 && self.consecutive >= 2 && self.same(revision, q) {
+            ms / 3
+        } else {
+            0
+        }
+    }
+    pub(super) fn observe(&mut self, revision: u64, q: &[u8], fast_retry: bool) {
+        if !fast_retry {
+            *self = Self::default();
+            return;
+        }
+        self.consecutive = if self.same(revision, q) {
+            self.consecutive.saturating_add(1)
+        } else {
+            1
+        };
+        self.revision = revision;
+        self.last = Some(Instant::now());
+        self.request = q.to_vec();
+    }
 }
 pub(super) type Slot = Arc<Handles>;
 impl Pool {
@@ -159,6 +199,19 @@ pub(super) fn control<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_requires_repeated_evidence_and_is_request_scoped() {
+        let mut pacing = RetryPacing::default();
+        pacing.observe(4, &[1, 2], true);
+        assert_eq!(pacing.credit(4, &[1, 2], 1200), 0);
+        pacing.observe(4, &[1, 2], true);
+        assert_eq!(pacing.credit(4, &[1, 2], 1200), 400);
+        assert_eq!(pacing.credit(4, &[1, 2], 400), 0);
+        assert_eq!(pacing.credit(4, &[2, 2], 1200), 0);
+        assert_eq!(pacing.credit(5, &[1, 2], 1200), 0);
+        pacing.observe(4, &[1, 2], false);
+        assert_eq!(pacing.credit(4, &[1, 2], 1200), 0);
+    }
     #[test]
     fn adaptive_stability_only_spaces_unchanged_samples() {
         let mut state = Stability::default();

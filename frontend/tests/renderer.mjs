@@ -439,6 +439,50 @@ async function checkHostBattery(page) {
   assert.equal(await page.getByText("通信与节能", {exact:true}).count(), 0)
 }
 
+async function checkFirstRun(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(() => {
+    window.fakeCapture = true
+    Object.assign(window.preferences, {welcome:true, hover:true, game_mode:"auto"})
+    const api = window.__TAURI_INTERNALS__
+    const invoke = api.invoke
+    api.invoke = async (cmd, ...args) => {
+      const result = await invoke.call(api, cmd, ...args)
+      if (cmd === "snapshot") {
+        result.undoPreferences = true
+        if (window.noDevices) result.devices = []
+      }
+      return result
+    }
+    window.fire("changed")
+  })
+  const button = name => page.getByRole("button", {name, exact:true})
+  await button("关闭提示").click()
+  await page.waitForFunction(() => window.patches.some(p => p.welcome === false))
+  await page.evaluate(() => { window.noDevices = true; window.fire("changed") })
+  await button("导入配置").click()
+  await page.getByRole("dialog").locator("textarea").waitFor()
+  await page.keyboard.press("Escape")
+  await page.getByRole("dialog").waitFor({state:"detached"})
+  await page.locator(".sidebar").getByRole("button", {name:"设置", exact:true}).click()
+  const box = page.locator(".settings-page.general details").filter({hasText:"选择要重置的设置"})
+  await box.locator("summary").click()
+  const reset = box.getByRole("button", {name:"恢复默认", exact:true})
+  assert.equal(await reset.isDisabled(), true)
+  await box.getByRole("switch", {name:"游戏模式"}).press("Space")
+  const dialog = page.getByRole("alertdialog")
+  await reset.click()
+  await dialog.getByRole("button", {name:"取消"}).click()
+  assert.equal(await page.evaluate(() => window.patches.some(p => p.resetGroups)), false)
+  await reset.click()
+  await dialog.getByRole("button", {name:"恢复默认"}).click()
+  await page.waitForFunction(() => window.patches.some(p => JSON.stringify(p.resetGroups) === '["game"]'))
+  await box.getByRole("button", {name:"恢复上次备份"}).click()
+  await dialog.getByRole("button", {name:"恢复上次备份"}).click()
+  await page.waitForFunction(() => window.patches.some(p => p.resetGroups === "undo"))
+}
+
 async function checkEditorEntry(page, target) {
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await page.goto("http://127.0.0.1/index.html")
@@ -3627,6 +3671,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkCellLayers(page)
       await checkAggregateFull(page)
       await checkHostBattery(page)
+      await checkFirstRun(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       await checkStandaloneImport(page)

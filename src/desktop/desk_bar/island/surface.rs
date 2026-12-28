@@ -28,7 +28,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             if style & WS_EX_TRANSPARENT != 0 {
                 return HTTRANSPARENT as LRESULT;
             }
-            if game::foreground_covers_display() {
+            let mut rect = windows_sys::Win32::Foundation::RECT::default();
+            if let Some(full) = game::fullscreen_bounds()
+                && (unsafe { GetWindowRect(hwnd, &mut rect) } == 0
+                    || Bounds::from(rect).overlaps(Bounds::from(full)))
+            {
                 foreground::request();
                 return HTTRANSPARENT as LRESULT;
             }

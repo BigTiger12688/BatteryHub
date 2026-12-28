@@ -120,6 +120,12 @@ pub(super) fn hide_overlays(rt: &Runtime, s: &Settings) -> bool {
     rt.game_active.load(Ordering::Acquire) && s.game_hide
 }
 
+// An identified foreground rectangle can be excluded per output. Keep the
+// global fallback for manual mode and D3D sessions without reliable geometry.
+pub(super) fn hide_all_outputs(rt: &Runtime, s: &Settings) -> bool {
+    hide_overlays(rt, s) && (s.game_mode != "auto" || fullscreen_bounds().is_none())
+}
+
 fn covers_screen(r: RECT, screen: RECT) -> bool {
     r.left <= screen.left
         && r.top <= screen.top

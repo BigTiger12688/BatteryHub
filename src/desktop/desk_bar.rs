@@ -167,7 +167,7 @@ fn items(app: &AppHandle) -> Vec<Item> {
     let rt = app.state::<Runtime>();
     let m = rt.guard();
     let s = &m.settings;
-    if game::hide_overlays(&rt, s) || rt.stopped.load(Ordering::Acquire) {
+    if game::hide_all_outputs(&rt, s) || rt.stopped.load(Ordering::Acquire) {
         return vec![];
     }
     m.visible()
@@ -598,6 +598,11 @@ impl Desktop {
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
         let fullscreen = game::fullscreen_bounds().map(Bounds::from);
+        let hide_covered = fullscreen.is_some() && {
+            let rt = app.state::<Runtime>();
+            let m = rt.guard();
+            m.settings.game_hide && m.settings.game_mode == "auto"
+        };
         for (order, item) in desired.into_iter().enumerate() {
             let Some(primary) = self.screens.first() else {
                 break;
@@ -608,6 +613,9 @@ impl Desktop {
             let screen = anchor
                 .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
                 .unwrap_or(primary);
+            if hide_covered && fullscreen.is_some_and(|area| area.overlaps(screen.area)) {
+                continue;
+            }
             let target = Target {
                 screen,
                 buttons: &self.buttons,

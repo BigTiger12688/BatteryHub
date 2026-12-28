@@ -41,7 +41,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react"
-import { action, type Settings, type Snapshot, type UpdateResult } from "./model"
+import { action, call, type Settings, type Snapshot, type UpdateResult } from "./model"
 
 type Patch = (patch: Partial<Settings>) => void
 type Item = [string, string]
@@ -261,6 +261,36 @@ function useCardDesigns(settings: Settings) {
   }, [settings.card_layouts])
 }
 
+const resetGroups = [
+  ["theme","主题"],["tray","托盘与任务栏"],["game","游戏模式"],["island","灵动岛"],
+  ["keys","快捷键"],["alerts","低电提醒"],["monitor","监控频率"],["updates","更新"],
+] as const
+
+function ResetPanel({ snap, run, busy }: {snap:Snapshot; run:Run; busy:boolean}) {
+  const [selected, choose] = useState<string[]>([])
+  const disabled = busy || snap.demo
+  const summary = resetGroups.filter(([key])=>selected.includes(key)).map(([key,label])=>
+    key==="alerts" ? t(label)+" · "+t("提示声音") : t(label)).join(" / ")
+  return <Section title={t("恢复默认")} icon={RefreshCw}>
+    <details className="min-w-0 py-2 text-sm wrap-anywhere">
+      <summary className="cursor-pointer py-2">{t("选择要重置的设置")}</summary>
+      <p className="my-2 text-xs leading-5 text-muted">{t("仅重置所选设置。保留设备、历史和设计，并自动备份上一次设置。")}</p>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-5">
+        {resetGroups.map(([key,label])=><Toggle key={key} title={key==="alerts" ? t(label)+" · "+t("提示声音") : t(label)}
+          disabled={disabled} value={selected.includes(key)}
+          set={v=>choose(old=>v?[...old,key]:old.filter(k=>k!==key))}/>)}
+      </div>
+      <div className="mt-2 flex flex-wrap justify-end gap-2">
+        {snap.undoPreferences && <Confirm startup label={t("恢复上次备份")} title={t("恢复上次备份")+"?"}
+          body={t("仅重置所选设置。保留设备、历史和设计，并自动备份上一次设置。")}
+          disabled={disabled} accept={()=>run("resetGroups",{groups:"undo"})}/>}
+        <Confirm startup label={t("恢复默认")} title={t("恢复默认")+"?"} body={summary}
+          disabled={disabled || !selected.length} accept={()=>{run("resetGroups",{groups:selected});choose([])}}/>
+      </div>
+    </details>
+  </Section>
+}
+
 function General({
   snap,
   change,
@@ -320,6 +350,7 @@ function General({
           </Button>
         </Row>)}
       </Section>
+      <ResetPanel snap={snap} run={run} busy={busy}/>
     </>
   )
 }
@@ -1023,6 +1054,11 @@ export function SettingsPage({
     setError("")
     setStatus("")
     try {
+      if (name === "resetGroups") {
+        await call("settings",{patch:{resetGroups:data?.groups}})
+        setStatus(t("已应用"))
+        return
+      }
       await action(name, data)
       if (name === "install") setStatus(t("已启动安装程序。"))
       if (name === "predownload") setStatus(t("安装包已下载并通过校验。"))

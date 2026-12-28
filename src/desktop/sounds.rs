@@ -212,6 +212,7 @@ pub(super) fn on_alerts(app: &AppHandle, alerts: &[Notice], game: bool) {
             let _ = sounds.play(&id, volume, playback, Some((priority, &key)), epoch, || {
                 !rt.stopped.load(Ordering::Acquire)
                     && rt.game_active.load(Ordering::Acquire) == game
+                    && (game || super::alert_placement::allowed())
                     && notice.sound_event(&rt.guard()).is_some()
             });
         });

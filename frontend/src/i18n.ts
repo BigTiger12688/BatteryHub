@@ -15,6 +15,13 @@ import { call } from "./model"
 import { palettes } from "./palettes"
 
 const labels: Record<string, string> = {
+  "选择要重置的设置": "Choose settings to reset",
+  "仅重置所选设置。保留设备、历史和设计，并自动备份上一次设置。": "Only selected settings change. Devices, history and designs stay intact. One backup is kept.",
+  "恢复上次备份": "Restore last backup",
+  "建议快捷键": "Suggested shortcut",
+  "基础间隔": "Base interval",
+  "分级音量": "Volume by alert level",
+  "抓包需要管理员权限。请从托盘退出，再右键以管理员身份运行 BatteryHub。": "Capture needs admin rights. Quit from the tray, then right-click BatteryHub and choose Run as administrator.",
   ...motionStrings,
   ...batteryRuleStrings,
   ...gameStrings,

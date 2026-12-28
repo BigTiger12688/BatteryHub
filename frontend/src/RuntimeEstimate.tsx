@@ -37,6 +37,7 @@ export function runtimeMetrics(f: Forecast, includePart = false) {
   const part = includePart && f.part ? " · " + f.part : ""
   const current = runtimeValue(f)
   const missing = f.reason === "externalPower" ? t("已接通电源") : f.reason === "unknownPower" ? t("电源状态未知")
+    : f.reason === "samples" && !f.charging && f.observedHours > 0 ? t("学习中") + " · " + t("样本不足")
     : ["samples", "gap", "changed"].includes(f.reason) ? t("样本不足") : "—"
   const low = f.fullLowHours == null ? "" : runtimeDuration(f.fullLowHours)
   const high = f.fullHighHours == null ? "" : runtimeDuration(f.fullHighHours)

@@ -547,7 +547,9 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
   )
 })
 
-export const Overview = memo(function Overview({ devices, polling, settings, inspect, updated }: {
+export const Overview = memo(function Overview({ devices, polling, settings, inspect, updated, route, save }: {
+  route: (page:string)=>void
+  save: (patch:Partial<Snapshot["settings"]>)=>Promise<void>
   devices: Device[]
   updated: number
   polling: boolean
@@ -575,6 +577,15 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
   if (counts.hidden || filter === "hidden") tabs.push(["hidden", t("已隐藏")])
   return (
     <>
+      {settings.welcome && settings.hover && counts.all > 0 && !query && filter === "all" && (
+        <aside className="mb-4 flex min-w-0 flex-wrap items-center gap-2 rounded-xl bg-surface p-3 text-sm">
+          <span className="min-w-0 flex-1 basis-52 wrap-anywhere">
+            {settings.tray_mode === "device" ? t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。") : t("将鼠标移到托盘图标上，查看各设备的电量。")}
+          </span>
+          <Button size="sm" variant="secondary" onPress={() => route("help")}>{t("使用帮助")}</Button>
+          <Button size="sm" variant="ghost" onPress={() => void save({welcome:false})}>{t("关闭提示")}</Button>
+        </aside>
+      )}
       <section className="filters" data-retain={query || filter !== "all" ? "" : undefined}>
         <div className="states">
           {tabs.map(([key, label]) => (
@@ -604,7 +615,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
           })}
         </div>
       ) : (
-        <div className="grid place-content-center justify-items-center gap-3 pt-24 text-center">
+        <div className="grid place-content-center justify-items-center gap-3 py-10 text-center wrap-anywhere">
           {polling ? (
             <CircleDashed className="animate-spin text-accent" size={36} />
           ) : (
@@ -615,7 +626,13 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
             {filter === "all" && !query ? t("唤醒设备，检查连接后刷新。") : t("试试其他筛选条件。")}
           </p>
           {!polling && filter === "all" && !query && (
-            <Button variant="secondary" onPress={() => void action("support")}>{t("申请设备支持")}</Button>
+            <>
+              <Button onPress={() => void action("refresh")}><RefreshCw size={16}/>{t("刷新设备")}</Button>
+              <div className="grid w-full max-w-lg grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+                {([["library","浏览设备库"],["import","导入配置"],["profiles","自定义设备"],["support","申请设备支持"]] as const)
+                  .map(([id,label]) => <Button key={id} className="h-auto min-h-10 whitespace-normal wrap-anywhere py-2" variant="secondary" onPress={() => route(id)}>{t(label)}</Button>)}
+              </div>
+            </>
           )}
           {(filter !== "all" || query) && (
             <Button

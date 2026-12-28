@@ -17,6 +17,7 @@ enum Window {
 pub(super) struct Reconnect {
     window: Window,
     confirmations: Vec<u8>,
+    single: bool,
 }
 
 impl Reconnect {
@@ -30,7 +31,7 @@ impl Reconnect {
 
     pub(super) fn hint(&mut self, levels: &[Signal]) {
         if matches!(self.window, Window::Listening)
-            && levels.len() == self.confirmations.len() + 1
+            && levels.len() == self.confirmations.len() + usize::from(!self.single)
             && let Some(online) = topology(levels)
         {
             self.window = Window::Hint(online);
@@ -42,8 +43,14 @@ impl Reconnect {
     // A silent wake, stale hint, changed layout or unconfirmed status revokes
     // the longer interval, even if the overall minimum did not change.
     pub(super) fn confirmed(&mut self, levels: &[Signal], now: Instant, timeout: Duration) -> bool {
-        let slots = levels.len().saturating_sub(1);
-        if slots != self.confirmations.len() {
+        let single = levels.len() == 1;
+        let slots = if single {
+            1
+        } else {
+            levels.len().saturating_sub(1)
+        };
+        if single != self.single || slots != self.confirmations.len() {
+            self.single = single;
             self.window = Window::Inactive;
             self.confirmations = vec![0; slots];
         }
@@ -71,7 +78,10 @@ impl Reconnect {
 }
 
 fn all_offline(levels: &[Signal]) -> bool {
-    levels.len() > 1
+    (levels.len() > 1
+        || levels
+            .first()
+            .is_some_and(|s| s.status == "offline" && s.percent < 0))
         && levels.iter().all(|s| {
             !s.online
                 && matches!(s.status.as_str(), "" | "offline")
@@ -83,6 +93,15 @@ fn all_offline(levels: &[Signal]) -> bool {
 
 fn topology(levels: &[Signal]) -> Option<Vec<bool>> {
     let (device, parts) = levels.split_first()?;
+    if parts.is_empty() {
+        return (device.online
+            && (0..=100).contains(&device.percent)
+            && !matches!(
+                device.status.as_str(),
+                "unknown" | "error" | "sleeping" | "offline"
+            ))
+        .then(|| vec![true]);
+    }
     if !device.online
         || !(0..=100).contains(&device.percent)
         || !parts.iter().any(|p| p.online)
@@ -177,6 +196,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn single_receivers_need_explicit_offline_and_confirmed_wakes() {
+        let mut off = packet(&[]);
+        off[0].status = "offline".into();
+        off[0].percent = -1;
+        let mut on = off.clone();
+        on[0].status.clear();
+        on[0].online = true;
+        on[0].percent = 56;
+        let mut state = Reconnect::default();
+        let mut now = Instant::now();
+        for _ in 0..2 {
+            assert!(!state.confirmed(&off, now, WAIT));
+            announce(&mut state, now, &on);
+            now += WAIT * 2;
+        }
+        assert!(state.confirmed(&off, now, WAIT));
+        assert!(!state.confirmed(&packet(&[false]), now, WAIT));
+    }
     #[test]
     fn only_explicit_all_offline_frames_allow_a_longer_gap() {
         let off = packet(&[false]);
