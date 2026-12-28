@@ -563,9 +563,11 @@ mod tests {
                 }
                 // Master-off must release every chord with the owners still
                 // alive. In game-only mode only the HUD keeps its key.
-                let mut settings = batteryhub::monitor::Settings::default();
-                settings.shortcuts = config.clone();
-                settings.game_keys_only = true;
+                let mut settings = batteryhub::monitor::Settings {
+                    shortcuts: config.clone(),
+                    game_keys_only: true,
+                    ..Default::default()
+                };
                 let filtered = effective_keys(&settings, true);
                 DesktopKeys::reconcile(&mut desk.keys, &filtered, true, false);
                 assert!(desk.keys.iter().all(|k| !k.bound()) && hud.bound());
