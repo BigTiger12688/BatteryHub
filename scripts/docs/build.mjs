@@ -27,6 +27,29 @@ ${fallback.trim()}
 }
 
 const output = "target/docs-site"
+
+// The avatar walls are generated, but the bilingual descriptions are written
+// by hand. Check both before stripping the remote avatars from the Pages site.
+function checkCredits() {
+  const { contributors, contributorsPerLine } = JSON.parse(fs.readFileSync(".all-contributorsrc", "utf8"))
+  const names = contributors.map(c => c.login.toLowerCase())
+  if (new Set(names).size !== names.length) throw Error("Duplicate All Contributors login")
+  const full = fs.readFileSync("CONTRIBUTORS.md", "utf8")
+  const records = (full.split("<!-- ALL-CONTRIBUTORS-LIST:END -->")[1] ?? "").split("\n")
+  for (const {login} of contributors) {
+    const row = records.find(line => line.startsWith(`| [${login}](https://github.com/${login})`))
+    if (!row || !/^\|[^|]+\|\s*[^|\s][^|]*\|\s*[^|\s][^|]*\|\s*$/.test(row))
+      throw Error("Missing bilingual contribution record for " + login)
+  }
+  for (const file of ["README.md", "README.zh-CN.md", "CONTRIBUTORS.md"]) {
+    const text = fs.readFileSync(file, "utf8")
+    const block = text.match(/<!-- ALL-CONTRIBUTORS-(BADGE|LIST):START -->([\s\S]*?)<!-- ALL-CONTRIBUTORS-\1:END -->/)?.[2] ?? ""
+    const avatars = [...block.matchAll(/<a href="https:\/\/github\.com\/([\w-]+)"[^>]*>\s*<img\b/g)].map(m => m[1].toLowerCase())
+    const expected = file === "CONTRIBUTORS.md" ? names : names.slice(-100 * contributorsPerLine)
+    if (avatars.join(",") !== expected.join(",")) throw Error("Regenerate All Contributors in " + file)
+  }
+}
+checkCredits()
 process.chdir(path.resolve(import.meta.dirname, "../.."))
 const pages = [
   ["index", "README", "首页", "Home"],

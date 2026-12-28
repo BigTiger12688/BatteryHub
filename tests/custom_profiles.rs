@@ -425,6 +425,27 @@ fn profile_lab(input: Value) -> Value {
 }
 
 #[test]
+fn zaopin_trial_roundtrips_without_fabricating_empty_or_unknown_readings() {
+    let profile: Value =
+        serde_json::from_str(include_str!("fixtures/device-trials/3554-F524.json")).unwrap();
+    let frames =
+        [(67u8, 0u8), (89, 1), (0, 0), (100, 0), (110, 0), (95, 7)].map(|(pct, status)| {
+            let mut bytes = [8u8, 4, 0, 0, 0, 2, pct, status, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            bytes[16] = bytes.iter().fold(0x55u8, |v, b| v.wrapping_sub(*b));
+            bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+    let data =
+        profile_lab(json!({"profile":profile,"packets":frames,"expected":[67,89,0,100,-1,-1]}));
+    assert_eq!(data["enabled"], true);
+    assert_eq!(data["readings"][0]["charging"], false);
+    assert_eq!(data["readings"][1]["charging"], true);
+}
+
+#[test]
 fn profile_lab_replays_coarse_levels_and_status_without_converting_unknown_to_empty() {
     let profile = json!({"name":"Combined receiver","kind":"other","intervalSec":10,
     "source":{"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,

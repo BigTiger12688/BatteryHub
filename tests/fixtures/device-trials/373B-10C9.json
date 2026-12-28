@@ -1,0 +1,48 @@
+{
+  "adapter": "Vendor",
+  "id": "373B:10C9",
+  "name": "NearLink Mouse Dongle",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:10C9",
+        "name": "NearLink Mouse Dongle",
+        "kind": "mouse",
+        "via": "2.4 GHz",
+        "interface": 1,
+        "release": 288,
+        "page": 65282,
+        "usages": [2],
+        "sizes": [[0,17,17],[1,17,17],[2,0,0]],
+        "descriptor": [8,17,17],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 800,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255],
+              [0,5,2,10,255],
+              [0,6,0,100,255],
+              [0,7,0,1,255]
+            ],
+            "sum": [0,17,1109]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [[0,7,1,1,255]]
+          }
+        ],
+        "interval": 600,
+        "cache": [0,600],
+        "firstAttempts": 1
+      }
+    ]
+  }
+}

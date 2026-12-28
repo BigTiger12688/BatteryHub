@@ -418,6 +418,13 @@
   <a href="https://github.com/starship2018" title="starship2018 · 🤔"><img src="https://avatars.githubusercontent.com/u/42833383?v=4" width="56" height="56" alt="@starship2018" /></a>
   <a href="https://github.com/execbbbr" title="execbbbr · 🤔"><img src="https://avatars.githubusercontent.com/u/93364843?v=4" width="56" height="56" alt="@execbbbr" /></a>
   <a href="https://github.com/OpenDeernet" title="OpenDeernet · 💻"><img src="https://avatars.githubusercontent.com/u/241758973?v=4" width="56" height="56" alt="@OpenDeernet" /></a>
+  <a href="https://github.com/pledgerliu" title="pledgerliu · 🤔"><img src="https://avatars.githubusercontent.com/u/76522153?v=4" width="56" height="56" alt="@pledgerliu" /></a>
+  <a href="https://github.com/mengshui111" title="mengshui111 · 🤔"><img src="https://avatars.githubusercontent.com/u/216831302?v=4" width="56" height="56" alt="@mengshui111" /></a>
+  <br />
+  <a href="https://github.com/WEbokk" title="WEbokk · 🤔"><img src="https://avatars.githubusercontent.com/u/99729605?v=4" width="56" height="56" alt="@WEbokk" /></a>
+  <a href="https://github.com/evgen662rzn-dotcom" title="evgen662rzn-dotcom · 🤔"><img src="https://avatars.githubusercontent.com/u/269773010?v=4" width="56" height="56" alt="@evgen662rzn-dotcom" /></a>
+  <a href="https://github.com/hmh247147133" title="hmh247147133 · 🤔"><img src="https://avatars.githubusercontent.com/u/65748643?v=4" width="56" height="56" alt="@hmh247147133" /></a>
+  <a href="https://github.com/youyouren1988" title="youyouren1988 · 🤔"><img src="https://avatars.githubusercontent.com/u/128798441?v=4" width="56" height="56" alt="@youyouren1988" /></a>
 </p>
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 

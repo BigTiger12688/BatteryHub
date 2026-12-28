@@ -183,6 +183,42 @@ fn every_reviewed_receiver_is_bound_to_its_protocol_and_layout() {
 }
 
 #[test]
+fn nearlink_trial_excludes_the_second_collection_and_invalid_battery_reports() {
+    let file: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/device-trials/373B-10C9.json"
+    ))
+    .unwrap();
+    let f: Flow = serde_json::from_value(file["config"]["flows"][0].clone()).unwrap();
+    assert!(f.valid());
+    assert_eq!(f.release, Some(0x0120));
+    assert_eq!(f.descriptor, Some([8, 17, 17]));
+    assert!(f.matches_layout(1, 0xff02, 2, [17, 17, 0]));
+    assert!(!f.matches_layout(1, 0xff02, 2, [20, 20, 0]));
+    assert!(!f.matches_layout(1, 0xff04, 2, [0, 0, 8]));
+    assert!(!f.matches_layout(2, 1, 2, [8, 0, 0]));
+    assert_eq!(f.steps.len(), 1);
+    assert_eq!(f.steps[0].request, checksum(vec![8, 4], 17, 0x55));
+    let frame = |n, level, state| checksum(vec![8, 4, 0, 0, 0, n, level, state], 17, 0x55);
+    for (n, pct, status) in [(2, 0, 0), (2, 65, 1), (4, 100, 0)] {
+        let d = f.decode_samples(&[frame(n, pct, status)]).unwrap();
+        assert_eq!((d.percent, d.charging), (i32::from(pct), status == 1));
+    }
+    let mut damaged = frame(2, 60, 0);
+    damaged[16] ^= 1;
+    for bad in [
+        damaged,
+        f.steps[0].request.clone(),
+        frame(2, 101, 0),
+        frame(2, 55, 2),
+        checksum(vec![8, 3, 0, 0, 0, 2, 1], 17, 0x55),
+        frame(1, 33, 0),
+        vec![8; 16],
+    ] {
+        assert!(f.decode_samples(&[bad]).is_none());
+    }
+}
+
+#[test]
 fn compx_knows_offline_silent_and_sleeping_receivers() {
     let f = route("379A:3904", 0);
     let d = f.decode_echo(|q| fixture("Compx", q)).unwrap();

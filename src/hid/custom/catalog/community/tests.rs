@@ -42,6 +42,28 @@ fn model() -> Value {
 fn proposed(id: &str, v: &Value) -> Value {
     command("rulePreview", json!({"rule":id,"json":v.to_string()})).unwrap()
 }
+
+#[test]
+fn nearlink_trial_previews_as_a_new_local_rule_without_auto_install() {
+    let id = "373B:10C9";
+    let input: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/device-trials/373B-10C9.json"
+    ))
+    .unwrap();
+    let preview = proposed(id, &input);
+    assert_eq!(preview["adding"], true);
+    let repeat = proposed(id, &preview["imported"]);
+    assert_eq!(preview["imported"], repeat["imported"]);
+    let local = Local::parse(id, &preview["imported"]).unwrap();
+    let saved: Value = serde_json::from_slice(&local.bytes().unwrap()).unwrap();
+    let mut entries = Files::new();
+    entries.insert(id.into(), Arc::new(Local::parse(id, &saved).unwrap()));
+    let layer = merge(base().unwrap().1.clone(), entries);
+    let config = layer.snapshot.configs.load(id).unwrap();
+    assert_eq!(config.flows.len(), 1);
+    assert_eq!(config.flows[0].key, "hid:373B:10C9");
+    assert!(!engine::snapshot().configs.contains_key(id));
+}
 fn save(v: &Value) -> Value {
     json!({"rule":v["id"],"revision":v["revision"],"file":v["imported"]})
 }
