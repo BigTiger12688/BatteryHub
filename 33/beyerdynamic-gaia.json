@@ -1,0 +1,82 @@
+{
+  "adapter": "Windows",
+  "id": "beyerdynamic-gaia",
+  "name": "beyerdynamic AVENTHO 100/200/300, MMX 230 wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beyerdynamic-gaia",
+        "name": "beyerdynamic AVENTHO 100/200/300, MMX 230 wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "fixedSteps": true,
+        "steps": [
+          {
+            "op": "send",
+            "request": [255,3,0,0,0,29,0,1],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [255,3,0,0,46,80,34,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [255,3,0,0,46,80,34,6],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,100,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "54943f52bd0d48a0855a3b5471a6b4ab"
+          ],
+          "audio": {
+            "rank": 12,
+            "codec": "gaiaBattery",
+            "exact": true,
+            "modelIds": {
+              "aventho 300": 3,
+              "beyerdynamic aventho 300": 3,
+              "aventho 200": 4,
+              "beyerdynamic aventho 200": 4,
+              "aventho 100": 5,
+              "beyerdynamic aventho 100": 5,
+              "mmx 230 wireless": 9,
+              "beyerdynamic mmx 230 wireless": 9,
+              "mmx 230": 9,
+              "beyerdynamic mmx 230": 9
+            },
+            "single": [
+              "mmx ",
+              "aventho "
+            ]
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60,120],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}

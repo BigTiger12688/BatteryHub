@@ -1,0 +1,72 @@
+{
+  "adapter": "Windows",
+  "id": "beyerdynamic-miy",
+  "name": "beyerdynamic Amiron wireless, Aventho wireless, Blue Byrd, Lagoon ANC, Xelento wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beyerdynamic-miy",
+        "name": "beyerdynamic Amiron wireless, Aventho wireless, Blue Byrd, Lagoon ANC, Xelento wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "fixedSteps": true,
+        "steps": [
+          {
+            "op": "send",
+            "request": [85,0,6,0,0,170],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,100,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "0000110100001000800000805f9b34fb"
+          ],
+          "names": [
+            "amiron wireless",
+            "beyerdynamic amiron wireless",
+            "amiron",
+            "beyerdynamic amiron",
+            "aventho wireless",
+            "beyerdynamic aventho wireless",
+            "aventho",
+            "beyerdynamic aventho",
+            "blue byrd",
+            "beyerdynamic blue byrd",
+            "lagoon anc",
+            "beyerdynamic lagoon anc",
+            "lagoon",
+            "beyerdynamic lagoon",
+            "xelento wireless",
+            "beyerdynamic xelento wireless",
+            "xelento",
+            "beyerdynamic xelento"
+          ],
+          "audio": {
+            "rank": 14,
+            "codec": "miyProperty",
+            "exact": true
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60,120],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}

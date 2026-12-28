@@ -1,0 +1,86 @@
+{
+  "adapter": "Windows",
+  "id": "beyerdynamic-bhp",
+  "name": "beyerdynamic Blue Byrd / ANC (2nd gen.), Xelento wireless (2nd gen.), Free BYRD",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beyerdynamic-bhp",
+        "name": "beyerdynamic Blue Byrd / ANC (2nd gen.), Xelento wireless (2nd gen.), Free BYRD",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "fixedSteps": true,
+        "steps": [
+          {
+            "op": "send",
+            "request": [255,1,0,0,0,10,3,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "00001107d10211e19b2300025b00a5a5"
+          ],
+          "audio": {
+            "rank": 15,
+            "codec": "bhpBattery",
+            "exact": true,
+            "modelIds": {
+              "blue byrd (2nd gen.)": 1,
+              "beyerdynamic blue byrd (2nd gen.)": 1,
+              "blue byrd 2": 1,
+              "beyerdynamic blue byrd 2": 1,
+              "blue byrd (2nd generation)": 1,
+              "beyerdynamic blue byrd (2nd generation)": 1,
+              "blue byrd anc (2nd gen.)": 2,
+              "beyerdynamic blue byrd anc (2nd gen.)": 2,
+              "blue byrd anc": 2,
+              "beyerdynamic blue byrd anc": 2,
+              "blue byrd anc (2nd generation)": 2,
+              "beyerdynamic blue byrd anc (2nd generation)": 2,
+              "xelento wireless (2nd gen.)": 3,
+              "beyerdynamic xelento wireless (2nd gen.)": 3,
+              "xelento 2 wireless": 3,
+              "beyerdynamic xelento 2 wireless": 3,
+              "xelento wireless (2nd generation)": 3,
+              "beyerdynamic xelento wireless (2nd generation)": 3,
+              "free byrd": 4,
+              "beyerdynamic free byrd": 4
+            },
+            "single": [
+              "blue byrd",
+              "xelento"
+            ]
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60,120],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}
