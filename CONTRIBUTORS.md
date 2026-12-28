@@ -22,6 +22,7 @@
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/evgen662rzn-dotcom"><img src="https://avatars.githubusercontent.com/u/269773010?v=4&size=60" width="60px" height="60px" alt="evgen662rzn-dotcom"/><br /><sub><b>evgen662rzn-dotcom</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/19" title="Ideas & Planning">🤔</a></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/hmh247147133"><img src="https://avatars.githubusercontent.com/u/65748643?v=4&size=60" width="60px" height="60px" alt="hmh247147133"/><br /><sub><b>hmh247147133</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/29" title="Ideas & Planning">🤔</a></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/youyouren1988"><img src="https://avatars.githubusercontent.com/u/128798441?v=4&size=60" width="60px" height="60px" alt="youyouren1988"/><br /><sub><b>youyouren1988</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/30" title="Ideas & Planning">🤔</a></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/rampageX"><img src="https://avatars.githubusercontent.com/u/994081?v=4&size=60" width="60px" height="60px" alt="rampageX"/><br /><sub><b>rampageX</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/33" title="Ideas & Planning">🤔</a></td>
     </tr>
   </tbody>
 </table>
@@ -47,3 +48,4 @@
 | [OpenDeernet](https://github.com/OpenDeernet) · [PR #28](https://github.com/BigTiger12688/BatteryHub/pull/28) | Fixed the fully charged indicator for devices with multiple batteries. | 修复多电池设备尚未全部充满时误显示已充满的问题。 |
 | [hmh247147133](https://github.com/hmh247147133) · [#29](https://github.com/BigTiger12688/BatteryHub/issues/29) | Reported two NearLink mouse interfaces with the same usage and different report lengths. | 提供星闪鼠标接收器的接口信息，帮助区分用途相同的 17 和 20 字节报告。 |
 | [youyouren1988](https://github.com/youyouren1988) · [#30](https://github.com/BigTiger12688/BatteryHub/issues/30) | Identified the Zaopin Z1 Pro receiver and provided its HID layout. | 确认皂品 Z1 Pro 与接收器的对应关系，并提供 HID 接口信息。 |
+| [rampageX](https://github.com/rampageX) · [#33](https://github.com/BigTiger12688/BatteryHub/issues/33) | Provided the USB HID interface details for the beyerdynamic MMX 150 wireless receiver (2E50:0035). | 提供拜亚动力 MMX 150 wireless 接收器（2E50:0035）的 USB HID 接口信息。 |
