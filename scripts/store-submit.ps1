@@ -2,11 +2,14 @@
 [CmdletBinding(DefaultParameterSetName='Publish')]
 param(
     [Parameter(Mandatory,ParameterSetName='Publish')][string]$Package,
-    [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly
+    [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly,
+    [Parameter(Mandatory,ParameterSetName='Audit')][switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$readOnly = $PSCmdlet.ParameterSetName -eq 'Check'
+$readOnly = $PSCmdlet.ParameterSetName -ne 'Publish'
+. "$PSScriptRoot/store-guard.ps1"
+. "$PSScriptRoot/store-backup.ps1"
 if (!$readOnly) {
     $Package = (Get-Item -LiteralPath $Package).FullName
     $name = [IO.Path]::GetFileName($Package)
@@ -75,16 +78,6 @@ function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
         throw "Partner Center $Method $Path failed (HTTP $statusCode). Check the existing submission before retrying."
     }
 }
-$product = Invoke-StoreApi GET ''
-if ($readOnly) {
-    if ($product.id -ne '9NZNK4HHV1Z3') { throw 'Unexpected Store product' }
-    Write-Host "Read BatteryHub successfully. Published: $([bool]$product.lastPublishedApplicationSubmission.id). Pending submission: $([bool]$product.pendingApplicationSubmission)."
-    return
-}
-if (!$product.lastPublishedApplicationSubmission.id) { throw 'Publish the first submission in Partner Center before updating' }
-if ($product.pendingApplicationSubmission) { throw 'Pending Store submission exists. No changes made.' }
-$published = $product.lastPublishedApplicationSubmission.id
-if ($published -notmatch '^\d+$') { throw 'Invalid published submission ID' }
 function Get-CurrentVersion($submission) {
     $packages = @($submission.applicationPackages)
     if ($packages.Count -ne 1 -or $packages[0].architecture -ne 'x64' -or
@@ -94,8 +87,37 @@ function Get-CurrentVersion($submission) {
     $v = [version]::Parse($packages[0].version)
     return [version]::new($v.Major, $v.Minor, $v.Build, 0)
 }
-$current = Get-CurrentVersion (Invoke-StoreApi GET "/submissions/$published")
+if ($VerifyOnly) { Invoke-StoreAudit; return }
+$product = Invoke-StoreApi GET ''
+if ($product.id -ne '9NZNK4HHV1Z3') { throw 'Unexpected Store product' }
+$published = $product.lastPublishedApplicationSubmission.id
+if ($CheckOnly) {
+    Write-Host "Read BatteryHub successfully. Published: $([bool]$published). Pending submission: $([bool]$product.pendingApplicationSubmission)."
+    if ($env:STORE_CHECK_ARCHIVE -eq 'yes' -and $published -match '^\d+$') {
+        $live = Invoke-StoreApi GET "/submissions/$published"
+        $projection = Get-StoreSnapshot $live
+        Save-StoreSnapshot $projection $published baseline (Get-CurrentVersion $live)
+        Write-Host "Published listings: $($projection.listings.Count); trailers: $($projection.trailers.Count)"
+        if (!$product.pendingApplicationSubmission) { Assert-StoreBaseline $projection }
+    }
+    return
+}
+if (!$published) { throw 'Publish the first submission in Partner Center before updating' }
+if ($product.pendingApplicationSubmission) { throw 'Pending Store submission exists. No changes made.' }
+if ($published -notmatch '^\d+$') { throw 'Invalid published submission ID' }
+$live = Invoke-StoreApi GET "/submissions/$published"
+if ($live.id -ne $published) { throw 'Unexpected published submission' }
+$current = Get-CurrentVersion $live
 if ($version -le $current) { Write-Host "Store already has $current or later"; return }
+$baseline = Get-StoreSnapshot $live
+Assert-StoreBaseline $baseline
+$tag = 'V'+$version.ToString(3)
+$languages = @($baseline.listings.Keys | ForEach-Object { $_.ToLowerInvariant() })
+$raw = & node "$PSScriptRoot/store-notes.mjs" $tag @languages
+if ($LASTEXITCODE) { throw "Cannot generate complete notes for $tag" }
+$notes = $raw | ConvertFrom-Json -AsHashtable
+if ($notes.Count -ne $languages.Count) { throw 'Incomplete Store notes' }
+Save-StoreSnapshot $baseline $published before $current
 $zip = Join-Path ([IO.Path]::GetTempPath()) ("batteryhub-" + [guid]::NewGuid() + ".zip")
 try {
     $payload = [IO.Compression.ZipFile]::Open($zip, 'Create')
@@ -103,25 +125,42 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($payload, $Package, $name)
     } finally { $payload.Dispose() }
     $draft = Invoke-StoreApi POST '/submissions'
-    if ($draft.id -notmatch '^\d+$' -or (Get-CurrentVersion $draft) -ne $current) {
+    if ($draft.id -notmatch '^\d+$' -or $draft.id -eq $published -or (Get-CurrentVersion $draft) -ne $current) {
         throw 'Unexpected draft. Inspect Partner Center.'
+    }
+    Assert-StoreMatch $baseline $draft 'cloned draft'
+    if ($draft.notesForCertification -cne $live.notesForCertification) { throw 'Changed certification notes' }
+    $expected = Get-StoreSnapshot $live
+    foreach ($language in $expected.listings.Keys) {
+        $note = $notes[$language.ToLowerInvariant()]
+        if ([string]::IsNullOrWhiteSpace($note)) { throw "Missing notes for $language" }
+        $expected.listings[$language].baseListing.releaseNotes = $note
+        $draft.listings.$language.baseListing | Add-Member -Force -NotePropertyName releaseNotes -NotePropertyValue $note
     }
     $path = "/submissions/$($draft.id)"
     $upload = [uri]$draft.fileUploadUrl
     if ($upload.Scheme -ne 'https' -or !$upload.Host.EndsWith('.blob.core.windows.net')) {
         throw 'Unexpected upload destination'
     }
+    $oldFile = $live.applicationPackages[0].fileName
     $draft.applicationPackages[0].fileStatus = 'PendingDelete'
     $draft.applicationPackages = @($draft.applicationPackages) + @(@{fileName=$name;fileStatus='PendingUpload'})
+    Assert-StorePackages $draft $oldFile $name
+    Assert-StoreMatch $expected $draft 'outgoing draft'
     $null = Invoke-StoreApi PUT $path $draft
     try {
         $null = Invoke-RestMethod -Method Put -Uri $upload -Headers @{'x-ms-blob-type'='BlockBlob'} -InFile $zip -ContentType 'application/zip' -MaximumRedirection 0
     } catch { throw 'MSIX upload failed. Inspect the uncommitted draft.' }
+    $saved = Invoke-StoreApi GET $path
+    if ($saved.id -ne $draft.id -or $saved.statusDetails.errors -or
+        $saved.notesForCertification -cne $live.notesForCertification) { throw 'Invalid Store draft readback' }
+    Assert-StoreMatch $expected $saved 'saved draft'
+    Assert-StorePackages $saved $oldFile $name
+    Save-StoreSnapshot $expected $draft.id expected $version
+    Add-StoreAudit $expected $draft.id $version
     $null = Invoke-StoreApi POST "$path/commit"
     $result = Invoke-StoreApi GET "$path/status"
-    if (!$result.status -or $result.status -match 'Failed|Canceled|Rejected' -or $result.statusDetails.errors) {
-        throw 'Check the submission status and errors in Partner Center'
-    }
+    Test-StoreStatus $result
     Write-Host "Submitted MSIX $version for certification. Submission $($draft.id), status $($result.status)."
 } finally {
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }

@@ -1,12 +1,18 @@
 name: Microsoft Store MSIX
 on:
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_run:
     workflows: ["Sync signed updates to GitHub and Cloudflare R2"]
     types: [completed]
   workflow_dispatch:
     inputs:
       check_only:
-        description: Check Store API access without building or submitting (overrides submit)
+        description: Check access and archive the published listing without editing Store (overrides submit)
+        type: boolean
+        default: false
+      preview_notes:
+        description: Also test automatic translation of public release notes (check_only only)
         type: boolean
         default: false
       submit:
@@ -17,17 +23,42 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: batteryhub-microsoft-store
+  group: batteryhub-microsoft-store-${{ github.event_name == 'schedule' && 'audit' || 'update' }}
   cancel-in-progress: false
 
+env:
+  AWS_DEFAULT_REGION: auto
+  AWS_EC2_METADATA_DISABLED: 'true'
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
 jobs:
+  preview-notes:
+    if: >-
+      github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.check_only && inputs.preview_notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      models: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Test multilingual notes with no Store credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/store-notes.mjs --preview
+
   check-access:
     permissions:
       contents: read
       id-token: write
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && inputs.check_only
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.check_only))
     runs-on: windows-2025
     timeout-minutes: 5
     environment:
@@ -43,13 +74,23 @@ jobs:
         env:
           STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
-        run: ./scripts/store-submit.ps1 -CheckOnly
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STORE_CHECK_ARCHIVE: 'yes'
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'schedule') {
+            ./scripts/store-submit.ps1 -VerifyOnly
+          } else {
+            ./scripts/store-submit.ps1 -CheckOnly
+          }
 
   package:
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && !inputs.check_only) ||
-       (github.event.workflow_run.event == 'release' &&
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'release' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         startsWith(github.event.workflow_run.head_branch, 'V') &&
@@ -115,11 +156,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      models: read
     needs: package
     # The first submission must be certified through Partner Center.
     if: needs.package.outputs.built == 'yes' && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment:
       name: microsoft-store
       deployment: false
@@ -136,6 +178,11 @@ jobs:
       - name: Submit the MSIX to the existing BatteryHub listing
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
         run: ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName

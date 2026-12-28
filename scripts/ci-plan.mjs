@@ -32,7 +32,7 @@ function classify(path) {
     if (/^\.github\/workflows\/device-(?:requests|data)\.yml$/.test(path)) return 'tools'
     return 'light'
   }
-  if (/^scripts\/(?:store-submit|test-store-submit)\.ps1$/.test(path)) return 'light'
+  if (/^scripts\/(?:(?:store-(?:submit|backup|guard)|test-store-submit)\.ps1|store-recovery\.pem|store-notes(?:\.test)?\.mjs|store-notes\/V\d+\.\d+\.\d+\.json)$/.test(path)) return 'light'
   if (/^scripts\/(?:ci-plan(?:\.test)?|device-intake\.test|download-[^/]+|(?:winget|update-index)(?:\.test)?|sync-updates)\.mjs$/.test(path)) return 'light'
   const installer = /^(?:installer\/|third_party\/|icons\/|LICENSE$|tauri\.conf\.json$|frontend\/src\/setup-languages\.tsv$)/
   const setup = /^src\/desktop\/(?:login[./]|platform\/autostart\.rs|updates\.rs|setup\.rs|usb_installer\.rs)/

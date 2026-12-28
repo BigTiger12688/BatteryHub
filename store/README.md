@@ -10,10 +10,24 @@ The build derives all resource languages from the UI translation table, compares
 
 1. Complete the first publication in Partner Center. Wait for the listing to be published.
 2. Associate a dedicated Microsoft Entra app with Partner Center. The [Store submission API](https://learn.microsoft.com/en-us/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services) calls for the account-wide Manager role. Protect the main branch and restrict the `microsoft-store` environment to main. Store only `STORE_TENANT_ID` and `STORE_CLIENT_ID` as environment secrets. Configure OIDC as described below.
-3. Run **Microsoft Store MSIX** on main with **check_only** enabled to verify authentication and read the product without creating a submission. For a build only, leave both inputs off. For a manual update, enable **submit** alone. After a successful stable release sync, the workflow builds the release commit automatically. Only the access check and submission jobs have OIDC permission. The submission job reads the script from main and treats the MSIX as data.
-4. The submission script clones the current listing via Microsoft's API, replaces the single x64 package and requests certification. It skips published versions and refuses to overwrite pending work. If submission fails after draft creation, inspect the draft in Partner Center before retrying. Check certification results in Partner Center.
+3. Run **Microsoft Store MSIX** on main with **check_only** enabled to read the product and back up its last published listing without changing Store data. Optional **preview_notes** exercises translation of a public release in an isolated job. Leave the inputs off for a build only. For a manual update, enable **submit** alone. Automatic releases follow a successful stable release sync. The protected job reads the submission script from main and treats the MSIX as data.
+4. The publisher refuses pending submissions and skips versions already published. It archives the previous listing before creating a new draft. Only the x64 package and localized release notes may change. The copied draft, outgoing data and Partner Center readback must agree, including listing order within image arrays, trailers, pricing and publication settings. If a check fails, inspect the reported fields in Partner Center. The workflow never deletes or resubmits a pending draft.
 
-Run `./scripts/test-store-submit.ps1 -Package <path-to-msix>` to test the submission logic offline. It never contacts Microsoft.
+## Localized release notes
+
+For reviewed translations, commit a UTF-8 JSON object at `scripts/store-notes/V<major>.<minor>.<patch>.json` before publishing. Use the exact lower-case Store locale codes and one plain-text string for each live language. The original approved translations also define the minimum supported locale set. Additional live languages are included automatically.
+
+Without a matching file the workflow retrieves the public, stable GitHub release for the exact MSIX version. GitHub Models summarizes the release and translates in small batches using the workflow token. Only public release text and locale names are sent. Missing releases, service failures or incomplete translations stop publication before a draft is created. Automated checks cannot verify translation quality. Prefer a reviewed file for important changes.
+
+## Backup and publication audit
+
+Keep the original PNGs, videos, subtitle files and self-contained Partner Center import folder in the private recovery repository. Archive new original files there when changing media by hand. The submission API returns references and does not expose every field from the Partner Center CSV. A snapshot cannot replace the original files.
+
+The protected workflow uses the existing R2 settings from release sync. It encrypts listing snapshots with the public certificate in `scripts/store-recovery.pem`, then verifies each upload by downloading and hashing it. The matching private certificate is held in the maintainer's Windows user certificate store. Keep a password-protected PFX backup offline before replacing that account or computer. Keep older private certificates after rotation. To recover, download the relevant CMS object from R2 and run `Unprotect-CmsMessage -LiteralPath ./snapshot.cms | Set-Content -Encoding utf8 ./snapshot.json` on the recovery machine. Keep decrypted files out of Git.
+
+Before committing, a separate audit ticket records the submission ID, version and expected metadata digest. Every six hours a read-only Store check follows just these tickets. Failed certification, a delay over seven days, or a mismatch fails the workflow. After publication it verifies the version and metadata, archives a fresh snapshot, and removes only the completed ticket. Review failed tickets before clearing them. The audit never attempts rollback or another submission.
+
+Run `./scripts/test-store-submit.ps1` and `node --test scripts/store-notes.test.mjs` offline. Supply `-Package <path-to-msix>` to check a real package instead of the test fixture.
 
 ## GitHub Actions OIDC
 

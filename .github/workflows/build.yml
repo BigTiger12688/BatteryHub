@@ -60,7 +60,11 @@ jobs:
           }
       - name: Test automation without publishing
         if: steps.plan.outputs.mode != 'content'
-        run: node --test scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
+        run: node --test scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs scripts/store-notes.test.mjs
+      - name: Exercise Store guards and audit queue offline
+        if: steps.plan.outputs.mode != 'content'
+        shell: pwsh
+        run: ./scripts/test-store-submit.ps1
       - name: Check driver inventory without building the app
         if: steps.plan.outputs.inventory == 'true'
         run: |
