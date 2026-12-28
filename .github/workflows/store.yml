@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       preview_notes:
-        description: Also test automatic translation of public release notes (check_only only)
+        description: Also test localized summaries of public release notes (check_only only)
         type: boolean
         default: false
       submit:
@@ -41,7 +41,6 @@ jobs:
     timeout-minutes: 12
     permissions:
       contents: read
-      models: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -156,7 +155,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      models: read
     needs: package
     # The first submission must be certified through Partner Center.
     if: needs.package.outputs.built == 'yes' && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)

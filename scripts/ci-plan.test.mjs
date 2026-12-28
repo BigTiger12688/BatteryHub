@@ -17,7 +17,7 @@ test('choose the least expensive sufficient checks', () => {
       'docs/development.md','docs/dashboard.png','docs/screenshots-en/dashboard.png','scripts/docs/build.mjs',
       'docs/audits/wdbm-20261226/coverage-v9.csv','docs/audits/wdbm-20261226/README.md'],
     light:['scripts/store-submit.ps1','scripts/test-store-submit.ps1','scripts/ci-plan.mjs',
-      'scripts/store-notes/V1.3.0.json','scripts/store-guard.ps1','scripts/store-backup.ps1',
+      'scripts/store-notes/V1.3.0.json','scripts/store-notes/topics.tsv','scripts/store-guard.ps1','scripts/store-backup.ps1',
       'scripts/store-notes.mjs','scripts/store-recovery.pem','scripts/store-notes.test.mjs',
       'scripts/docs/download.js','scripts/docs/package.json','scripts/docs/package-lock.json',
       '.github/workflows/winget.yml','scripts/download-stats.mjs',

@@ -11,7 +11,7 @@ const siteOnly = new Set([
 function classify(path) {
   if (/^(?:\.all-contributorsrc|(?:CONTRIBUTORS|CONTRIBUTING|NOTICE|CHANGELOG|CODE_OF_CONDUCT|SECURITY)\.md)$/.test(path)) return 'content'
   if (/^(?:(?:src\/(?:.*\/)?|store\/)?README(?:\.[^/]+)?|skills\/batteryhub\/SKILL(?:\.[^/]+)?)\.md$/.test(path)) return 'content'
-  if (path === '.gitignore') return 'light'
+  if (path === '.gitignore' || path === 'scripts/store-notes/topics.tsv') return 'light'
   if (path.startsWith('docs/')) {
     if (inventory.test(path)) return 'light'
     if (/^docs\/(?:custom-device\.[^/]+\.json|audits\/.*\/devices\.csv)$/.test(path)) return 'check'
