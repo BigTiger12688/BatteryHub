@@ -142,11 +142,13 @@ export function IslandSettings({ snap, save }: { snap: Snapshot; save: (p: Parti
           set={id=>patch({focus:id === "auto" ? null : id.slice(4)})} />
         <Toggle label={t("显示未连接的设备")} value={c.show_offline} onChange={show_offline=>patch({show_offline})} />
       </div>
-      <div className="game-field">
+      <div className="game-field island-alerts">
         <strong className="flex items-center gap-2"><Bell size={16} aria-hidden />{t("动态提醒")}</strong>
-        {events.map(([field,label])=><Toggle key={field} label={t(label)} value={c[field]}
-          disabled={c.visibility === "events" && count === 1 && c[field]}
-          onChange={v=>patch({[field]:v})} />)}
+        <div className="island-alert-events">
+          {events.map(([field,label])=><Toggle key={field} label={t(label)} value={c[field]}
+            disabled={c.visibility === "events" && count === 1 && c[field]}
+            onChange={v=>patch({[field]:v})} />)}
+        </div>
         <SliderControl label={t("停留时间")} value={c.duration_sec} unit={" "+t("秒")} min={2} max={12}
           onCommit={duration_sec=>patch({duration_sec})} />
       </div>

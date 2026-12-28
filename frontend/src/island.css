@@ -12,6 +12,18 @@
 .island-config .game-inline { display: flex; justify-content: space-between; gap: 12px; align-items: center }
 .island-config .game-inline > :first-child { min-width: 0; overflow-wrap: anywhere }
 .island-config .game-inline .switch { flex: none }
+.island-config .island-alerts { gap: 6px }
+.island-alert-events {
+  display: grid;
+  flex: 1 0 auto;
+  grid-auto-rows: minmax(36px, 1fr);
+}
+.island-alert-events .game-inline {
+  flex-wrap: nowrap;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--separator);
+}
+.island-alerts .game-slider { margin-top: 8px }
 .island-config .mode-buttons > .button { padding: 7px 6px }
 .island-stage {
   display: grid;

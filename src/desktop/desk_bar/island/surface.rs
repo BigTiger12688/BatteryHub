@@ -112,7 +112,8 @@ impl Surface {
         // the selected display before publishing the first bitmap.
         unsafe {
             let foreground = GetForegroundWindow();
-            if (self.rect != rect || self.foreground != foreground)
+            let raise = self.rect != rect || self.foreground != foreground;
+            if raise
                 && SetWindowPos(
                     self.handle,
                     HWND_TOPMOST,
@@ -124,6 +125,9 @@ impl Surface {
                 ) == 0
             {
                 return false;
+            }
+            if raise {
+                super::super::LAST_RAISED.set(self.handle);
             }
             self.foreground = foreground;
             if let Some(pixels) = data {

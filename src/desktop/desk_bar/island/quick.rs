@@ -50,6 +50,29 @@ impl QuickOverlay {
         }
     }
 
+    fn restore_layer(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if let Some(surface) = &self.surface
+            && let raised = super::super::LAST_RAISED.replace(std::ptr::null_mut())
+            && !raised.is_null()
+            && raised != surface.handle
+        {
+            // SAFETY: the held list belongs to this GUI thread. Do not move,
+            // activate, rasterize, or change the input mode of the window.
+            unsafe {
+                SetWindowPos(
+                    surface.handle,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
+                );
+            }
+        }
+    }
+
     fn paint(&mut self, held: impl Fn() -> bool) -> bool {
         let (Some(view), Some(screen)) = (&self.view, &self.screen) else {
             return false;
@@ -120,6 +143,7 @@ impl QuickOverlay {
             self.release();
             return u32::MAX;
         }
+        self.restore_layer();
         8
     }
 }
@@ -196,6 +220,22 @@ pub(super) fn verify_quick_window() {
         }
         let hwnd = ctrl.surface.as_ref().unwrap().handle;
         let expected = ctrl.surface.as_ref().unwrap().rect;
+        assert_eq!(super::super::LAST_RAISED.get(), hwnd);
+        ctrl.restore_layer();
+        let mut island = Surface::new(false).unwrap();
+        let pixels = vec![255; (expected.w * expected.h * 4) as usize];
+        assert!(island.present(expected, Some(&pixels), 100));
+        // SAFETY: both real windows are on the isolated test desktop.
+        unsafe {
+            assert_eq!(GetWindow(hwnd, GW_HWNDPREV), island.handle);
+            ctrl.restore_layer();
+            assert_eq!(GetWindow(island.handle, GW_HWNDPREV), hwnd);
+            assert_eq!(GetForegroundWindow(), before);
+            assert!(super::super::LAST_RAISED.get().is_null());
+            assert!(island.present(expected, None, 100));
+            assert!(super::super::LAST_RAISED.get().is_null());
+        }
+        drop(island);
         // SAFETY: only relocate this test's window on its isolated desktop.
         unsafe {
             assert_ne!(

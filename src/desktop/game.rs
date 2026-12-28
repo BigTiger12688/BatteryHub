@@ -10,9 +10,10 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::{
-    Foundation::{POINT, RECT, S_OK},
+    Foundation::{HWND, LPARAM, POINT, RECT, S_OK},
     Graphics::Gdi::{
-        ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+        ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
+        MONITORINFO, MonitorFromWindow,
     },
     UI::{
         Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
@@ -146,11 +147,48 @@ pub(super) fn foreground_covers_display() -> bool {
 // A desktop badge can be on a different screen. Keep the covered client
 // rectangle in physical coordinates, including games spanning two screens.
 pub(super) fn fullscreen_bounds() -> Option<RECT> {
+    // SAFETY: the window is only queried and may disappear at any point.
+    fullscreen_geometry(unsafe { GetForegroundWindow() }).map(|(client, _)| client)
+}
+
+// MonitorFromWindow chooses the largest intersection, which may be a
+// partially covered 4K panel next to a fully covered smaller display.
+fn covered_output(
+    client: RECT,
+    nearest: RECT,
+    others: impl FnOnce() -> Option<RECT>,
+) -> Option<RECT> {
+    if covers_screen(client, nearest) {
+        Some(nearest)
+    } else if covers_screen(nearest, client) {
+        None
+    } else {
+        others()
+    }
+}
+
+struct Coverage {
+    client: RECT,
+    found: Option<RECT>,
+}
+
+unsafe extern "system" fn check_output(_: HMONITOR, _: HDC, area: *mut RECT, data: LPARAM) -> i32 {
+    // SAFETY: our synchronous call below supplies a valid exclusive context
+    // and no clip region, so area describes the whole physical monitor.
+    let coverage = unsafe { &mut *(data as *mut Coverage) };
+    if !area.is_null() && covers_screen(coverage.client, unsafe { *area }) {
+        coverage.found = Some(unsafe { *area });
+        return 0;
+    }
+    1
+}
+
+/// Return both the full client (for hit testing) and covered output (for HUD routing).
+pub(super) fn fullscreen_geometry(hwnd: HWND) -> Option<(RECT, RECT)> {
     // SAFETY: read-only Win32 queries, all output buffers live for each call.
     // Use the client area, excluding invisible resize borders and title bars.
     // On auto-hidden taskbars a maximized frame can cover the whole monitor.
     unsafe {
-        let hwnd = GetForegroundWindow();
         let mut pid = 0;
         if hwnd.is_null()
             || hwnd == GetDesktopWindow()
@@ -190,7 +228,20 @@ pub(super) fn fullscreen_bounds() -> Option<RECT> {
             right: origin.x.saturating_add(rect.right),
             bottom: origin.y.saturating_add(rect.bottom),
         };
-        covers_screen(client, info.rcMonitor).then_some(client)
+        covered_output(client, info.rcMonitor, || {
+            let mut coverage = Coverage {
+                client,
+                found: None,
+            };
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(check_output),
+                (&mut coverage as *mut Coverage) as LPARAM,
+            );
+            coverage.found
+        })
+        .map(|output| (client, output))
     }
 }
 
@@ -405,6 +456,71 @@ mod tests {
             playing = next;
         }
         assert_eq!(changes, [(1000, true), (5000, false), (7000, true)]);
+    }
+
+    #[test]
+    fn spanning_game_can_cover_a_smaller_output_but_not_the_largest_intersection() {
+        let left = RECT {
+            left: -1280,
+            top: 320,
+            right: 0,
+            bottom: 1040,
+        };
+        let right = RECT {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2160,
+        };
+        let client = RECT {
+            right: 1600,
+            ..left
+        };
+        let pick = |client| {
+            covered_output(client, right, || {
+                let mut coverage = Coverage {
+                    client,
+                    found: None,
+                };
+                let mut screen = left;
+                // SAFETY: mirror a synchronous enumeration on our own stack.
+                unsafe {
+                    check_output(
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        &mut screen,
+                        (&mut coverage as *mut Coverage) as LPARAM,
+                    );
+                }
+                coverage.found
+            })
+        };
+        assert_eq!(pick(client).unwrap().left, left.left);
+        assert!(pick(RECT { top: 321, ..client }).is_none());
+        assert!(
+            covered_output(
+                RECT {
+                    bottom: 2100,
+                    ..right
+                },
+                right,
+                || panic!()
+            )
+            .is_none()
+        );
+        assert_eq!(
+            covered_output(
+                RECT {
+                    left: -1280,
+                    ..right
+                },
+                right,
+                || panic!()
+            )
+            .unwrap()
+            .left,
+            0
+        );
     }
 
     #[test]

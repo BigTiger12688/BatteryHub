@@ -1977,7 +1977,21 @@ async function checkIslandSettings(page) {
   await page.locator(".island-config").waitFor()
   assert.equal(await page.evaluate(()=>window.snapshots.filter(s=>s.page==="island").length),2)
   assert.equal(await page.locator(".settings-tabs").count(),0)
+  const checkAlertRows = async () => {
+    const layout = await page.locator(".island-alerts").evaluate(el => {
+      const rows = [...el.querySelectorAll(".island-alert-events .game-inline")]
+      return {
+        count: rows.length,
+        fits: rows.every(row => row.getBoundingClientRect().height >= 35 && row.scrollWidth <= row.clientWidth + 1),
+        gap: el.getBoundingClientRect().bottom - el.querySelector(".game-slider").getBoundingClientRect().bottom,
+      }
+    })
+    assert.equal(layout.count,3)
+    assert.ok(layout.fits && Math.abs(layout.gap) < 2, JSON.stringify(layout))
+  }
+  await checkAlertRows()
   await option("展开方式","鼠标穿透").click()
+  await checkAlertRows()
   await option("显示时机","贴边收起").click()
   await page.waitForFunction(()=>window.preferences.island?.interaction==="hover")
   assert.equal(await option("展开方式","鼠标穿透").count(),0)

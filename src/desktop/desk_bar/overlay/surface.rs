@@ -104,7 +104,8 @@ impl Surface {
         unsafe {
             let foreground = GetForegroundWindow();
             let first = self.painted.is_none();
-            if (rect != self.rect || first || foreground != self.foreground)
+            let raise = rect != self.rect || first || foreground != self.foreground;
+            if raise
                 && SetWindowPos(
                     self.handle,
                     HWND_TOPMOST,
@@ -116,6 +117,9 @@ impl Surface {
                 ) == 0
             {
                 return false;
+            }
+            if raise {
+                super::super::LAST_RAISED.set(self.handle);
             }
             self.foreground = foreground;
             if dirty {

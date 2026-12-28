@@ -237,6 +237,9 @@ impl Window {
             {
                 return false;
             }
+            if self.parent == 0 && (hidden || resized) {
+                super::LAST_RAISED.set(self.hwnd);
+            }
             if dirty {
                 let pixels = badge.render(rect.w, rect.h, light, hover, self.parent == 0);
                 if !paint(self.hwnd, rect, &pixels, 255) {

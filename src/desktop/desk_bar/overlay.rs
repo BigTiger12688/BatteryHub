@@ -201,6 +201,9 @@ fn foreground() -> Option<Bounds> {
         if hwnd.is_null() {
             return None;
         }
+        if let Some((_, covered)) = super::game::fullscreen_geometry(hwnd) {
+            return Some(covered.into());
+        }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,

@@ -33,6 +33,13 @@ use windows_sys::Win32::{
     },
 };
 
+// All desktop surfaces share this GUI thread. Only restore a held quick
+// list after another BatteryHub topmost surface has been raised.
+thread_local! {
+    static LAST_RAISED: std::cell::Cell<windows_sys::Win32::Foundation::HWND> =
+        const { std::cell::Cell::new(null_mut()) };
+}
+
 #[derive(Default)]
 pub(super) struct Bar {
     hud: overlay::Shared,
