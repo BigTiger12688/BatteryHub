@@ -310,3 +310,249 @@ fn preview_and_native_match_across_dpi_themes_and_edges() {
         }
     }
 }
+
+#[test]
+fn island_link_edges_survive_hidden_rows_and_intermediate_samples() {
+    let mut m = Monitor::default();
+    m.settings.island.show_offline = false;
+    m.devices = vec![sample("a", 62)];
+    let mut old = Content::capture(&m, "en");
+    for (d, expected) in [
+        (
+            Device {
+                cached_at: Some(1),
+                no_response: true,
+                ..sample("a", 62)
+            },
+            None,
+        ),
+        (
+            Device {
+                poll_deferred: true,
+                asleep: true,
+                ..sample("a", 62)
+            },
+            None,
+        ),
+        (
+            Device {
+                sleep_hold_until: Some(10),
+                cached_at: Some(1),
+                asleep: true,
+                ..sample("a", 62)
+            },
+            None,
+        ),
+        (
+            Device {
+                cached_at: Some(1),
+                asleep: true,
+                ..sample("a", 62)
+            },
+            Some("Asleep"),
+        ),
+        (
+            Device {
+                asleep: true,
+                ..sample("a", -1)
+            },
+            None,
+        ),
+        (
+            Device {
+                cached_at: Some(1),
+                ..sample("a", 62)
+            },
+            None,
+        ),
+        (sample("a", 61), Some("Woke up")),
+        (
+            Device {
+                connected: false,
+                radio_silent: true,
+                ..sample("a", -1)
+            },
+            Some("Waiting for signal"),
+        ),
+        (
+            Device {
+                connected: false,
+                replayed: true,
+                poll_deferred: true,
+                ..sample("a", 0)
+            },
+            Some("Disconnected"),
+        ),
+        (
+            Device {
+                connected: false,
+                ..sample("a", 61)
+            },
+            None,
+        ),
+        (
+            Device {
+                pending_until: Some(20),
+                ..sample("a", -1)
+            },
+            None,
+        ),
+        (sample("a", 60), Some("Connected")),
+        (sample("a", 59), None),
+    ] {
+        m.devices[0] = d;
+        let mut next = Content::capture(&m, "en");
+        let changes = next.changes_from(&old);
+        assert_eq!(
+            changes.len(),
+            usize::from(expected.is_some()),
+            "{expected:?}"
+        );
+        if let Some(text) = expected {
+            let p = &changes[0];
+            assert_eq!(p.0.subtitle, text);
+            if !m.devices[0].live() {
+                assert!(p.0.value.is_empty() && p.0.gauge.is_none() && !p.0.charging);
+            }
+            assert_eq!(p.refreshed(&next).as_ref(), Some(p));
+            assert!(p.refreshed(&old).is_none());
+        }
+        assert_eq!(next.len(), usize::from(m.devices[0].connected));
+        old = next;
+    }
+}
+
+#[test]
+fn island_charge_transitions_do_not_follow_percentage_or_guess_full() {
+    let mut m = Monitor::default();
+    m.devices = vec![sample("a", 78)];
+    let mut old = Content::capture(&m, "en");
+    for (charging, inferred_full, full, percent, expected) in [
+        (true, false, false, 79, Some("Charging")),
+        (true, false, false, 100, None),
+        (false, false, false, 100, Some("Charging stopped")),
+        (true, false, false, 96, Some("Charging")),
+        (false, true, false, 100, Some("Likely fully charged")),
+        (false, false, true, 100, Some("Fully charged")),
+        (false, false, true, 100, None),
+        (false, false, false, 99, None),
+    ] {
+        m.devices[0] = Device {
+            charging,
+            inferred_full,
+            full,
+            ..sample("a", percent)
+        };
+        let mut next = Content::capture(&m, "en");
+        let changes = next.changes_from(&old);
+        assert_eq!(changes.first().map(|p| p.0.subtitle.as_str()), expected);
+        old = next;
+    }
+}
+
+#[test]
+fn island_events_use_component_identity_and_not_the_current_featured_cell() {
+    let mut m = Monitor::default();
+    m.settings.island.visibility = "charging".into();
+    m.devices = vec![Device {
+        batteries: vec![
+            Component {
+                name: "A".into(),
+                online: true,
+                percent: 40,
+                ..Default::default()
+            },
+            Component {
+                name: "B".into(),
+                online: true,
+                percent: 64,
+                ..Default::default()
+            },
+        ],
+        ..sample("pair", 40)
+    }];
+    let old = Content::capture(&m, "en");
+    m.devices[0].batteries.reverse();
+    m.devices[0].batteries[0].charging = true;
+    m.devices[0].batteries[1].status = "sleeping".into();
+    let mut next = Content::capture(&m, "en");
+    let changes = next.changes_from(&old);
+    assert_eq!(changes.len(), 2);
+    assert!(changes[0].0.name.ends_with("A"));
+    assert_eq!(changes[0].0.subtitle, "Asleep");
+    assert!(changes[1].0.name.ends_with("B"));
+    assert_eq!(changes[1].0.value, "64%");
+    assert_eq!(changes[1].0.subtitle, "Charging");
+    m.devices[0].batteries[0].online = false;
+    let mut offline = Content::capture(&m, "en");
+    let changes = offline.changes_from(&next);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0.subtitle, "Disconnected");
+    m.devices[0].connected = false;
+    let mut parent = Content::capture(&m, "en");
+    let changes = parent.changes_from(&offline);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0.name, "pair");
+}
+
+#[test]
+fn island_respects_selection_and_independent_switches() {
+    let mut m = Monitor::default();
+    m.settings.island.on_sleep = false;
+    m.settings.island.devices = Some(vec!["a".into(), "b".into()]);
+    m.devices = vec![sample("a", 70), sample("b", 40), sample("excluded", 60)];
+    m.settings.edit("b").levels = Some([0; 3]);
+    let old = Content::capture(&m, "en");
+    m.devices[0].asleep = true;
+    m.devices[1].connected = false;
+    m.devices[2].connected = false;
+    let mut quiet = Content::capture(&m, "en");
+    assert!(quiet.changes_from(&old).is_empty());
+    m.devices[0].asleep = false;
+    assert!(Content::capture(&m, "en").changes_from(&quiet).is_empty());
+    m.devices[0].connected = false;
+    let mut gone = Content::capture(&m, "en");
+    assert_eq!(gone.changes_from(&quiet).len(), 1);
+    m.settings.island.on_connect = false;
+    let baseline = Content::capture(&m, "en");
+    m.devices[0].connected = true;
+    assert!(
+        Content::capture(&m, "en")
+            .changes_from(&baseline)
+            .is_empty()
+    );
+}
+
+#[test]
+fn island_charge_without_gauge_and_unconfirmed_samples() {
+    let mut m = Monitor::default();
+    m.devices = vec![sample("a", 48)];
+    let old = Content::capture(&m, "en");
+    m.devices[0] = Device {
+        charging: true,
+        ..sample("a", -1)
+    };
+    let mut next = Content::capture(&m, "en");
+    let changes = next.changes_from(&old);
+    assert_eq!(changes[0].0.subtitle, "Charging");
+    assert!(changes[0].0.value.is_empty() && changes[0].0.gauge.is_none());
+    m.devices[0] = Device {
+        inventory_incomplete: true,
+        connected: false,
+        ..sample("a", -1)
+    };
+    let mut unknown = Content::capture(&m, "en");
+    assert!(unknown.changes_from(&next).is_empty());
+    m.devices[0] = Device {
+        charging: true,
+        ..sample("a", 55)
+    };
+    let mut resumed = Content::capture(&m, "en");
+    assert!(resumed.changes_from(&unknown).is_empty());
+    m.settings.full = false;
+    m.devices[0] = Device {
+        full: true,
+        ..sample("a", 100)
+    };
+    assert!(Content::capture(&m, "en").changes_from(&resumed).is_empty());
+}

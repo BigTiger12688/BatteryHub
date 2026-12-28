@@ -1,5 +1,8 @@
 //! Read-only desktop battery view. The tray, taskbar and this surface all
 //! use the same monitored samples; none of the island's interactions poll HID.
+mod events;
+use events::Observations;
+pub(crate) use events::Pulse;
 mod layout;
 mod paint;
 
@@ -216,9 +219,9 @@ pub(crate) struct Content {
     theme: (Option<bool>, String, String),
     empty: String,
     unavailable: String,
-    offline: Vec<String>,
-    connected_label: String,
-    charging_label: String,
+    locale: String,
+    observations: Observations,
+    full_alerts: bool,
     featured: Option<usize>,
     rows: Vec<Row>,
 }
@@ -238,16 +241,15 @@ impl Content {
         let mut best = None;
         let mut featured = None;
         let mut rows = Vec::new();
-        let mut offline = Vec::new();
+        let mut observations = Observations::default();
         for d in m
             .visible()
             .filter(|d| selected.as_ref().is_none_or(|v| v.contains(d.key.as_str())))
         {
-            if !d.connected {
-                offline.push(d.key.clone());
-                if !config.show_offline {
-                    continue;
-                }
+            // Visibility in the expanded list must not suppress the transition.
+            observations.capture(d, settings, locale);
+            if !d.connected && !config.show_offline {
+                continue;
             }
             let (row, percent) = Row::for_island(d, settings, locale, &config.visibility);
             if row.live {
@@ -276,9 +278,9 @@ impl Content {
             ),
             empty: translate(locale, "暂无设备", "No devices").into(),
             unavailable: translate(locale, "暂无读数", "No readings").into(),
-            offline,
-            connected_label: translate(locale, "已连接", "Connected").into(),
-            charging_label: translate(locale, "充电中", "Charging").into(),
+            locale: locale.into(),
+            observations,
+            full_alerts: settings.full,
             featured,
             rows,
         }
@@ -326,82 +328,6 @@ impl Content {
                 light: false,
             },
             _ => GamePalette::desktop(self.theme.0, &self.theme.1, &self.theme.2),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Pulse(Row);
-
-impl Pulse {
-    pub fn notice(
-        settings: &Settings,
-        locale: &str,
-        device: &Device,
-        name: &str,
-        label: &str,
-    ) -> Self {
-        let mut row = Row::capture(device, settings, locale);
-        row.name = single_line(name);
-        row.subtitle = single_line(label);
-        Self(row)
-    }
-    pub fn refreshed(&self, next: &Content) -> Option<Self> {
-        let row = next
-            .rows
-            .iter()
-            .find(|r| r.key == self.0.key && r.live && !r.muted)?;
-        if row.charging != self.0.charging {
-            return None;
-        }
-        Some(next.connection(row))
-    }
-}
-
-impl Content {
-    fn connection(&self, r: &Row) -> Pulse {
-        let mut row = r.clone();
-        row.subtitle = if row.charging {
-            &self.charging_label
-        } else {
-            &self.connected_label
-        }
-        .clone();
-        Pulse(row)
-    }
-
-    pub fn change_from(&self, old: &Self) -> Option<Pulse> {
-        let c = &self.config;
-        if c != &old.config || (!c.on_charge && !c.on_connect) {
-            return None;
-        }
-        let mut connected = None;
-        for row in self.rows.iter().filter(|r| r.live && !r.muted) {
-            let before = old.rows.iter().find(|r| r.key == row.key);
-            let returned = old.offline.contains(&row.key);
-            if c.on_charge
-                && row.charging
-                && (returned || before.is_some_and(|r| r.live && !r.charging))
-            {
-                return Some(self.connection(row));
-            }
-            if c.on_connect && returned && connected.is_none() {
-                connected = Some(self.connection(row));
-            }
-        }
-        connected
-    }
-
-    pub fn retain_offline_until_live(&mut self, old: &Self) {
-        // A receiver may initially be present with no measurement. Carry
-        // evidence of a real disconnect over that short intermediate state.
-        if old.config != self.config {
-            return;
-        }
-        for row in &self.rows {
-            if row.connected && !row.live && old.offline.contains(&row.key) {
-                self.offline.push(row.key.clone())
-            }
         }
     }
 }

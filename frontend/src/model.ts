@@ -60,6 +60,7 @@ export type BatteryIsland = {
   hover_ms: number
   duration_sec: number
   on_connect: boolean
+  on_sleep: boolean
   on_charge: boolean
   on_low: boolean
   show_offline: boolean

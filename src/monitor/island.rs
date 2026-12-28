@@ -21,6 +21,7 @@ pub struct BatteryIsland {
     pub hover_ms: u16,
     pub duration_sec: u8,
     pub on_connect: bool,
+    pub on_sleep: bool,
     pub on_charge: bool,
     pub on_low: bool,
     pub show_offline: bool,
@@ -48,6 +49,7 @@ impl Default for BatteryIsland {
             hover_ms: 140,
             duration_sec: 4,
             on_connect: true,
+            on_sleep: true,
             on_charge: true,
             on_low: true,
             show_offline: true,
@@ -61,7 +63,13 @@ impl BatteryIsland {
     // A bad optional surface must not discard unrelated preferences or
     // history. IPC updates are checked strictly before reaching this path.
     pub(super) fn restore<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(serde_json::from_value(serde_json::Value::deserialize(d)?)
+        let mut value = serde_json::Value::deserialize(d)?;
+        // Existing users who disabled connection events should not get
+        // a new stream of sleep/wake notices on upgrade.
+        if value.get("on_sleep").is_none() && value["on_connect"] == false {
+            value["on_sleep"] = false.into();
+        }
+        Ok(serde_json::from_value(value)
             .ok()
             .filter(Self::valid)
             .unwrap_or_default())
@@ -79,7 +87,11 @@ impl BatteryIsland {
                 self.visibility.as_str(),
                 "always" | "edge" | "events" | "low" | "charging"
             )
-            && (self.visibility != "events" || self.on_charge || self.on_low || self.on_connect)
+            && (self.visibility != "events"
+                || self.on_charge
+                || self.on_low
+                || self.on_connect
+                || self.on_sleep)
             && !(self.visibility == "edge" && self.interaction == "through")
             && self.hover_ms <= 1000
             && (2..=12).contains(&self.duration_sec)
@@ -131,6 +143,17 @@ mod tests {
         assert_eq!(old.tray_mode, "device");
         assert_eq!(old.island, BatteryIsland::default());
         assert!(!old.island.enabled);
+        let quiet: super::super::Settings = serde_json::from_value(json!({
+            "island":{"enabled":true,"on_connect":false}
+        }))
+        .unwrap();
+        assert!(!quiet.island.on_sleep && quiet.island.enabled);
+        let sleep_only: super::super::Settings = serde_json::from_value(json!({
+            "island":{"enabled":true,"visibility":"events","on_connect":false,
+                       "on_sleep":true,"on_charge":false,"on_low":false}
+        }))
+        .unwrap();
+        assert!(sleep_only.island.on_sleep && sleep_only.island.enabled);
         assert!(old.island.includes("new") && old.island.valid());
         let damaged: super::super::Settings = serde_json::from_value(json!({
             "tray_mode":"device", "island":{"enabled":true,"scale":"NaN"}
@@ -162,7 +185,7 @@ mod tests {
             json!({"inset":65}),
             json!({"shape":"none"}),
             json!({"visibility":"edge","interaction":"through"}),
-            json!({"visibility":"events","on_connect":false,"on_charge":false,"on_low":false}),
+            json!({"visibility":"events","on_connect":false,"on_sleep":false,"on_charge":false,"on_low":false}),
             json!({"duration_sec":1}),
             json!({"duration_sec":13}),
             json!({"hover_ms":1001}),

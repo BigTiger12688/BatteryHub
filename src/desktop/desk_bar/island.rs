@@ -75,6 +75,7 @@ pub(super) struct Island {
     surface: Option<Surface>,
     art: Option<Artwork>,
     pulse: Option<Pulse>,
+    changes: std::collections::VecDeque<Pulse>,
     alert: Option<(u8, super::super::battery_alerts::Notice)>,
     panel: bool,
     phase: Option<f32>,
@@ -95,6 +96,7 @@ impl Island {
 
     fn reset_interaction(&mut self) {
         self.pulse = None;
+        self.changes.clear();
         self.alert = None;
         self.ui = Interaction::default();
         self.pending = None;
@@ -274,7 +276,7 @@ impl Island {
         let mut active = None;
         let mut restart = true;
         if let Some(old) = was {
-            next.retain_offline_until_live(old);
+            let changes = next.changes_from(old);
             restart = old.config != next.config;
             if !restart && !self.ui.open {
                 let from_notice = |n: &super::super::battery_alerts::Notice| {
@@ -302,10 +304,22 @@ impl Island {
                     pulse = Some(p);
                     until = time + duration;
                     active = Some((priority, notice));
-                } else if active.is_none()
-                    && let Some(p) = next.change_from(old)
-                {
-                    pulse = Some(p);
+                }
+                // A burst of device changes must not replace the current warning.
+                // Keep only events which are still true and refresh their readings.
+                self.changes.retain_mut(|queued| {
+                    if let Some(current) = queued.refreshed(&next) {
+                        *queued = current;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                self.changes.extend(changes);
+                if let Some(current) = &pulse {
+                    self.changes.retain(|queued| !queued.same_source(current));
+                } else if let Some(change) = self.changes.pop_front() {
+                    pulse = Some(change);
                     fresh = true;
                 }
             }
@@ -424,6 +438,26 @@ impl Island {
         s.present(bounds, pixels.as_deref(), alpha)
     }
 
+    fn advance(&mut self, now: Instant) -> (f32, u32) {
+        let frame = self.ui.update(now, self.animate);
+        if self.ui.open {
+            self.changes.clear();
+        } else if !self.ui.pulsing()
+            && !self.changes.is_empty()
+            && let Some(view) = &self.view
+        {
+            let duration = Duration::from_secs(u64::from(view.config.duration_sec));
+            self.ui.show(now, now + duration, self.animate);
+            if self.ui.pulsing() {
+                self.pulse = self.changes.pop_front();
+                self.art = None;
+                self.alert = None;
+                return self.ui.update(now, self.animate);
+            }
+        }
+        frame
+    }
+
     pub fn tick(&mut self, app: &AppHandle, notified: bool, toggle: bool) -> u32 {
         let now = Instant::now();
         let rt = app.state::<Runtime>();
@@ -487,7 +521,7 @@ impl Island {
                 self.tracking = s.track_leave();
             }
         }
-        let (phase, transition) = self.ui.update(now, self.animate);
+        let (phase, transition) = self.advance(now);
         if (phase == 0. && !self.ui.pulsing()) || self.ui.open {
             if phase == 0. {
                 self.page = 0

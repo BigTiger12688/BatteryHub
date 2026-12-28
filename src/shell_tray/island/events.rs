@@ -1,0 +1,266 @@
+//! Compare confirmed status independently of list order, focus, battery
+//! percentage and whether disconnected devices are visible in the panel.
+use super::{Content, Device, Row, Settings, component_name, part_reading, single_line, translate};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Power {
+    Idle,
+    Charging,
+    Full,
+    LikelyFull,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Online(Power),
+    Sleeping,
+    Offline,
+    SignalLost,
+    Error,
+}
+
+impl State {
+    fn for_device(d: &Device) -> Option<Self> {
+        // Removal may clone the last reading, including its replay/defer flags.
+        // A confirmed unplug invalidates that reading regardless of its origin.
+        if d.inventory_incomplete
+            || ((d.connected || d.radio_silent) && (d.poll_deferred || d.holding() || d.replayed))
+        {
+            return None;
+        }
+        if !d.connected {
+            return Some(if d.radio_silent {
+                Self::SignalLost
+            } else {
+                Self::Offline
+            });
+        }
+        if d.sleeping_for_display() {
+            return Some(Self::Sleeping);
+        }
+        if d.fresh_charge_only() {
+            return Some(Self::Online(Power::Charging));
+        }
+        if !d.live() {
+            return None;
+        }
+        if !d.batteries.is_empty() {
+            // Never infer a charge change from a different featured cell.
+            return Some(Self::Online(Power::Idle));
+        }
+        Some(Self::power(
+            d.full,
+            d.inferred_full,
+            d.charging || d.level == "Charging",
+        ))
+    }
+
+    fn power(full: bool, inferred: bool, charging: bool) -> Self {
+        Self::Online(if full {
+            Power::Full
+        } else if inferred {
+            Power::LikelyFull
+        } else if charging {
+            Power::Charging
+        } else {
+            Power::Idle
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sample {
+    // A missing reading cannot prove a new state. Keep the last confirmed
+    // baseline for the next comparison, not as a new reading to display.
+    last: Option<State>,
+    current: bool,
+    row: Row,
+}
+
+type Source = (String, Option<String>);
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub(super) struct Observations(BTreeMap<Source, Sample>);
+
+impl Observations {
+    pub(super) fn capture(&mut self, d: &Device, settings: &Settings, locale: &str) {
+        let state = State::for_device(d);
+        let parent = Row::capture(d, settings, locale);
+        self.0.insert(
+            (d.key.clone(), None),
+            Sample {
+                last: state,
+                current: state.is_some(),
+                row: parent,
+            },
+        );
+        if !matches!(state, Some(State::Online(_))) {
+            return;
+        }
+        for part in &d.batteries {
+            let state = match part.status.as_str() {
+                "sleeping" => Some(State::Sleeping),
+                "error" => Some(State::Error),
+                "unknown" => None,
+                "offline" => Some(State::Offline),
+                _ if !part.online => Some(State::Offline),
+                _ if part.reporting() => Some(State::power(
+                    part.full,
+                    part.inferred_full,
+                    part.charging || part.level == "Charging",
+                )),
+                _ => None,
+            };
+            let mut device = part_reading(d, part);
+            device.icon = d.icon;
+            let mut row = Row::capture(&device, settings, locale);
+            row.name = single_line(&format!(
+                "{} · {}",
+                settings.name(d),
+                component_name(locale, &d.kind, &part.name)
+            ));
+            self.0.insert(
+                (d.key.clone(), Some(part.name.clone())),
+                Sample {
+                    last: state,
+                    current: state.is_some(),
+                    row,
+                },
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Connected,
+    Disconnected,
+    Sleeping,
+    Wake,
+    SignalLost,
+    Error,
+    Charging,
+    Stopped,
+    Full,
+    LikelyFull,
+}
+
+impl Event {
+    fn label(self, locale: &str) -> &str {
+        match self {
+            Self::Connected => translate(locale, "已连接", "Connected"),
+            Self::Disconnected => translate(locale, "已断开", "Disconnected"),
+            Self::Sleeping => translate(locale, "休眠", "Asleep"),
+            Self::Wake => translate(locale, "已唤醒", "Woke up"),
+            Self::SignalLost => translate(locale, "等待无线信号", "Waiting for signal"),
+            Self::Error => translate(locale, "设备错误", "Device error"),
+            Self::Charging => translate(locale, "充电中", "Charging"),
+            Self::Stopped => translate(locale, "已停止充电", "Charging stopped"),
+            Self::Full => translate(locale, "已充满", "Fully charged"),
+            Self::LikelyFull => translate(locale, "可能已充满", "Likely fully charged"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pulse(pub(super) Row, Source, Option<(State, Event)>);
+
+impl Pulse {
+    pub fn notice(
+        settings: &Settings,
+        locale: &str,
+        device: &Device,
+        name: &str,
+        label: &str,
+    ) -> Self {
+        let mut row = Row::capture(device, settings, locale);
+        row.name = single_line(name);
+        row.subtitle = single_line(label);
+        let part = match device.batteries.as_slice() {
+            [cell] => Some(cell.name.clone()),
+            _ => None,
+        };
+        Self(row, (device.key.clone(), part), None)
+    }
+
+    fn event(source: &Source, state: State, event: Event, sample: &Sample, locale: &str) -> Self {
+        let mut row = sample.row.clone();
+        row.subtitle = event.label(locale).to_owned();
+        if !matches!(state, State::Online(_)) {
+            // Never show a stale gauge or a placeholder zero as current.
+            row.value.clear();
+            row.gauge = None;
+            row.live = false;
+            row.charging = false;
+        }
+        Self(row, source.clone(), Some((state, event)))
+    }
+
+    pub fn refreshed(&self, next: &Content) -> Option<Self> {
+        let (state, event) = self.2.as_ref()?;
+        let source = &self.1;
+        let sample = next.observations.0.get(source)?;
+        (sample.current && !sample.row.muted && sample.last == Some(*state))
+            .then(|| Self::event(source, *state, *event, sample, &next.locale))
+    }
+
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.1 == other.1
+    }
+}
+
+impl Content {
+    pub fn changes_from(&mut self, old: &Self) -> Vec<Pulse> {
+        let c = &self.config;
+        if c != &old.config {
+            return Vec::new();
+        }
+        let mut changes = Vec::new();
+        for (source, sample) in &mut self.observations.0 {
+            let before = old.observations.0.get(source);
+            if !sample.current {
+                sample.last = before.and_then(|s| s.last);
+                continue;
+            }
+            let Some(state) = sample.last else { continue };
+            let previous = before.and_then(|s| s.last);
+            if sample.row.muted || previous == Some(state) {
+                continue;
+            }
+            // First observation of a component establishes its baseline. A
+            // reconnect of the parent must not generate one pulse per cell.
+            if previous.is_none() && (source.1.is_some() || !matches!(state, State::Online(_))) {
+                continue;
+            }
+            let event = match (previous, state) {
+                (_, State::Offline) if c.on_connect => Event::Disconnected,
+                (_, State::SignalLost) if c.on_connect => Event::SignalLost,
+                (_, State::Error) if c.on_connect => Event::Error,
+                (_, State::Sleeping) if c.on_sleep => Event::Sleeping,
+                (Some(State::Sleeping), State::Online(_)) if c.on_sleep => Event::Wake,
+                (_, State::Online(Power::Charging)) if c.on_charge => Event::Charging,
+                (Some(State::Online(_)), State::Online(Power::Full))
+                    if c.on_charge && self.full_alerts =>
+                {
+                    Event::Full
+                }
+                (Some(State::Online(_)), State::Online(Power::LikelyFull))
+                    if c.on_charge && self.full_alerts =>
+                {
+                    Event::LikelyFull
+                }
+                (Some(State::Online(Power::Charging)), State::Online(Power::Idle))
+                    if c.on_charge =>
+                {
+                    Event::Stopped
+                }
+                (Some(State::Online(_) | State::Sleeping), _) => continue,
+                (_, State::Online(_)) if c.on_connect => Event::Connected,
+                _ => continue,
+            };
+            changes.push(Pulse::event(source, state, event, sample, &self.locale));
+        }
+        changes
+    }
+}

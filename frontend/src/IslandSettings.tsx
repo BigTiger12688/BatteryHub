@@ -14,7 +14,7 @@ import "./island.css"
 const defaults: BatteryIsland = {
   enabled: false, monitor: "", edge: "top", offset: 50, inset: 8, scale: 100,
   shape: "pill", visibility: "always", opacity: 100, appearance: "dark",
-  interaction: "hover", hover_ms: 140, duration_sec: 4, on_connect: true, on_low: true,
+  interaction: "hover", hover_ms: 140, duration_sec: 4, on_connect: true, on_sleep: true, on_low: true,
   on_charge: true, show_offline: true, focus: null, devices: null,
 }
 type Patch = (change: Partial<BatteryIsland>) => void
@@ -77,7 +77,12 @@ function Toggle({ label, value, onChange, disabled }: {
   </div>
 }
 
-const events = [["on_connect","设备重新连接"],["on_charge","开始充电或已充满"],["on_low","低电提醒"]] as const
+const events = [
+  ["on_connect","连接或断开"],
+  ["on_sleep","休眠或唤醒"],
+  ["on_charge","开始充电、停止充电或充满"],
+  ["on_low","低电提醒"],
+] as const
 
 export function IslandSettings({ snap, save }: { snap: Snapshot; save: (p: Partial<Settings>) => Promise<void> }) {
   const current = useMemo(() => ({ ...defaults, ...snap.settings.island }), [snap.settings.island])

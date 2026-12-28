@@ -2123,10 +2123,15 @@ async function checkIslandSettings(page) {
         gap: el.getBoundingClientRect().bottom - el.querySelector(".game-slider").getBoundingClientRect().bottom,
       }
     })
-    assert.equal(layout.count,3)
+    assert.equal(layout.count,4)
     assert.ok(layout.fits && Math.abs(layout.gap) < 2, JSON.stringify(layout))
   }
   await checkAlertRows()
+  const sleepSwitch = page.locator(".island-alert-events .game-inline").filter({hasText:"休眠或唤醒"}).locator(".switch__control")
+  for(const enabled of [false,true]){
+    await sleepSwitch.click()
+    await page.waitForFunction(value=>window.preferences.island?.on_sleep===value,enabled)
+  }
   await option("展开方式","鼠标穿透").click()
   await checkAlertRows()
   await option("显示时机","贴边收起").click()

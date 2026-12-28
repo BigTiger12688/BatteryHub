@@ -420,7 +420,9 @@ impl Device {
         self.reception.as_ref().is_some_and(|r| r.replayed_levels())
     }
 
-    pub(crate) fn fresh_charge_only(&self) -> bool {
+    /// A current charging signal with no numeric gauge. This is sufficient
+    /// for status UI, never for a percentage, threshold or full-charge claim.
+    pub fn fresh_charge_only(&self) -> bool {
         self.percent == -1
             && self.charging
             && self.connected

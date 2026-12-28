@@ -43,6 +43,61 @@ fn exercise() {
             dpi: 120,
             host: None,
         };
+        // Exercise real layered windows with the last device hidden on
+        // disconnect. Other display updates must not dismiss the pulse.
+        {
+            let mut events = Monitor::open(true);
+            events.devices.truncate(2);
+            for d in &mut events.devices {
+                d.connected = true;
+                d.asleep = false;
+                d.percent = 65;
+                d.batteries.clear();
+            }
+            events.settings.island.enabled = true;
+            events.settings.island.show_offline = false;
+            events.settings.island.visibility = "events".into();
+            let rt = crate::desktop::desktop_runtime(events, false);
+            let bar = super::super::Bar::default();
+            let mut controller = Island::default();
+            let now = Instant::now();
+            controller.refresh(&rt, &bar, now);
+            assert!(!controller.ui.pulsing());
+            {
+                let mut m = rt.guard();
+                m.devices[0].asleep = true;
+                m.devices[1].connected = false;
+            }
+            controller.refresh(&rt, &bar, now);
+            assert!(controller.ui.pulsing());
+            assert_eq!(controller.changes.len(), 1);
+            controller.screen = Some(monitor.clone());
+            assert!(controller.position());
+            assert!(controller.paint(0.5));
+            let first = controller.pulse.clone().unwrap();
+            controller.refresh(&rt, &bar, now + Duration::from_millis(100));
+            assert_eq!(controller.changes.len(), 1);
+            assert_eq!(controller.pulse.as_ref(), Some(&first));
+            controller.advance(now + Duration::from_secs(5));
+            assert!(controller.ui.pulsing() && controller.changes.is_empty());
+            assert!(!controller.pulse.as_ref().unwrap().same_source(&first));
+            assert!(controller.paint(0.5));
+            {
+                let mut m = rt.guard();
+                m.devices[0].connected = false;
+                m.devices[0].asleep = false;
+            }
+            controller.refresh(&rt, &bar, now + Duration::from_secs(6));
+            assert_eq!(controller.view.as_ref().unwrap().len(), 0);
+            assert!(controller.position());
+            controller.advance(now + Duration::from_secs(10));
+            assert!(controller.ui.pulsing());
+            assert!(controller.paint(0.5));
+            let hwnd = controller.surface.as_ref().unwrap().handle;
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            assert_eq!(GetForegroundWindow(), before);
+            controller.close();
+        }
         for (i, edge) in ["top", "bottom", "left", "right"].into_iter().enumerate() {
             for visibility in ["always", "edge", "events"] {
                 let c = &mut m.settings.island;

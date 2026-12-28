@@ -172,7 +172,7 @@ impl Notice {
         let c = &s.island;
         let selected = match self.event {
             Alert::Emergency | Alert::Critical | Alert::Low => c.on_low,
-            Alert::Full => c.on_charge,
+            Alert::Full | Alert::LikelyFull | Alert::ChargeLimit => c.on_charge,
             _ => false,
         };
         (!self.preview && c.enabled && selected && c.includes(&self.key))
