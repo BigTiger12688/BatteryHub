@@ -84,6 +84,18 @@
           "url": "https://github.com/BigTiger12688/BatteryHub/issues/23"
         }
       ]
+    },
+    {
+      "login": "OpenDeernet",
+      "name": "OpenDeer",
+      "avatar_url": "https://avatars.githubusercontent.com/u/241758973?v=4",
+      "profile": "https://github.com/OpenDeernet",
+      "contributions": [
+        {
+          "type": "code",
+          "url": "https://github.com/BigTiger12688/BatteryHub/pull/28"
+        }
+      ]
     }
   ]
 }
