@@ -33,11 +33,7 @@ impl Source {
     }
 
     pub(super) fn index(self, library: bool) -> Result<Option<Vec<u8>>, String> {
-        let product = if library {
-            LIBRARY_CHANNEL
-        } else {
-            "software"
-        };
+        let product = if library { LIBRARY_CHANNEL } else { "software" };
         let (host, path) = match self {
             Self::R2 if !library => (MIRROR, "/software/current.json".to_owned()),
             Self::R2 => (MIRROR, format!("/{product}/latest.json")),
