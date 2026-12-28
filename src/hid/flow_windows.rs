@@ -33,6 +33,9 @@ pub(crate) struct Source {
 pub(crate) struct Audio {
     pub rank: u8,
     pub codec: String,
+    // Keyed by the exact Bluetooth name, including explicit aliases.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub model_ids: std::collections::BTreeMap<String, u8>,
     pub needs_product: bool,
     pub vendor_tags: Vec<String>,
     pub single: Vec<String>,
@@ -173,6 +176,25 @@ pub(crate) fn part_names(id: &str) -> [String; 3] {
     names
 }
 impl Source {
+    fn exact_models(&self, a: &Audio) -> bool {
+        self.exact_rfcomm(a)
+            && self.names.is_empty()
+            && (1..=64).contains(&a.model_ids.len())
+            && a.model_ids
+                .iter()
+                .all(|(name, &id)| !name.trim().is_empty() && name.len() <= 128 && id != 255)
+    }
+    fn exact_rfcomm(&self, a: &Audio) -> bool {
+        self.transport == "rfcomm"
+            && self.services.len() == 1
+            && a.exact
+            && !a.allow_audio
+            && !a.needs_product
+            && a.all_names.is_empty()
+            && a.match_services.is_empty()
+            && a.service_mask.is_none()
+            && a.request_check.is_none()
+    }
     pub(crate) fn supports_listen(&self) -> bool {
         match self.transport.as_str() {
             "accessory" | "gatt" => true,
@@ -218,6 +240,41 @@ impl Source {
                             !a.packets.is_empty() && a.packets.iter().all(|p| p.decoder.is_some())
                         }
                         "negotiated" => a.negotiation.is_some(),
+                        "miyProperty" => {
+                            self.exact_rfcomm(a)
+                                && !self.names.is_empty()
+                                && steps.len() == 1
+                                && steps[0].op == Op::Send
+                                && steps[0].request == [0x55, 0, 6, 0, 0, 0xaa]
+                        }
+                        "bhpBattery" => {
+                            self.exact_models(a)
+                                && steps.len() == 1
+                                && steps[0].op == Op::Send
+                                && steps[0].request == [255, 1, 0, 0, 0, 10, 3, 0]
+                        }
+                        "gaiaBattery" => {
+                            let (version, reads) = match steps {
+                                [_, _] => (4, steps),
+                                [init, rest @ ..]
+                                    if steps.len() == 3
+                                        && init.op == Op::Send
+                                        && init.request == [255, 3, 0, 0, 0, 29, 0, 1] =>
+                                {
+                                    (3, rest)
+                                }
+                                _ => return false,
+                            };
+                            self.exact_models(a)
+                                && reads.iter().all(|s| {
+                                    s.op == Op::Send
+                                        && s.request.len() == 8
+                                        && s.request[..4] == [0xff, version, 0, 0]
+                                })
+                                && reads[0].request[4..6] == reads[1].request[4..6]
+                                && reads[0].request[6..] == [0x22, 0]
+                                && reads[1].request[6..] == [0x22, 6]
+                        }
                         "scaled" => {
                             a.reading.is_some()
                                 && a.stream.is_some()

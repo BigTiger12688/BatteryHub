@@ -1,0 +1,104 @@
+{
+  "adapter": "Windows",
+  "id": "beyerdynamic",
+  "name": "beyerdynamic AMIRON 100/200/300/ZERO, AVENTHO Y, MMX 100/130/150 wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beyerdynamic",
+        "name": "beyerdynamic AMIRON 100/200/300/ZERO, AVENTHO Y, MMX 100/130/150 wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "fixedSteps": true,
+        "steps": [
+          {
+            "op": "send",
+            "request": [255,4,0,0,46,80,34,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [255,4,0,0,46,80,34,6],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "54943f52bdfd48a0855a3b5471a6b4ab"
+          ],
+          "audio": {
+            "rank": 11,
+            "codec": "gaiaBattery",
+            "exact": true,
+            "modelIds": {
+              "amiron 100": 0,
+              "beyerdynamic amiron 100": 0,
+              "amiron 300": 2,
+              "beyerdynamic amiron 300": 2,
+              "amiron 200": 6,
+              "beyerdynamic amiron 200": 6,
+              "amiron zero": 7,
+              "beyerdynamic amiron zero": 7,
+              "amiron 0": 7,
+              "beyerdynamic amiron 0": 7,
+              "mmx 150 wireless": 8,
+              "beyerdynamic mmx 150 wireless": 8,
+              "mmx 150": 8,
+              "beyerdynamic mmx 150": 8,
+              "aventho y": 12,
+              "beyerdynamic aventho y": 12,
+              "mmx 100 wireless": 13,
+              "beyerdynamic mmx 100 wireless": 13,
+              "mmx 100": 13,
+              "beyerdynamic mmx 100": 13,
+              "mmx 130 wireless": 16,
+              "beyerdynamic mmx 130 wireless": 16,
+              "mmx 130": 16,
+              "beyerdynamic mmx 130": 16
+            },
+            "single": [
+              "mmx ",
+              "aventho "
+            ]
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60,120],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}

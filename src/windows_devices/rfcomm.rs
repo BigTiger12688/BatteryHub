@@ -11,6 +11,9 @@ use windows_sys::{
 };
 
 use crate::hid::system::{self, Source};
+mod bhp;
+mod gaia;
+mod miy;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     id: String,
@@ -77,14 +80,18 @@ pub fn identify(group: &Group) -> Option<Model> {
             .all_names
             .iter()
             .any(|parts| parts.iter().all(|n| name.contains(n)));
-        if !(a.needs_product
+        let product = if matches!(a.codec.as_str(), "gaiaBattery" | "bhpBattery") {
+            Some(u16::from(*a.model_ids.get(&name)?))
+        } else if a.needs_product
             || a.allow_audio && group.audio_target()
             || !services.is_empty()
             || a.match_services.iter().copied().any(advertised)
-            || named)
+            || named
         {
+            group.broadcast_model
+        } else {
             return None;
-        }
+        };
         Some(Model {
             id: id.clone(),
             transport: src.transport.clone(),
@@ -96,7 +103,7 @@ pub fn identify(group: &Group) -> Option<Model> {
                 (0, 0)
             },
             services,
-            product: group.broadcast_model,
+            product,
             single: a.single.iter().any(|v| name.contains(v)),
         })
     })
@@ -435,6 +442,38 @@ pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<
                 negotiated(model.single, plan, |i, v| {
                     socket.ask(&plan.framing, steps.get(i)?, v)
                 })
+            }
+            "gaiaBattery" => gaia::read(
+                model.product?,
+                model.single,
+                &steps,
+                |init, request, timeout| {
+                    if feed.stopped() {
+                        return None;
+                    }
+                    if let Some(init) = init {
+                        socket.send(init)?;
+                    }
+                    socket.query(request, timeout, |data| gaia::reply(data, request))
+                },
+            ),
+            "bhpBattery" => bhp::read(model.product?, model.single, q, |init, request, side| {
+                if feed.stopped() {
+                    return None;
+                }
+                if let Some(init) = init {
+                    socket.send(init)?;
+                }
+                socket.query(request, *ms, |data| bhp::response(data, request, side))
+            }),
+            "miyProperty" => {
+                let service_id = socket.query(q, *ms, miy::battery_service)?;
+                if feed.stopped() {
+                    return None;
+                }
+                let mut request = q.clone();
+                *request.get_mut(3)? = service_id;
+                socket.query(&request, *ms, |data| miy::level(data, service_id))
             }
             "scaled" if service.get(a.reading.as_ref()?.passive_service) == Some(&id) => {
                 let (req, timeout, _) = steps.get(a.reading.as_ref()?.passive)?;

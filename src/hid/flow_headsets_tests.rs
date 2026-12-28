@@ -5,6 +5,60 @@ fn route(id: &str) -> Flow {
     engine::BASE.configs.load(id).unwrap().flows[0].clone()
 }
 
+// Realtek bt_audio_trx PC event envelope + LE BAS notification, simulated.
+// A receiver that never forwards this event must stay silent.
+#[test]
+fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
+    let f = route("2E50:0035");
+    assert!(adapter(0x2e50, 0x0035, "Headset"));
+    // Only GET_REPORT(Input, 0x27) on opening the listener. An unsupported
+    // snapshot must still allow subsequent interrupts to be decoded.
+    assert!(f.listen && f.initial_input == Some(0x27) && f.fixed_steps);
+    assert!(f.steps.len() == 1 && f.steps[0].op == Op::Input && f.steps[0].request.is_empty());
+    assert!(f.matches_layout(3, 0xff07, 0x0212, [63, 61, 63]));
+    assert!(!f.matches_layout(3, 0xff0b, 0x0104, [61, 61, 61]));
+    assert!(!f.matches_layout(3, 0xff07, 0x0222, [63, 61, 63]));
+    assert!(!f.matches_layout(3, 0xff07, 0x0212, [63, 0, 63]));
+    let mut report = [0; 63];
+    report[0] = 0x27;
+    assert!(f.simulate(&report).is_none());
+    assert!(f.simulate(&[0x27, 4, 0, 0x14, 0, 42, 1]).is_none());
+    report[..7].copy_from_slice(&[0x27, 4, 0, 0x0b, 1, 42, 73]);
+    for n in 0..=255 {
+        report[6] = n;
+        let actual = f.simulate(&report).map(|(q, d)| {
+            assert!(q.is_empty() && !d.charging && d.connected && !d.replayed);
+            d.percent
+        });
+        assert_eq!(actual, (n <= 100).then_some(i32::from(n)));
+    }
+    report[6] = 45;
+    for i in 0..7 {
+        assert!(f.simulate(&report[..i]).is_none());
+    }
+    for (at, b) in [
+        (0, 0x2c),
+        (0, 0x3c),
+        (0, 0x3d),
+        (0, 0x81),
+        (1, 5),
+        (2, 1),
+        (3, 0x14),
+        (4, 2),
+        (5, 0),
+    ] {
+        let mut bad = report;
+        bad[at] = b;
+        assert!(f.simulate(&bad).is_none());
+    }
+    // HFP values with an unknown scale must never be presented as a percentage.
+    assert!(f.simulate(&[0x27, 5, 0, 0x87, 3, 1, 0, 7]).is_none());
+    assert!(
+        f.simulate(&[0x3c, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .is_none()
+    );
+}
+
 #[test]
 fn encrypted_kp40_and_plain_gamepad_packets() {
     for id in ["20BC:5145", "20BC:5146", "20DD:5145", "20DD:5146"] {

@@ -1,0 +1,85 @@
+{
+  "adapter": "Windows",
+  "id": "beyerdynamic-verio",
+  "name": "beyerdynamic VERIO 200",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beyerdynamic-verio",
+        "name": "beyerdynamic VERIO 200",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "fixedSteps": true,
+        "steps": [
+          {
+            "op": "send",
+            "request": [255,3,0,0,0,29,0,1],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [255,3,0,0,46,80,34,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [255,3,0,0,46,80,34,6],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "0000110100001000800000805f9b34fb"
+          ],
+          "audio": {
+            "rank": 13,
+            "codec": "gaiaBattery",
+            "exact": true,
+            "modelIds": {
+              "verio 200": 1,
+              "beyerdynamic verio 200": 1
+            }
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60,120],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
+        }
+      }
+    ]
+  }
+}
