@@ -21,7 +21,17 @@
 
 <p id="download-note" role="status">如果打开了 GitHub 发布页，请展开 <strong>Assets</strong>，选择以 <code>-Setup.exe</code> 或 <code>.zip</code> 结尾的文件。</p>
 
-[在 GitHub 查看最新正式版](https://github.com/BigTiger12688/BatteryHub/releases/latest) · [更新与签名](../../docs/update.md)
+[在 GitHub 查看最新正式版](https://github.com/BigTiger12688/BatteryHub/releases/latest) · [了解更新包校验方式](../../docs/update.md)
+
+## 代码签名政策
+
+**GitHub 上的安装包和便携版中的 `BatteryHub.exe` 目前均无 Windows 代码签名（Authenticode）。** BatteryHub 会单独校验应用内下载的更新包。
+
+BatteryHub 正在申请使用 [SignPath.io](https://about.signpath.io/) 的免费代码签名服务。获批后，签名证书的持有人为 [SignPath Foundation](https://signpath.org/)。
+
+维护者 [@BigTiger12688](https://github.com/BigTiger12688) 负责提交代码和审核社区贡献。获批后，维护者将手动审批每次签名请求。只有 [GitHub Actions](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml) 从本仓库源码构建的发布文件才会提交签名。
+
+[隐私政策](../../docs/privacy.md)
 
 ## 第一次使用
 

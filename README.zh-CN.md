@@ -228,6 +228,8 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 | 📦 [安装版 · EXE](https://bigtiger12688.github.io/BatteryHub/zh/download.html#installer) | 下载以 `-Setup.exe` 结尾的文件，双击运行安装向导，之后从开始菜单打开 BatteryHub。 |
 | 🗂️ [便携版 · ZIP](https://bigtiger12688.github.io/BatteryHub/zh/download.html#portable) | 下载 `.zip` 文件并解压到单独的文件夹，保留同级的 `device-library` 文件夹，再运行 `BatteryHub.exe`。 |
 
+[代码签名政策](scripts/docs/download.md#代码签名政策) · BatteryHub 正在申请 SignPath Foundation 的代码签名服务。GitHub 当前发布的 Windows 安装包和主程序尚未签名。
+
 1. 在 Windows 中连接蓝牙设备，或插上 2.4 GHz 接收器。
 2. 启动 BatteryHub，唤醒外设，按 `F5` 刷新。
 3. 关闭主窗口后，程序会留在托盘。要完全退出，右键单击托盘图标并选择「退出」。

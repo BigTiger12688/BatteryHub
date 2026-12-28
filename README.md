@@ -228,6 +228,8 @@ Install from Microsoft Store or choose the installer or portable ZIP from [GitHu
 | 📦 [Installer · EXE](https://bigtiger12688.github.io/BatteryHub/en/download.html#installer) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
 | 🗂️ [Portable · ZIP](https://bigtiger12688.github.io/BatteryHub/en/download.html#portable) | Download the `.zip` file, extract it to its own folder and keep the `device-library` folder alongside `BatteryHub.exe`. |
 
+[Code signing policy](scripts/docs/download.en.md#code-signing-policy) · BatteryHub is applying for code signing through the SignPath Foundation. The Windows binaries in the current GitHub release are unsigned.
+
 1. Connect your Bluetooth device in Windows or plug in its 2.4 GHz receiver.
 2. Launch BatteryHub, wake the device and press `F5` to refresh.
 3. Close the window to keep monitoring in the tray. To quit, right-click the tray icon and select **Exit**.

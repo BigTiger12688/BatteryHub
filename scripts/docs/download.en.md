@@ -21,7 +21,17 @@
 
 <p id="download-note" role="status">If GitHub opens, expand <strong>Assets</strong> and choose the file ending in <code>-Setup.exe</code> or <code>.zip</code>.</p>
 
-[Latest stable release on GitHub](https://github.com/BigTiger12688/BatteryHub/releases/latest) · [Updates and signatures](../../docs/update.en.md)
+[Latest stable release on GitHub](https://github.com/BigTiger12688/BatteryHub/releases/latest) · [How BatteryHub verifies updates](../../docs/update.en.md)
+
+## Code signing policy
+
+**The Windows installer and `BatteryHub.exe` in the portable ZIP on GitHub currently have no Authenticode signature.** BatteryHub verifies in-app updates separately.
+
+BatteryHub is applying for free code signing through [SignPath.io](https://about.signpath.io/) with a certificate issued to the [SignPath Foundation](https://signpath.org/).
+
+[@BigTiger12688](https://github.com/BigTiger12688) commits code and reviews contributions. If the application succeeds, this maintainer will manually approve each signing request. Only releases built from this repository by [GitHub Actions](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml) will be eligible.
+
+[Privacy policy](../../docs/privacy.en.md)
 
 ## First steps
 
