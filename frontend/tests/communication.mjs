@@ -51,6 +51,12 @@ const energy = {
 const device = {
   name:"Example", title:"Example", key:"PRIVATE", kind:"mouse", via:"HID",
   connected:true, live:!p.has("empty"), percent:p.has("empty") ? -1 : 51,
+  ...(p.has("paired") ? {
+    kind:"headset", level:"Full", percent:100, charging:false, reportedFull:false,
+    batteries:["Left","Right"].map((name,i)=>({
+      name, online:true, percent:100, level:"Full", charging:false, full:i===0,
+    })),
+  } : {}),
   hidAccess:p.has("accessOnly") ? energy.hidAccess : undefined,
   pref:{query_mode:mode, order:0, alias:"PRIVATE", charge_limit:0, levels:p.has("muted")?[0,0,0]:null},
   energy:p.has("empty") ? null : energy,
@@ -342,7 +348,12 @@ try {
     assert.ok(await modes.evaluateAll(items => items.length === 2 && items.every(el =>
       el.innerText.trim() && el.scrollWidth <= el.clientWidth + 2 && el.getBoundingClientRect().right <= innerWidth
     )),lang+" rule mode switch")
-    await details("mode=passive&lang="+lang+(dark ? "&dark&muted" : "&silent"))
+    await details("mode=passive&paired&lang="+lang+(dark ? "&dark&muted" : "&silent"))
+    const bars = local("满格","Full bars"), charged = local("已充满","Fully charged")
+    assert.ok(bars && charged && bars !== charged,lang+" distinct charge states")
+    const dialog = page.locator(".device-dialog")
+    await dialog.getByText("HID · "+local("已连接","Connected")+" "+bars,{exact:true}).waitFor()
+    assert.equal(await dialog.getByText(charged,{exact:true}).count(),1,lang+" one confirmed cell")
     const alertHint = dark
       ? local(...["仅关闭此设备的低电通知，图标仍显示全局档位。","Only this device’s low battery alerts are off. Its icon uses global thresholds."])
       : local(...["全局低电通知已关闭，图标仍会更新。","Low battery notifications are off for all devices. Icons will still update."])

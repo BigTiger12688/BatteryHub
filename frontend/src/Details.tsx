@@ -52,8 +52,15 @@ export function Details({
     if (showStudy && dirty) study(false)
     leave(next)
   })
+  const deviceStatus = status(d, deviceLevels(d, snap.settings))
+  const subtitle = d.via + " · " + deviceStatus
   if(showStudy) return <Analysis d={d} back={()=>study(false)} close={() => { study(false); leave(close) }}
-    record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
+    record={snap.settings.record} subtitle={subtitle}/>
+  const reading = d.live
+    ? formatReading(d)
+    : d.percent >= 0
+      ? t("上次电量") + " " + formatReading(d)
+      : d.connected && !d.asleep ? t("等待读数") : ""
   function patch(p: Partial<Preference>) {
     set(old => {
       const next = { ...old, ...p }
@@ -109,14 +116,7 @@ export function Details({
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
-                    {d.via} · {status(d, deviceLevels(d, snap.settings))}{" "}
-                    {d.live
-                      ? formatReading(d)
-                      : d.percent >= 0
-                        ? t("上次电量") + " " + formatReading(d)
-                        : d.connected && !d.asleep
-                          ? t("等待读数")
-                          : ""}
+                    {subtitle}{reading && reading !== deviceStatus && " " + reading}
                   </div>
                 </div>
               </div>
