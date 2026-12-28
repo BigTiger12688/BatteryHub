@@ -1,5 +1,6 @@
 //! The game overlay shares only a GUI thread with taskbar devices. It stays
 //! top-level, never attaches to a game or changes the foreground application.
+mod game_bar;
 mod layout;
 mod policy;
 mod surface;
@@ -277,6 +278,7 @@ impl KeyDelivery {
 
 #[derive(Default)]
 pub(super) struct Overlay {
+    game_bar: game_bar::Publisher,
     window: Option<Surface>,
     edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
@@ -682,6 +684,11 @@ impl Overlay {
                     bar.game_chord.store(self.hotkey.chord(), Ordering::Release);
                 }
             }
+            // Forward only the normal live HUD. Sample data and placement
+            // previews stay in the local editor.
+            let live = self.active && self.config.enabled && !self.policy.testing();
+            self.game_bar
+                .publish(&self.config, if live { &self.tiles } else { &[] });
             let show = !self.tiles.is_empty() || self.signal != Severity::Normal;
             let mut status = Status {
                 hotkey: self.hotkey.bound(),
