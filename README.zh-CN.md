@@ -1,3 +1,5 @@
+<p align="center"><a href="README.md"><img src="docs/switch-en.svg" width="220" height="52" alt="Switch to English"></a></p>
+
 <p align="center"><img src="docs/batteryhub-cover.png" width="100%" alt="BatteryHub · Windows 无线外设电量监测工具"></p>
 <h1 align="center">BatteryHub</h1>
 
@@ -19,7 +21,7 @@
 </p>
 <!-- github-badges:end -->
 
-<p align="center"><strong>简体中文</strong> · <a href="README.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a> · <a href="https://bigtiger12688.github.io/BatteryHub/zh/badges.html" target="_blank" rel="noopener noreferrer" title="进入导航页，点击任意徽章会在新标签页打开">徽章导航 ↗</a></p>
+<p align="center"><a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a> · <a href="https://bigtiger12688.github.io/BatteryHub/zh/badges.html" target="_blank" rel="noopener noreferrer" title="进入导航页，点击任意徽章会在新标签页打开">徽章导航 ↗</a></p>
 
 <p align="center">
   <a href="https://bigtiger12688.github.io/BatteryHub/zh/download.html"><strong>⬇ 下载 Windows x64 版</strong></a> ·

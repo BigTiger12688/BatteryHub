@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="52" viewBox="0 0 220 52" lang="en">
+  <title>Switch to English</title>
+  <style>
+    svg { color: #fff }
+    .base { fill: #111 }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #111 }
+      .base { fill: #fff }
+    }
+  </style>
+  <rect class="base" x=".5" y=".5" width="219" height="51" rx="8" stroke="#888" stroke-opacity=".55"/>
+  <g fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#f35325" d="M15 24a11 11 0 0 1 9-9"/>
+    <path stroke="#81bc06" d="M28 15a11 11 0 0 1 9 9"/>
+    <path stroke="#05a6f0" d="M15 28a11 11 0 0 0 9 9"/>
+    <path stroke="#ffba08" d="M28 37a11 11 0 0 0 9-9"/>
+    <path stroke="currentColor" stroke-width="1.6" d="M15 26h22M26 15q-10 11 0 22 10-11 0-22Z"/>
+    <path stroke="currentColor" d="M189 26h15m-6-6 6 6-6 6"/>
+  </g>
+  <text x="113" y="32" fill="currentColor" text-anchor="middle" font-family="Segoe UI,Arial,Microsoft YaHei,PingFang SC,sans-serif" font-size="16" font-weight="600">Switch to English</text>
+</svg>

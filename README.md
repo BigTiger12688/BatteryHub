@@ -1,3 +1,5 @@
+<p align="center"><a href="README.zh-CN.md"><img src="docs/switch-zh-CN.svg" width="220" height="52" alt="切换到简体中文"></a></p>
+
 <p align="center"><img src="docs/batteryhub-cover.png" width="100%" alt="BatteryHub · Wireless battery monitor for Windows"></p>
 <h1 align="center">BatteryHub</h1>
 
@@ -19,7 +21,7 @@ Missing a model? Import a community profile or build one and share it with other
 </p>
 <!-- github-badges:end -->
 
-<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 Online docs</a> · <a href="https://bigtiger12688.github.io/BatteryHub/en/badges.html" target="_blank" rel="noopener noreferrer" title="Open the badge directory, where every link opens in a new tab">Badge links ↗</a></p>
+<p align="center"><a href="https://bigtiger12688.github.io/BatteryHub/">🌐 Online docs</a> · <a href="https://bigtiger12688.github.io/BatteryHub/en/badges.html" target="_blank" rel="noopener noreferrer" title="Open the badge directory, where every link opens in a new tab">Badge links ↗</a></p>
 
 <p align="center">
   <a href="https://bigtiger12688.github.io/BatteryHub/en/download.html"><strong>⬇ Download for Windows x64</strong></a> ·
