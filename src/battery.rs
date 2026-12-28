@@ -806,6 +806,7 @@ impl Source<'_> {
 
 #[derive(Default)]
 struct DeviceState {
+    bluetooth_route: Option<(&'static str, bool)>,
     parts: BTreeMap<String, Option<Reading>>,
     profile: Option<std::sync::Arc<calibration::Profile>>,
 }
@@ -962,10 +963,16 @@ impl Tracker {
         }
         let key = &d.key;
         let state = self.sessions.entry(key.clone()).or_default();
-        if state.profile.as_ref().is_some_and(|old| **old != *profile) {
+        // Do not debounce one transport against the last sample of another.
+        // Retain long-term calibration, but break the short-term trend.
+        let route = d.bluetooth_sources.as_ref().and_then(|s| s.route());
+        if state.bluetooth_route != route
+            || state.profile.as_ref().is_some_and(|old| **old != *profile)
+        {
             state.parts.clear();
             self.study.pause(key, true);
         }
+        state.bluetooth_route = route;
         state.profile = Some(profile.clone());
         // Protect near-empty gauge values even without a low bit. This is a
         // measurement safeguard, independent of the user's notification levels.

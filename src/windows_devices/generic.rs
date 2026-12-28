@@ -420,7 +420,9 @@ pub(super) fn scan(
         let kind = group.kind();
         if let Some(bt) = bluetooth.get_mut(&id) {
             bt.infer_kind(kind);
-            if !bt.allow_hid() {
+            // An ambiguous Windows property must not add a background GET.
+            // Explicit refresh may use the normal, traffic-gated fallback.
+            if !bt.allow_hid(monitor && traffic::manual_pending(std::time::Instant::now())) {
                 continue;
             }
         }
@@ -470,12 +472,13 @@ pub(super) fn scan(
             drop(scope);
             if let Some(value) = value {
                 let name = item.name();
-                bluetooth.remove(&id);
+                let bluetooth_sources = bluetooth.remove(&id).and_then(|g| g.sources(true));
                 let device = Device {
                     key,
                     kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
                     name,
                     via: if bt { "Bluetooth" } else { "HID" }.into(),
+                    bluetooth_sources,
                     percent: value.percent,
                     charging: value.charging,
                     batteries: value.batteries,

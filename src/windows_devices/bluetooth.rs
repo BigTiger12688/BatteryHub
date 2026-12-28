@@ -78,15 +78,192 @@ pub(super) struct Group {
     pub(super) broadcast_model: Option<u16>,
     pub(super) reception: super::Reception,
     pub(super) parts: Option<super::reception::Observed>,
-    // Prefer services explicitly connected over unknown, then disconnected.
-    battery: Option<(u8, u8, String)>,
+    // A container's connection flag is not evidence for either individual transport.
+    container_online: Option<bool>,
+    links: [Option<bool>; 2],
+    readings: Vec<Reading>,
+}
+
+#[derive(Clone)]
+struct Reading {
+    name: String,
+    source: Source,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+enum Transport {
+    Classic,
+    #[serde(rename = "BLE")]
+    Ble,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    transport: Transport,
+    hfp: bool,
+    online: Option<bool>,
+    level: u8,
+    selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BluetoothSources {
+    classic: Option<bool>,
+    ble: Option<bool>,
+    conflict: bool,
+    sources: Vec<Source>,
+}
+
+impl BluetoothSources {
+    pub(crate) fn route(&self) -> Option<(&'static str, bool)> {
+        self.sources.iter().find(|s| s.selected).map(|s| {
+            (
+                match s.transport {
+                    Transport::Classic => "Classic",
+                    Transport::Ble => "BLE",
+                },
+                s.hfp,
+            )
+        })
+    }
+}
+
+fn merge(status: &mut Option<bool>, next: Option<bool>) {
+    if let Some(live) = next {
+        *status = Some(live || status.unwrap_or(false));
+    }
 }
 
 impl Group {
+    fn node(
+        &mut self,
+        transport: Transport,
+        name: String,
+        online: Option<bool>,
+        kind: Option<&'static str>,
+    ) {
+        merge(&mut self.links[transport as usize], online);
+        self.classic |= transport == Transport::Classic;
+        self.ble |= transport == Transport::Ble;
+        self.main(name, online, kind);
+    }
+
+    fn candidate(
+        &mut self,
+        transport: Transport,
+        hfp: bool,
+        name: String,
+        online: Option<bool>,
+        level: u8,
+    ) {
+        if level <= 100 {
+            self.readings.push(Reading {
+                name,
+                source: Source {
+                    transport,
+                    hfp,
+                    online,
+                    level,
+                    selected: false,
+                },
+            });
+        }
+    }
+
+    // Decide only after enumeration. A service can be idle during audio playback.
+    // Never infer a transport from a sibling's container-wide flag.
+    fn rank(&self, r: &Source) -> u8 {
+        let link = self.links[r.transport as usize];
+        if r.level == 0 || link == Some(false) {
+            return 0;
+        }
+        match (r.online, link) {
+            (Some(true), _) => 3,
+            (_, Some(true)) => 2,
+            _ if self.classic != self.ble
+                && self.online.is_none()
+                && self.container_online == Some(true)
+                && r.online.is_none() =>
+            {
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    fn choice(&self) -> (Option<&Reading>, bool) {
+        let mut best = 0;
+        let mut winner: Option<&Reading> = None;
+        let mut conflict = false;
+        let connected = self.connected() == Some(true);
+        for r in &self.readings {
+            // A single unambiguous offline property can be shown as last known only.
+            let rank = if !connected {
+                match (r.source.level, r.source.online) {
+                    (0, _) => 0,
+                    (_, Some(true)) => 3,
+                    (_, None) => 2,
+                    _ => 1,
+                }
+            } else {
+                self.rank(&r.source)
+            };
+            if rank == 0 || rank < best {
+                continue;
+            }
+            if rank > best {
+                best = rank;
+                winner = Some(r);
+                conflict = false;
+            } else if let Some(other) = winner {
+                conflict |= other.source.level != r.source.level;
+                if (&r.source, &r.name) < (&other.source, &other.name) {
+                    winner = Some(r);
+                }
+            }
+        }
+        (winner.filter(|_| !conflict), conflict)
+    }
+
+    pub(super) fn sources(&self, override_active: bool) -> Option<BluetoothSources> {
+        if self.readings.is_empty() {
+            return None;
+        }
+        let (winner, conflict) = self.choice();
+        let active = !override_active && self.connected() == Some(true);
+        let mut sources: Vec<_> = self
+            .readings
+            .iter()
+            .map(|r| {
+                let mut s = r.source;
+                s.selected = active && winner.is_some_and(|w| std::ptr::eq(w, r));
+                s
+            })
+            .collect();
+        sources.sort();
+        Some(BluetoothSources {
+            classic: self.links[0],
+            ble: self.links[1],
+            conflict,
+            sources,
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn audio_fixture(name: &str, addr: u64, percent: u8) -> Self {
         let mut group = Self::default();
-        group.main(name.to_owned(), Some(true), Some("headset"));
+        group.node(
+            Transport::Classic,
+            name.to_owned(),
+            Some(true),
+            Some("headset"),
+        );
         group.classic_addr = Some(addr);
         group.reading(name.to_owned(), Some(true), percent);
         group
@@ -113,34 +290,27 @@ impl Group {
         }
     }
 
+    #[cfg(test)]
     fn reading(&mut self, name: String, online: Option<bool>, level: u8) {
-        // A zero in this generic Windows property is commonly an uninitialised
-        // field. Never raise an empty-battery alert from it.
-        if level > 100 {
-            return;
-        }
-        let rank = match (level, online) {
-            (0, _) => 0,
-            (_, Some(false)) => 1,
-            (_, None) => 2,
-            (_, Some(true)) => 3,
-        };
-        if self.battery.as_ref().is_none_or(|b| b.0 < rank) {
-            self.battery = Some((rank, level, name));
-        }
+        self.candidate(Transport::Classic, false, name, online, level);
     }
 
     pub(super) fn connected(&self) -> Option<bool> {
-        // HFP can be idle while A2DP is playing. The main BT node always wins.
-        self.online.or_else(|| match self.battery.as_ref()?.0 {
-            1 => Some(false),
-            3 => Some(true),
-            _ => None,
+        self.online.or(self.container_online).or_else(|| {
+            let mut status = None;
+            for r in &self.readings {
+                if r.source.level > 0 {
+                    merge(&mut status, r.source.online);
+                }
+            }
+            status
         })
     }
 
-    pub fn allow_hid(&self) -> bool {
-        self.connected() == Some(true) && self.battery.as_ref().is_none_or(|b| b.1 == 0)
+    pub fn allow_hid(&self, manual: bool) -> bool {
+        self.connected() == Some(true)
+            && self.choice().0.is_none()
+            && (manual || !self.readings.iter().any(|r| r.source.level > 0))
     }
 
     pub fn infer_kind(&mut self, kind: Option<&'static str>) {
@@ -158,23 +328,31 @@ impl Group {
             Some(false) => "offline",
             None => "unknown",
         };
-        let battery = match self.battery.as_ref() {
-            Some((_, 0, _)) => "unknown".into(),
-            Some((_, n, _)) => format!("{n}%"),
+        let (choice, conflict) = self.choice();
+        let battery = match choice {
+            None if conflict => "conflict".into(),
+            Some(r) => format!("{}%", r.source.level),
             None => "unavailable".into(),
         };
         format!(
-            "{link} {} {state}, cached battery {battery}",
-            self.kind.unwrap_or("other")
+            "{link} {} {state}, cached battery {battery}, sources {:?}",
+            self.kind.unwrap_or("other"),
+            self.sources(false)
         )
     }
 
     pub fn device(self, id: String) -> Option<Device> {
         let connected = self.connected().unwrap_or(false);
-        if self.battery.is_none() && self.parts.is_none() {
+        if self.readings.is_empty() && self.parts.is_none() {
             return None;
         }
-        let (_, level, fallback) = self.battery.unwrap_or_default();
+        let bluetooth_sources = self.sources(self.parts.is_some());
+        let (choice, _) = self.choice();
+        let level = choice.map_or(0, |r| r.source.level);
+        let fallback = choice
+            .or_else(|| self.readings.iter().min_by_key(|r| &r.name))
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
         let name = if !self.name.is_empty() {
             self.name
         } else if fallback.is_empty() {
@@ -204,6 +382,7 @@ impl Group {
             name,
             via: "Bluetooth".into(),
             connected,
+            bluetooth_sources,
             percent: base.percent,
             cached_property: !connected
                 && self.parts.is_none()
@@ -212,6 +391,14 @@ impl Group {
             batteries: base.batteries,
             ..Device::default()
         };
+        // A missing selection is not a data byte. Even a custom decoder
+        // that maps zero to a valid value cannot turn it into a measurement.
+        if level == 0 {
+            device.percent = -1;
+            device.charging = false;
+            device.batteries.clear();
+            device.cached_property = false;
+        }
         if let Some(parts) = self.parts {
             parts.value.apply(&mut device);
 
@@ -331,10 +518,21 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
         {
             group.services.push(service);
         }
+        let transport = if classic {
+            Transport::Classic
+        } else {
+            Transport::Ble
+        };
         let online = node
             .value::<1>(CONNECTED, DEVPROP_TYPE_BOOLEAN)
-            .or_else(|| node.value::<1>(DEVPKEY_DeviceContainer_IsConnected, DEVPROP_TYPE_BOOLEAN))
             .map(|[x]| x != 0);
+        if online.is_none() {
+            merge(
+                &mut group.container_online,
+                node.value::<1>(DEVPKEY_DeviceContainer_IsConnected, DEVPROP_TYPE_BOOLEAN)
+                    .map(|[x]| x != 0),
+            );
+        }
         if main
             && let Some((_, tail)) = instance.split_once("\\DEV_")
             && let Some(addr) = tail.get(..12).and_then(|s| u64::from_str_radix(s, 16).ok())
@@ -361,10 +559,25 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
                         .as_deref()
                         .and_then(category_kind)
                 });
-            group.main(name.clone(), online, kind);
+            group.node(
+                transport,
+                name.clone(),
+                if node.has_problem() {
+                    Some(false)
+                } else {
+                    online
+                },
+                kind,
+            );
         }
         if let Some([pct]) = level.filter(|_| !node.has_problem()) {
-            group.reading(name, online, pct);
+            group.candidate(
+                transport,
+                instance.starts_with("BTHENUM\\{0000111E-"),
+                name,
+                online,
+                pct,
+            );
         }
     }
     Some(groups)
@@ -380,7 +593,12 @@ mod tests {
             let mut g = Group::default();
             g.reading("Music Hands-Free AG".into(), Some(false), 47);
             for state in order {
-                g.main("Music".into(), Some(state), Some("headset"));
+                g.node(
+                    Transport::Classic,
+                    "Music".into(),
+                    Some(state),
+                    Some("headset"),
+                );
             }
             let d = g.device("id".into()).unwrap();
             assert_eq!(d.name, "Music");
@@ -392,11 +610,11 @@ mod tests {
     #[test]
     fn bt_disconnected_main_overrides_cached_services() {
         let mut g = Group::default();
-        g.main(String::new(), Some(false), None);
+        g.node(Transport::Classic, String::new(), Some(false), None);
         g.reading("Keys Stereo".into(), Some(true), 55);
         g.reading(String::new(), Some(false), 90);
         g.reading(String::new(), Some(true), 255);
-        assert!(!g.allow_hid());
+        assert!(!g.allow_hid(false));
         let d = g.device("id".into()).unwrap();
         assert_eq!(d.name, "Keys");
         assert_eq!(d.percent, 55);
@@ -413,7 +631,7 @@ mod tests {
                 } else {
                     ("Other", "phone")
                 };
-                group.main(name.into(), Some(connected), Some(kind));
+                group.node(Transport::Classic, name.into(), Some(connected), Some(kind));
             }
             assert_eq!(group.name, "Live");
             assert!(group.audio_target());
@@ -425,7 +643,12 @@ mod tests {
     fn offline_system_property_survives_normalization_without_becoming_live() {
         for level in [0, 3, 60, 100] {
             let mut g = Group::default();
-            g.main("test".into(), Some(false), Some("headset"));
+            g.node(
+                Transport::Classic,
+                "test".into(),
+                Some(false),
+                Some("headset"),
+            );
             g.reading("test".into(), Some(false), level);
             let d = g.device("offline-snapshot".into()).unwrap();
             let key = d.key.clone();
@@ -443,7 +666,12 @@ mod tests {
                 assert_eq!(m.status()["devices"][0]["low"], false);
             }
             let mut live = Group::default();
-            live.main("test".into(), Some(true), Some("headset"));
+            live.node(
+                Transport::Classic,
+                "test".into(),
+                Some(true),
+                Some("headset"),
+            );
             live.reading("test".into(), Some(true), 74);
             m.accept(
                 vec![live.device("offline-snapshot".into()).unwrap()],
@@ -465,6 +693,137 @@ mod tests {
         assert_eq!(g.device("id".into()).unwrap().percent, -1);
     }
 
+    fn dual(classic: Option<bool>, ble: Option<bool>, hfp: u8, le: u8, order: [u8; 4]) -> Group {
+        let mut g = Group::default();
+        for n in order {
+            match n {
+                0 => g.node(Transport::Classic, "Audio".into(), classic, Some("headset")),
+                1 => g.node(Transport::Ble, "LE".into(), ble, None),
+                2 => g.candidate(
+                    Transport::Classic,
+                    true,
+                    "Hands-Free".into(),
+                    Some(false),
+                    hfp,
+                ),
+                _ => g.candidate(Transport::Ble, false, "BLE".into(), ble, le),
+            }
+        }
+        g
+    }
+
+    #[test]
+    fn transport_arbitration_is_order_independent_in_both_directions() {
+        for a in 0..4 {
+            for b in 0..4 {
+                for c in 0..4 {
+                    if a == b || a == c || b == c {
+                        continue;
+                    }
+                    let order = [a, b, c, 6 - a - b - c];
+                    for (hfp, le) in [(90, 100), (9, 100), (90, 5), (100, 1), (1, 100), (50, 50)] {
+                        for (classic, ble, expected) in [(true, false, hfp), (false, true, le)] {
+                            let g = dual(Some(classic), Some(ble), hfp, le, order);
+                            assert!(!g.allow_hid(true));
+                            let d = g.device("test".into()).unwrap();
+                            assert!(d.live());
+                            assert_eq!(d.percent, i32::from(expected));
+                            let sources = d.bluetooth_sources.unwrap();
+                            assert_eq!(sources.sources.iter().filter(|s| s.selected).count(), 1);
+                            assert_eq!(sources.sources[0].selected, classic);
+                            assert!(!sources.conflict);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_equal_sources_wait_for_evidence_and_never_generate_periodic_io() {
+        let mut g = dual(Some(true), Some(true), 90, 100, [0, 1, 2, 3]);
+        // Both links up. A connected service wins over an idle sibling.
+        assert_eq!(g.clone().device("id".into()).unwrap().percent, 100);
+        g.readings[1].source.online = Some(false);
+        assert!(!g.allow_hid(false));
+        assert!(g.allow_hid(true));
+        let d = g.clone().device("id".into()).unwrap();
+        assert_eq!(d.percent, -1);
+        assert!(d.connected && !d.live());
+        assert!(d.bluetooth_sources.unwrap().conflict);
+        g.readings.reverse();
+        assert!(g.choice().0.is_none());
+        g.readings[0].source.level = 90;
+        assert_eq!(g.device("id".into()).unwrap().percent, 90);
+    }
+
+    #[test]
+    fn unknown_link_cannot_borrow_a_sibling_or_container_connection() {
+        let mut g = dual(Some(true), None, 0, 5, [3, 1, 2, 0]);
+        g.container_online = Some(true);
+        assert!(g.connected() == Some(true) && g.choice().0.is_none());
+        assert!(!g.allow_hid(false));
+        g.readings[0].source.online = Some(true);
+        assert_eq!(g.choice().0.unwrap().source.level, 5);
+        g.links[1] = Some(false);
+        assert!(g.choice().0.is_none());
+        let mut single = Group::default();
+        single.node(Transport::Ble, "Keys".into(), None, None);
+        single.container_online = Some(true);
+        single.candidate(Transport::Ble, false, "".into(), None, 51);
+        assert_eq!(single.device("test".into()).unwrap().percent, 51);
+    }
+
+    #[test]
+    fn handoff_never_promotes_old_properties_or_refreshes_the_last_gauge() {
+        let mut m = crate::monitor::Monitor::default();
+        let start = 1790000000;
+        let row = |a, b, h, l| {
+            dual(Some(a), Some(b), h, l, [3, 2, 0, 1])
+                .device("handoff".into())
+                .unwrap()
+        };
+        let first = row(true, false, 73, 100);
+        let key = first.key.clone();
+        m.accept(vec![first], start);
+        assert_eq!(m.minimum(), Some(73));
+        let old = m.history.last_sample(&key).unwrap().time;
+        for (i, d) in [
+            row(false, true, 5, 0),
+            row(false, true, 100, 0),
+            row(false, false, 5, 100),
+            row(true, false, 0, 5),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(m.accept(vec![d], start + 60 * (i as i64 + 1)).is_empty());
+            let d = &m.devices[0];
+            assert!(!d.live() && !d.charging && !d.full && !d.inferred_full);
+            assert_eq!(d.percent, 73);
+            assert_eq!(d.cached_at, Some(start));
+            assert_eq!(m.minimum(), None);
+            assert_eq!(m.history.last_sample(&key).unwrap().time, old);
+            assert_eq!(m.status()["devices"][0]["low"], false);
+        }
+        m.accept(vec![row(false, true, 100, 37)], start + 300);
+        assert_eq!(m.minimum(), Some(37));
+        m.accept(vec![row(true, false, 81, 1)], start + 360);
+        assert_eq!(m.minimum(), Some(81));
+    }
+
+    #[test]
+    fn sources_are_anonymous_and_independent_reports_take_precedence() {
+        let g = dual(Some(true), Some(false), 45, 100, [0, 1, 2, 3]);
+        let json = serde_json::to_string(&g.sources(true)).unwrap();
+        assert!(
+            !json.contains("Audio")
+                && !json.contains("Hands-Free")
+                && !json.contains("selected\":true")
+        );
+        assert!(json.contains("BLE") && json.contains("Classic"));
+        assert!(!g.summary().contains("Hands-Free"));
+    }
     #[test]
     fn classify_classic_and_ble_devices() {
         assert_eq!(class_kind(0x0540), Some("keyboard"));

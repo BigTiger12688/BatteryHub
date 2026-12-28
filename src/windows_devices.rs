@@ -23,6 +23,7 @@ pub fn enable_broadcasts() -> Option<impl Drop> {
     earbuds::enable_broadcasts();
     Some(apt)
 }
+pub use bluetooth::BluetoothSources;
 pub use reception::{Reception, Sample};
 pub use sessions::{pending_events, shutdown};
 pub(crate) mod spec;

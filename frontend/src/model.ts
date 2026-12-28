@@ -285,6 +285,12 @@ export type Device = {
   }
   hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
+  bluetoothSources?: {
+    classic: boolean | null
+    ble: boolean | null
+    conflict: boolean
+    sources: { transport: "Classic" | "BLE"; hfp: boolean; online: boolean | null; level: number; selected: boolean }[]
+  }
   reception?: Reception
   forecast?: Forecast
   key: string

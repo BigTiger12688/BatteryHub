@@ -99,6 +99,8 @@ impl DeviceIcon {
 pub struct Device {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reception: Option<windows_devices::Reception>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bluetooth_sources: Option<windows_devices::BluetoothSources>,
     pub key: String,
     pub name: String,
     pub via: String,
@@ -212,6 +214,7 @@ impl Default for Device {
             inferred_full: false,
             asleep: false,
             reception: None,
+            bluetooth_sources: None,
             cached_at: None,
             cached_property: false,
             replayed: false,

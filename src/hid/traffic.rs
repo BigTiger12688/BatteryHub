@@ -209,7 +209,7 @@ pub(crate) fn cadence(key: &str, d: Duration) {
 fn manual_active(now: Instant, last: Option<Instant>) -> bool {
     last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
 }
-pub(super) fn manual_pending(now: Instant) -> bool {
+pub(crate) fn manual_pending(now: Instant) -> bool {
     manual_active(now, state().manual)
 }
 pub fn manual_refresh() {

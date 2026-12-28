@@ -23,7 +23,7 @@ import { runtimeDuration, runtimeMetrics, runtimeValue } from "./RuntimeEstimate
 import { action, type Device, type Forecast } from "./model"
 import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
 import { cellName, formatReading } from "./reading"
-import { ReceptionInfo } from "./ReceptionInfo"
+import { BluetoothInfo, ReceptionInfo } from "./ReceptionInfo"
 import { copy } from "./clipboard"
 import { Feedback, ConfirmAction } from "./Feedback"
 import "./analysis.css"
@@ -433,6 +433,7 @@ export function Analysis({
                     </Tabs.List>
                   </Tabs.ListContainer>
                   <Tabs.Panel id="analysis">
+                    {!pinned && d.bluetoothSources && <BluetoothInfo d={d} />}
                     {d.reception && !pinned && <ReceptionInfo data={d.reception} kind={d.kind} part={series?.part} />}
                     {!s && forecast && <Prediction forecast={forecast} record={record} />}
                     {series && s && (

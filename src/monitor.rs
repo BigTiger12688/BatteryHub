@@ -1826,6 +1826,20 @@ impl Monitor {
                     },
                 );
                 retain.push(d);
+            } else if d.connected
+                && d.bluetooth_sources.is_some()
+                && d.percent < 0
+                && d.batteries.is_empty()
+            {
+                // Only reuse an actual timestamped observation, never the
+                // other transport's property or the current scan time.
+                let mut waiting = d;
+                if let Some(last) = self.last.get(&waiting.key)
+                    && last.time.is_some_and(|t| t <= now)
+                {
+                    last.restore(&mut waiting);
+                }
+                retain.push(waiting);
             } else if !d.connected {
                 if !d.radio_silent {
                     self.charge.forget(&d.key);

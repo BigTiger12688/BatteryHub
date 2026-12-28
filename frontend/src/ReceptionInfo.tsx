@@ -1,6 +1,6 @@
 import { Radio } from "lucide-react"
 import { dateLocale, localeCode, t } from "./i18n"
-import type { Reception } from "./model"
+import type { Device, Reception } from "./model"
 import { cellName } from "./reading"
 
 const states: Record<Reception["state"], string> = {
@@ -55,5 +55,37 @@ export function ReceptionInfo({ data, kind, part }: { data: Reception; kind: str
     ))}
     {part != null && !samples.length && data.samples.length > 0 &&
       <p className="mt-2 text-muted">{cellName(part, kind)} · {t("暂无读数")}</p>}
+  </section>
+}
+
+function linkState(state: boolean | null) {
+  return t(state == null ? "未知" : state ? "已连接" : "未连接")
+}
+
+export function BluetoothInfo({ d }: { d: Device }) {
+  const data = d.bluetoothSources
+  if (!data?.sources.length) return null
+  return <section className="rounded-xl bg-surface-secondary px-4 py-3 text-xs wrap-anywhere"
+    aria-label={t("蓝牙链路")} dir={["ar", "fa", "he"].includes(localeCode()) ? "rtl" : "ltr"}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="inline-flex items-center gap-2 text-sm"><Radio size={15} aria-hidden />{t("蓝牙链路")}</strong>
+      {data.conflict && <strong>{t("电量读数冲突")}</strong>}
+    </div>
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+      {(["Classic", "BLE"] as const).map(link => {
+        const state = link === "BLE" ? data.ble : data.classic
+        if (state == null && !data.sources.some(s => s.transport === link)) return null
+        return <span key={link}><bdi dir="ltr">{link}</bdi> · {linkState(state)}</span>
+      })}
+    </div>
+    {data.sources.map((s, i) => <div key={i}
+      className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-separator pt-2">
+      <span><bdi dir="ltr">{s.hfp ? "Classic · HFP" : s.transport}</bdi>
+        <span className="text-muted"> · {t("电量节点")} · {linkState(s.online)}</span></span>
+      <span className="flex flex-wrap gap-2">
+        <bdi className="tabular-nums">{s.level ? s.level.toLocaleString(dateLocale()) + "%" : t("暂无读数")}</bdi>
+        {s.selected && d.live ? <strong>{t("使用中")}</strong> : <span className="text-muted">{t("未使用")}</span>}
+      </span>
+    </div>)}
   </section>
 }
