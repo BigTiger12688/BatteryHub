@@ -2,6 +2,10 @@
 
 [简体中文](airpods-aap.md) · [User guide and troubleshooting](help.en.md#airpods-and-beats-battery-levels)
 
+Check the left earbud, right earbud and case on the dashboard. If one part has no fresh report, do not infer its charge from another. The tray list also shows available component readings.
+
+![Earbud and case readings in the tray](screenshots-en/hover.png)
+
 **Distribution recommendation**　Keep BLE broadcasts available without extra drivers. Detect AAP interfaces that Windows has already loaded. BatteryHub does not bundle, download or install these drivers. Leave Windows security settings in place and use broadcasts if a driver is blocked.
 
 This review covers public source code, release records and maintainer statements as of 2026-12-24. Signing information comes from the maintainers. We did not download binaries, verify binary signatures or install drivers on hardware for this review. Upstream tests cover only the equipment and applications identified by each project.

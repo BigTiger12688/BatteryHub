@@ -2,11 +2,15 @@
 
 <p align="center"><a href="devices.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/devices.html">🌐 Online docs</a></p>
 
+**Looking up a hardware ID? Start in Device library.** Enter the four-digit hexadecimal vendor and product IDs with a colon, for example `3547:0411`. The brand table is a named subset. The [full rules directory](../device-library/rules) also includes shared receivers and matches known only by ID. Check the interface, model and firmware before testing.
+
+![Search by name or hardware ID](screenshots-en/library.png)
+
 [Home](../README.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)
 
 The BatteryHub device index lists **547 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
 
-**Check the connection mode.** Switch to Bluetooth or receiver mode, wake the device and press `F5`. The last column links to the driver's matching rules. Hardware revisions, firmware and receivers may affect readings. The list is based on the drivers. Only some devices have been tested in person.
+**Check the connection mode.** Switch to Bluetooth or receiver mode, wake the device and press `F5`. The last column links to the driver's matching rules. Hardware revisions, firmware and receivers may affect readings. Check the library for additional matches. Only some devices have been tested in person.
 
 **Can’t find your model?** Try connecting it first. Windows Bluetooth or a standard battery interface may already supply a reading. For a USB receiver, try [automatic detection and a local AI client](custom-devices.en.md) under Custom devices.
 
@@ -104,6 +108,6 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 
 ## How we count
 
-Each entry has a name in the Rust drivers. Multiple interfaces, receivers or wired and wireless IDs for one model count once. Distinct generations, sizes and hardware variants have separate entries when the driver distinguishes them. Multiple models sharing a single label count as one entry.
+This table counts named models and variants. Multiple interfaces, receivers or wired and wireless IDs for one model count once. Distinct generations, sizes and hardware variants have separate entries when the rules distinguish them. Multiple models sharing a single label count as one entry.
 
 The count excludes unnamed devices covered by Bluetooth, HID++, XInput and other standard protocols, entries with hardware IDs only, external tools and user profiles. See the [driver index](development.en.md#driver-index) for the full range of protocols.

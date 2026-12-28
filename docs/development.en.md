@@ -2,6 +2,10 @@
 
 <p align="center"><a href="development.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/development.html">🌐 Online docs</a></p>
 
+**Isolate the reading from the display.** Communication and power separates requests, reports and cache hits. Battery analysis shows raw, calibrated and displayed readings and offers a CSV export. Quick view, Dynamic Island and the game overlay use the monitoring results. For a window issue, record the target resolution, display scaling and full-screen mode.
+
+![Communication counters](screenshots-en/energy.png)
+
 [Project home](../README.md) · [Help](help.en.md) · [FAQ](faq.en.md) · [Custom devices](custom-devices.en.md) · [Updates and signing](update.en.md)
 
 ## Command line
@@ -142,7 +146,7 @@ A “driver” in the [device library](../device-library/rules) usually means pr
 
 | Reading path | Requirements and checks |
 | --- | --- |
-| [HID and receivers](../src/hid/README.en.md) | The other 1,549 rules include vendor protocols and model mappings. Check the [Windows HID interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports), receiver, VID/PID and firmware. Some Keychron keyboards need firmware that answers battery queries. VGN rules read device reports directly. |
+| [HID and receivers](../src/hid/README.en.md) | The other 2,011 rules include vendor protocols and model mappings. Check the [Windows HID interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports), receiver, VID/PID and firmware. Some Keychron keyboards need firmware that answers battery queries. VGN rules read device reports directly. |
 | [`hidUsage`, `batteryClass`](../src/windows_devices/generic.rs) | Windows HID battery fields or the system battery class. The battery class rule only matches QCY H3 Pro (3654:4A55). |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows Bluetooth properties and [matching broadcasts](../src/windows_devices/earbuds.rs). Pair first and check for a percentage in Windows. |
 | [`rfcomm`](../src/windows_devices/rfcomm.rs) | Supported Galaxy Buds, Huawei, Motorola, Nothing, Sony, Soundcore and Marshall models need an authenticated Bluetooth Classic connection and matching services. Marshall also reads BLE battery data. [Windows Bluetooth sockets](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket) need no AAP bridge. |

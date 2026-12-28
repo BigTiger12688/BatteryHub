@@ -13,6 +13,8 @@
 
 **System battery.** On a Windows laptop, tablet or handheld with a built-in battery, the Dashboard shows the combined level reported by Windows. No profile is needed. The card shows **Charging** only when Windows reports active charging. At a charge limit such as 80%, it shows **Plugged in**. Time on external power does not count toward estimated time on battery.
 
+**Pick a view.** Hover over the tray icon or use Dynamic Island at your desk. Enable hold-to-view under Shortcuts for an occasional glance. In a game, limit the edge warning to your controller and headset. Changing cards, shortcuts or displays needs no pairing.
+
 ### Check battery levels from the taskbar
 
 Hover over the combined icon to see the list of devices in the tray. Click it for the Dashboard. Individual icons show details for their own devices. If an icon is missing, expand the hidden icons near the clock.
@@ -21,7 +23,7 @@ The combined icon uses the lowest valid online reading by default. Pick a prefer
 
 Closing the main window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose **Exit**.
 
-![Five tray icon states on light and dark taskbars](screenshots-en/tray.png)
+![Five tray icon states](screenshots-en/tray.png)
 
 ## Tray, taskbar and card design
 
@@ -212,7 +214,7 @@ Desktop cards show the device, the reason for the alert and the current reading.
 
 Each online battery is checked separately using the device’s alert settings. If the left earbud is charging at 3% and the right is in use at 5%, you still get a low battery alert for the right earbud. If several alerts fire at once, you see the most urgent one. Click the card to see all parts of the device.
 
-![Light and dark low battery and full charge notifications](screenshots-en/notifications.png)
+![Low battery and full charge notifications](screenshots-en/notifications.png)
 
 In Settings → Low battery alert, select a threshold or Fully charged, then click the monitor icon to send a sample desktop card. To keep alerts in Windows Notification Center, turn on Use Windows notifications under Settings → Monitoring and alerts.
 
@@ -431,6 +433,30 @@ Apps can use different calibration curves and refresh intervals. BatteryHub neve
 ### Why does the battery level go up when I’m not charging?
 
 A mouse’s voltage can recover at rest, raising the estimated charge. BatteryHub checks subsequent readings before accepting this kind of rise. Open the Sample log to compare readings and charging status before and after the change.
+
+### How can I keep battery levels on a second display during a game?
+
+Assign a hold shortcut under **Settings → Shortcuts**, then choose the secondary display and position. Holding the keys shows existing readings without polling again. Release to hide. For a persistent view use the game overlay. Quick view falls back to the primary display if the second display disconnects.
+
+### Why did Dynamic Island disappear in full screen, and where is the game overlay?
+
+Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
+
+### Why does a saved shortcut stop working during a game?
+
+Desktop shortcuts pause in full screen or Game mode. Hold-to-view still works. Game overlay bindings are registered only while Game mode and its overlay are both active. Choose a different combination if another app owns it. The second modifier is optional.
+
+### Can I limit the edge warning to a mouse and controller?
+
+Select just those devices in the edge warning settings under Game mode. Its device list is independent of the overlay list. The bar shows the most urgent eligible warning and excludes muted devices. Choose the display, edge, position and color separately.
+
+### Why is my PC plugged in but not charging?
+
+Windows reports external power and active charging separately. Battery protection, a charge limit or temperature management can pause charging. Check Windows and the manufacturer’s limits. BatteryHub charge targets only trigger reminders.
+
+### Why won’t a device profile import my card design?
+
+Device profiles describe how to read data. Cards, tray icons and taskbar designs control appearance. Export from the design page, then import on the matching page. Review images, text and icons for personal information before sharing.
 
 ### Why can I use my mouse or keyboard but see no battery level?
 

@@ -86,12 +86,12 @@ export function metadata(base, repo, id, lang) {
   const title = home ? heading : heading + " · BatteryHub"
   const url = base + canonical(lang, id)
   const image = base + preview(lang)
-  const alt = zh ? "BatteryHub 托盘列表显示键盘、鼠标、耳机、双麦克风和手柄电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds, two microphones and a gamepad"
+  const alt = zh ? "BatteryHub 托盘列表显示键盘、鼠标、左右耳和充电盒电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds and charging case"
   const tags = {
     "og:site_name": "BatteryHub", "og:type": home ? "website" : "article",
     "og:title": title, "og:description": description, "og:url": url,
     "og:locale": zh ? "zh_CN" : "en_US", "og:locale:alternate": zh ? "en_US" : "zh_CN",
-    "og:image": image, "og:image:type": "image/png", "og:image:width": "3840", "og:image:height": "1920", "og:image:alt": alt,
+    "og:image": image, "og:image:type": "image/png", "og:image:width": "2560", "og:image:height": "1280", "og:image:alt": alt,
     "twitter:card": "summary_large_image", "twitter:title": title, "twitter:description": description,
     "twitter:image": image, "twitter:image:alt": alt,
   }

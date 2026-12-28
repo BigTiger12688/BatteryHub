@@ -2,6 +2,10 @@
 
 Each device stores queries, retry timing and response layouts in [its own rule file](../../device-library/rules). In the [Q10 Max receiver rule](../../device-library/rules/3434-D030.json), `config.endpoints` selects the interface and paired device, and `templates` defines how to request and read levels. Edits are personal overrides. Reset a rule to use the supplied values again.
 
+**Check the path first.** Look up the model and hardware ID in Device library, then confirm the connection and interface. Communication and power separates polling, incoming reports and cache hits. USB capture can compare both directions. Check the report ID and trailing zero bytes. Do not replay commands intended for another product.
+
+![Complete HID reports](../../docs/screenshots-en/usb-capture.png)
+
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/drivers.html">🌐 Online docs</a></p>
 
 The Rust drivers in this directory are based on the [upstream device protocols and device tables](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). The protocol notes, device IDs and some test data were compiled by krisgfx9 and community contributors. See the [upstream credits and individual protocol files](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits) for attribution. This port uses the repository’s [GPL-3.0-or-later](../../LICENSE) license.

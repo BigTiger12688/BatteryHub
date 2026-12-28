@@ -2,13 +2,9 @@
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
-  This is an independently maintained Rust port of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a>, originally created by <a href="https://github.com/krisgfx9">krisgfx9</a> and developed with <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">community contributors</a>.
-</p>
-
-<p align="center">
-  See which Bluetooth or 2.4 GHz device needs charging right from the Windows tray.<br>
-  Find your device among <strong>1,500+ editable rules</strong>, see why the battery level changed and check how much time you have left.<br>
-  <strong>Can’t find your model? Import a community profile or create and share your own.</strong>
+Monitor Bluetooth devices, 2.4 GHz receivers and your PC battery together on Windows.<br>
+<strong>500+ models and variants · 2,000+ editable rules · 26 languages</strong><br>
+Missing a model? Import a community profile or build one and share it with other owners.
 </p>
 
 <!-- github-badges:start -->
@@ -24,10 +20,6 @@
 <!-- github-badges:end -->
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 Online docs</a> · <a href="https://bigtiger12688.github.io/BatteryHub/en/badges.html" target="_blank" rel="noopener noreferrer" title="Open the badge directory, where every link opens in a new tab">Badge links ↗</a></p>
-
-<p align="center">
-  <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> · <a href="src/lang/README.en.md">26 languages</a> · Free and open source
-</p>
 
 <p align="center">
   <a href="https://bigtiger12688.github.io/BatteryHub/en/download.html"><strong>⬇ Download for Windows x64</strong></a> ·
@@ -47,188 +39,170 @@
 </p>
 <!-- microsoft-store:end -->
 
-<p align="center">
-  <a href="docs/social.png"><img src="docs/social.png" width="100%" alt="BatteryHub tray popup showing battery levels for wireless devices and their individual parts"></a>
-</p>
+[📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 Device requests & fixes](https://github.com/users/BigTiger12688/projects/3) · [🔎 Find a device](docs/devices.en.md) · [💡 FAQ](docs/faq.en.md)
 
-<p align="center">
-  <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
-</p>
+![Tray popup with component readings](docs/social.png)
+
+![Device dashboard](docs/social-main.png)
 
 ## 🌟 Highlights
 
-| Feature | What you can do |
+A rule can cover several models, and one model can have multiple revisions. Screens show the default Snow theme and sample data. Actual readings depend on hardware, firmware and connection.
+
+| What would you like to do? | Illustrated guide |
 | --- | --- |
-| 🗂️ **Editable device library** | Search 1,500+ rules by name or VID:PID. Adjust how a device is recognized and how its battery is read. Export one profile or restore the original. |
-| 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
-| 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
-| 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
-| 🎨 **Card designer and 50 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
-| 🎮 **Game mode** | Keep monitoring with pop-ups paused. See a low-battery strip, check levels on demand or opt into a quiet sound. |
-| ⌨️ **Hold to check batteries** | Choose a screen and position in **Settings → Keyboard shortcuts**. Hold the keys to see your devices. Release to hide the list. Clicks pass through to the app underneath. |
-| 💊 **Dynamic Island** | Check batteries at the edge of your screen. Keep the island visible, tuck it away, show alerts only, or keep it in view while a selected device is low or charging. |
-| 🔊 **Alert sounds** | Choose built-in or imported sounds for each device and mode, or mute individual devices. |
-| 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
-| 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
-| 📈 **[History and runtime](#-alerts-and-battery-life)** | Compare discharge curves over up to 30 days. Once the estimate has enough evidence, check time remaining on the Dashboard and in the tray panel. |
-| 🔔 **Per-device alerts** | Adjust three low battery thresholds, set a charge target or get a warning when estimated runtime falls below eight hours. |
-| 🔌 **Live USB capture** | Inspect outgoing queries and incoming reports side by side in the log. Send an exact HID report on a compatible channel with or without capture running. |
-| 🌐 **[26 languages](src/lang/README.en.md) and light or dark themes** | Switch languages in Settings. [View the Chinese interface](docs/dashboard.png). Monitoring, history and help work offline without an account. |
+| Custom devices & sharing | [Find a profile or build your own](https://github.com/BigTiger12688/BatteryHub/wiki/Profiles-en) |
+| Game mode, Dynamic Island & shortcuts | [Keep low battery warnings at the edge of the game](https://github.com/BigTiger12688/BatteryHub/wiki/Play-en) |
+| Cards, tray & taskbar | [Build a card that changes with the battery](https://github.com/BigTiger12688/BatteryHub/wiki/Design-en) |
+| Readings, history & power | [Every battery on one dashboard](https://github.com/BigTiger12688/BatteryHub/wiki/Power-en) |
+| Alerts, sound & preferences | [Set alert levels and charge targets](https://github.com/BigTiger12688/BatteryHub/wiki/Alerts-en) |
+| Detection, updates & help | [Diagnose detection problems](https://github.com/BigTiger12688/BatteryHub/wiki/Support-en) |
 
-## 🗂️ Inside the device library
+**🍃 Power-aware monitoring** favors device reports and reduces unnecessary idle polling. Low batteries, charging and reconnections have their own handling.
 
-**The device rules that used to be hard-coded in BatteryHub now ship as editable JSON files.** The library updates independently of the app. Use the same editor for a bundled rule and your own profile.
+### 🧩 Find a profile or build your own
 
-1. **Find your receiver.** Search by model or VID:PID in **Device library**. Personal rules appear first. If several models share an ID, check the interface and hardware revision.
-2. **Adjust the rule.** Start with the name, icon and parts. Depending on the protocol, you can also edit query bytes, battery fields, charging flags, calibration and polling intervals. For example, if a firmware revision moves the charging flag, edit the field and check it by plugging and unplugging the charger.
-3. **Keep or share it.** Copy, export or share the current rule as a single file. You can reset a bundled rule or restore one you removed.
+Search **2,000+ editable rules** by name, brand or a receiver ID such as `3547:0411`. Several revisions can share an ID. Check the model and connection before applying a match. Personal rules appear first, with actions to edit, share, export, copy or delete them.
 
-Click any screenshot below to enlarge it. Battery levels, runtime estimates and communication statistics are examples.
+![Find a profile or build your own](docs/screenshots-en/library.png)
 
-<p align="center">
-  <a href="docs/screenshots-en/library.png"><img src="docs/screenshots-en/library.png" width="49%" alt="Device library with personal rules first and search by model or VID:PID"></a>
-  <a href="docs/screenshots-en/rule-editor-dark.png"><img src="docs/screenshots-en/rule-editor-dark.png" width="49%" alt="Rule editor with query bytes, component name, battery offset and status flags"></a>
-</p>
+### 🤝 Share the work with owners of the same device
 
-### 🍃 See how often BatteryHub contacts your device
+Open [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell) from Custom devices. Download a matching JSON file, import it and review the hardware, reports and queries before testing. To contribute, choose **Share** in the library, attach your export and describe what you tested.
 
-Open **Device details → Communication and power** to compare active queries, incoming reports, cache use and failed reads over the last 24 hours. A possible wake-up means activity followed a query. Moving the device can produce the same pattern.
+![Share the work with owners of the same device](docs/screenshots-en/custom-devices.png)
 
-Idle polling reduction is on by default. After five minutes without mouse or keyboard input, eligible devices get fewer active queries. A mouse can stay on its idle schedule while another device charges. Choose adaptive, fixed or normal polling for supported rules. Compare discharge rates under similar workloads once enough history is available.
+### 🏝️ Dynamic Island brings changes into view
 
-<p align="center">
-  <a href="docs/screenshots-en/power-policy.png"><img src="docs/screenshots-en/power-policy.png" width="49%" alt="Idle polling policy and minimum interval for one device"></a>
-  <a href="docs/screenshots-en/energy-dark.png"><img src="docs/screenshots-en/energy-dark.png" width="49%" alt="Communication and power showing queries, device reports, cache reads and possible wakes over 24 hours"></a>
-</p>
+Place the island on a display edge. Keep it visible, tuck it away, show it while charging or low, or show only alerts. Expand it on hover or click, or let clicks pass through. Choose which reconnection, charging and low battery events to show. It hides in full screen.
 
-### 🔌 USB capture · Match requests with replies
+![Dynamic Island brings changes into view](docs/screenshots-en/island.png)
 
-Open **USB capture** and follow the USBPcap setup prompt for live capture. Select a device to watch matching vendor HID traffic in both directions. Stop manually or use a timer. The log keeps the latest 1,000 matching reports. Sending is separate. Enter the complete report, including any report ID and trailing zeros. BatteryHub never pads, trims or splits it. Only send commands you understand, as they can change device settings.
+### 🎮 Keep low battery warnings at the edge of the game
 
-<p align="center">
-  <a href="docs/screenshots-en/usb-capture.png"><img src="docs/screenshots-en/usb-capture.png" width="100%" alt="USB capture with incoming and outgoing 64-byte HID reports and the send panel below"></a>
-</p>
+Check your mouse, headset and controller before a match. Switch Game mode on manually or let it follow the foreground full-screen app. Choose a display, overlay style and which devices can trigger an edge warning. Adjust the edge, color and thickness. Pop-ups and update checks pause during play. Only the most urgent outstanding alert returns afterward. Borderless mode works best because exclusive full screen can hide overlays.
 
-This example replays two pairs of 64-byte HID reports. A solid line marks a request from the PC and a dashed line marks the device’s reply. Use the arrow beside a request to load it into the send panel. Review the bytes before you click **Send**.
+![Keep low battery warnings at the edge of the game](docs/screenshots-en/game.png)
 
-## 🧩 Custom devices and community profiles
+### ⌨️ Hold a shortcut to check every battery
 
-**Set it up once. Share it with anyone who owns the same model.** A profile is a small JSON file that tells BatteryHub how to read a device’s battery. You can try it without rebuilding or reinstalling the app.
+Assign a shortcut for quick view in **Settings → Shortcuts**, then pick a display and position. Hold to show the list and release to hide it. Clicks pass through, even during play. Desktop shortcuts pause in games and full screen. The game overlay has a separate binding.
 
-### Find a profile for your model
+![Hold a shortcut to check every battery](docs/screenshots-en/keys.png)
 
-1. Search [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell) for your model. Check the receiver revision and connection type, then download the attached `.json` file.
-2. Go to **Device library → Import profile → Choose file**. Select **Validate and import**, review any device queries, then choose **Save and test**.
-3. Compare the readings with the device or vendor app as the battery level and charging state change. Enable monitoring once they match.
+### 🎨 Build a card that changes with the battery
 
-For example, this [Hollyland LARK A2 profile](https://github.com/BigTiger12688/BatteryHub/discussions/1) tracks a single microphone. Even with the same model name, different receivers or firmware can require different profiles.
+Design the dashboard, tray popup and hover details separately. Arrange icons, labels, gauges, component readings and runtime. Switch designs by charge range or device state. Trace an outline from an image, upload a background and layer pictures, GIFs, SVGs or dividers. Export and import tray, taskbar and card designs separately.
 
-### Create a profile for an unlisted device
+![Build a card that changes with the battery](docs/screenshots-en/studio.png)
 
-If your USB device or receiver reports battery data, select it in **Custom devices** and choose **Auto-detect → Copy prompt**. Keep BatteryHub open and give the prompt to an AI client that can run commands on your PC. It can capture traffic from the vendor app, identify battery fields, build a candidate profile and check it against live readings.
+### 🔎 See why the percentage changed
 
-> [!TIP]
-> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+Open **Battery analysis** from a device to compare the raw report, voltage calibration and displayed level. Inspect samples for voltage, charging state and the reason behind each reading. BatteryHub learns reporting intervals, jumps and charge patterns locally for each battery. Voltage calibration needs a matching curve and valid data. A device reporting bars still has limited precision.
 
-[Capture device reports with AI](docs/custom-devices.en.md#let-ai-capture-device-reports) · [Configure fields manually](docs/custom-devices.en.md#choose-parts-for-a-real-device) · [What if the vendor app shows no battery level?](docs/help.en.md#no-battery-level-in-the-manufacturers-app)
+![See why the percentage changed](docs/screenshots-en/analysis.png)
 
-You can also select **Request device support**. Review the model and interface details before opening the GitHub draft. When you receive a profile, return to this window and select **Try a proposed profile** to test it on your device.
+### 🍃 Reduce polling and inspect device traffic
 
-<p align="center">
-  <a href="docs/screenshots-en/custom-devices.png"><img src="docs/screenshots-en/custom-devices.png" width="49%" alt="Custom devices with auto-detection, profile import and support requests"></a>
-  <a href="docs/screenshots-en/device-request-dark.png"><img src="docs/screenshots-en/device-request-dark.png" width="49%" alt="Review the detected model, VID:PID and HID interfaces before requesting support"></a>
-</p>
+BatteryHub uses device reports and system events where available. Devices that need polling are scheduled by state to avoid unnecessary interface opens. **Communication and power** separates requests, incoming reports, cache hits, failures and skipped polls. Usage also affects drain, so two measured rates alone cannot prove a power saving.
 
-### Share a profile you’ve tested
+![Reduce polling and inspect device traffic](docs/screenshots-en/energy.png)
 
-Open **Device library → My rules** and remove personal names and private device identifiers. Select **Share** to copy a single profile and open a GitHub draft. Press **Ctrl+V** in the attachment field or drag in the exported JSON file. Mention the parts and firmware you tested, then publish.
+## 🔋 Everyday monitoring and alerts
 
-[Share your profile →](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell) · [Import and sharing guide](docs/custom-devices.en.md#community-profiles)
+### 🔋 Every battery on one dashboard
 
-### Build your own · Keyboard and mouse / Four microphones
+Search by name or filter by connection, sleep and offline state. See both earbuds and the case, or individual microphone transmitters, when the device reports them. Check **Last known** and the timestamp when a current reading is unavailable. Stale values never compete for the lowest live tray reading.
 
-Under **Custom devices → Build your own**, add **one to eight parts** to a receiver. Name and reorder them, then configure battery and status fields for each one. BatteryHub can combine separate reports for charge level and charging state. The tray shows the lowest valid reading among online parts.
+![Every battery on one dashboard](docs/screenshots-en/dashboard.png)
 
-<p align="center">
-  <a href="docs/screenshots-en/custom.png"><img src="docs/screenshots-en/custom.png" width="49%" alt="Light mode with Other selected and separate batteries named Keyboard and Mouse" title="Build your own · Keyboard and mouse"></a>
-  <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Dark mode with battery levels for four wireless microphones, TX1 through TX4" title="Build your own · Four wireless microphones"></a>
-</p>
+### 💻 Include your Windows PC’s own battery
 
-Explore the [keyboard and mouse example](docs/custom-device.multi-report.json) or the [LARK A2 PC receiver profile](docs/custom-device.lark-a2.json). Importing a profile and replaying samples send no commands to the device. Review any queries before testing on hardware.
+When Windows reports a system battery, laptops, tablets and handheld PCs appear automatically. A charging limit can leave a PC plugged in without charging. Those states are shown separately. Multiple internal batteries use the Windows aggregate.
 
-## 🔍 Battery analysis, adaptive learning and smart calibration
+![Include your Windows PC’s own battery](docs/screenshots-en/host.png)
 
-**How can a mouse jump from 65% to 70% without charging?** Look at the 06:00:35 sample below. The mouse kept reporting 65%, but its voltage briefly rose from 3.960 V to 3.980 V. On this model’s calibration curve, that translates to 70%. BatteryHub kept showing **65%**. Five seconds later, the voltage was back to 3.960 V.
+### 📊 Trace a charge through your history
 
-| Feature | How it works |
-| --- | --- |
-| 🧠 **Adaptive learning** | BatteryHub learns how often each battery reports, how much the reading usually changes and how fast it charges or drains. It keeps these patterns on your PC, tracking each earbud separately when both report their levels. |
-| 🎯 **Smart calibration** | When a matching curve and a valid voltage reading are available, BatteryHub can estimate the charge from voltage. It checks fresh samples before accepting a rebound and gives direct low readings priority. |
-| 🔍 **Battery analysis** | Compare the raw level, voltage estimate and displayed percentage side by side. Select a sample to see the voltage, charging status and why BatteryHub chose that reading. |
-| ⏳ **[Estimated runtime](#-alerts-and-battery-life)** | Check remaining time on the Dashboard and in the tray panel. Battery history can also estimate full-charge runtime or when you usually recharge. |
+Follow charging sessions, drain rates and gaps in the timeline. With enough evidence, see remaining time on the dashboard and in the tray, and estimates such as full-charge runtime in history. Estimates stay hidden when evidence is insufficient. Battery health requires reported design and full-charge capacities.
 
-<p align="center">
-  <a href="docs/screenshots-en/analysis.png"><img src="docs/screenshots-en/analysis.png" width="49%" alt="Battery analysis in light mode showing a raw level of 65%, a voltage estimate of 70%, a displayed level of 65% and learned patterns"></a>
-  <a href="docs/screenshots-en/analysis-log-dark.png"><img src="docs/screenshots-en/analysis-log-dark.png" width="49%" alt="Sample log in dark mode showing voltage rising to 3980 mV at 06:00:35 and returning to 3960 mV five seconds later"></a>
-</p>
+![Trace a charge through your history](docs/screenshots-en/history.png)
 
-The screenshots illustrate a voltage rebound from a [replay test](src/battery/smoothing_tests.rs). While charging, BatteryHub never adds percentage points just because time has passed. Even at 100%, it checks whether charging has actually stopped.
+### 🖱️ One tray icon or one per device
 
-**Check your own readings**　Right-click a device card and choose **Battery analysis → Sample log**. Filter the log to show only changes or export your samples as CSV.
+Follow the lowest live reading or pin a device to a single icon. In per-device mode, pick digits, rings, batteries or device icons. Hover for a list, click for the dashboard and right-click for quick actions. Missing readings and offline states are distinct from a low battery.
 
-[Why does the level differ from the manufacturer’s app?](docs/faq.en.md#why-does-the-battery-level-differ-from-the-manufacturers-app) · [Why does the level rise without charging?](docs/faq.en.md#why-does-the-battery-level-go-up-when-im-not-charging)
+![One tray icon or one per device](docs/screenshots-en/system-icons.png)
 
-## 🖥️ Which device needs charging?
+![Tray states](docs/screenshots-en/tray.png)
 
-<p align="center">
-  <a href="docs/screenshots-en/dashboard.png"><img src="docs/screenshots-en/dashboard.png" width="49%" alt="Light dashboard with six devices"></a>
-  <a href="docs/screenshots-en/dashboard-dark.png"><img src="docs/screenshots-en/dashboard-dark.png" width="49%" alt="Dark dashboard with one microphone at 96% and the other offline"></a>
-</p>
+### 🖥️ Arrange devices across displays
 
-In the tray example below, both microphones are online. TX1 has **18%** left and TX2 has **96%**. The icon reflects the lower reading. Hover to see which one needs charging first.
+In **Settings → Tray → Taskbar and displays**, choose the tray, the taskbar or both. Drag individual icons between screens, drop onto a taskbar to dock, or onto the desktop to float. Placement follows the work area and display scaling.
 
-<p align="center">
-  <a href="docs/screenshots-en/hover.png"><img src="docs/screenshots-en/hover.png" width="40%" alt="Tray list with separate earbud and microphone readings"></a>
-  <a href="docs/screenshots-en/hover-dark.png"><img src="docs/screenshots-en/hover-dark.png" width="40%" alt="Dark tray list showing offline devices last"></a>
-</p>
+![Arrange devices across displays](docs/screenshots-en/taskbar.png)
 
-### Reading the tray icon
+### 🔔 Set alert levels and charge targets
 
-The default classic icon changes with the battery level. The five states below are normal, low, critical, almost empty and no reading. Each group pairs an enlarged view with a 16-pixel icon.
+Set three warning levels. Each device can inherit the defaults, use its own thresholds or stay muted. Full-charge and custom target alerts are separate. A target only notifies you and cannot stop charging. Choose BatteryHub cards or Windows notifications.
 
-![Five battery icon states on light and dark taskbars](docs/screenshots-en/tray.png)
+![Set alert levels and charge targets](docs/screenshots-en/levels.png)
 
-In **Settings → Tray**, choose **Tray icons** for icon count and style, **Taskbar and displays** to design and position taskbar icons, or **Visibility** to manage hover, pinning and icon visibility.
+![Low and full notifications](docs/screenshots-en/notifications.png)
 
-In **Device settings**, click **Configure device** and select **Tray only**, **Taskbar only**, **Both** or **Use defaults** beside each device. Changes apply immediately. For example, set your mouse and keyboard to Taskbar only, drag the keyboard to your second display's taskbar and choose Tray only for your microphone.
+### 🔊 Recognize a device by its sound
 
-- Open **Tray appearance** or **Taskbar appearance**, then choose **Design tray icon** or **Design taskbar icon**. Drag in a device symbol, reading, progress bar, text or picture. Resize layers with their corner handles and edit colors and fonts independently. PNG, JPEG and WebP imports store only resized pixels. Resetting one design preserves the other design and the position. If you started from device details, choose **Apply to details**, then save the device.
-- In **Position and size**, the map under **Taskbar position** follows your display layout. Click a screen to use its taskbar. Drag onto the strip to dock or into the screen to float. Nudge with the arrow keys, hold Shift for larger steps or press Esc to cancel a drag. You can set a position while a device is asleep.
-- **Taskbar** icons move independently. Drop an icon in a free taskbar area to dock it or on the desktop to float it. Click for device details, or right-click for its icon settings and display selector. BatteryHub avoids detected controls without moving shell buttons. When a taskbar is unavailable, full or refuses embedding, the icon floats temporarily. Disconnecting a display temporarily moves its devices to the primary display.
-- **Single icon** combines all tray devices and shows the lowest available charge. Pick a preferred **Battery source** to display it whenever its reading is available. Hover to see the list or click for the overview. Use **Design combined icon** to edit its canvas.
-- **One per device** gives each tray device its own reading and hover details. To change just the keyboard, click its icon in the settings panel or select it by name under **Choose a device**. Switch devices under **Editing**. **Design shared style** applies only to devices using that style. Switching to a single icon preserves these designs.
-- **Show device icons outside overflow** is on by default. If Windows keeps any BatteryHub icons in the overflow menu, drag them into the notification area. If all devices leave the tray, one entry remains for the application menu.
-- **Disconnected and sleeping devices** keep their icons by default. Set each state in **Visibility** or override either setting under **Sleep and offline** for an individual device. The original placement returns when it reconnects or wakes.
+Use separate sounds and volumes for desktop and game mode. Choose a built-in sound or import audio for each device and alert state. Set repeats and spacing. One alert lasts at most eight seconds, including gaps.
 
-### Customize one device card
+![Recognize a device by its sound](docs/screenshots-en/sound.png)
 
-1. Right-click a Dashboard card and choose **Design this card**. You can also open **Settings → Card designer**, choose **Dashboard**, **Tray popup** or **Hover details**, then **Specific device**. In **All devices**, the selected device supplies sample readings for your shared design.
-2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag a corner to resize a layer. On a **Cells** layer, choose **Split by component** to position each earbud, the case or each microphone independently.
-3. Click an empty area of the canvas and choose **Shape → Image outline**. Select a PNG, WebP, JPEG or SVG file to shape the card while keeping its colors. Choose **Use image as background** to show the original picture or **Upload background image** to fill the outline with a different picture.
-4. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
-5. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
+### 🌨️ Start with Snow and choose your own palette
 
-### Reusing designs, alert sounds and game mode
+Choose from **50 themes**, motion preferences and **26 interface languages**. Screens here use the default Snow theme. USB capture keeps its own high-contrast colors to distinguish traffic directions.
 
-**Copy from…** can start from a built-in or shared design, another device or a single condition. New battery ranges and states start with the default design. Try adding a 0–15% range for the keyboard and changing the reading’s color. To reuse the whole set, choose **Include all conditions** on the destination’s default design. Cards can be copied between Dashboard, Tray popup and Hover details. Icons can be copied between the tray and taskbar. The destination keeps its readings, display and alert settings.
+![Start with Snow and choose your own palette](docs/screenshots-en/themes.png)
 
-Use **Export style** to share tray, taskbar and card designs. Card styles include the original images you selected, even a temporarily hidden background. Before sharing, check these images and any metadata they contain.
+### 🧰 Tune a single device
 
-**Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites. Use **Interface motion** to follow Windows, reduce motion or disable it. USB capture stays black and green.
+Open a device card to rename it, set its order and icon, change placement, or tune alerts. Mute just that device to keep its readings visible. Hiding also pauses its alerts.
 
-**Settings → Alert sounds** provides separate default sounds and volume controls for normal and game modes. Each device can be muted, use one of six built-in sounds or use **Import and use** to assign a file. BatteryHub keeps a complete copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds` so you can move the original file.
+![Tune a single device](docs/screenshots-en/detail.png)
 
-**Game mode** is in the sidebar, just below **Dashboard**. It is off by default. Automatic mode also detects full-screen videos. BatteryHub stops all pop-ups, hover details and automatic update checks during a game. A small strip at the screen edge signals low batteries. You can enable in-game sounds or a click-through overlay, choose a shortcut and monitor, reduce polling and check battery changes for the session. The desktop layout returns afterwards and at most one pending alert is shown, the most urgent one that still applies.
+## 🧩 Add more devices
+
+### 🧠 Use your own AI client
+
+Select a USB receiver and choose **Auto-detect**. Give the connection instructions to a local AI client that can run commands. It can collect reports, compare states, propose a profile and replay samples. The practice workspace lets you combine components without hardware. Always compare against the actual device before enabling a candidate.
+
+![Use your own AI client](docs/screenshots-en/custom.png)
+
+Custom setup can involve capturing device traffic. Start with AI assistance if you are unsure.
+
+### 📝 Adjust a rule without rebuilding it
+
+Open a rule to change its name, icon and polling interval. If the device already reports changes on its own, keep those reports enabled. Shorter intervals can cost battery life.
+
+![Adjust a rule without rebuilding it](docs/screenshots-en/editor.png)
+
+### 🛠️ Edit queries and component mappings
+
+Choose **Edit → Advanced** in the library. Adjust queries, report matches, fields, component names and polling. Combine up to eight batteries from earbuds, microphones, keyboards, mice or other equipment. Preserve bars or named states when those are all the device reports. Save a personal rule and test it before enabling it.
+
+![Edit queries and component mappings](docs/screenshots-en/rule-editor.png)
+
+### 🔌 Inspect USB requests and replies
+
+Install the optional USBPcap component and select a device to inspect HID reports live. Stop manually or use a timer. Sending a complete report on a supported channel is independent of capturing. Check the report ID, length and zero bytes. Unknown commands can change device settings.
+
+![Inspect USB requests and replies](docs/screenshots-en/usb-capture.png)
+
+### 🙋 Request support for a device
+
+Open **Request device support** in Custom devices. Confirm the model, connection and interface details and remove personal information before posting. When a candidate is available, import it, test it and report your result in the original issue so different revisions can be checked.
+
+![Request support for a device](docs/screenshots-en/device-request.png)
+
+[Custom device guide](docs/custom-devices.en.md) · [AI client](docs/ai.en.md) · [Earbuds and AAP](docs/airpods-aap.en.md) · [Wireless microphone example](docs/lark-a2.en.md)
 
 ## 🚀 Getting started
 
@@ -246,14 +220,25 @@ Install from Microsoft Store or choose the installer or portable ZIP from [GitHu
 
 If Windows is missing the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), install the Evergreen Runtime.
 
-### ⚙️ Monitoring and updates
+![Language, startup and selective reset](docs/screenshots-en/general.png)
 
-Open **Settings → Monitoring and alerts** to adjust polling, notifications and local history. Under **Updates**, you can check the app and the device library separately.
+### ⚙️ Choose when to poll
 
-<p align="center">
-  <a href="docs/screenshots-en/monitoring.png"><img src="docs/screenshots-en/monitoring.png" width="49%" alt="Polling, notification and local history settings"></a>
-  <a href="docs/screenshots-en/updates-dark.png"><img src="docs/screenshots-en/updates-dark.png" width="49%" alt="Separate controls for app and device library updates"></a>
-</p>
+Set the normal polling interval and reduce polling while idle. Some protocols use separate intervals. Optional idle disconnect applies to supported Bluetooth devices and does not turn off a 2.4 GHz receiver. Configure history and notifications independently.
+
+![Choose when to poll](docs/screenshots-en/monitoring.png)
+
+### 🔬 Diagnose detection problems
+
+Review experimental probes under device detection. Probing can wake a device or briefly interrupt audio. Disable it if necessary. Ignoring a VID and PID affects all matching products. To hide one entry, use device details instead.
+
+![Diagnose detection problems](docs/screenshots-en/identify.png)
+
+### 🔄 Update the app and library separately
+
+GitHub and Cloudflare R2 distribute updates. Verified library rules can take effect independently while personal rules remain in place. Microsoft Store manages the app itself for Store installations. Keep your local history when upgrading.
+
+![Update the app and library separately](docs/screenshots-en/updates.png)
 
 ## 🔎 How do I check compatibility?
 
@@ -269,36 +254,6 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **[AirPods and Beats](docs/help.en.md#airpods-and-beats-battery-levels)** can report in 10% steps over Bluetooth. With a compatible AAP bridge installed and valid notifications, BatteryHub can display 1% steps. Broadcast readings remain available if the bridge is busy or missing.
 
-## 📊 Alerts and battery life
-
-**Warn me at 30% for my mouse and 10% for my keyboard.** Select a device card to change its thresholds. Use **Settings → Low battery alert** to see tray icons and try notifications for all three levels.
-
-<p align="center">
-  <a href="docs/screenshots-en/levels.png"><img src="docs/screenshots-en/levels.png" width="49%" alt="Three battery thresholds and the tray icon"></a>
-  <a href="docs/screenshots-en/levels-dark.png"><img src="docs/screenshots-en/levels-dark.png" width="49%" alt="Low battery settings in dark mode"></a>
-</p>
-
-**Will 40% last through the workday?** BatteryHub compares recent drain with previous charge cycles. If the battery only reports a few large jumps, you’ll see “Not enough samples” until it has enough evidence.
-
-Turn on **Record battery history** in **Settings → Monitoring and alerts → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. If you normally recharge early, BatteryHub can learn the time to your next charge from partial discharges. Check past prediction errors in **Battery analysis**. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
-
-Even if your keyboard lasts months between charges, BatteryHub keeps learning across months. Once verified against later readings, a short-term drain range can appear before your first recharge.
-
-Switch between 24 hours, 7 days and 30 days to review charging sessions or add a second device to compare discharge curves.
-
-<p align="center">
-  <a href="docs/screenshots-en/history.png"><img src="docs/screenshots-en/history.png" width="49%" alt="24-hour discharge curve and charging sessions"></a>
-  <a href="docs/screenshots-en/history-dark.png"><img src="docs/screenshots-en/history-dark.png" width="49%" alt="Dark battery history and estimated runtime"></a>
-</p>
-
-### Desktop notifications
-
-See which device needs charging and get a reminder when it reaches full charge. Click the card to open device details. Cards follow the light or dark theme of the app.
-
-![Low battery and full charge cards in light and dark themes](docs/screenshots-en/notifications.png)
-
-In Settings → Low battery alert, choose a threshold or Fully charged, then click the monitor icon to send a sample notification. [Notification settings](docs/help.en.md#low-battery-and-full-charge-notifications)
-
 ## 📚 Guides and support
 
 | Topic | Links |
@@ -309,10 +264,23 @@ In Settings → Low battery alert, choose a threshold or Fully charged, then cli
 | 🛠️ Development | [Build, CLI and diagnostics](docs/development.en.md) · [Local data and privacy](docs/development.en.md#local-data-and-privacy) · [Updates](docs/update.en.md) |
 | 💬 Feedback | [Device requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [Report a problem](https://github.com/BigTiger12688/BatteryHub/issues) · [BigTiger](https://ibigtiger.com/) |
 
-<p align="center">
-  <a href="docs/screenshots-en/help.png"><img src="docs/screenshots-en/help.png" width="49%" alt="Offline help with search and frequently asked questions"></a>
-  <a href="docs/screenshots-en/author-dark.png"><img src="docs/screenshots-en/author-dark.png" width="49%" alt="About the author, the story behind BatteryHub and contact links"></a>
-</p>
+### 📖 Find answers offline
+
+Search Help for troubleshooting, onboarding and firmware guidance. For text, JSON and continuous readings, run `BatteryHub.exe --help` to see the CLI options. Remove private paths, serial numbers and temporary task codes before sharing diagnostics.
+
+![Find answers offline](docs/screenshots-en/help.png)
+
+### 🗂️ Locate local data and diagnostic reports
+
+Go to **Settings → About** to open the data folder, review diagnostics or request support. Check a report for personal details before sharing it.
+
+![Locate local data and diagnostic reports](docs/screenshots-en/about.png)
+
+### 👋 Meet the developer
+
+Open **About the author** for the story behind BatteryHub and links to the project, its community and the developer.
+
+![Meet the developer](docs/screenshots-en/author.png)
 
 ## ⭐ Support BatteryHub
 
@@ -431,6 +399,10 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
 <p align="center"><a href="CONTRIBUTORS.md">View all contributors and their contributions →</a></p>
 
 ## 📄 License
+
+<p align="center">
+  This is an independently maintained Rust port of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a>, originally created by <a href="https://github.com/krisgfx9">krisgfx9</a> and developed with <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">community contributors</a>.
+</p>
 
 BatteryHub is maintained by [BigTiger](https://github.com/BigTiger12688).
 

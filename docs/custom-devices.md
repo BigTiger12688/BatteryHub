@@ -2,6 +2,10 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="custom-devices.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/custom-devices.html">🌐 在线文档</a></p>
 
+**先找同款，再动手。** 在设备库按型号或 `VID:PID` 搜索，也可到[配置分享中心](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)下载 JSON。无需先删除内置规则。导入前核对设备和查询，先试读再启用。以后要回到设备库规则，先停用个人规则，并检查原规则是否已删除，必要时恢复。
+
+![高级设置中的部件和查询](rule-editor.png)
+
 如果设备已经出现在「设备总览」并且电量正确，就不需要添加规则。**自定义设备适合还没有被识别的 USB 外设或 2.4 GHz 接收器。** 这里的 HID 是设备和 Windows 交换信息的一种方式。外设发回的一串数字叫作「报告」，里面可能包含电量。
 
 插入接收器并唤醒外设。BatteryHub 会先检查系统电量和本机官方设备库。已经匹配的设备可以直接使用，**无需配置 AI 或寻找其他用户的配置文件**。如果设备尚未出现，先在自定义设备页选中它，再按下表操作。
@@ -213,7 +217,7 @@ $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -En
 
 LARK A2 电脑版由设备库规则日常监测。自定义设备不会预填此型号的协议。
 
-[LARK A2 配置](custom-device.lark-a2.json)适用于 `3547:0411` 的 `FF90:0001` 接口。每 3 秒使用一次固定的 `HEART_GET`，64 字节请求以 `55 AA DD 10 40` 开头，其余补零。回包以 `55 BB DD 10` 开头。偏移 7、8 表示在线，9、10 分别是 TX1 和 TX2 电量，22 是静音和充电标志。启用后复用设备库规则的轮询。相机版 `0412` 不适用。
+[LARK A2 配置](custom-device.lark-a2.json)适用于 `3547:0411` 的 `FF90:0001` 接口。基础间隔为 3 秒，实际调度可能延长。使用固定的 `HEART_GET`，64 字节请求以 `55 AA DD 10 40` 开头，其余补零。回包以 `55 BB DD 10` 开头。偏移 7、8 表示在线，9、10 分别是 TX1 和 TX2 电量，22 是静音和充电标志。启用后复用设备库规则的轮询。相机版 `0412` 不适用。
 
 没有实物也能测试这份配置。下载上面的 JSON，放到 `BatteryHub.exe` 旁边，用内置双麦样例的四组回包做离线回放。预期 `isolated` 为真，`levels` 为 `96, 18, 0, -1`。第三帧有在线的空电池，第四帧两个发射器都离线。全程不会向接收器发送命令。
 

@@ -2,6 +2,10 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/drivers.html">🌐 在线文档</a></p>
 
+**先核对链路。** 在「设备库」查型号与硬件编号，确认连接和接口。再看设备详情中的「通信与节能」，区分主动读取、被动报告与缓存。需要比对收发时，可选用「USB 抓包」。窗口中的报告 ID 和末尾零字节都属于要核对的内容。不要向未知设备重放其他型号的查询。
+
+![完整 HID 报告](../../docs/usb-capture.png)
+
 每个设备的查询命令、重试间隔和回包布局保存在[独立的设备库文件](../../device-library/rules)中。以 [Q10 Max 接收器](../../device-library/rules/3434-D030.json) 为例，`config.endpoints` 选择接口和子设备，`templates` 定义电量查询与解析。编辑设备库中的规则可保存个人修改，恢复默认后重新使用设备库提供的值。
 
 这里的读取规则对应 [上游设备协议实现与设备表](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)。协议说明、设备编号和部分测试数据由 krisgfx9 及社区贡献者整理，出处见[上游致谢与各协议文件](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits)。本移植遵循仓库的 [GPL-3.0-or-later](../../LICENSE) 许可。

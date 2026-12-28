@@ -30,6 +30,30 @@ BatteryHub waits for fresh readings to confirm a rebound like this. If higher re
 
 **When should I report a problem?** If the same battery repeatedly makes large jumps during normal use, or reads high when nearly empty, please include the model, connection type, sample log around the change and manufacturer’s readings from the same time. These help us check the raw data, calibration curve and display logic.
 
+### How can I keep battery levels on a second display during a game?
+
+Assign a hold shortcut under **Settings → Shortcuts**, then choose the secondary display and position. Holding the keys shows existing readings without polling again. Release to hide. For a persistent view use the game overlay. Quick view falls back to the primary display if the second display disconnects.
+
+### Why did Dynamic Island disappear in full screen, and where is the game overlay?
+
+Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
+
+### Why does a saved shortcut stop working during a game?
+
+Desktop shortcuts pause in full screen or Game mode. Hold-to-view still works. Game overlay bindings are registered only while Game mode and its overlay are both active. Choose a different combination if another app owns it. The second modifier is optional.
+
+### Can I limit the edge warning to a mouse and controller?
+
+Select just those devices in the edge warning settings under Game mode. Its device list is independent of the overlay list. The bar shows the most urgent eligible warning and excludes muted devices. Choose the display, edge, position and color separately.
+
+### Why is my PC plugged in but not charging?
+
+Windows reports external power and active charging separately. Battery protection, a charge limit or temperature management can pause charging. Check Windows and the manufacturer’s limits. BatteryHub charge targets only trigger reminders.
+
+### Why won’t a device profile import my card design?
+
+Device profiles describe how to read data. Cards, tray icons and taskbar designs control appearance. Export from the design page, then import on the matching page. Review images, text and icons for personal information before sharing.
+
 ### Why does the device work but not appear in the list?
 
 Clear the dashboard search and choose All. Check Hidden and the ignored devices under Settings → Device detection. Wake the device and press F5. For a USB receiver, unplug it and reconnect it once. See which entry appears in Custom devices. A device that reports only input events may provide no battery interface.

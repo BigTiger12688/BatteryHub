@@ -2,7 +2,11 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="lark-a2.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/lark-a2.html">🌐 在线文档</a></p>
 
-[定时读取器](../src/hid/scheduled.rs) 按[设备配置](../device-library/rules/3547-0411.json)发送 HEART_GET 查询，读取接收器 RX 报告的两支发射器 TX1 和 TX2。桌面端的独立任务每 3000 毫秒查询一次，常规 HID 扫描会跳过此设备。命令行 `BatteryHub.exe --json` 会合并独立查询的结果。
+**核对发射器。** 接收器插在电脑上时，单支发射器仍可能关机。只对在线且有有效读数的部件判断电量。刚开机时若电量尚未就绪，等待新读数并查看设备详情里的通信统计。
+
+![单支发射器在线示例](dashboard.png)
+
+[定时读取器](../src/hid/scheduled.rs) 按[设备配置](../device-library/rules/3547-0411.json)发送 HEART_GET 查询，读取接收器 RX 报告的两支发射器 TX1 和 TX2。独立任务的基础间隔为 3 秒，离线退避和节能调度可延长实际间隔，常规 HID 扫描会跳过此设备。命令行 `BatteryHub.exe --json` 会合并独立查询的结果。
 
 ## 接口识别
 

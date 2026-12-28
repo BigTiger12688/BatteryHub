@@ -2,6 +2,10 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="development.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/development.html">🌐 在线文档</a></p>
 
+**先判断是读数问题还是显示问题。** 设备详情中的「通信与节能」可以区分主动查询、设备上报和缓存。「电量分析」提供原始值、校准值、最终显示及记录导出。快捷键、灵动岛和游戏浮窗共用监测结果。排查单个窗口时，先记录该屏的分辨率、缩放和全屏方式。
+
+![通信记录](energy.png)
+
 [项目首页](../README.zh-CN.md) · [使用帮助](help.md) · [常见问题](faq.md) · [自定义设备](custom-devices.md) · [更新与签名](update.md)
 
 ## 命令行
@@ -142,7 +146,7 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 | 读取方式 | 前提与检查方法 |
 | --- | --- |
-| [常规 HID 与接收器](../src/hid/README.md) | 其余 1,549 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
+| [常规 HID 与接收器](../src/hid/README.md) | 其余 2,011 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
 | [`hidUsage`、`batteryClass`](../src/windows_devices/generic.rs) | 使用系统 HID 电量字段或电池类接口。电池类规则只匹配 QCY H3 Pro（3654:4A55）。 |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows 蓝牙设备属性和[可匹配的广播](../src/windows_devices/earbuds.rs)。先配对并检查系统是否有百分比。 |
 | [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore 和 Marshall 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |

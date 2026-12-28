@@ -2,6 +2,8 @@
 
 This policy covers the BatteryHub desktop application for Windows by BigTiger. Effective December 22, 2026.
 
+**Displays and sharing.** Dynamic Island, tray and taskbar views, shortcut lists and game overlays can show device names, aliases and readings during screen sharing or recording. Hide these views if needed. Review custom text, embedded images, identifiers and query data before sharing designs, profiles or diagnostics. Public GitHub submissions are visible to others.
+
 **You can check battery levels offline without an account.** Routine monitoring runs on your PC. BatteryHub does not automatically send your device list or battery history to the developer. The app does not sell personal information or use advertising trackers or third-party behavioral analytics.
 
 ## Information accessed and stored on your PC

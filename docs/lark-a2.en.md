@@ -2,7 +2,11 @@
 
 <p align="center"><a href="lark-a2.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/lark-a2.html">🌐 Online docs</a></p>
 
-The [scheduled reader](../src/hid/scheduled.rs) uses the HEART_GET query from the [device configuration](../device-library/rules/3547-0411.json) to read the status of both transmitters (TX1 and TX2) from the receiver (RX). A dedicated desktop task polls the receiver every 3,000 milliseconds. The regular HID scan skips this device. The `BatteryHub.exe --json` command includes the results of the separate query in its output.
+**Check the transmitters separately.** A plugged-in receiver can have an offline transmitter. Use only live readings from online parts. At startup, wait for a valid sample and check the communication counters in device details.
+
+![One transmitter online](screenshots-en/dashboard.png)
+
+The [scheduled reader](../src/hid/scheduled.rs) uses the HEART_GET query from the [device configuration](../device-library/rules/3547-0411.json) to read the status of both transmitters (TX1 and TX2) from the receiver (RX). The dedicated task starts with a three-second interval. Offline backoff and power policies can extend it. The regular HID scan skips this device. The `BatteryHub.exe --json` command includes the results of the separate query in its output.
 
 ## Identifying the interface
 

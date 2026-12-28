@@ -2,6 +2,10 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="ai.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/ai.html">🌐 在线文档</a></p>
 
+**入口在自定义设备，结果保存在设备库。** 从一个已唤醒的接收器开始。让客户端先检查可读报告，再决定是否观察厂商通信。如果只能证实一只耳机或一支麦克风，就把其余部件标为待验证。退出任务前核对掉线、恢复和充电变化。
+
+![选择要识别的设备](custom-devices.png)
+
 > [!TIP]
 > 自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成
 

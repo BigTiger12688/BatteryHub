@@ -2,6 +2,10 @@
 
 <p align="center"><a href="custom-devices.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/custom-devices.html">🌐 Online docs</a></p>
 
+**Check for a match first.** Search by model or `VID:PID` or download JSON from [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell). Keep the bundled rule. Review the target and queries, test a reading, then enable the profile. To switch back, disable the personal rule and restore the library rule if you previously removed it.
+
+![Components and queries in Advanced](screenshots-en/rule-editor.png)
+
 If the **Dashboard** already shows the right battery level, you can skip this guide. **Custom devices** is for USB peripherals and 2.4 GHz receivers that BatteryHub has yet to recognize. Many of these devices exchange information with Windows using HID (Human Interface Device). Each message from the device is called a *report*. Some reports include a battery reading.
 
 Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
@@ -213,7 +217,7 @@ $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -En
 
 The bundled profile monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
-The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. Every three seconds the receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the library rule’s polling cycle. The `0412` camera receiver is incompatible.
+The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. The base interval is three seconds. Scheduling may lengthen it. The receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the library rule’s polling cycle. The `0412` camera receiver is incompatible.
 
 Try this profile without hardware. Download the JSON above into the folder containing `BatteryHub.exe`. Replay the four replies from the built-in dual microphone example. Expect `isolated` to be true and `levels` to show `96, 18, 0, -1`. The third frame contains an online empty battery. Both transmitters are offline in the fourth. No command reaches the receiver.
 

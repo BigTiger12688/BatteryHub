@@ -28,3 +28,9 @@
 Pair your device in Windows Bluetooth settings or plug in its 2.4 GHz receiver. Open BatteryHub and hover over the battery icon in the system tray to see your devices’ battery levels.
 
 [User guide](../../docs/help.en.md) · [Find your model](../../docs/devices.en.md) · [Add a custom device](../../docs/custom-devices.en.md)
+
+## After installation
+
+Start with the dashboard. Choose a screen for Dynamic Island and set full-screen alerts under Game mode. Bind hold-to-view in Settings → Shortcuts. Check the [device library](../../docs/devices.en.md) before creating a profile.
+
+![Dashboard](../../docs/screenshots-en/dashboard.png)

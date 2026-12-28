@@ -2,6 +2,10 @@
 
 <p align="center"><a href="update.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/update.html">🌐 Online docs</a></p>
 
+**Two versions appear here.** The app runs the protocol engine and interface. The library supplies matching and reading rules. Different app releases may receive different compatible libraries. Update the app first, then check the library under Settings → Updates. Leave the rules directory in place.
+
+![Separate software and library checks](screenshots-en/updates.png)
+
 BatteryHub updates the app and its [device library](../device-library/rules/) separately. The bundled library works offline. Verified library updates take effect without reinstalling the app. App installation still requires your confirmation.
 
 Open **Device library** in the sidebar to search by name, `VID:PID` or protocol. The rule count includes hardware matches, shared receivers and system interfaces. A single model can use several rules. Library updates can revise existing report templates and battery parameters. New communication methods still require app support. Local edits leave the signed file intact.

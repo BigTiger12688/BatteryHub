@@ -2,6 +2,10 @@
 
 <p align="center"><a href="ai.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/ai.html">🌐 Online docs</a></p>
 
+**Start in Custom devices and manage the result in Device library.** Wake one receiver and let the client inspect available reports before deciding whether to capture vendor traffic. If only one earbud or transmitter is available, leave other parts unverified. Compare disconnect, recovery and charging states before finishing.
+
+![Choose a receiver for auto-detection](screenshots-en/custom-devices.png)
+
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 

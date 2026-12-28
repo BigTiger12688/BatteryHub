@@ -2,6 +2,10 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/languages.html">🌐 Online docs</a></p>
 
+Choose the language in Settings → General. Colors and motion live under Themes and can be changed independently. Screens use Snow, the default theme. Device names and user aliases may retain their original language.
+
+![Language and startup](../../docs/screenshots-en/general.png)
+
 BatteryHub includes English, Simplified Chinese and 24 other languages. The language codes, names and some translations come from the [upstream lang directory](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/lang) under GPL-3.0-or-later.
 
 BatteryHub reads the built-in labels for menus, settings, device setup and the system tray from [labels.tsv](labels.tsv). [zh-TW.tsv](zh-TW.tsv) supplies additional Traditional Chinese translations. Missing translations fall back to English. Offline help is available in Simplified Chinese, Traditional Chinese and English. Local language packs can translate the help text one paragraph at a time. Prompts copied for an external AI client follow the interface language for Simplified and Traditional Chinese. All other languages use English prompts.

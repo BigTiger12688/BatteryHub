@@ -2,6 +2,10 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/languages.html">🌐 在线文档</a></p>
 
+在「设置 → 常规」切换语言，在「设置 → 主题」调整配色和动效。两项可独立选择。文档图示统一使用默认主题「初雪」，页面内的设备示例与自定义别名可以保留原文。
+
+![语言和启动](../../docs/general.png)
+
 内置英语、简体中文和 24 种其他语言。语言代码、名称和部分译文取自原项目的 [lang 目录](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/lang)，遵循 GPL-3.0-or-later。
 
 内置菜单、设置、设备接入和托盘用语从 [labels.tsv](labels.tsv) 读取，繁体中文的补充词条由 [zh-TW.tsv](zh-TW.tsv) 提供。尚未翻译的内容回退到英文。离线帮助正文提供简体中文、繁体中文和英文，其他语言可通过本地语言包逐段补充。复制给外部 AI 客户端的提示词跟随简体或繁体中文界面，其他语言统一使用英文。
