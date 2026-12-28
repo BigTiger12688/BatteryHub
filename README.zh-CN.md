@@ -53,18 +53,20 @@ https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 
 ![设备总览](docs/social-main.zh.png)
 
+| 🧩 设备与配置 | 🔋 电量与续航 | 🎮 桌面与游戏 | 🔔 提醒与管理 |
+| :---: | :---: | :---: | :---: |
+| [设备库](#-找同款配置或自己添加) | [设备总览](#-同一屏看清每块电池) | [灵动岛](#️-灵动岛让变化自己出现) | [低电提醒](#-分级提醒充电目标单独设) |
+| [自定义设备](#-找同款配置或自己添加) | [分部件电量](#-同一屏看清每块电池) | [游戏模式](#-把低电提醒留在游戏边缘) | [充电目标](#-分级提醒充电目标单独设) |
+| [配置分享](#-一人适配同款用户也能用) | [本机电池](#-笔记本平板和掌机的本机电池) | [快捷键速览](#️-按住看电量松开继续操作) | [提示声音](#-听声音就知道哪台设备需要充电) |
+| [规则编辑](#-从现有规则开始修改) | [电量分析](#-电量为什么跳了把三种读数放在一起看) | [卡片设计](#-自己搭一张会随电量变化的卡片) | [监控设置](#️-按使用场景调整监控) |
+| [高级编辑](#️-在高级编辑器里拆分部件和报告) | [自动学习与校准](#-电量为什么跳了把三种读数放在一起看) | [托盘图标](#️-一个托盘图标或每台设备一个) | [设备识别](#-排查识别问题) |
+| [AI 辅助](#-让自己的-ai-客户端协助分析) | [电量历史](#-看看一次充电实际用了多久) | [任务栏与多屏](#️-把常用设备放在不同屏幕) | [软件与设备库更新](#-软件和设备库分别更新) |
+| [USB 抓包](#-查看-usb-请求和回复) | [续航预估](#-看看一次充电实际用了多久) | [主题与语言](#️-从初雪开始换一套自己的配色) | [离线帮助](#-离线帮助与诊断) |
+| [申请设备支持](#-没有匹配规则时提交适配申请) | [通信与节能](#-减少后台查询随时查看通信统计) | [设备偏好](#-设备别名顺序和独立偏好) | [数据与诊断](#️-查找本地数据和诊断报告) |
+
 ## 🌟 主要功能
 
 一条规则可以覆盖多个型号，同一型号也可能有多个版本。截图使用默认主题「初雪」和示例数据，实际读数取决于设备、固件和连接方式。
-
-| 想做什么 | 图文指南 |
-| --- | --- |
-| 自定义设备与分享 | [找同款配置，或自己添加](https://github.com/BigTiger12688/BatteryHub/wiki/Profiles-zh) |
-| 游戏模式、灵动岛和快捷键 | [把低电提醒留在游戏边缘](https://github.com/BigTiger12688/BatteryHub/wiki/Play-zh) |
-| 卡片、托盘与任务栏 | [自己搭一张会随电量变化的卡片](https://github.com/BigTiger12688/BatteryHub/wiki/Design-zh) |
-| 电量、历史与节能 | [同一屏看清每块电池](https://github.com/BigTiger12688/BatteryHub/wiki/Power-zh) |
-| 提醒、声音与设备偏好 | [分级提醒，充电目标单独设](https://github.com/BigTiger12688/BatteryHub/wiki/Alerts-zh) |
-| 识别、更新与帮助 | [排查识别问题](https://github.com/BigTiger12688/BatteryHub/wiki/Support-zh) |
 
 **🍃 节能监测** 优先利用设备上报，空闲时减少不必要的查询。低电、充电和重连有各自的处理逻辑。
 
@@ -271,6 +273,15 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 | 🧰 设备接入 | [自定义设备教程](docs/custom-devices.md) · [Feature 示例](docs/custom-device.example.json) · [Input 示例](docs/custom-device.input.json) · [客户端 Skill](skills/batteryhub/SKILL.md) |
 | 🛠️ 开发与维护 | [构建、命令行与诊断](docs/development.md) · [本地数据与隐私](docs/development.md#本地数据与隐私) · [软件和设备库更新](docs/update.md) |
 | 💬 反馈 | [查看设备申请](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [提交问题](https://github.com/BigTiger12688/BatteryHub/issues) · [作者 BigTiger](https://ibigtiger.com/) |
+
+| 想做什么 | 图文指南 |
+| --- | --- |
+| 自定义设备与分享 | [找同款配置，或自己添加](https://github.com/BigTiger12688/BatteryHub/wiki/Profiles-zh) |
+| 游戏模式、灵动岛和快捷键 | [把低电提醒留在游戏边缘](https://github.com/BigTiger12688/BatteryHub/wiki/Play-zh) |
+| 卡片、托盘与任务栏 | [自己搭一张会随电量变化的卡片](https://github.com/BigTiger12688/BatteryHub/wiki/Design-zh) |
+| 电量、历史与节能 | [同一屏看清每块电池](https://github.com/BigTiger12688/BatteryHub/wiki/Power-zh) |
+| 提醒、声音与设备偏好 | [分级提醒，充电目标单独设](https://github.com/BigTiger12688/BatteryHub/wiki/Alerts-zh) |
+| 识别、更新与帮助 | [排查识别问题](https://github.com/BigTiger12688/BatteryHub/wiki/Support-zh) |
 
 ### 📖 离线帮助与诊断
 

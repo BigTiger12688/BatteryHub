@@ -53,18 +53,20 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 ![Device dashboard](docs/social-main.png)
 
+| 🧩 Devices & profiles | 🔋 Battery & runtime | 🎮 Desktop & gaming | 🔔 Alerts & settings |
+| :---: | :---: | :---: | :---: |
+| [Device library](#-find-a-profile-or-build-your-own) | [Dashboard](#-every-battery-on-one-dashboard) | [Dynamic Island](#️-dynamic-island-brings-changes-into-view) | [Low battery alerts](#-set-alert-levels-and-charge-targets) |
+| [Custom devices](#-find-a-profile-or-build-your-own) | [Component levels](#-every-battery-on-one-dashboard) | [Game mode](#-keep-low-battery-warnings-at-the-edge-of-the-game) | [Charge targets](#-set-alert-levels-and-charge-targets) |
+| [Profile sharing](#-share-the-work-with-owners-of-the-same-device) | [PC battery](#-include-your-windows-pcs-own-battery) | [Quick view hotkey](#️-hold-a-shortcut-to-check-every-battery) | [Alert sounds](#-recognize-a-device-by-its-sound) |
+| [Rule editor](#-adjust-a-rule-without-rebuilding-it) | [Battery analysis](#-see-why-the-percentage-changed) | [Card designer](#-build-a-card-that-changes-with-the-battery) | [Polling settings](#️-choose-when-to-poll) |
+| [Advanced editor](#️-edit-queries-and-component-mappings) | [Learning & calibration](#-see-why-the-percentage-changed) | [Tray icons](#️-one-tray-icon-or-one-per-device) | [Device detection](#-diagnose-detection-problems) |
+| [AI assistance](#-use-your-own-ai-client) | [Battery history](#-trace-a-charge-through-your-history) | [Taskbar & displays](#️-arrange-devices-across-displays) | [App & library updates](#-update-the-app-and-library-separately) |
+| [USB capture](#-inspect-usb-requests-and-replies) | [Runtime estimates](#-trace-a-charge-through-your-history) | [Themes & languages](#️-start-with-snow-and-choose-your-own-palette) | [Offline help](#-find-answers-offline) |
+| [Request support](#-request-support-for-a-device) | [Traffic & power use](#-reduce-polling-and-inspect-device-traffic) | [Device preferences](#-tune-a-single-device) | [Data & diagnostics](#️-locate-local-data-and-diagnostic-reports) |
+
 ## 🌟 Highlights
 
 A rule can cover several models, and one model can have multiple revisions. Screens show the default Snow theme and sample data. Actual readings depend on hardware, firmware and connection.
-
-| What would you like to do? | Illustrated guide |
-| --- | --- |
-| Custom devices & sharing | [Find a profile or build your own](https://github.com/BigTiger12688/BatteryHub/wiki/Profiles-en) |
-| Game mode, Dynamic Island & shortcuts | [Keep low battery warnings at the edge of the game](https://github.com/BigTiger12688/BatteryHub/wiki/Play-en) |
-| Cards, tray & taskbar | [Build a card that changes with the battery](https://github.com/BigTiger12688/BatteryHub/wiki/Design-en) |
-| Readings, history & power | [Every battery on one dashboard](https://github.com/BigTiger12688/BatteryHub/wiki/Power-en) |
-| Alerts, sound & preferences | [Set alert levels and charge targets](https://github.com/BigTiger12688/BatteryHub/wiki/Alerts-en) |
-| Detection, updates & help | [Diagnose detection problems](https://github.com/BigTiger12688/BatteryHub/wiki/Support-en) |
 
 **🍃 Power-aware monitoring** favors device reports and reduces unnecessary idle polling. Low batteries, charging and reconnections have their own handling.
 
@@ -271,6 +273,15 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 | 🧰 Device profiles | [Custom devices](docs/custom-devices.en.md) · [Feature example](docs/custom-device.example.json) · [Input example](docs/custom-device.input.json) · [Client skill](skills/batteryhub/SKILL.en.md) |
 | 🛠️ Development | [Build, CLI and diagnostics](docs/development.en.md) · [Local data and privacy](docs/development.en.md#local-data-and-privacy) · [Updates](docs/update.en.md) |
 | 💬 Feedback | [Device requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [Report a problem](https://github.com/BigTiger12688/BatteryHub/issues) · [BigTiger](https://ibigtiger.com/) |
+
+| What would you like to do? | Illustrated guide |
+| --- | --- |
+| Custom devices & sharing | [Find a profile or build your own](https://github.com/BigTiger12688/BatteryHub/wiki/Profiles-en) |
+| Game mode, Dynamic Island & shortcuts | [Keep low battery warnings at the edge of the game](https://github.com/BigTiger12688/BatteryHub/wiki/Play-en) |
+| Cards, tray & taskbar | [Build a card that changes with the battery](https://github.com/BigTiger12688/BatteryHub/wiki/Design-en) |
+| Readings, history & power | [Every battery on one dashboard](https://github.com/BigTiger12688/BatteryHub/wiki/Power-en) |
+| Alerts, sound & preferences | [Set alert levels and charge targets](https://github.com/BigTiger12688/BatteryHub/wiki/Alerts-en) |
+| Detection, updates & help | [Diagnose detection problems](https://github.com/BigTiger12688/BatteryHub/wiki/Support-en) |
 
 ### 📖 Find answers offline
 
