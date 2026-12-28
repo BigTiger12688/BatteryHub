@@ -39,6 +39,12 @@ Missing a model? Import a community profile or build one and share it with other
 </p>
 <!-- microsoft-store:end -->
 
+<!-- intro:start -->
+<p align="center"><strong>▶ See BatteryHub in 72 seconds</strong> · <a href="https://bigtiger12688.github.io/BatteryHub/en/?quality=4k#intro">Watch in 4K at 60 fps</a></p>
+
+https://github.com/user-attachments/assets/b1f9bba7-ade6-403c-add7-6e89bdbaa873
+<!-- intro:end -->
+
 [📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 Device requests & fixes](https://github.com/users/BigTiger12688/projects/3) · [🔎 Find a device](docs/devices.en.md) · [💡 FAQ](docs/faq.en.md)
 
 ![Tray popup with component readings](docs/social.png)

@@ -169,6 +169,35 @@ function writeBadgePage(lang, markdown, shares) {
 }
 
 const draftPages = new Map()
+const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
+// Keep GitHub's attachment player in the README. Pages serves both encodes
+// from our media prefix, without depending on expiring GitHub video URLs.
+const intros = {
+  en: ["b1f9bba7-ade6-403c-add7-6e89bdbaa873", "en", "ba2deb871a8a", "eef6e320ca86"],
+  zh: ["0a3bcdb3-ae4b-461f-a519-3708b1135bbd", "zh-CN", "e21164c6d703", "a112f7c59897"],
+}
+function embedIntro(markdown, lang) {
+  const [attachment, locale, hd, uhd] = intros[lang]
+  const block = /<!-- intro:start -->([\s\S]*?)<!-- intro:end -->/g
+  const matches = [...markdown.matchAll(block)]
+  if (matches.length !== 1 || !matches[0][1].includes("\nhttps://github.com/user-attachments/assets/" + attachment + "\n")
+    || !matches[0][1].includes(base + lang + "/?quality=4k#intro"))
+    throw Error("Missing or mismatched video for " + lang)
+  const title = lang === "zh" ? "72 秒了解 BatteryHub" : "See BatteryHub in 72 seconds"
+  const media = "https://update.tiger007.com/media/intro/BatteryHub-"
+  const standard = media + "intro-" + locale + "-" + hd + ".mp4"
+  const original = media + "4K60-" + locale + "-" + uhd + ".mp4"
+  const poster = "docs/intro-" + locale + ".png"
+  assets.add(poster)
+  return markdown.replace(block, `<figure id="intro">
+<figcaption><strong>${title}</strong>
+<span role="group" aria-label="${lang === "zh" ? "视频清晰度" : "Video quality"}">
+<a href="${standard}" data-quality="1080p" aria-current="true">1080p</a>
+<a href="${original}" data-quality="4k">4K 60fps</a>
+</span></figcaption>
+<video aria-label="${title}" controls playsinline preload="none" width="1600" height="900" poster="../${poster}" src="${standard}"><a href="${standard}">${title}</a></video>
+</figure>`)
+}
 for (const lang of locales) {
   const pages = new Set()
   writeDrafts((path, content) => {
@@ -186,7 +215,7 @@ for (const item of pages) {
     const original = evergreen(source)
     const shares = id === "index" ? homeShares(source, original, lang) : ""
     if (id === "index") writeBadgePage(lang, original, shares)
-    const markdown = original
+    const markdown = (id === "index" ? embedIntro(original, lang) : original)
       // The site has its own baseline styling and supports selectable text.
       // Keep project status badges on GitHub.
       .replace(badgeBlock, "")
@@ -257,7 +286,6 @@ function helpContents(doc, content) {
   return content.replace("</h1>", `</h1>\n${outline}\n<div class="help-text">`) + "</div>"
 }
 
-const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 function link(doc, href) {
   if (href === "mailto:qq331607639@gmail.com") return href
   // Keep GitHub README links absolute in Markdown and local on the docs site.
@@ -322,6 +350,7 @@ ${metadata(base, repo, id, lang)}
 <link rel="icon" href="../icons/128x128.png">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../language.js"></script>${id === "download" ? '<script type="module" src="../download.js"></script>' : ""}
+${home ? '<script type="module" src="../intro.js"></script>' : ""}
 </head>
 <body id="top">
 <header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
@@ -337,7 +366,7 @@ ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
   write(doc.url, page)
   if (home && !zh) {
     // Render the full English home at the property root, including when JS is off.
-    const root = page.replace(/\b(href|src)="([^"]+)"/g, (match, attr, path) => {
+    const root = page.replace(/\b(href|src|poster)="([^"]+)"/g, (match, attr, path) => {
       if (/^(?:[a-z]+:|#|\/)/i.test(path) || path === "./") return match
       return `${attr}="${path.startsWith("../") ? path.slice(3) : "en/" + path}"`
     }).replace('<script defer src="language.js"', '<script defer data-home="true" src="language.js"')
@@ -359,5 +388,5 @@ for (const name of assets) write(name, fs.readFileSync(name))
 // The desktop window and GitHub Pages share the same self-contained page.
 buildSponsor(new URL("../../target/docs-site/sponsor/", import.meta.url))
 for (const file of ["batteryhub.svg", "bigtiger.webp"]) write(file, fs.readFileSync("frontend/public/" + file))
-for (const name of ["style.css","sitemap.css","language.js","download.js","share.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+for (const name of ["style.css","sitemap.css","language.js","download.js","share.js","intro.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

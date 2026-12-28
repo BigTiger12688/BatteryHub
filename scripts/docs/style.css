@@ -79,6 +79,13 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
   .help-outline a:hover { background:var(--bg) }
 }
 .home { max-width:1020px }
+#intro { margin:1.6rem 0; scroll-margin-top:80px }
+#intro figcaption { display:flex; align-items:center; justify-content:space-between; gap:.6rem; flex-wrap:wrap; margin-bottom:.65rem }
+#intro [role="group"] { display:inline-flex; padding:3px; background:var(--soft); border-radius:10px }
+#intro a[data-quality] { font-size:.85rem; font-weight:600; padding:5px 12px; text-decoration:none; border-radius:8px }
+#intro a[data-quality]:hover { text-decoration:underline }
+#intro a[aria-current] { color:var(--bg); background:var(--ink) }
+#intro video { display:block; width:100%; height:auto; aspect-ratio:16 / 9; border-radius:14px; background:var(--soft); outline:1px solid var(--line) }
 .home h1 { text-align:center; margin:.25em 0 .4em; font-size:clamp(2.2rem,6vw,3.25rem); letter-spacing:-.04em }
 .home main > p:first-child { margin:0 }
 .home h1+p { font-size:1.27rem; margin:0; text-wrap:balance }
