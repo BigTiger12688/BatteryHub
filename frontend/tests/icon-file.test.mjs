@@ -31,6 +31,21 @@ test("tray and dock presets round-trip with all layer styles", () => {
   }
 })
 
+test("each reading keeps its own percent sign across export, import and surface conversion", () => {
+  for (const dock of [true, false]) {
+    const layout = drawing("reading", dock)
+    layout.items.push(fresh(layout, "reading", dock, color, { percent: !dock }))
+    layout.rules = [{ condition: { kind: "range", min: 0, max: 10 }, design: drawing("reading", dock) }]
+    layout.rules[0].design.items[0].percent = !dock
+    const file = encodeStyle("icon", {layout, image:null}, iconDraftFile)
+    for (const target of [true, false]) {
+      const { data } = decodeStyle("icon", file.json, value => iconDraftFile(value, target, 32))
+      assert.deepEqual(data.layout.items.map(item => item.percent), [dock, !dock])
+      assert.equal(data.layout.rules[0].design.items[0].percent, !dock)
+    }
+  }
+})
+
 test("base artwork and conditional canvases remain independent when copied to another surface", () => {
   const data = { layout: drawing("image"), image: artwork }
   data.layout.rules = [

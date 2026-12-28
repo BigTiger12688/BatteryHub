@@ -1322,6 +1322,22 @@ async function iconCanvas(page, device, pref) {
   assert(await tool("保存设计").isDisabled())
   await tool("撤销").click()
   await layer("reading").waitFor()
+  const percent = studio.getByRole("switch",{name:"显示百分号（%）",exact:true})
+  const setPercent = async (dock, shown) => {
+    assert.equal(await percent.isChecked(), !shown)
+    const from = await page.evaluate(()=>window.canvasRequests.length)
+    await studio.getByText("显示百分号（%）",{exact:true}).click()
+    await page.waitForFunction(({dock,shown,from})=>window.canvasRequests.slice(from).some(s=>
+      s.dock===dock && s.key==="k1" && s.layout.items.some(i=>i.kind==="reading" && i.percent===shown)
+    ),{dock,shown,from})
+    assert.equal(await percent.isChecked(),shown)
+  }
+  await layer("reading").click()
+  await setPercent(true,false)
+  await tool("撤销").click()
+  assert(await percent.isChecked())
+  await tool("重做").click()
+  assert(!await percent.isChecked())
   assert.equal(await layer("bar").count(),0)
   await add("bar").click()
   const oldSize = [await value("宽度"), await value("高度")]
@@ -1380,6 +1396,7 @@ async function iconCanvas(page, device, pref) {
   await tool("保存设计").click()
   await closed()
   const dock = (await pref()).dock_layout
+  assert.equal(dock.items.find(i=>i.kind==="reading").percent,false)
   const chargeRail = dock.items.find(i=>i.kind==="bar").gauge
   assert.deepEqual([chargeRail.vertical,chargeRail.reverse,chargeRail.segments,chargeRail.gap],[false,true,2,17])
   const label = dock.items.find(item=>item.kind==="text")
@@ -1393,8 +1410,9 @@ async function iconCanvas(page, device, pref) {
   await layer("icon").click()
   await click(studio.locator(".icon-inspect"),"鼠标")
   await add("reading").click()
-  await tool("百分号").click()
+  await setPercent(false,true)
   await add("bar").click()
+  assert.equal(await percent.count(),0)
   await tool("从上到下").click()
   await studio.getByText("区分 0% 和“暂无读数”",{exact:true}).click()
   await studio.getByLabel("轨道颜色",{exact:true}).fill("#222244")

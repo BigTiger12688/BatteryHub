@@ -150,6 +150,13 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       <Field label={t("宽度")} min={1} max={layout.width - item.x} value={item.w} set={w => update({ w })} />
       <Field label={t("高度")} min={1} max={layout.height - item.y} value={item.h} set={h => update({ h })} />
     </div>
+    {type === "reading" && <Switch aria-label={t("显示百分号（%）")} isSelected={item.percent}
+      className="w-full" onChange={percent => update({ percent })}>
+      <Switch.Content className="w-full min-w-0 justify-between gap-2">
+        <span className="min-w-0 wrap-anywhere whitespace-normal">{t("显示百分号（%）")}</span>
+        <Switch.Control className="shrink-0"><Switch.Thumb /></Switch.Control>
+      </Switch.Content>
+    </Switch>}
     {type === "image" && <>
       <ImageImport layer image={image} change={picture} />
       <p>{t("此图标中的图片图层共用一张图片。")}</p>
@@ -176,8 +183,6 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
         <Tool label={t("左对齐")} icon={AlignLeft} active={item.align === "left"} onPress={() => update({ align: "left" })} />
         <Tool label={t("居中")} icon={AlignCenter} active={item.align === "center"} onPress={() => update({ align: "center" })} />
         <Tool label={t("右对齐")} icon={AlignRight} active={item.align === "right"} onPress={() => update({ align: "right" })} />
-        {type === "reading" && <Tool label={t("百分号")} icon={Percent}
-          active={item.percent} onPress={() => update({ percent: !item.percent })} />}
       </div>
     </>}
     {(words(type) || type === "ring") && <Scale label={t(type === "ring" ? "线宽" : "字号")}

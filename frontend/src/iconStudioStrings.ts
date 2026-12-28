@@ -97,7 +97,7 @@ export const iconStudioStrings: Record<string, string> = {
   "左对齐": "Align left",
   "居中": "Center",
   "右对齐": "Align right",
-  "百分号": "Percent sign",
+  "显示百分号（%）": "Show percent sign (%)",
   "低电时使用警示色": "Use warning colors at low charge",
   "下移一层": "Send backward",
   "上移一层": "Bring forward",
