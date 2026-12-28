@@ -361,6 +361,44 @@ async function checkStudioHelp(page) {
   await article.getByRole("button",{name:"Why does one device appear twice?"}).waitFor()
 }
 
+async function checkAggregateFull(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  const parts = ["Left", "Right"].map((name, i) => ({
+    name, percent:100, level:"Full", charging:false, full:i === 0, online:true, muted:false,
+  }))
+  // Native snapshots omit the false "full" field but supply the aggregate
+  // reportedFull boolean. Only one of these two batteries is confirmed full.
+  const set = state => page.evaluate(state => window.setDeviceState(5, state), state)
+  await set({kind:"headset",percent:100,level:"Full",charging:false,full:undefined,
+    reportedFull:false,batteries:parts})
+  const tile = page.locator('.tile-inner[data-device-key="k5"]')
+  const reading = tile.locator(".runtime-reading strong")
+  await reading.filter({hasText:/^(满格|已充满)$/}).waitFor()
+  assert.equal(await reading.textContent(),"满格")
+  await tile.click()
+  const dialog = page.locator(".device-dialog")
+  const header = dialog.locator(".text-sm.text-muted.flex")
+  await header.filter({hasText:"已连接 满格"}).waitFor()
+  // The individual confirmed battery must still be described as full.
+  assert.equal(await dialog.getByText("已充满",{exact:true}).count(),1)
+  await set({batteries:[...parts].reverse()})
+  const firstPart = dialog.locator(".bg-surface-secondary .flex.flex-wrap.items-center.justify-between").first()
+  await firstPart.getByText("右耳",{exact:true}).waitFor()
+  await header.filter({hasText:"已连接 满格"}).waitFor()
+  await set({reportedFull:true,full:true,batteries:parts.map(part=>({...part,full:true}))})
+  await header.filter({hasText:"已充满 已充满"}).waitFor()
+  assert.equal(await dialog.getByText("已充满",{exact:true}).count(),2)
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"detached"})
+  await reading.getByText("已充满",{exact:true}).waitFor()
+  // A single battery has no aggregate field and keeps the previous behavior.
+  await set({batteries:undefined,reportedFull:undefined,full:undefined})
+  await reading.getByText("满格",{exact:true}).waitFor()
+  await set({full:true})
+  await reading.getByText("已充满",{exact:true}).waitFor()
+}
+
 async function checkHostBattery(page) {
   await page.goto("http://127.0.0.1/index.html")
   await page.locator(".tile-inner").first().waitFor()
@@ -3505,6 +3543,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await personalization(page)
       await checkDirectCards(page)
       await checkCellLayers(page)
+      await checkAggregateFull(page)
       await checkHostBattery(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
