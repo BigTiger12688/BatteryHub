@@ -188,6 +188,7 @@ function embedIntro(markdown, lang) {
   const standard = media + "intro-" + locale + "-" + hd + ".mp4"
   const original = media + "4K60-" + locale + "-" + uhd + ".mp4"
   const poster = "docs/intro-" + locale + ".png"
+  const posterHash = createHash("sha256").update(fs.readFileSync(poster)).digest("hex").slice(0, 12)
   assets.add(poster)
   return markdown.replace(block, `<figure id="intro">
 <figcaption><strong>${title}</strong>
@@ -195,7 +196,7 @@ function embedIntro(markdown, lang) {
 <a href="${standard}" data-quality="1080p" aria-current="true">1080p</a>
 <a href="${original}" data-quality="4k">4K 60fps</a>
 </span></figcaption>
-<video aria-label="${title}" controls playsinline preload="none" width="1600" height="900" poster="../${poster}" src="${standard}"><a href="${standard}">${title}</a></video>
+<video aria-label="${title}" controls playsinline preload="none" width="1600" height="900" poster="../${poster}?v=${posterHash}" src="${standard}"><a href="${standard}">${title}</a></video>
 </figure>`)
 }
 for (const lang of locales) {
