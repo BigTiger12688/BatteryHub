@@ -484,6 +484,7 @@ struct Entry {
 }
 
 struct Drag {
+    locked: bool,
     key: String,
     origin: POINT,
     source: Bounds,
@@ -492,6 +493,10 @@ struct Drag {
 }
 
 impl Drag {
+    fn blocked_motion(&self, pt: POINT) -> bool {
+        self.locked && self.moved(pt)
+    }
+
     fn moved(&self, pt: POINT) -> bool {
         let threshold = (4 * self.dpi + 48) / 96;
         self.ghost.is_some()
@@ -694,6 +699,7 @@ impl Desktop {
         on_badge(app, BadgeHover::Press);
         let Some(p) = point else { return };
         self.drag = Some(Drag {
+            locked: app.state::<Runtime>().guard().settings.dock_locked,
             key: key.clone(),
             origin: p,
             source: entry.win.rect,
@@ -732,6 +738,11 @@ impl Desktop {
                 GetAsyncKeyState(key as i32) < 0
             }
         };
+        // A locked icon is still clickable. Consume movement past the
+        // click threshold without creating a drag preview or persisting a drop.
+        if drag.blocked_motion(pt) {
+            return true;
+        }
         if !drag.moved(pt) {
             if !down {
                 reveal(app, &format!("device:{}", drag.key));
@@ -784,7 +795,8 @@ impl Desktop {
         .place(&entry.item, None, Some(drag.drop_point(pt)), floating);
         let rt = app.state::<Runtime>();
         let mut m = rt.guard();
-        if !game::hide_overlays(&rt, &m.settings)
+        if !m.settings.dock_locked
+            && !game::hide_overlays(&rt, &m.settings)
             && m.visible()
                 .any(|d| d.key == drag.key && m.settings.on_taskbar(d))
         {
@@ -971,9 +983,12 @@ fn run(app: AppHandle) {
         // A deferred refresh stays dirty while dragging. Check settings only
         // on a new notification, never on every movement tick.
         if notified
-            && desktop.drag.is_some()
-            && rt.game_active.load(Ordering::Acquire)
-            && game::hide_overlays(&rt, &rt.guard().settings)
+            && desktop.drag.as_ref().is_some_and(|d| {
+                let m = rt.guard();
+                m.settings.dock_locked != d.locked
+                    || (rt.game_active.load(Ordering::Acquire)
+                        && game::hide_overlays(&rt, &m.settings))
+            })
         {
             desktop.drag = None;
         }
@@ -1311,6 +1326,7 @@ mod tests {
 
     fn example_drag() -> Drag {
         Drag {
+            locked: false,
             key: "mouse".into(),
             source: Bounds {
                 x: 400,
@@ -1322,6 +1338,26 @@ mod tests {
             dpi: 96,
             ghost: None,
         }
+    }
+
+    #[test]
+    fn locked_widgets_keep_clicks_but_cannot_move_between_displays() {
+        let mut drag = example_drag();
+        for dpi in [96, 120, 144, 192, 240] {
+            drag.dpi = dpi;
+            drag.locked = true;
+            assert!(!drag.blocked_motion(drag.origin));
+            let other = POINT { x: -1024, y: -800 };
+            assert!(drag.blocked_motion(other));
+            drag.locked = false;
+            assert!(!drag.blocked_motion(other));
+        }
+        let mut settings: batteryhub::monitor::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.hover_locked && !settings.dock_locked);
+        settings.hover_locked = true;
+        let loaded: batteryhub::monitor::Settings =
+            serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+        assert!(loaded.hover_locked && !loaded.dock_locked);
     }
 
     #[test]

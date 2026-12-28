@@ -136,6 +136,8 @@ export type Settings = {
   game_sound?: Partial<SoundProfile>
   hover: boolean
   pinned: boolean
+  hover_locked?: boolean
+  dock_locked?: boolean
   hover_percent: boolean
   experimental: boolean
   probe_exclusions?: string[]

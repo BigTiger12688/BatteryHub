@@ -135,6 +135,8 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
         <p className="display-caption">{snap.gameActive && s.game_hide
           ? t("游戏模式已暂时隐藏浮窗和任务栏图标。")
           : t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}</p>
+        <Setting label={t("锁定任务栏和桌面图标位置")} value={!!s.dock_locked}
+          set={dock_locked => change({ dock_locked })} />
       </Card>
       <TaskbarDevices snap={snap} names={names} open={open} />
     </Tabs.Panel>

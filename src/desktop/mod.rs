@@ -1201,7 +1201,7 @@ fn preference_groups() -> [(&'static str, &'static str); 8] {
         ("theme", "dark theme_dark theme_light motion"),
         (
             "tray",
-            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_position hover pinned hover_percent card_runtime hover_runtime",
+            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
         ),
         ("game", "game_mode game_performance game_hide game_overlay"),
         ("island", "island"),

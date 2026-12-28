@@ -242,6 +242,8 @@ const labels: Record<string, string> = {
   "蓝牙链路": "Bluetooth link",
   "电量节点": "Battery node",
   "电量读数冲突": "Conflicting battery readings",
+  "锁定浮窗位置": "Lock panel position",
+  "锁定任务栏和桌面图标位置": "Lock taskbar and desktop icon positions",
   "读数来源": "Reading source",
   "本次目标值": "Target reading",
   "正在核对电量下降": "Checking a drop in level",

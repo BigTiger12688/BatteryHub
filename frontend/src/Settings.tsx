@@ -379,6 +379,8 @@ function HoverRules({ snap, change }: GroupProps) {
         value={s.pinned}
         set={(pinned) => change({ pinned })}
       />
+      <Toggle title={t("锁定浮窗位置")} value={!!s.hover_locked}
+        set={(hover_locked) => change({ hover_locked })} />
     </Section>
   )
 }

@@ -288,7 +288,7 @@
   /* Let WebView2 pass caption hit tests directly to Windows. The Tauri
      attributes still cover older engines. Never drag behind an overlay. */
   body:not(:has([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]))
-    :is(.titlebar .window-handle, .shell .brand, .panel > header > strong, .installer header .grow) {
+    :is(.titlebar .window-handle, .shell .brand, .panel > header > strong[data-tauri-drag-region], .installer header .grow) {
     app-region: drag;
   }
   .window-controls {

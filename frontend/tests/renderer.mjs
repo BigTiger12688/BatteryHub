@@ -3435,6 +3435,13 @@ async function measure(folder, alert, check, previewScale=0) {
     })
     const customized = page.locator('.studio-tile[data-device-key="k1"]')
     await customized.getByText("Only 1").waitFor()
+    const caption = page.locator(".panel > header > strong")
+    await caption.waitFor()
+    for (const locked of [true,false]) {
+      await page.evaluate(v=>{window.preferences.hover_locked=v;window.fire("changed")},locked)
+      await page.waitForFunction(v=>document.querySelector(".panel > header > strong")?.hasAttribute("data-tauri-drag-region")===!v,locked)
+      assert.equal(await caption.evaluate(el=>getComputedStyle(el).getPropertyValue("app-region")==="drag"),!locked)
+    }
     assert.equal((await customized.boundingBox()).height,86)
     assert.equal(await page.locator(".peek").count(),17)
     assert.equal(await page.locator(".studio-tile").count(),1)
@@ -3561,6 +3568,11 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.deepEqual(await focused.boundingBox(),{x:0,y:0,width:512,height:132})
     assert.equal(await page.locator(".panel header,.panel footer").count(),0)
     assert.equal(await full.locator('[data-kind=hoverTitle][data-tauri-drag-region]').count(),1)
+    for (const locked of [true,false]) {
+      await page.evaluate(v=>{window.preferences.hover_locked=v;window.fire("changed")},locked)
+      await page.waitForFunction(v=>document.querySelector("[data-kind=hoverTitle]")?.hasAttribute("data-tauri-drag-region")===!v,locked)
+      assert.equal(await full.locator("button[data-kind]").count(),5)
+    }
     assert.deepEqual(await edge.boundingBox(),{x:403,y:106,width:109,height:26})
     assert.equal(await full.locator("[data-kind=settings] svg").count(),0)
     assert.equal(await full.locator("[data-kind=pin]").innerText(),"")

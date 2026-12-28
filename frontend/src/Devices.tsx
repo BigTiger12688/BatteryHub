@@ -272,7 +272,7 @@ type FaceProps = {
   target: Target
   settings: Snapshot["settings"]
   updated?: number
-  popup?: { polling: boolean }
+  popup?: { polling: boolean; locked?: boolean }
   editing?: boolean
 }
 
@@ -308,7 +308,7 @@ function PopupLayer({ item, control, style, deviceKey, popup }: {
   // The designer owns its own hit targets. The caption is a drag region
   // only in the live, single-device popup.
   if (!popup || title) return (
-    <span {...props} data-tauri-drag-region={popup && title ? true : undefined}
+    <span {...props} data-tauri-drag-region={popup && title && !popup.locked ? true : undefined}
       role={popup && title ? "heading" : undefined} aria-level={popup && title ? 1 : undefined}
       aria-label={popup && title ? text : undefined}>
       {content}
@@ -654,7 +654,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
 })
 
 export function Hover({ snap }: { snap: Snapshot }) {
-  const { pinned, hover_percent } = snap.settings
+  const { pinned, hover_percent, hover_locked } = snap.settings
   const pixel = useContext(PixelContext)
   const focused = !pinned && snap.hoverKey
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
@@ -673,7 +673,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
           style={{ width: `min(100%, ${w}px, ${100 * w / height}vh)` }}>
           <div className="studio-tile" data-device-key={d.key} style={{ aspectRatio: w + "/" + height }}>
             <CardFace d={d} target="hover" settings={snap.settings} design={design}
-              updated={snap.updated} popup={{ polling: !!snap.polling }} />
+              updated={snap.updated} popup={{ polling: !!snap.polling, locked: hover_locked }} />
           </div>
         </div>
       </section>
@@ -681,9 +681,9 @@ export function Hover({ snap }: { snap: Snapshot }) {
   }
   return (
     <section className="panel">
-      <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
+      <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region={hover_locked ? undefined : true}>
         <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
-        <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region>
+        <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region={hover_locked ? undefined : true}>
           {focused ? t("设备详情") : "BatteryHub"}
         </strong>
         <Button
