@@ -114,6 +114,8 @@ This shortcut also works in game mode. Some games in exclusive full screen cover
 
 Open **Dynamic Island** below **Game mode** in the sidebar. Choose a screen, an edge and the devices to watch. To follow charging progress or catch a low battery, choose the corresponding visibility option. Only current readings from your selection keep the island visible. You can still receive short alerts for the events you enable.
 
+Choose alerts for connection changes, sleep and wake, charging changes and low battery independently. A confirmed disconnect can still trigger an alert when offline devices are hidden. A single read timeout does not count as a disconnect.
+
 ## Alert sounds and game mode
 
 ### Choose sounds by alert type and device
@@ -144,7 +146,7 @@ When you switch windows briefly, BatteryHub waits for two consecutive checks out
 
 - **Low-battery strip** is on by default. Choose which devices trigger it independently of the overlay. Muted devices are excluded. Place it on any screen edge and adjust its position, length and thickness. The three alert levels default to yellow, orange and red. Change each color separately and use **Test strip** to check the result.
 - **Edge indicator displays** controls where the low-battery strip appears. Choose **Follow game overlay** to use the same screen as the overlay, or **All displays** to show it on every screen. To show it only on two secondary monitors, choose **Select displays**, select both and deselect any others. If all selected displays are disconnected, the strip appears on the primary display until a selected display reconnects.
-- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity. Under **Overlay appearance**, try **Ring gauge**, **Battery bar**, **Segmented bar** or **Minimal digits**, or reuse taskbar designs. Colors follow the theme by default. Choose light, dark or custom text and background colors to override it. Clicks pass through during play. Exclusive full screen may hide the overlay.
+- **In-game battery overlay** can stay visible or appear on demand. Enable the overlay shortcut. In always-on mode, press it to hide the overlay and again to restore it. In **On shortcut** mode, tap to show it briefly and tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity. Under **Overlay appearance**, try **Ring gauge**, **Battery bar**, **Segmented bar** or **Minimal digits**, or reuse taskbar designs. Colors follow the theme by default. Choose light, dark or custom text and background colors to override it. Clicks pass through during play. Exclusive full screen may hide the overlay.
 - **Background polling** offers **Balanced** and **Low interference** to space out requests to stable devices when adaptive polling is enabled. Low batteries, charging and manual refreshes take priority. Refresh before a game and check each device’s battery change afterwards.
 
 ## AirPods and Beats battery levels
@@ -441,6 +443,8 @@ Assign a hold shortcut under **Settings → Shortcuts**, then choose the seconda
 ### Why did Dynamic Island disappear in full screen, and where is the game overlay?
 
 Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
+
+The overlay shortcut registers only while Game mode is active and both the overlay and global shortcuts are enabled. Switching to the desktop in automatic mode can end Game mode and release the shortcut. If settings show a conflict, choose a different combination or retry after the other app releases it. Once registered, the app also checks this combination locally on keyboard activity without recording typed content. Hiding the overlay leaves the low battery edge warning active.
 
 ### Why does a saved shortcut stop working during a game?
 

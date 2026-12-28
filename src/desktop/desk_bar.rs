@@ -6,6 +6,7 @@ mod overlay;
 mod placement;
 mod screens;
 mod shortcuts;
+pub(super) use shortcuts::GameKeyEdge;
 mod window;
 use super::{Runtime, game, reveal};
 use crate::shell_tray::{BadgeHover, dock::Badge, on_badge};
@@ -43,6 +44,7 @@ thread_local! {
 #[derive(Default)]
 pub(super) struct Bar {
     hud: overlay::Shared,
+    game_chord: AtomicU32,
     quick: Mutex<Option<island::quick::Request>>,
     shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
     island_notice: Mutex<Option<(Instant, u8, super::battery_alerts::Notice)>>,
@@ -287,6 +289,7 @@ const DISPLAYS_CHANGED: u32 = WM_APP + 82;
 const RETRY_SHORTCUTS: u32 = WM_APP + 83;
 const METRICS_CHANGED: u32 = WM_APP + 84;
 const FOREGROUND_CHANGED: u32 = WM_APP + 85;
+const GAME_CHORD: u32 = WM_APP + 86;
 
 // A per-window DPI change is sent directly to the window procedure. It may
 // never appear in PeekMessage, and the hidden controller may be on another

@@ -257,10 +257,30 @@ struct Drag {
 }
 
 #[derive(Default)]
+struct KeyDelivery(Option<(bool, u32)>);
+
+impl KeyDelivery {
+    fn accept(&mut self, backup: bool, time: u32) -> bool {
+        // Compare input timestamps, not dispatch time. WM_HOTKEY can jump
+        // ahead of posted messages and the Windows millisecond clock wraps.
+        if let Some((other, at)) = self.0
+            && backup != other
+            && (time.wrapping_sub(at) as i32).unsigned_abs() <= 50
+        {
+            self.0 = None;
+            return false;
+        }
+        self.0 = Some((backup, time));
+        true
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Overlay {
     window: Option<Surface>,
     edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
+    delivery: KeyDelivery,
     policy: Policy,
     config: GameOverlay,
     active: bool,
@@ -305,7 +325,15 @@ impl Overlay {
     }
 
     pub fn handle(&mut self, msg: &MSG) -> bool {
-        if self.hotkey.matches(msg) {
+        let backup = msg.message == super::GAME_CHORD && msg.hwnd.is_null();
+        if backup || self.hotkey.matches(msg) {
+            if backup && (!self.hotkey.bound() || msg.lParam != self.hotkey.chord() as isize) {
+                return true;
+            }
+            let time = if backup { msg.wParam as u32 } else { msg.time };
+            if !self.delivery.accept(backup, time) {
+                return true;
+            }
             self.policy.key(&self.config, Instant::now());
             self.drag = None;
             self.changed = true;
@@ -644,10 +672,15 @@ impl Overlay {
                 if keys_enabled && active && self.config.enabled {
                     keys.release_hud_binding(self.config.shortcut.as_deref());
                 }
+                let old_chord = self.hotkey.chord();
                 self.hotkey.update(
                     (keys_enabled && active && self.config.enabled).then_some(&self.config),
                     command == Some(Action::Retry),
                 );
+                if self.hotkey.chord() != old_chord {
+                    self.delivery = KeyDelivery::default();
+                    bar.game_chord.store(self.hotkey.chord(), Ordering::Release);
+                }
             }
             let show = !self.tiles.is_empty() || self.signal != Severity::Normal;
             let mut status = Status {
@@ -692,8 +725,99 @@ impl Overlay {
 }
 
 #[cfg(test)]
+pub(super) fn verify_game_window(m: &Monitor, screen: Screen) {
+    // Run only on the private window test desktop. Deliver queue messages
+    // locally without sending any keystrokes to the user's session.
+    let mut hud = Overlay::default();
+    hud.config.enabled = true;
+    hud.config.shortcut = Some("Ctrl+Shift+B".into());
+    hud.config.monitor = screen.id.clone();
+    hud.screens = vec![screen];
+    hud.scanned = Some(Instant::now());
+    hud.hotkey.update(Some(&hud.config), false);
+    assert!(hud.hotkey.bound());
+    let chord = hud.hotkey.chord();
+    assert_eq!(chord, (0x42 << 16) | 6);
+    let show = |hud: &mut Overlay, expected| {
+        hud.tiles = if hud.policy.content(&hud.config, true) == Content::All {
+            badges(m)
+        } else {
+            vec![]
+        };
+        let mut status = Status::default();
+        assert_eq!(hud.paint(&mut status, Instant::now()), expected);
+        assert_eq!(status.visible, expected);
+        assert_eq!(hud.window.is_some(), expected);
+    };
+    show(&mut hud, true);
+    surface::verify_reorder(hud.window.as_mut().unwrap());
+    let bar = Bar::default();
+    // SAFETY: route only to this test thread on the isolated desktop.
+    bar.thread
+        .store(unsafe { super::GetCurrentThreadId() }, Ordering::Release);
+    for (time, backup, expected) in [
+        (120, true, false),
+        (125, false, false),
+        (200, false, true),
+        (202, true, true),
+        (600, true, false),
+        (800, true, true),
+    ] {
+        let msg = if backup {
+            super::GameKeyEdge::post(&bar, time, chord);
+            let mut event = MSG::default();
+            // SAFETY: remove only our just-posted notification.
+            assert_ne!(
+                unsafe {
+                    PeekMessageW(
+                        &mut event,
+                        std::ptr::null_mut(),
+                        super::GAME_CHORD,
+                        super::GAME_CHORD,
+                        PM_REMOVE,
+                    )
+                },
+                0
+            );
+            event
+        } else {
+            MSG {
+                message: WM_HOTKEY,
+                time,
+                wParam: super::shortcuts::GAME_ID as usize,
+                lParam: chord as isize,
+                ..Default::default()
+            }
+        };
+        assert!(hud.handle(&msg));
+        show(&mut hud, expected);
+    }
+    hud.hotkey.update(None, false);
+    hud.handle(&MSG {
+        message: super::GAME_CHORD,
+        lParam: chord as isize,
+        ..Default::default()
+    });
+    assert!(!hud.policy.suppressed);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkey_delivery_merges_only_the_other_copy_of_each_press() {
+        for first in [true, false] {
+            let mut d = KeyDelivery::default();
+            assert!(d.accept(first, u32::MAX - 5));
+            assert!(!d.accept(!first, 3));
+            assert!(d.accept(first, 20));
+            assert!(d.accept(first, 49));
+            assert!(!d.accept(!first, 47));
+            assert!(d.accept(first, 60));
+            assert!(d.accept(!first, 310));
+        }
+    }
 
     #[test]
     fn failed_samples_cannot_return_as_live_warnings_on_the_next_paint() {

@@ -13,12 +13,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{
         GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-        UnregisterHotKey, VK_CONTROL, VK_MENU, VK_SHIFT,
+        UnregisterHotKey, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     },
     WindowsAndMessaging::{MSG, WM_HOTKEY},
 };
 
-const GAME_ID: i32 = 0x4247;
+pub(super) const GAME_ID: i32 = 0x4247;
 const DESKTOP_ID: i32 = 0x4250;
 const SUGGESTION_ID: i32 = 0x4270;
 
@@ -44,6 +44,58 @@ fn held((mods, key): (u32, u32), down: impl Fn(u32) -> bool) -> bool {
         ]
         .into_iter()
         .all(|(flag, vk)| mods & flag == 0 || down(u32::from(vk)))
+}
+
+// WM_HOTKEY may not reach our queue during play. Only on an
+// existing keyboard activity event, check the registered HUD combination.
+// Never sample the keyboard on mouse movement, on a timer or on conflict.
+#[derive(Default)]
+pub(in crate::desktop) struct GameKeyEdge {
+    down: bool,
+}
+
+impl GameKeyEdge {
+    fn pressed(&mut self, chord: u32, down: impl Fn(u32) -> bool) -> bool {
+        let primary = chord != 0 && down(chord >> 16);
+        if std::mem::replace(&mut self.down, primary) || !primary {
+            return false;
+        }
+        [
+            (MOD_CONTROL, VK_CONTROL),
+            (MOD_ALT, VK_MENU),
+            (MOD_SHIFT, VK_SHIFT),
+            (0, VK_LWIN),
+            (0, VK_RWIN),
+        ]
+        .into_iter()
+        .all(|(flag, vk)| down(u32::from(vk)) == (chord & flag != 0))
+    }
+
+    pub(in crate::desktop) fn keyboard_activity(&mut self, bar: &Bar, time: u32) {
+        let chord = bar.game_chord.load(Ordering::Acquire);
+        if self.pressed(chord, |vk| {
+            // SAFETY: only the explicitly registered key and modifier states.
+            unsafe { GetAsyncKeyState(vk as i32) < 0 }
+        }) {
+            Self::post(bar, time, chord);
+        }
+    }
+
+    pub(super) fn post(bar: &Bar, time: u32, chord: u32) {
+        let thread = bar.thread.load(Ordering::Acquire);
+        if thread != 0 && thread != u32::MAX {
+            // SAFETY: no borrowed data crosses threads. The receiver checks
+            // that the same binding is still owned before acting.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                    thread,
+                    super::GAME_CHORD,
+                    time as usize,
+                    chord as isize,
+                );
+            }
+        }
+    }
 }
 
 fn lowest(m: &batteryhub::monitor::Monitor) -> String {
@@ -104,6 +156,12 @@ impl Hotkey {
                 let p = msg.lParam as u32;
                 p >> 16 == k && (p & 0xffff & !MOD_NOREPEAT) == mods
             })
+    }
+
+    pub fn chord(&self) -> u32 {
+        self.requested
+            .filter(|_| self.bound)
+            .map_or(0, |(mods, key)| (key << 16) | mods)
     }
 
     pub fn key_down(&self) -> bool {
@@ -648,6 +706,25 @@ mod tests {
         assert_eq!(lowest(&m), "device:second");
         m.devices.drain(..2);
         assert_eq!(lowest(&m), "overview");
+    }
+
+    #[test]
+    fn game_activity_requires_a_fresh_exact_chord_and_ignores_auto_repeat() {
+        let combo = (0x42 << 16) | MOD_CONTROL | MOD_SHIFT;
+        let mut edge = GameKeyEdge::default();
+        assert!(!edge.pressed(0, |_| panic!("no registered hotkey")));
+        let exact = |k| [0x42, VK_CONTROL as u32, VK_SHIFT as u32].contains(&k);
+        for extra in [VK_LWIN, VK_RWIN, VK_MENU] {
+            assert!(!edge.pressed(combo, |k| exact(k) || k == u32::from(extra)));
+            assert!(!edge.pressed(combo, exact));
+            assert!(!edge.pressed(combo, |_| false));
+        }
+        assert!(!edge.pressed(combo, |k| k == 0x42));
+        assert!(!edge.pressed(combo, |k| k != 0x42 && exact(k)));
+        assert!(edge.pressed(combo, exact));
+        assert!(!edge.pressed(combo, exact));
+        assert!(!edge.pressed(combo, |_| false));
+        assert!(edge.pressed(combo, exact));
     }
 
     #[test]

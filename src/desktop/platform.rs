@@ -755,10 +755,14 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
             register_activity(window);
         }
         let mut msg = MSG::default();
+        let bar = app.state::<desk_bar::Bar>();
+        let mut game_key = desk_bar::GameKeyEdge::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if !demo && msg.hwnd == window {
                 match msg.message {
-                    WM_INPUT => sources.observe(msg.lParam),
+                    WM_INPUT => sources.observe_with_keyboard(msg.lParam, || {
+                        game_key.keyboard_activity(&bar, msg.time);
+                    }),
                     WM_INPUT_DEVICE_CHANGE => sources.remove(msg.lParam as usize),
                     _ => {}
                 }

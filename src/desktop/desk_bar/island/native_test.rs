@@ -174,6 +174,9 @@ fn exercise() {
                 }
             }
         }
+        m.devices = batteryhub::demo();
+        super::super::overlay::verify_game_window(&m, monitor);
+        assert_eq!(GetForegroundWindow(), before);
         // The key deliberately conflicts with our own reservation, never
         // anyone else's. Test a retry and release, without synthesizing input.
         const TEST_ID: i32 = 0x44BB;

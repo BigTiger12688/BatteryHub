@@ -227,6 +227,12 @@ impl Sources {
     }
 
     pub fn observe(&mut self, message: isize) {
+        self.observe_with_keyboard(message, || {});
+    }
+
+    /// Notify the local shortcut handler before per-device sampling. Only the
+    /// header is read, and the callback receives no device or key data.
+    pub fn observe_with_keyboard(&mut self, message: isize, keyboard: impl FnOnce()) {
         use windows_sys::Win32::UI::Input::*;
         let mut header = RAWINPUTHEADER::default();
         let size = size_of::<RAWINPUTHEADER>() as u32;
@@ -248,7 +254,10 @@ impl Sources {
         }
         let kind = match header.dwType {
             RIM_TYPEMOUSE => "mouse",
-            RIM_TYPEKEYBOARD => "keyboard",
+            RIM_TYPEKEYBOARD => {
+                keyboard();
+                "keyboard"
+            }
             _ => return,
         };
         let now = Instant::now();

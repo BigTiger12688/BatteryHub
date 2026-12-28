@@ -1,6 +1,7 @@
 //! A top-level, no-focus layered window. Its input-transparent style is removed
 //! only for an explicit, time-limited placement operation from Game mode.
 use super::{Bounds, layout::Frame};
+use crate::desktop::game;
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
@@ -45,6 +46,39 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         // SAFETY: pass through the original Win32 message.
         _ => unsafe { DefWindowProcW(hwnd, message, wp, lp) },
     }
+}
+
+// A game can move above an existing topmost HUD without changing its
+// foreground HWND. Check only overlapping fullscreen windows on the normal
+// paint cadence. Never race unrelated overlays or activate our own window.
+fn covered_by_game(handle: HWND, foreground: HWND, rect: Bounds) -> bool {
+    // SAFETY: read-only window queries. A disappearing HWND ends the check.
+    unsafe {
+        if foreground.is_null()
+            || GetWindowLongW(foreground, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+        {
+            return false;
+        }
+        let Some((client, _)) = game::fullscreen_geometry(foreground) else {
+            return false;
+        };
+        rect.overlaps(client.into()) && above(handle, foreground)
+    }
+}
+
+fn above(handle: HWND, candidate: HWND) -> bool {
+    let mut cursor = handle;
+    for _ in 0..64 {
+        // SAFETY: read-only and bounded even during concurrent Z-order changes.
+        cursor = unsafe { GetWindow(cursor, GW_HWNDPREV) };
+        if cursor.is_null() {
+            break;
+        }
+        if cursor == candidate {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) struct Surface {
@@ -104,22 +138,12 @@ impl Surface {
         unsafe {
             let foreground = GetForegroundWindow();
             let first = self.painted.is_none();
-            let raise = rect != self.rect || first || foreground != self.foreground;
-            if raise
-                && SetWindowPos(
-                    self.handle,
-                    HWND_TOPMOST,
-                    rect.x,
-                    rect.y,
-                    rect.w,
-                    rect.h,
-                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                ) == 0
-            {
+            let raise = rect != self.rect
+                || first
+                || foreground != self.foreground
+                || covered_by_game(self.handle, foreground, rect);
+            if raise && !self.raise(rect) {
                 return false;
-            }
-            if raise {
-                super::super::LAST_RAISED.set(self.handle);
             }
             self.foreground = foreground;
             if dirty {
@@ -136,6 +160,25 @@ impl Surface {
         }
         self.rect = rect;
         true
+    }
+
+    fn raise(&self, rect: Bounds) -> bool {
+        // SAFETY: position only our own window and never request focus.
+        let ok = unsafe {
+            SetWindowPos(
+                self.handle,
+                HWND_TOPMOST,
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            ) != 0
+        };
+        if ok {
+            super::super::LAST_RAISED.set(self.handle);
+        }
+        ok
     }
 
     pub fn move_to(&mut self, rect: Bounds) -> bool {
@@ -168,4 +211,18 @@ impl Drop for Surface {
             DestroyWindow(self.handle);
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn verify_reorder(hud: &Surface) {
+    let other = Surface::create(false).unwrap();
+    assert!(other.raise(hud.rect));
+    // SAFETY: both HWNDs are test-owned on the private desktop.
+    unsafe {
+        ShowWindow(other.handle, SW_SHOWNOACTIVATE);
+    }
+    assert!(above(hud.handle, other.handle));
+    assert!(hud.raise(hud.rect));
+    assert!(!above(hud.handle, other.handle));
+    assert!(above(other.handle, hud.handle));
 }
