@@ -872,6 +872,17 @@ async function checkTrayModes(page) {
   await tray.locator("[data-device-icon=k17]").click()
   const target = icon.getByRole("button", { name: /设计对象$/ })
   await target.filter({hasText:"仅此设备 · Test 17"}).waitFor()
+  const checkTarget = async () => {
+    const metrics = await target.evaluate(el => {
+      const value = el.querySelector(".select__value")
+      const rect = el.getBoundingClientRect(), box = value.getBoundingClientRect()
+      return [getComputedStyle(value).textAlign, Math.abs(box.left+box.right-rect.left-rect.right),
+        Math.abs(box.top+box.bottom-rect.top-rect.bottom), box.width, el.scrollWidth-el.clientWidth]
+    })
+    const [align, dx, dy, width, overflow] = metrics
+    assert(align==="center" && dx<=2 && dy<=2 && width>16 && overflow<=1, "Design target "+metrics)
+  }
+  await checkTarget()
   const previewState = async (name, mode) => {
     await icon.getByRole("button",{name:/^预览状态 · /}).click()
     await page.getByRole("menuitem",{name,exact:true}).click()
@@ -924,6 +935,7 @@ async function checkTrayModes(page) {
   await target.filter({hasText:"仅此设备 · Test 17"}).waitFor()
   await icon.locator('[data-layer-kind="text"]').waitFor()
   await page.setViewportSize({width:480,height:360})
+  await checkTarget()
   const board = icon.locator(".icon-studio-art")
   const inView = async () => {
     const rect=await board.boundingBox()
