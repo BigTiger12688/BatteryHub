@@ -145,6 +145,17 @@ pub(super) struct DesktopKeys {
     paused: bool,
 }
 
+fn effective_keys(s: &batteryhub::monitor::Settings, game: bool) -> Shortcuts {
+    if !s.shortcuts_enabled || (game && s.game_keys_only) {
+        return Shortcuts::default();
+    }
+    let mut keys = s.shortcuts.clone();
+    if !s.island.enabled {
+        keys.island = None;
+    }
+    keys
+}
+
 impl DesktopKeys {
     // Settings changes can coalesce before the owner thread wakes up. The HUD
     // binds first, so hand it a chord that a desktop action has just vacated.
@@ -228,11 +239,7 @@ impl DesktopKeys {
         if notified || self.config.is_none() || retry || request.is_some() {
             let mut c = {
                 let m = rt.guard();
-                let mut shortcuts = m.settings.shortcuts.clone();
-                if !m.settings.island.enabled {
-                    shortcuts.island = None
-                }
-                shortcuts
+                effective_keys(&m.settings, rt.game_active.load(Ordering::Acquire))
             };
             if !c.valid(None) {
                 c = Default::default()
@@ -316,6 +323,27 @@ mod tests {
         };
         assert!(desktop.valid(overlay.shortcut.as_deref()));
         (desktop, overlay)
+    }
+
+    #[test]
+    fn master_and_game_filters_do_not_erase_saved_bindings() {
+        let mut s = batteryhub::monitor::Settings::default();
+        let (desktop, hud) = all_shortcuts("Ctrl+Alt");
+        s.shortcuts = desktop.clone();
+        s.game_overlay = hud.clone();
+        s.island.enabled = true;
+        assert_eq!(effective_keys(&s, false), desktop);
+        s.game_keys_only = true;
+        assert!(!effective_keys(&s, true).configured());
+        assert_eq!(effective_keys(&s, false), desktop);
+        s.shortcuts_enabled = false;
+        let restored: batteryhub::monitor::Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!effective_keys(&restored, false).configured());
+        assert!(!effective_keys(&restored, true).configured());
+        assert_eq!(restored.shortcuts, desktop);
+        assert_eq!(restored.game_overlay.shortcut, hud.shortcut);
+        assert!(restored.game_keys_only);
     }
 
     fn message(id: i32, binding: &str) -> MSG {
@@ -533,7 +561,19 @@ mod tests {
                     assert!(probe.conflict(), "{binding:?}");
                     probes.push((probe, binding));
                 }
-                drop((desk, hud));
+                // Master-off must release every chord with the owners still
+                // alive. In game-only mode only the HUD keeps its key.
+                let mut settings = batteryhub::monitor::Settings::default();
+                settings.shortcuts = config.clone();
+                settings.game_keys_only = true;
+                let filtered = effective_keys(&settings, true);
+                DesktopKeys::reconcile(&mut desk.keys, &filtered, true, false);
+                assert!(desk.keys.iter().all(|k| !k.bound()) && hud.bound());
+                settings.shortcuts_enabled = false;
+                let filtered = effective_keys(&settings, false);
+                DesktopKeys::reconcile(&mut desk.keys, &filtered, false, false);
+                hud.update(None, false);
+                assert!(!hud.matches(&game));
                 for (mut probe, binding) in probes {
                     probe.bind(probe.id, Some(binding), true);
                     assert!(probe.bound(), "{binding:?}");

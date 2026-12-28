@@ -112,7 +112,8 @@ export function ShortcutControl({ value, set }: { value: string; set: (s:string)
   </>
 }
 
-function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
+function Behaviour({ c, patch, status, action, defaultKey, keysEnabled }: Pane & {
+  keysEnabled: boolean
   defaultKey: () => Promise<string>
   status: Snapshot["gameOverlay"]; action: (a: Action) => void
 }) {
@@ -143,7 +144,7 @@ function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
         </Switch>}
       </div>
       {c.shortcut && <ShortcutControl value={c.shortcut} set={shortcut=>patch({shortcut})} />}
-      {status?.conflict && c.shortcut ? <div className="game-inline">
+      {!keysEnabled ? <p>{t("快捷键已停用，已保留按键设置。")}</p> : status?.conflict && c.shortcut ? <div className="game-inline">
         <span role="alert" className="text-danger">{t("快捷键不可用，请换一组或重试。")}</span>
         <Button size="sm" variant="secondary" onPress={() => action("retry")}>{t("重试")}</Button>
       </div> : <p>{t(status?.hotkey ? "快捷键已生效，退出游戏模式后自动释放。" : "只在游戏模式生效且开启浮窗时注册快捷键。")}</p>}
@@ -359,6 +360,7 @@ function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   if (!c.enabled) return t("浮窗已关闭，仍可试显和定位。")
   if (!snap.gameActive) return t(snap.settings.game_mode === "auto"
     ? "等待全屏应用，仍可试显和定位。" : "游戏模式已关闭，仍可试显和定位。")
+  if (c.mode === "shortcut" && snap.settings.shortcuts_enabled === false) return t("快捷键已停用，已保留按键设置。")
   if (s?.suppressed) return t("已临时隐藏，再按快捷键恢复。")
   if (s?.conflict && c.mode === "shortcut") return t("快捷键不可用，请换一组或重试。")
   if (c.mode === "shortcut") return t("按键查看") + " · " + c.shortcut
@@ -447,6 +449,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         </Tabs.List>
       </Tabs.ListContainer>
       <Tabs.Panel id="timing"><Behaviour c={c} patch={patch} status={status} action={action}
+        keysEnabled={snap.settings.shortcuts_enabled!==false}
         defaultKey={() => freeShortcut("B", Object.values(snap.settings.shortcuts ?? {}))} /></Tabs.Panel>
       <Tabs.Panel id="style"><Placement c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="devices"><Devices c={c} patch={patch} devices={devices} /></Tabs.Panel>

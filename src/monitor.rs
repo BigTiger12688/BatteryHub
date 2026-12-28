@@ -239,6 +239,8 @@ pub struct Settings {
     pub island: BatteryIsland,
     #[serde(default, deserialize_with = "Shortcuts::restore")]
     pub shortcuts: Shortcuts,
+    pub shortcuts_enabled: bool,
+    pub game_keys_only: bool,
     #[serde(default, deserialize_with = "QuickView::restore")]
     pub quick_view: QuickView,
     pub normal_sound: sounds::SoundProfile,
@@ -305,6 +307,8 @@ impl Default for Settings {
             game_overlay: GameOverlay::default(),
             island: BatteryIsland::default(),
             shortcuts: Shortcuts::default(),
+            shortcuts_enabled: true,
+            game_keys_only: false,
             quick_view: QuickView::default(),
             normal_sound: sounds::SoundProfile::default(),
             game_sound: sounds::SoundProfile::game(),

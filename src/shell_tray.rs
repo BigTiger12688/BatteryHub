@@ -437,6 +437,7 @@ impl Popup {
 struct Panel {
     popup: Popup,
     pin_preference: bool,
+    shortcuts_enabled: bool,
     size: PopupSize,
     enabled: bool,
     pinned: bool,
@@ -493,6 +494,7 @@ thread_local! {
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
         popup: Popup::Ready,
         pin_preference: false,
+        shortcuts_enabled: true,
         size: PopupSize::Framed(slots::DEFAULT_ROW),
         enabled: true,
         pinned: false,
@@ -1121,6 +1123,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
 
 struct TrayItems {
     handles: [MenuItem<tauri::Wry>; 6],
+    shortcuts: MenuItem<tauri::Wry>,
     menu: Menu<tauri::Wry>,
     demo: bool,
     updates: Updates,
@@ -1181,7 +1184,15 @@ pub(super) fn hover_title(locale: &str) -> String {
 
 // Keep the original menu and event handlers. Only mutate native handles on
 // the UI thread, and never hold the monitor or language borrow across a call.
-fn relabel(app: &AppHandle, locale: &str, pinned: bool, pin_changed: bool) {
+fn shortcut_label(locale: &str, enabled: bool) -> &'static str {
+    if enabled {
+        translate(locale, "停用全部快捷键", "Disable all shortcuts")
+    } else {
+        translate(locale, "启用快捷键", "Enable shortcuts")
+    }
+}
+
+fn relabel(app: &AppHandle, locale: &str, pinned: bool, enabled: bool, pin_changed: bool) {
     let changed = TRAY_LANGUAGE.with_borrow(|old| old != locale);
     if !changed && !pin_changed {
         return;
@@ -1190,6 +1201,10 @@ fn relabel(app: &AppHandle, locale: &str, pinned: bool, pin_changed: bool) {
         return;
     };
     let mut ok = true;
+    ok &= menu
+        .shortcuts
+        .set_text(shortcut_label(locale, enabled))
+        .is_ok();
     for (item, label) in menu.handles.iter().zip(menu_labels(locale, pinned)) {
         ok &= item.set_text(label).is_ok();
     }
@@ -1248,12 +1263,15 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
     let refresh = item("tray.refresh", refresh)?;
     let settings = item("tray.settings", settings)?;
     let pin = item("tray.pin", pin)?;
+    let shortcuts = item("tray.shortcuts", shortcut_label(locale, true))?;
     let support = item("tray.support", support)?;
     let exit = item("tray.exit", exit)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &refresh, &settings, &pin, &support, &sep, &exit],
+        &[
+            &open, &refresh, &settings, &pin, &shortcuts, &support, &sep, &exit,
+        ],
     )?;
     TrayIconBuilder::with_id(ID)
         .icon(Meter::from_level(None, DEFAULT_LEVELS).image(tray_side()))
@@ -1264,7 +1282,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
             if let Some(action) = event.id().as_ref().strip_prefix("tray.")
                 && matches!(
                     action,
-                    "open" | "refresh" | "settings" | "pin" | "support" | "exit"
+                    "open" | "refresh" | "settings" | "pin" | "shortcuts" | "support" | "exit"
                 )
             {
                 if action == "exit" {
@@ -1282,6 +1300,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         .build(app)?;
     app.manage(TrayItems {
         handles: [open, refresh, settings, pin, support, exit],
+        shortcuts,
         menu,
         demo,
         updates: Updates::default(),
@@ -1328,6 +1347,7 @@ pub(super) fn update(app: &AppHandle) {
         overflow::sync(app, show_hover && !pinned);
         panel.size = size;
         panel.pin_preference = state.pin_preference;
+        panel.shortcuts_enabled = state.shortcuts_enabled;
         if !panel.pin_preference {
             panel.suspended_pin = None;
         }
@@ -1342,7 +1362,9 @@ pub(super) fn update(app: &AppHandle) {
             app,
             &locale,
             panel.pin_preference,
-            previous.pin_preference != panel.pin_preference,
+            panel.shortcuts_enabled,
+            previous.pin_preference != panel.pin_preference
+                || previous.shortcuts_enabled != panel.shortcuts_enabled,
         );
         let Some(hwnd) = hover(app) else {
             if pinned && panel.anchor.is_none() {
@@ -1547,6 +1569,9 @@ mod tests {
         assert_eq!(menu_labels("en", true)[3], "Unpin device list");
         assert_eq!(menu_labels("zh-CN", true)[3], "取消固定浮窗");
         assert_eq!(menu_labels("ja-JP", false)[2], "設定");
+        assert_eq!(shortcut_label("zh-CN", true), "停用全部快捷键");
+        assert_eq!(shortcut_label("en", false), "Enable shortcuts");
+        assert_eq!(shortcut_label("ja-JP", false), "ショートカットを有効にする");
         assert_eq!(main_title("en", true), "BatteryHub · Demo");
         assert_eq!(main_title("zh-CN", false), "BatteryHub");
         assert_eq!(hover_title("en"), "BatteryHub · Battery");

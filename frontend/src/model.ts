@@ -131,6 +131,8 @@ export type Settings = {
   game_overlay?: Partial<GameOverlay>
   island?: Partial<BatteryIsland>
   quick_view?: Partial<QuickView>
+  shortcuts_enabled?: boolean
+  game_keys_only?: boolean
   shortcuts?: Partial<Record<DesktopKey,string|null>>
   normal_sound?: Partial<SoundProfile>
   game_sound?: Partial<SoundProfile>

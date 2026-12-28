@@ -264,6 +264,7 @@ pub(super) struct Overlay {
     policy: Policy,
     config: GameOverlay,
     active: bool,
+    keys_enabled: bool,
     initialized: bool,
     screens: Vec<Screen>,
     display: usize,
@@ -575,6 +576,7 @@ impl Overlay {
             // A live reading must not disrupt placement. A superseding edit
             // or mode change must release obsolete keys before desktop binds.
             if self.active != rt.game_active.load(Ordering::Acquire)
+                || self.keys_enabled != m.settings.shortcuts_enabled
                 || self.config != m.settings.game_overlay
             {
                 self.cancel();
@@ -602,7 +604,10 @@ impl Overlay {
                 let c = &m.settings.game_overlay;
                 let active = rt.game_active.load(Ordering::Acquire);
                 self.active = active;
-                if !active
+                let keys_enabled = m.settings.shortcuts_enabled;
+                self.keys_enabled = keys_enabled;
+                if !keys_enabled
+                    || !active
                     || !c.enabled
                     || self.config.mode != c.mode
                     || self.config.shortcut != c.shortcut
@@ -636,11 +641,11 @@ impl Overlay {
                 if changed_display {
                     self.window = None;
                 }
-                if active && self.config.enabled {
+                if keys_enabled && active && self.config.enabled {
                     keys.release_hud_binding(self.config.shortcut.as_deref());
                 }
                 self.hotkey.update(
-                    (active && self.config.enabled).then_some(&self.config),
+                    (keys_enabled && active && self.config.enabled).then_some(&self.config),
                     command == Some(Action::Retry),
                 );
             }

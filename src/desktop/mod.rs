@@ -134,6 +134,14 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             state.wake_pollers();
             let _ = app.emit("changed", ());
         }
+        "shortcuts" => {
+            {
+                let mut m = state.guard();
+                m.settings.shortcuts_enabled = !m.settings.shortcuts_enabled;
+                m.persist(true);
+            }
+            present(app);
+        }
         "pin" => {
             {
                 let mut m = state.guard();
@@ -1205,7 +1213,10 @@ fn preference_groups() -> [(&'static str, &'static str); 8] {
         ),
         ("game", "game_mode game_performance game_hide game_overlay"),
         ("island", "island"),
-        ("keys", "shortcuts quick_view"),
+        (
+            "keys",
+            "shortcuts shortcuts_enabled game_keys_only quick_view",
+        ),
         (
             "alerts",
             "levels low_alerts system_notifications full warn_today normal_sound game_sound",
@@ -2199,6 +2210,26 @@ mod personalization_tests {
         assert!(!old.dock_enabled);
         assert!(old.show_offline_icons && old.show_sleeping_icons);
         assert!(old.card_layouts.is_empty());
+    }
+
+    #[test]
+    fn shortcut_policy_defaults_and_toggles_preserve_existing_keys() {
+        let mut m = Monitor::open(true);
+        let mut old = json!(m.settings);
+        old.as_object_mut().unwrap().remove("shortcuts_enabled");
+        old.as_object_mut().unwrap().remove("game_keys_only");
+        old["shortcuts"]["quick"] = json!("Ctrl+Alt+Q");
+        old["game_overlay"]["shortcut"] = json!("Alt+F9");
+        m.settings = serde_json::from_value(old).unwrap();
+        assert!(m.settings.shortcuts_enabled && !m.settings.game_keys_only);
+        patch_settings(&mut m, &json!({"game_keys_only":true})).unwrap();
+        for enabled in [false, true] {
+            patch_settings(&mut m, &json!({"shortcuts_enabled":enabled})).unwrap();
+            assert_eq!(m.settings.shortcuts_enabled, enabled);
+            assert!(m.settings.game_keys_only);
+            assert_eq!(json!(m.settings.shortcuts)["quick"], "Ctrl+Alt+Q");
+            assert_eq!(m.settings.game_overlay.shortcut.as_deref(), Some("Alt+F9"));
+        }
     }
 
     #[test]

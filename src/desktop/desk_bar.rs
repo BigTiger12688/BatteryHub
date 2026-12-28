@@ -303,9 +303,12 @@ pub(super) fn suggest_shortcut(
     window: tauri::WebviewWindow,
     candidates: Vec<String>,
 ) -> Option<String> {
-    if window.label() != "main" || window.state::<Runtime>().guard().demo {
+    let rt = window.state::<Runtime>();
+    let m = rt.guard();
+    if window.label() != "main" || m.demo || !m.settings.shortcuts_enabled {
         return None;
     }
+    drop(m);
     shortcuts::available_default(candidates)
 }
 
@@ -374,7 +377,7 @@ pub(super) fn sync(app: &AppHandle) {
         let rt = app.state::<Runtime>();
         let m = rt.guard();
         !m.settings.island.enabled
-            && !m.settings.shortcuts.configured()
+            && (!m.settings.shortcuts_enabled || !m.settings.shortcuts.configured())
             && m.settings.game_mode != "auto"
     }) || bar
         .thread
@@ -1026,7 +1029,7 @@ fn run(app: AppHandle) {
             let s = &m.settings;
             let needed = s.game_mode == "auto"
                 || s.island.enabled
-                || s.shortcuts.configured()
+                || (s.shortcuts_enabled && s.shortcuts.configured())
                 || !desktop.entries.is_empty()
                 || (rt.game_active.load(Ordering::Acquire)
                     && (s.game_overlay.enabled || s.game_overlay.edge))

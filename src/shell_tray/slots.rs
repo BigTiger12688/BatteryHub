@@ -42,6 +42,7 @@ pub(crate) struct TrayState {
     auto_show: bool,
     badges: BTreeMap<String, PopupSize>,
     pub(super) pin_preference: bool,
+    pub(super) shortcuts_enabled: bool,
     slots: Vec<Slot>,
 }
 
@@ -694,6 +695,7 @@ impl TrayState {
             badges,
             list_height,
             pin_preference: s.pinned,
+            shortcuts_enabled: s.shortcuts_enabled,
         }
     }
 

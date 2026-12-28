@@ -76,7 +76,20 @@ function ListOptions({snap,save}:Props) {
 export function ShortcutSettings({ snap, save }: Props) {
   const [error, setError] = useState<{action:string; message:string}>()
   const s = snap.settings
+  const enabled = s.shortcuts_enabled !== false
   const game = s.game_overlay
+  function policy(name: "shortcuts_enabled" | "game_keys_only", label: string, selected: boolean) {
+    return <div className="flex items-center justify-between gap-3">
+      <strong className="min-w-0 wrap-anywhere">{t(label)}</strong>
+      <Switch aria-label={t(label)} isSelected={selected} isDisabled={!enabled && name==="game_keys_only"}
+        onChange={v=>{
+          setError(undefined)
+          void save({[name]:v}).catch(e=>setError({action:"policy",message:localizeMessage(e)}))
+        }}>
+        <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+      </Switch>
+    </div>
+  }
   const assigned = { ...s.shortcuts, game: game?.shortcut }
   function row([action, label, preferred]: [DesktopKey | "game", string, string]) {
     const chord = assigned[action]
@@ -114,30 +127,37 @@ export function ShortcutSettings({ snap, save }: Props) {
         <span className="text-xs text-muted">{t("建议快捷键")} · <bdi dir="ltr">Ctrl+Alt+{preferred}</bdi></span>}
       {chord && <ShortcutControl value={chord} set={change}/>}
       {action==="island" && chord && !s.island?.enabled && <p>{t("启用灵动岛后生效。")}</p>}
-      {hud && game?.mode==="shortcut" && <p>{t("按键查看")} · {t("浮窗快捷键")}</p>}
+      {enabled && hud && game?.mode==="shortcut" && <p>{t("按键查看")} · {t("浮窗快捷键")}</p>}
       {error?.action===action && <p role="alert" className="text-danger">{error.message}</p>}
-      {chord && conflict && <div className="game-inline">
+      {enabled && chord && conflict && <div className="game-inline">
         <span role="alert" className="text-danger">{t("快捷键不可用，请换一组或重试。")}</span>
         <Button size="sm" variant="secondary" onPress={retry}>{t("重试")}</Button>
       </div>}
     </div>
   }
   return <>
+    <Card className="personal-panel col-span-full">
+      {policy("shortcuts_enabled","启用快捷键",enabled)}
+      {policy("game_keys_only","游戏模式下仅保留游戏浮窗快捷键",!!s.game_keys_only)}
+      {!enabled && <p className="text-[13px] text-muted">{t("快捷键已停用，已保留按键设置。")}</p>}
+      {error?.action==="policy" && <p role="alert" className="text-danger">{error.message}</p>}
+    </Card>
     <Card className="personal-panel shortcut-list quick-list">
       <Card.Title className="settings-title flex items-center gap-2"><BatteryMedium size={18} aria-hidden />{t("快速查看电量")}</Card.Title>
-      <p className="text-[13px] text-muted">{t("按住显示设备列表，松开即隐藏。游戏模式下也响应，不拦截鼠标。")}</p>
+      {enabled && <p className="text-[13px] text-muted">{t(s.game_keys_only ? "按住显示设备列表，松开即隐藏。"
+        : "按住显示设备列表，松开即隐藏。游戏模式下也响应，不拦截鼠标。")}</p>}
       {row(["quick","按住查看电量","Q"])}
       {!!s.shortcuts?.quick && <ListOptions snap={snap} save={save}/>}
     </Card>
     <div className="grid min-w-0 gap-4">
       <Card className="personal-panel shortcut-list">
         <Card.Title className="settings-title flex items-center gap-2"><Keyboard size={17} aria-hidden />{t("常用操作")}</Card.Title>
-        <p className="text-[13px] text-muted">{t("游戏模式或全屏时暂停桌面快捷键。")}</p>
+        {enabled && <p className="text-[13px] text-muted">{t("游戏模式或全屏时暂停桌面快捷键。")}</p>}
         {actions.map(row)}
       </Card>
       <Card className="personal-panel shortcut-list">
         <Card.Title className="settings-title flex items-center gap-2"><Gamepad2 size={17} aria-hidden />{t("游戏模式")}</Card.Title>
-        <p className="text-[13px] text-muted">{t("只在游戏模式生效且开启浮窗时注册快捷键。")}</p>
+        {enabled && <p className="text-[13px] text-muted">{t("只在游戏模式生效且开启浮窗时注册快捷键。")}</p>}
         {row(["game","游戏电量浮窗","B"])}
       </Card>
     </div>
