@@ -159,16 +159,23 @@ impl GameOverlay {
 }
 
 /// Standard Win32 modifier and virtual key values. Reserve F12 for Windows.
-/// Require two modifiers so ordinary game keys are never intercepted.
+/// Require at least one modifier. Its position in the picker does not
+/// change the Windows binding or the identity used for conflict checks.
 pub fn parse_shortcut(s: &str) -> Option<(u32, u32)> {
     let (chord, key) = s.rsplit_once('+')?;
-    let modifiers = match chord {
-        "Ctrl+Alt" => 3,
-        "Ctrl+Shift" => 6,
-        "Alt+Shift" => 5,
-        "Ctrl+Alt+Shift" => 7,
-        _ => return None,
-    };
+    let mut modifiers = 0;
+    for part in chord.split('+') {
+        let flag = match part {
+            "Alt" => 1,
+            "Ctrl" => 2,
+            "Shift" => 4,
+            _ => return None,
+        };
+        if modifiers & flag != 0 {
+            return None;
+        }
+        modifiers |= flag;
+    }
     let key = match key.as_bytes() {
         [k @ (b'A'..=b'Z' | b'0'..=b'9')] => u32::from(*k),
         [b'F', n @ b'1'..=b'9'] => 0x70 + u32::from(*n - b'1'),
@@ -218,13 +225,23 @@ mod tests {
 
     #[test]
     fn validates_shortcuts_without_capturing_plain_keys() {
+        assert_eq!(parse_shortcut("Ctrl+Q"), Some((2, 81)));
+        assert_eq!(parse_shortcut("Alt+4"), Some((1, 52)));
+        assert_eq!(parse_shortcut("Shift+F1"), Some((4, 0x70)));
         assert_eq!(parse_shortcut("Ctrl+Alt+B"), Some((3, 66)));
+        assert_eq!(parse_shortcut("Alt+Ctrl+B"), Some((3, 66)));
         assert_eq!(parse_shortcut("Ctrl+Shift+F11"), Some((6, 0x7a)));
         assert_eq!(parse_shortcut("Ctrl+Alt+Shift+0"), Some((7, 48)));
+        assert_eq!(parse_shortcut("Shift+Alt+Ctrl+0"), Some((7, 48)));
         for bad in [
             "",
             "F",
-            "Ctrl+V",
+            "+Q",
+            "Ctrl+",
+            "Ctrl++Q",
+            "Shift+Shift+Q",
+            "Ctrl+Alt+Shift+Ctrl+Q",
+            "Ctrl+F12",
             "Win+G",
             "Ctrl+Alt+F12",
             "Alt+Shift+F00",

@@ -410,5 +410,7 @@ export function action<T = void>(name: string, data: Record<string, unknown> = {
 export function refreshShortcut(event: KeyboardEvent) {
   if (event.key !== "F5" || event.defaultPrevented) return
   event.preventDefault()
+  // Modified F5 belongs to the configured hotkey, even if it is currently paused.
+  if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return
   if (!event.repeat && !event.isComposing && !document.hidden) void action("refresh")
 }

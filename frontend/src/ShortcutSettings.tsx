@@ -3,7 +3,7 @@ import { Button, Card, Switch } from "@heroui/react"
 import { BatteryMedium, Gamepad2, Keyboard, PanelsTopLeft } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { call, type DesktopKey, type QuickView, type Settings, type Snapshot } from "./model"
-import { AnchorPicker, freeShortcut, MonitorPicker, ShortcutControl, SliderControl } from "./GameOverlaySettings"
+import { AnchorPicker, freeShortcut, MonitorPicker, ShortcutControl, shortcutInUse, SliderControl } from "./GameOverlaySettings"
 import { NativeBadgePreview } from "./NativeBadgePreview"
 import { usePendingAppearance } from "./usePendingAppearance"
 import { useDisplays } from "./DisplayPlacement"
@@ -84,8 +84,8 @@ export function ShortcutSettings({ snap, save }: Props) {
     const hud = action === "game"
     const conflict = hud ? snap.gameOverlay?.conflict : snap.shortcuts?.[action] === "conflict"
     const change = (value:string | null) => {
-      const others = Object.entries(assigned).filter(([id])=>id !== action)
-      if (value && others.some(([,key])=>key === value)) {
+      const others = Object.entries(assigned).filter(([id])=>id !== action).map(([,key])=>key)
+      if (value && shortcutInUse(value, others)) {
         warn(t("快捷键不可用，请换一组或重试。"))
         return
       }
@@ -102,7 +102,10 @@ export function ShortcutSettings({ snap, save }: Props) {
       <div className="game-inline">
         <strong>{t(label)}</strong>
         <Switch aria-label={t(label)} isSelected={!!chord} isDisabled={hud && game?.mode==="shortcut"}
-          onChange={v=>change(v ? freeShortcut(preferred,Object.values(assigned)) : null)}>
+          onChange={v=>{
+            if (v) void freeShortcut(preferred,Object.values(assigned)).then(change)
+            else change(null)
+          }}>
           <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
         </Switch>
       </div>

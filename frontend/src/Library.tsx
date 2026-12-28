@@ -132,12 +132,13 @@ export function DeviceLibrary({ demo, devices = [], request }: {
   return (
     <div className="bh-stack">
       <Feedback message={message} />
-      <div className="bh-bar">
-        <div className="flex flex-wrap gap-1 me-auto">
+      <div className="bh-bar @container">
+        <div className="grid w-full grid-cols-2 gap-1 me-auto @xl:flex @xl:w-auto @xl:flex-wrap">
           {[t("全部"), t("个人规则"), t("设备库规则"), t("已删除")].map((label, i) => (
             <Button
               size="sm"
               key={i}
+              className="h-auto min-h-8 w-full min-w-0 whitespace-normal wrap-anywhere @xl:w-fit"
               variant={view === i ? "secondary" : "ghost"}
               aria-pressed={view === i}
               onPress={() => {
@@ -147,17 +148,17 @@ export function DeviceLibrary({ demo, devices = [], request }: {
               }}
             >
               {label}{" "}
-              <span className="text-xs text-muted">
+              <span className="shrink-0 text-xs text-muted">
                 {[mine.length + active.length, mine.length + overrides.length, active.length, removed.length][i]}
               </span>
             </Button>
           ))}
         </div>
-        <div className="flex flex-1 basis-[320px] items-center gap-2">
+        <div className="flex flex-1 basis-[320px] flex-wrap items-center gap-2">
           <Input
             aria-label={t("搜索设备")}
             placeholder={t("搜索设备") + " · VID:PID"}
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 basis-40"
             value={query}
             onChange={(e) => {
               search(e.target.value)

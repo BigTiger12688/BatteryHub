@@ -12,12 +12,7 @@
 .island-config .game-inline { display: flex; justify-content: space-between; gap: 12px; align-items: center }
 .island-config .game-inline > :first-child { min-width: 0; overflow-wrap: anywhere }
 .island-config .game-inline .switch { flex: none }
-.island-config .game-field > .mode-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(66px,100%),1fr)) }
-.island-config .game-field > .mode-buttons:has(> :nth-child(5)) {
-  display: flex; flex-wrap: wrap; height: auto;
-}
-.island-config .game-field > .mode-buttons:has(> :nth-child(5)) > .button { flex: 1 1 126px }
-.island-config .mode-buttons .button { width: 100%; white-space: normal; overflow-wrap: anywhere; min-width: 0; min-height: 32px; height: auto; padding: 7px 6px }
+.island-config .mode-buttons > .button { padding: 7px 6px }
 .island-stage {
   display: grid;
   position: relative;
@@ -41,7 +36,12 @@
     border-top: 1px solid var(--separator); padding-top: 16px
   }
 }
-@container island (max-width: 400px) {
-  .island-config .game-field > .mode-buttons { display: flex; flex-wrap: wrap }
-  .island-config .mode-buttons .button { flex: 1 1 76px }
+@container island (max-width: 700px) {
+  /* Five visibility choices share two balanced rows on narrow screens. */
+  .island-config .game-field > .mode-buttons:has(> :nth-child(5):last-child) {
+    display: flex; flex-wrap: wrap;
+  }
+  .island-config .game-field > .mode-buttons:has(> :nth-child(5):last-child) > .button {
+    flex: 1 1 30%;
+  }
 }

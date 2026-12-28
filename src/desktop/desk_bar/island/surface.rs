@@ -1,6 +1,6 @@
 //! A single layered window owned by the existing taskbar thread. It has
 //! no activation, keyboard hook, timer or independent message pump.
-use super::super::{Bounds, WAKE, game, window};
+use super::super::{Bounds, WAKE, foreground, game, window};
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
@@ -25,11 +25,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         WM_NCHITTEST => {
             // SAFETY: only inspect the live HWND supplied by Windows.
             let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-            if style & WS_EX_TRANSPARENT != 0 || game::foreground_covers_display() {
-                HTTRANSPARENT as LRESULT
-            } else {
-                HTCLIENT as LRESULT
+            if style & WS_EX_TRANSPARENT != 0 {
+                return HTTRANSPARENT as LRESULT;
             }
+            if game::foreground_covers_display() {
+                foreground::request();
+                return HTTRANSPARENT as LRESULT;
+            }
+            HTCLIENT as LRESULT
         }
         WM_SETTINGCHANGE if wp == SPI_SETCLIENTAREAANIMATION as usize => {
             // SAFETY: re-read the motion preference without dismissing an

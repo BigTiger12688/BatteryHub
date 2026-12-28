@@ -56,6 +56,9 @@ function installMock() {
         return !!window.nativeForeground
       }
       if (cmd==="profiles") return []
+      if (cmd==="suggest_shortcut") {
+        return args.candidates.find(v=>!window.reservedShortcuts?.includes(v)) ?? null
+      }
       if (cmd==="device") {
         if (window.rejectRestore && args.patch.tray_layout === null) throw new Error("Restore failed")
         if (window.rejectDesign && (args.patch.tray_layout || args.patch.dock_layout)) throw new Error("Save failed")
@@ -1940,6 +1943,22 @@ async function checkIslandSettings(page) {
   await quick.locator(".quick-preview").scrollIntoViewIfNeeded()
   await page.waitForFunction(()=>document.querySelector(".quick-preview canvas")?.width>28)
   assert.equal(await page.evaluate(()=>window.preferences.shortcuts.quick),"Ctrl+Alt+Q")
+  const quickKeys=quick.locator(".game-key .select__trigger")
+  assert.equal(await quickKeys.count(),3)
+  for (const [index, optionName, expected] of [
+    [1,"不限","Ctrl+Q"],
+    [1,"Alt+Shift","Ctrl+Alt+Shift+Q"],
+    [1,"Alt","Ctrl+Alt+Q"],
+    [0,"Alt","Alt+Ctrl+Q"],
+  ]) {
+    await quickKeys.nth(index).click()
+    // Both menus offer Alt. The previous popover can remain in the DOM
+    // during its exit animation, so scope the choice to the field being edited.
+    const menu=page.getByRole("listbox",{name:index===0?"第一个修饰键":"第二个修饰键（可选）",exact:true})
+    await menu.getByRole("option",{name:optionName,exact:true}).click()
+    await menu.waitFor({state:"hidden"})
+    await page.waitForFunction(v=>window.preferences.shortcuts.quick===v,expected)
+  }
   const monitor=quick.locator(".quick-placement .select__trigger")
   await monitor.click()
   await page.getByRole("option",{name:/显示器 2.*150%/}).click()
@@ -1976,10 +1995,20 @@ async function checkIslandSettings(page) {
   assert.deepEqual(await page.evaluate(()=>window.preferences.quick_view),original)
   const toggle=page.getByRole("group",{name:"显示或隐藏主窗口",exact:true})
   await toggle.locator(".switch__control").click()
+  // Ctrl+Alt+Q would conflict with the quick list's Alt+Ctrl+Q.
   await toggle.locator(".game-key .select__trigger").last().click()
   await page.getByRole("option",{name:"Q",exact:true}).click()
   await toggle.getByRole("alert").waitFor()
   assert.equal(await page.evaluate(()=>window.preferences.shortcuts.toggle),"Ctrl+Alt+W")
+  await page.evaluate(()=>{window.reservedShortcuts=["Ctrl+Alt+O","Ctrl+Alt+A"]})
+  const overviewKeys=page.locator(".shortcut-list").last().locator(".shortcut-row").first()
+  await overviewKeys.locator(".switch__control").click()
+  await page.waitForFunction(()=>window.preferences.shortcuts.overview==="Ctrl+Alt+B")
+  // Windows availability only influences the initial suggestion, never a manual edit.
+  await overviewKeys.locator(".game-key .select__trigger").last().click()
+  await page.getByRole("option",{name:"O",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.shortcuts.overview==="Ctrl+Alt+O")
+  await overviewKeys.locator(".switch__control").click()
   assert.equal(await page.evaluate(()=>window.actions.some(a=>a.name==="refresh")),false)
   await quick.locator(".shortcut-row .switch__control").click()
   await quick.locator(".quick-position").waitFor({state:"detached"})
@@ -2668,6 +2697,13 @@ async function personalization(page) {
   await button("按键查看").click()
   await game.locator(".game-key").waitFor()
   assert.deepEqual(await config(),{enabled:true,mode:"shortcut",shortcut:"Ctrl+Alt+B"})
+  const gameKeys=game.locator(".game-key .select__trigger")
+  assert.equal(await gameKeys.count(),3)
+  for (const [choice, expected] of [["不限","Ctrl+B"],["Alt","Ctrl+Alt+B"]]) {
+    await gameKeys.nth(1).click()
+    await page.getByRole("option",{name:choice,exact:true}).click()
+    await page.waitForFunction(v=>window.preferences.game_overlay.shortcut===v,expected)
+  }
   assert.equal(await page.evaluate(()=>window.preferences.overlay),undefined)
   await button("试显 8 秒").click()
   await button("结束试显").waitFor()
@@ -2749,8 +2785,22 @@ async function personalization(page) {
   assert.deepEqual((await config()).edge_devices,selectedTriggers)
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
+    for (const panel of [game,edge]) {
+      assert(await panel.getByRole("tab").evaluateAll(tabs=>tabs.length===3 &&
+        tabs.every(t=>t.offsetTop===tabs[0].offsetTop && Math.abs(t.offsetWidth-tabs[0].offsetWidth)<=1)),
+        "Game tabs share one row at "+width)
+    }
     for (const name of ["显示与快捷键","位置和外观","浮窗设备"]){
       await tab(name)
+      if (name==="位置和外观") {
+        assert(await game.locator(".game-looks .mode-buttons").evaluate(group=>{
+          const buttons=group.querySelectorAll("button")
+          const {columnGap,paddingLeft,paddingRight}=getComputedStyle(group)
+          const inner=group.clientWidth-parseFloat(paddingLeft)-parseFloat(paddingRight)
+          const half=(inner-parseFloat(columnGap))/2
+          return buttons.length===7 && [...buttons].every((b,i)=>Math.abs(b.offsetWidth-(i===6?inner:half))<=1)
+        }),"Overlay style buttons fill their cells at "+width)
+      }
       assert(await page.locator(".workspace").evaluate(w=>w.scrollWidth<=w.clientWidth+1),name+" at "+width)
     }
   }
@@ -3187,6 +3237,8 @@ async function measure(folder, alert, check, previewScale=0) {
     await page.getByRole("button",{name:"打开主界面",exact:true}).click()
     await page.getByRole("button",{name:"刷新",exact:true}).click()
     assert.deepEqual(await page.evaluate(()=>window.actions.map(a=>a.name)),["inspect","pin","settings","open","refresh"])
+    await page.keyboard.press("Control+F5")
+    await page.keyboard.press("Shift+F5")
     await page.keyboard.down("F5")
     await page.keyboard.down("F5")
     await page.keyboard.down("F5")

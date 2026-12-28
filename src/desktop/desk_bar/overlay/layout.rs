@@ -15,6 +15,61 @@ pub(super) struct Frame {
 const MAX_PIXELS: i64 = 8 * 1024 * 1024;
 
 impl Frame {
+    pub fn hud(
+        config: &GameOverlay,
+        badges: &[Badge],
+        dpi: u32,
+        area: Bounds,
+        editing: bool,
+        strip: Option<Bounds>,
+    ) -> Option<(Self, Bounds)> {
+        let mut frame = Self::build(config, badges, dpi, area, editing)?;
+        let rect = place(area, frame.size, config.x, config.y);
+        // Either topmost window could cover the other. Keep the saved anchor
+        // unless the live strip on this screen actually crosses a badge.
+        let Some(strip) = strip.filter(|r| rect.overlaps(*r)) else {
+            return Some((frame, rect));
+        };
+        if !frame.tiles.iter().any(|(tile, _)| {
+            strip.overlaps(Bounds {
+                x: rect.x + tile.x,
+                y: rect.y + tile.y,
+                ..*tile
+            })
+        }) {
+            return Some((frame, rect));
+        }
+        // The first tile starts at the transparent padding on both axes.
+        // Only reflow when moving inwards would push a tile off the monitor.
+        let pad = frame.tiles.first()?.0.x;
+        let mut safe = area;
+        match config.edge_side.as_str() {
+            "left" | "right" => {
+                let inset = (strip.w - pad).max(0);
+                safe.w -= inset;
+                if config.edge_side == "left" {
+                    safe.x += inset;
+                }
+            }
+            _ => {
+                let inset = (strip.h - pad).max(0);
+                safe.h -= inset;
+                if config.edge_side != "bottom" {
+                    safe.y += inset;
+                }
+            }
+        }
+        if frame.size.0 > safe.w || frame.size.1 > safe.h {
+            frame = Self::build(config, badges, dpi, safe, editing)?;
+        }
+        let mut adjusted = place(safe, frame.size, config.x, config.y);
+        if rect.w == adjusted.w && rect.h == adjusted.h {
+            adjusted.x = rect.x.clamp(safe.x, safe.x + safe.w - rect.w);
+            adjusted.y = rect.y.clamp(safe.y, safe.y + safe.h - rect.h);
+        }
+        Some((frame, adjusted))
+    }
+
     pub fn build(
         config: &GameOverlay,
         badges: &[Badge],
@@ -232,6 +287,62 @@ mod tests {
             drop_at(LEFT, (200, 34), (0., 0.), POINT { x: 800, y: -2000 }),
             (10000, 0)
         );
+    }
+
+    #[test]
+    fn warning_strip_and_hud_at_the_same_anchor_never_cover_each_other() {
+        let m = Monitor::open(true);
+        let badges = vec![
+            Badge::game(
+                &batteryhub::demo()[0],
+                &m,
+                crate::shell_tray::dock::GamePalette::resolve(&m.settings),
+            );
+            40
+        ];
+        for (side, x, y) in [
+            ("left", 0, 5000),
+            ("right", 10000, 5000),
+            ("top", 5000, 0),
+            ("bottom", 5000, 10000),
+        ] {
+            for dpi in [96, 120, 144, 168, 192, 288] {
+                for count in [1, badges.len()] {
+                    let c = GameOverlay {
+                        edge_side: side.into(),
+                        edge_thickness: 12,
+                        x,
+                        y,
+                        ..Default::default()
+                    };
+                    let area = Bounds {
+                        w: 540,
+                        h: 360,
+                        ..LEFT
+                    };
+                    let strip = Frame::signal(&c, dpi, area, Severity::Emergency).unwrap();
+                    let r = place_signal(area, strip.size, &c);
+                    let (hud, rect) =
+                        Frame::hud(&c, &badges[..count], dpi, area, false, Some(r)).unwrap();
+                    assert!(rect.x >= area.x && rect.x + rect.w <= area.x + area.w);
+                    assert!(rect.y >= area.y && rect.y + rect.h <= area.y + area.h);
+                    for (tile, _) in hud.tiles {
+                        let drawn = Bounds {
+                            x: rect.x + tile.x,
+                            y: rect.y + tile.y,
+                            ..tile
+                        };
+                        assert!(
+                            !drawn.overlaps(r),
+                            "{side} at {dpi} DPI: {drawn:?} vs {r:?}"
+                        );
+                    }
+                    let (idle, restored) =
+                        Frame::hud(&c, &badges[..count], dpi, area, false, None).unwrap();
+                    assert_eq!(restored, place(area, idle.size, x, y));
+                }
+            }
+        }
     }
 
     #[test]

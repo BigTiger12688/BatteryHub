@@ -1784,6 +1784,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::taskbars,
         desk_bar::preview_island,
         desk_bar::preview_quick_list,
+        desk_bar::suggest_shortcut,
         desk_bar::retry_shortcuts,
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,

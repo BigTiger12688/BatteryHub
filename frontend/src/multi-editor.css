@@ -107,7 +107,7 @@
 .multi-flag .switch {
   grid-column: 1/-1;
 }
-.multi-editor :is(.text-field, .select__trigger, .switch) {
+.multi-editor :is(.textfield, .select__trigger, .switch) {
   min-width: 0;
 }
 .multi-editor :is(.input, .text-area, .select__trigger) {
@@ -117,6 +117,11 @@
 .multi-editor :is(.input, .text-area, .select__trigger):focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 1px;
+}
+@container (width < 540px) {
+  .multi-main .multi-actions {
+    grid-column: 1 / -1;
+  }
 }
 @container (min-width: 540px) {
   .multi-main {

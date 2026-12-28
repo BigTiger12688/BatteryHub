@@ -102,7 +102,7 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 ### Hold a shortcut to see batteries on your preferred screen
 
-1. Open **Settings → Keyboard shortcuts → Battery quick view**. Enable **Hold to view battery levels** and choose a combination that your games, apps and keyboard layout do not already use.
+1. Open **Settings → Keyboard shortcuts → Battery quick view**. Enable **Hold to view battery levels** and choose a combination that your games, apps and keyboard layout do not already use. For example, select **Ctrl**, **None** and **Q** to use **Ctrl + Q**. Existing shortcuts with Ctrl + Alt + Shift still work.
 2. Choose the primary screen or a specific monitor. Use the nine positions, then fine-tune the horizontal and vertical offsets. Set both to 50% to center the list. You can resize it and hide offline devices.
 3. Hold the keys to see the list. Release any of them to hide it. The list leaves focus and mouse clicks with the underlying app. It uses existing readings and cycles through pages if needed. Unplugging the selected monitor temporarily moves the list to the primary screen. Reconnect the monitor to restore its position.
 

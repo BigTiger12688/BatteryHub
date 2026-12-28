@@ -23,9 +23,18 @@
 .charge-delta[data-direction="down"] { background: var(--surface-tertiary); color: var(--foreground) }
 .critical .charge-delta[data-direction="down"] { color: var(--warning-ink) }
 .motion-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px }
-.motion-options .mode-buttons { flex-wrap: wrap; height: auto; max-width: 100% }
-.motion-options .mode-buttons .button { min-width: 0; height: 30px; font-size: 12px; padding: 4px 10px }
-.motion-options .motion-example { flex: none; margin-inline-start: auto; display: flex; align-items: center; gap: 9px }
+.motion-options .mode-buttons {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: stretch; max-width: 100%; min-width: 0;
+}
+.motion-options .mode-buttons .button {
+  width: 100%; min-width: 0; min-height: 32px; height: auto; font-size: 12px; padding: 4px 8px;
+}
+@container (max-width: 320px) {
+  .motion-options .mode-buttons { grid-template-columns: repeat(2,minmax(0,1fr)); width: 100% }
+}
+.motion-options .motion-example { max-width: 100%; margin-inline-start: auto; display: flex; align-items: center; gap: 9px }
+.motion-example .button { min-width: 0; height: auto; min-height: 32px; padding-block: 6px; white-space: normal; overflow-wrap: anywhere }
+.motion-example :is(.charge-track, output, svg) { flex: none }
 .motion-example .charge-track { width: 68px; --meter: var(--accent); overflow: hidden }
 .motion-example output { font-size: 13px; font-variant-numeric: tabular-nums; width: 4ch; text-align: end }
 .motion-options + p { margin-top: -12px }

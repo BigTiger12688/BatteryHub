@@ -1,5 +1,9 @@
 .quick-list { grid-column: 1 / -1; container: quick-view / inline-size }
 .quick-list .shortcut-row .game-key { max-width: 420px }
+/* Measure the settings panel's available width after the navigation rail. */
+@container (max-width: 660px) {
+  .settings-page.shortcuts:not([hidden]) { grid-template-columns: minmax(0,1fr) }
+}
 .quick-placement {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));

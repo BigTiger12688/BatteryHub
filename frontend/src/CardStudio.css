@@ -22,7 +22,13 @@
   padding-bottom: 12px;
   border-bottom: 1px solid var(--separator);
 }
+.studio-targets, .studio-control-mode { min-width: 0; align-items: stretch }
+.studio-targets .button, .studio-control-mode .button {
+  min-width: 0; min-height: 32px; height: auto; padding-block: 5px;
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
 .studio-targets .button { position: relative }
+.studio-targets .button svg { flex: none }
 .studio-dot {
   position: absolute;
   top: 4px;
@@ -148,7 +154,6 @@
 }
 .studio-control-mode .button {
   flex: 1;
-  min-width: 0;
   padding-inline: 4px;
 }
 .studio-art .studio-hit, .studio-selection {
@@ -390,7 +395,7 @@
   .studio-tools[data-hover-fields=true] button { gap: 3px; font-size: 11px }
   .studio-tools[data-hover-fields=true] svg { width: 13px }
   .studio-toolbar .button { padding-inline: 8px }
-  .studio-targets .button { min-width: 0; font-size: 12px; gap: 4px }
+  .studio-targets .button { font-size: 12px; gap: 4px }
 }
 @container studio (max-width: 340px) {
   .studio-tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }

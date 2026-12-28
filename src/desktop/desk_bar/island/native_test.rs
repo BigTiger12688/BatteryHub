@@ -104,9 +104,18 @@ fn exercise() {
                     assert_eq!(GetForegroundWindow(), before)
                 }
                 let handle = controller.surface.as_ref().map(|s| s.handle);
-                controller.close();
+                controller.display_changed();
+                assert!(controller.surface.is_none() && controller.screen.is_none());
                 if let Some(h) = handle {
-                    assert_eq!(IsWindow(h), 0)
+                    // The old monitor must not have a stale, clickable
+                    // surface while Windows is still enumerating outputs.
+                    assert_eq!(IsWindow(h), 0);
+                    controller.screen = Some(monitor.clone());
+                    assert!(controller.position());
+                    assert!(controller.paint(0.));
+                    assert!(controller.surface.is_some());
+                    assert_eq!(GetForegroundWindow(), before);
+                    controller.close();
                 }
             }
         }

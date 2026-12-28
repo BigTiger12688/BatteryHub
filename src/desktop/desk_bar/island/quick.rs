@@ -31,6 +31,11 @@ pub(in crate::desktop::desk_bar) struct QuickOverlay {
 impl QuickOverlay {
     pub fn display_changed(&mut self) {
         self.screen = None;
+        // A mode switch can move the real HWND even if the same work area
+        // comes back. Keep the current hold, but reapply its position.
+        if let Some(surface) = &mut self.surface {
+            surface.rect = Default::default();
+        }
     }
 
     pub fn release(&mut self) {
@@ -190,6 +195,31 @@ pub(super) fn verify_quick_window() {
             }
         }
         let hwnd = ctrl.surface.as_ref().unwrap().handle;
+        let expected = ctrl.surface.as_ref().unwrap().rect;
+        // SAFETY: only relocate this test's window on its isolated desktop.
+        unsafe {
+            assert_ne!(
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    x + 5,
+                    y + 5,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                ),
+                0
+            );
+        }
+        ctrl.display_changed();
+        assert!(ctrl.started.is_some() && ctrl.screen.is_none());
+        ctrl.screen = Some(screen.clone());
+        assert!(ctrl.paint(|| true));
+        let mut actual = RECT::default();
+        // SAFETY: query our own window after the display refresh.
+        assert_ne!(unsafe { GetWindowRect(hwnd, &mut actual) }, 0);
+        assert_eq!(Bounds::from(actual), expected);
+        assert_eq!(unsafe { GetForegroundWindow() }, before);
         ctrl.check_release(&DesktopKeys::default());
         assert!(ctrl.started.is_none() && ctrl.surface.is_none());
         // SAFETY: Windows validates a handle to a window we just dropped.

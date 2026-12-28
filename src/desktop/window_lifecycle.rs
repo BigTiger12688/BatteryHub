@@ -15,6 +15,7 @@ struct Activation {
     retiring: bool,
     ready: bool,
     pending: Option<String>,
+    pending_shortcut: Option<String>,
     history_selection: Option<String>,
     reopen: bool,
     last_recovery: Option<Instant>,
@@ -34,6 +35,49 @@ impl Activation {
         } else {
             None
         }
+    }
+
+    // WebView construction pumps messages. Keep a hotkey request provisional
+    // until we can recheck the foreground, without replacing a restored page
+    // or a direct click that arrived during construction.
+    fn begin(&mut self, route: String, shortcut: bool) -> bool {
+        if shortcut {
+            if (self.opening || self.reopen) && self.pending_shortcut.is_none() {
+                return false;
+            }
+            self.pending_shortcut = Some(route);
+        } else {
+            self.pending_shortcut = None;
+            self.request(&route);
+        }
+        if self.retiring {
+            self.reopen = true;
+            return false;
+        }
+        !std::mem::replace(&mut self.opening, true)
+    }
+
+    fn finish(&mut self, shortcuts_allowed: bool) -> bool {
+        self.opening = false;
+        if let Some(route) = self.pending_shortcut.take() {
+            if !shortcuts_allowed {
+                return false;
+            }
+            self.request(&route);
+        }
+        true
+    }
+
+    fn after_destroy(&mut self) -> Option<(String, bool)> {
+        self.retiring = false;
+        self.ready = false;
+        if !std::mem::take(&mut self.reopen) {
+            return None;
+        }
+        Some(match self.pending_shortcut.take() {
+            Some(route) => (route, true),
+            None => ("open".into(), false),
+        })
     }
 }
 
@@ -224,15 +268,9 @@ fn recover(app: &AppHandle) {
 }
 
 pub(super) fn destroyed(app: &AppHandle) {
-    let main = app.state::<Main>();
-    let reopen = {
-        let mut state = main.lock();
-        state.retiring = false;
-        state.ready = false;
-        std::mem::take(&mut state.reopen)
-    };
-    if reopen {
-        reveal(app, "open");
+    let reopen = app.state::<Main>().lock().after_destroy();
+    if let Some((route, shortcut)) = reopen {
+        activate(app, &route, shortcut);
     }
 }
 
@@ -313,9 +351,16 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-pub(super) fn toggle(app: &AppHandle) {
+fn shortcut_allowed(app: &AppHandle) -> bool {
+    !app.state::<Runtime>().game_active.load(Ordering::Acquire) && !game::fullscreen()
+}
+
+pub(super) fn toggle_shortcut(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if handle.state::<Runtime>().stopped.load(Ordering::Acquire) || !shortcut_allowed(&handle) {
+            return;
+        }
         if let Some(main) = handle.get_webview_window("main")
             && let Ok(hwnd) = main.hwnd()
             // SAFETY: the window belongs to this application on this thread.
@@ -323,37 +368,42 @@ pub(super) fn toggle(app: &AppHandle) {
         {
             hide(&main.as_ref().window());
         } else {
-            reveal(&handle, "open");
+            reveal_shortcut(&handle, "open");
         }
     });
 }
 
 pub(super) fn reveal(app: &AppHandle, route: &str) {
+    activate(app, route, false);
+}
+
+pub(super) fn reveal_shortcut(app: &AppHandle, route: &str) {
+    activate(app, route, true);
+}
+
+fn activate(app: &AppHandle, route: &str, shortcut: bool) {
     let handle = app.clone();
     let route = route.to_owned();
     if let Err(e) = app.run_on_main_thread(move || {
-        if handle.state::<Runtime>().stopped.load(Ordering::Acquire) {
+        let rt = handle.state::<Runtime>();
+        if rt.stopped.load(Ordering::Acquire) || (shortcut && !shortcut_allowed(&handle)) {
             return;
         }
         let main = handle.state::<Main>();
-        {
-            let mut state = main.lock();
-            state.request(&route);
-            if state.retiring {
-                state.reopen = true;
-                return;
-            }
-            if state.opening {
-                return;
-            }
-            state.opening = true;
+        if !main.lock().begin(route, shortcut) {
+            return;
         }
         // WebView2 creation pumps native messages. Never hold the activation
         // lock through it, and coalesce reentrant opens into one window.
         let window = handle
             .get_webview_window("main")
             .map_or_else(|| build(&handle), Ok);
-        main.lock().opening = false;
+        // A game may have entered full screen during a cold start. The new
+        // WebView starts hidden and can be reused by the next explicit open.
+        let allowed = !shortcut || shortcut_allowed(&handle);
+        if !main.lock().finish(allowed) || rt.stopped.load(Ordering::Acquire) {
+            return;
+        }
         if let Err(e) = window.and_then(|w| {
             show(&w)?;
             dispatch(&w);
@@ -370,6 +420,59 @@ pub(super) fn reveal(app: &AppHandle, route: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_fullscreen_switch_cancels_only_the_shortcut_and_preserves_history() {
+        let mut state = Activation::default();
+        state.request("history");
+        assert!(state.begin("settings".into(), true));
+        assert!(!state.begin("device:test".into(), true));
+        assert!(!state.finish(false));
+        assert!(!state.opening && state.pending_shortcut.is_none());
+        assert!(state.begin("open".into(), false));
+        assert!(state.finish(false));
+        state.ready = true;
+        assert_eq!(state.take_route().as_deref(), Some("history"));
+        assert!(state.begin("settings".into(), true));
+        assert!(state.finish(true));
+        assert_eq!(state.take_route().as_deref(), Some("settings"));
+    }
+
+    #[test]
+    fn tray_click_wins_over_queued_hotkeys_in_either_order_during_creation() {
+        for hotkey_first in [false, true] {
+            let mut state = Activation::default();
+            let click = ("history", false);
+            let key = ("settings", true);
+            let (first, second) = if hotkey_first {
+                (key, click)
+            } else {
+                (click, key)
+            };
+            assert!(state.begin(first.0.into(), first.1));
+            assert!(!state.begin(second.0.into(), second.1));
+            assert!(state.finish(false));
+            state.ready = true;
+            assert_eq!(state.take_route().as_deref(), Some("history"));
+        }
+    }
+
+    #[test]
+    fn deferred_hotkey_stays_conditional_when_the_hidden_webview_is_retiring() {
+        let mut state = Activation {
+            retiring: true,
+            ..Default::default()
+        };
+        assert!(!state.begin("settings".into(), true));
+        assert_eq!(state.after_destroy(), Some(("settings".into(), true)));
+        assert!(state.after_destroy().is_none());
+        state.retiring = true;
+        assert!(!state.begin("settings".into(), true));
+        assert!(!state.begin("overview".into(), false));
+        assert_eq!(state.after_destroy(), Some(("open".into(), false)));
+        state.ready = true;
+        assert_eq!(state.take_route().as_deref(), Some("overview"));
+    }
 
     #[test]
     fn cold_start_defers_explicit_route_until_the_page_subscribes() {

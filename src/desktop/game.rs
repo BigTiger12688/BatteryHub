@@ -140,6 +140,12 @@ pub(super) fn fullscreen() -> bool {
 // Also used at the island's input boundary. A switch to a full-screen
 // application must not wait for the next game watcher tick to pass clicks.
 pub(super) fn foreground_covers_display() -> bool {
+    fullscreen_bounds().is_some()
+}
+
+// A desktop badge can be on a different screen. Keep the covered client
+// rectangle in physical coordinates, including games spanning two screens.
+pub(super) fn fullscreen_bounds() -> Option<RECT> {
     // SAFETY: read-only Win32 queries, all output buffers live for each call.
     // Use the client area, excluding invisible resize borders and title bars.
     // On auto-hidden taskbars a maximized frame can cover the whole monitor.
@@ -154,7 +160,7 @@ pub(super) fn foreground_covers_display() -> bool {
             || GetWindowThreadProcessId(hwnd, &mut pid) == 0
             || pid == std::process::id()
         {
-            return false;
+            return None;
         }
         let mut class = [0u16; 64];
         let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
@@ -162,7 +168,7 @@ pub(super) fn foreground_covers_display() -> bool {
             String::from_utf16_lossy(&class[..len as usize]).as_str(),
             "WorkerW" | "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
         ) {
-            return false;
+            return None;
         }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
         let mut info = MONITORINFO {
@@ -176,17 +182,15 @@ pub(super) fn foreground_covers_display() -> bool {
             || GetClientRect(hwnd, &mut rect) == 0
             || ClientToScreen(hwnd, &mut origin) == 0
         {
-            return false;
+            return None;
         }
-        covers_screen(
-            RECT {
-                left: origin.x,
-                top: origin.y,
-                right: origin.x.saturating_add(rect.right),
-                bottom: origin.y.saturating_add(rect.bottom),
-            },
-            info.rcMonitor,
-        )
+        let client = RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x.saturating_add(rect.right),
+            bottom: origin.y.saturating_add(rect.bottom),
+        };
+        covers_screen(client, info.rcMonitor).then_some(client)
     }
 }
 

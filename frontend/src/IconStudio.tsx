@@ -576,6 +576,8 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
   const realWidth = raster?.width ?? (dock ? width : 16)
   const realHeight = raster?.height ?? (dock ? height : 16)
   const ratio = raster?.ratio ?? 1
+  const followLabel = t(dock ? "恢复默认外观" : "恢复跟随")
+  const readingLabel = t(readings[reading])
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
       onOpenChange={value => { if (!value && !confirmClose) close() }}>
@@ -599,12 +601,12 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
                   </ListBox></Select.Popover>
                 </Select>
                 {targets.follow && <ConfirmAction title={t(dock ? "恢复任务栏默认外观？" : "恢复跟随通用样式？")}
-                    accept={t(dock ? "恢复默认外观" : "恢复跟随")} description={(names?.get(d.key) ?? d.title) + " · " + t(dock
+                    accept={followLabel} description={(names?.get(d.key) ?? d.title) + " · " + t(dock
                       ? "将恢复此设备的任务栏图标和默认大小，放弃未保存的修改。位置、托盘和卡片保持不变。"
                       : "将清除此设备的独立托盘图标及未保存的修改。任务栏和卡片保持不变。")}
                     disabled={saving} onConfirm={() => { if (targets.follow) void persist(targets.follow) }}>
                   <Button size="sm" variant="ghost" className="icon-follow" isDisabled={saving}>
-                    <RotateCcw size={13} />{t(dock ? "恢复默认外观" : "恢复跟随")}
+                    <RotateCcw size={13} /><span className="truncate" title={followLabel}>{followLabel}</span>
                   </Button>
                 </ConfirmAction>}
               </div> : <span><PanelBottom size={14} />{channel}{!channelTitle && " · " + d.title}</span>}
@@ -732,8 +734,8 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
                 </div>
                 <div className="icon-reading-control">
                   {c ? <span>{ruleTitle(c)}</span> : <Dropdown>
-                    <Button variant="ghost" size="sm" aria-label={t("预览状态") + " · " + t(readings[reading])}>
-                      {t(readings[reading])}<ChevronDown size={13} />
+                    <Button variant="ghost" size="sm" aria-label={t("预览状态") + " · " + readingLabel}>
+                      <span className="truncate" title={readingLabel}>{readingLabel}</span><ChevronDown size={13} />
                     </Button>
                     <Dropdown.Popover>
                       <Dropdown.Menu aria-label={t("预览状态")} onAction={id => setReading(id as PreviewReading)}>

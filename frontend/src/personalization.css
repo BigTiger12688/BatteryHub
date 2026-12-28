@@ -36,6 +36,10 @@
   align-items: center; padding-block: 12px;
 }
 .tray-device-link > svg { color: var(--accent-ink) }
+.tray-device-link > .button:last-child, .display-row .display-design-toggle {
+  min-width: 0; min-height: 32px; height: auto; padding-block: 6px;
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
 .tray-device-link + .tray-device-link { border-top: 1px solid var(--separator) }
 .tray-device-link:last-child { padding-bottom: 0 }
 @container tray-areas (max-width: 590px) {
@@ -162,10 +166,12 @@
 .taskbar-device { grid-template-columns: auto minmax(0, 1fr) minmax(192px, 44%) auto; padding-block: 6px }
 .taskbar-device:last-child { padding-bottom: 6px }
 .taskbar-design.button {
-  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px;
+  display: grid; grid-template-columns: minmax(0,1fr) fit-content(50%); gap: 12px;
   width: 100%; min-width: 0; height: auto; padding: 4px 8px 4px 4px; font-size: 12px;
 }
-.taskbar-design > span:last-child { display: flex; gap: 6px; align-items: center }
+.taskbar-design > span:last-child {
+  display: flex; gap: 6px; align-items: center; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
 .taskbar-preview {
   display: grid; place-items: center; min-height: 46px; min-width: 0; border-radius: 8px;
   background: #192332; color: white; padding: 4px; overflow: hidden;
@@ -175,6 +181,7 @@
 .taskbar-preview canvas { max-width: 100%; height: auto; min-width: 0 }
 @container tray-areas (max-width: 570px) {
   .taskbar-default-controls .display-field { flex: 1 0 100%; justify-content: space-between }
+  .tray-device-link > .button:last-child { max-width: 38cqw }
   .taskbar-device { grid-template-columns: auto minmax(0,1fr) auto; gap: 8px }
   .taskbar-device > div { grid-column: 2 / -1 }
   .taskbar-design { grid-column: 1 / 3 }
@@ -245,8 +252,11 @@
 }
 .device-section-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between }
 .device-section-bar > strong { min-width: 0; color: var(--accent-ink) }
-.device-section-bar .mode-buttons { min-width: 0; max-width: 100%; flex-wrap: wrap }
-.device-section-bar .mode-buttons .button { flex: 1 1 auto }
+.device-section-bar .mode-buttons {
+  display: grid; min-width: 0; max-width: 100%; align-items: stretch;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.device-section-bar .mode-buttons .button { width: 100% }
 .device-visibility {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end;
   gap: 10px 24px; margin-bottom: 12px;
@@ -318,8 +328,14 @@
 .display-controls, .display-position { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 5px }
 .dock-controls[data-custom="true"] { grid-template-columns: minmax(0, 1fr) }
 .display-controls > span { display: flex; align-items: center; min-height: 32px }
-.display-controls .mode-buttons { width: 100%; align-items: stretch }
-.display-controls .mode-buttons .button { padding-inline: 6px; flex: 1 1 auto }
+:is(.tray-logic, .taskbar-default-controls, .display-controls) .mode-buttons {
+  display: grid; min-width: 0; align-items: stretch;
+  grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+}
+:is(.tray-logic, .display-controls) .mode-buttons { width: 100% }
+:is(.tray-logic, .taskbar-default-controls, .display-controls) .mode-buttons .button {
+  width: 100%; padding-inline: 6px;
+}
 .display-position .select__trigger {
   background: var(--surface-secondary); font-size: 13px;
   display: flex; min-width: 0; gap: 7px; padding-inline: 8px;
@@ -342,10 +358,8 @@
   .display-controls > span { min-height: auto }
 }
 @container designs (max-width: 448px) {
-  .device-section-bar .mode-buttons {
-    display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .device-section-bar .mode-buttons .button { width: 100%; padding-inline: 4px }
+  .device-section-bar .mode-buttons { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .device-section-bar .mode-buttons .button { padding-inline: 4px }
 }
 .game-note { background: var(--rail); color: var(--accent-ink); display:flex; gap:8px; padding:12px; border-radius:10px }
 .game-note svg { flex: none; margin-top: 2px }

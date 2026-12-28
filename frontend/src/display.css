@@ -40,10 +40,5 @@
   .shell .heading .tools .button { max-width: 100%; white-space: normal }
   .shell .setting-row { flex-wrap: wrap }
   .shell .workspace { min-width: 0 }
-  .shell .settings-tabs .tabs__tab { padding: 6px 8px; min-height: 32px; height: auto }
-}
-@media (max-height: 565px), (max-width: 745px) {
-  .shell[data-page="capture"] .content { height: auto; min-height: 100% }
-  .shell[data-page="capture"] .usb-monitor { min-height: 215px; max-height: 45vh }
-  .shell[data-page="capture"] .usb-sender { position: static }
+  .shell .settings-tabs > .tabs__list-container .tabs__tab { padding: 6px 8px }
 }

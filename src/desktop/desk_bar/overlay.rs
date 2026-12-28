@@ -3,7 +3,7 @@
 mod layout;
 mod policy;
 mod surface;
-use super::shortcuts::Hotkey;
+use super::shortcuts::{DesktopKeys, Hotkey};
 use super::{Badge, Bar, Bounds, Runtime, Screen, screens};
 use batteryhub::{
     alerts::Severity,
@@ -260,6 +260,7 @@ pub(super) struct Overlay {
     hotkey: Hotkey,
     policy: Policy,
     config: GameOverlay,
+    active: bool,
     initialized: bool,
     screens: Vec<Screen>,
     display: usize,
@@ -272,14 +273,31 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
+    pub fn testing(&self) -> bool {
+        self.policy.testing()
+    }
+
     pub fn display_changed(&mut self) {
+        // A broadcast can arrive via the controller, not the HUD's HWND.
+        // Never transfer an interactive placement or a sample to a fallback
+        // screen. Real game activity and held shortcuts survive the change.
+        self.cancel();
         self.metrics_changed();
-        self.drag = None;
     }
 
     pub fn metrics_changed(&mut self) {
         self.scanned = None;
         self.changed = true;
+        // Windows may have moved our HWNDs even if a fast reconnect restores
+        // the same monitor list. Retain the grab rectangle mid-drag.
+        for surface in self
+            .window
+            .iter_mut()
+            .filter(|_| self.drag.is_none())
+            .chain(self.edge_windows.values_mut())
+        {
+            surface.rect = Bounds::default();
+        }
     }
 
     pub fn handle(&mut self, msg: &MSG) -> bool {
@@ -486,11 +504,13 @@ impl Overlay {
             return status.visible;
         }
         let editing = self.policy.editing();
-        let Some(frame) = Frame::build(&self.config, &self.tiles, s.dpi, s.area, editing) else {
+        let strip = self.edge_windows.get(&s.id).map(|edge| edge.rect);
+        let Some((frame, rect)) =
+            Frame::hud(&self.config, &self.tiles, s.dpi, s.area, editing, strip)
+        else {
             self.window = None;
             return false;
         };
-        let rect = layout::place(s.area, frame.size, self.config.x, self.config.y);
         if self
             .window
             .as_ref()
@@ -516,7 +536,7 @@ impl Overlay {
         true
     }
 
-    pub fn tick(&mut self, app: &AppHandle, notified: bool) -> u32 {
+    pub fn tick(&mut self, app: &AppHandle, notified: bool, keys: &mut DesktopKeys) -> u32 {
         let bar = app.state::<Bar>();
         let shared = &bar.hud;
         let now = Instant::now();
@@ -546,6 +566,17 @@ impl Overlay {
                 self.cancel();
             }
         }
+        if self.drag.is_some() && notified {
+            let rt = app.state::<Runtime>();
+            let m = rt.guard();
+            // A live reading must not disrupt placement. A superseding edit
+            // or mode change must release obsolete keys before desktop binds.
+            if self.active != rt.game_active.load(Ordering::Acquire)
+                || self.config != m.settings.game_overlay
+            {
+                self.cancel();
+            }
+        }
         if !self.policy.editing() && self.window.as_ref().is_some_and(|w| w.interactive) {
             // Release input before any subsequent layout or monitor work.
             self.window = None;
@@ -567,6 +598,7 @@ impl Overlay {
                 let m = rt.guard();
                 let c = &m.settings.game_overlay;
                 let active = rt.game_active.load(Ordering::Acquire);
+                self.active = active;
                 if !active
                     || !c.enabled
                     || self.config.mode != c.mode
@@ -600,6 +632,9 @@ impl Overlay {
                 }
                 if changed_display {
                     self.window = None;
+                }
+                if active && self.config.enabled {
+                    keys.release_hud_binding(self.config.shortcut.as_deref());
                 }
                 self.hotkey.update(
                     (active && self.config.enabled).then_some(&self.config),
@@ -899,11 +934,25 @@ mod tests {
             }),
             ..Default::default()
         };
+        overlay.policy.request(Action::Place, Instant::now());
         overlay.metrics_changed();
         assert!(overlay.changed && overlay.scanned.is_none());
+        assert!(overlay.policy.editing());
         assert_eq!(overlay.drag.as_ref().unwrap().grab, (0.2, 0.7));
         overlay.display_changed();
         assert!(overlay.drag.is_none());
+        assert!(!overlay.policy.testing());
+        // A sample may never turn into a live warning on the fallback output.
+        overlay
+            .policy
+            .request(Action::TestEdge(Severity::Emergency), Instant::now());
+        overlay.display_changed();
+        assert_eq!(
+            overlay
+                .policy
+                .signal(&GameOverlay::default(), true, || Severity::Low),
+            Severity::Low
+        );
     }
 
     #[test]
@@ -928,6 +977,14 @@ mod tests {
                 assert_ne!(IsWindowVisible(surface.handle), 0);
                 assert_ne!(GetWindowRect(surface.handle, &mut r), 0);
                 assert_eq!(GetDpiForWindow(surface.handle), screen.dpi);
+                let passthrough = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+                let style = GetWindowLongW(surface.handle, GWL_EXSTYLE) as u32;
+                assert_eq!(style & passthrough, passthrough);
+                assert_eq!(
+                    SendMessageW(surface.handle, WM_NCHITTEST, 0, 0),
+                    HTTRANSPARENT as isize
+                );
+                assert_ne!(GetForegroundWindow(), surface.handle);
             }
             let actual = Bounds::from(r);
             let area = screen.area;
@@ -969,6 +1026,7 @@ mod tests {
             }
             let outputs = screens::list(false);
             assert!(!outputs.is_empty());
+            super::super::foreground::verify_on_private_desktop(outputs[0].area);
             let mut overlay = Overlay {
                 config: GameOverlay {
                     edge_monitors: Some(vec![]),
@@ -987,6 +1045,32 @@ mod tests {
                 assert_eq!(status.display, Some(s.number(i)));
                 assert_eq!(status.edge_displays.len(), outputs.len());
                 let hud = check(overlay.window.as_ref().unwrap(), s);
+                // A quick disconnect/reconnect can leave Windows with a
+                // different HWND position but an identical final topology.
+                for surface in [
+                    overlay.window.as_ref().unwrap(),
+                    &overlay.edge_windows[&s.id],
+                ] {
+                    // SAFETY: only move our own test windows on the hidden desktop.
+                    unsafe {
+                        assert_ne!(
+                            SetWindowPos(
+                                surface.handle,
+                                std::ptr::null_mut(),
+                                s.area.x + 4,
+                                s.area.y + 4,
+                                0,
+                                0,
+                                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                            ),
+                            0
+                        );
+                    }
+                }
+                overlay.display_changed();
+                assert!(overlay.paint(&mut Status::default(), Instant::now()));
+                assert_eq!(check(overlay.window.as_ref().unwrap(), s), hud);
+                check(&overlay.edge_windows[&s.id], s);
                 super::super::tests::expect_dpi_refresh(overlay.window.as_ref().unwrap().handle);
                 eprintln!(
                     "{} primary={} dpi={} area={:?} work={:?} HUD={hud:?}",

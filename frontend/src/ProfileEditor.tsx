@@ -34,7 +34,7 @@ export function IconPicker({ value, kind, change, disabled, layer = false, pixel
   const selected = value ?? (layer ? undefined : fallback)
   const symbol = deviceSymbol(selected) ?? fallback
   const SelectedIcon = available.find(([key]) => key === symbol)?.[2] ?? Auto
-  return <fieldset className="min-w-0">
+  return <fieldset className="rule-icon-picker min-w-0">
     <legend className="mb-2 text-sm font-medium">{t("设备图标")}</legend>
     {setPixel && <div className="grid grid-cols-2 gap-1 mb-2" role="group" aria-label={t("图案风格")}>
       <Button size="sm" variant={!pixel ? "secondary" : "ghost"} aria-pressed={!pixel} isDisabled={disabled} onPress={() => setPixel(false)}>

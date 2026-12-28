@@ -130,7 +130,7 @@ mod tests {
         assert!(s.valid(None) && !s.configured());
         for chord in [
             "F3",
-            "Ctrl+S",
+            "Ctrl+Ctrl+S",
             "Ctrl+Alt+F12",
             "Ctrl+Alt+Tab",
             "Win+Alt+Y",
@@ -143,11 +143,29 @@ mod tests {
         s.island = Some("Ctrl+Alt+I".into());
         assert!(s.configured() && s.valid(Some("Ctrl+Alt+B")));
         assert!(!s.valid(Some("Ctrl+Alt+I")));
-        s.history = s.island.clone();
+        assert!(!s.valid(Some("Alt+Ctrl+I")));
+        s.history = Some("Alt+Ctrl+I".into());
         assert!(!s.valid(None));
         let saved: super::super::Settings =
             serde_json::from_value(json!({"shortcuts":{"history":3},"interval":33})).unwrap();
         assert!(!saved.shortcuts.configured());
         assert_eq!(saved.interval, 33);
+    }
+
+    #[test]
+    fn single_modifiers_round_trip_and_conflict_only_with_the_same_binding() {
+        let saved: super::super::Settings = serde_json::from_value(json!({
+            "shortcuts": { "quick": "Ctrl+Q", "history": "Ctrl+Alt+Q" },
+            "game_overlay": { "shortcut": "Alt+Q" }
+        }))
+        .unwrap();
+        let restored: super::super::Settings =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        assert_eq!(restored.shortcuts.quick.as_deref(), Some("Ctrl+Q"));
+        assert_eq!(restored.shortcuts.history.as_deref(), Some("Ctrl+Alt+Q"));
+        let game = restored.game_overlay.shortcut.as_deref();
+        assert_eq!(game, Some("Alt+Q"));
+        assert!(restored.shortcuts.valid(game));
+        assert!(!restored.shortcuts.valid(Some("Ctrl+Q")));
     }
 }

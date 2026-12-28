@@ -39,7 +39,8 @@
 .icon-design-target { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 0 }
 .icon-design-target > span { color: var(--muted); flex-shrink: 0 }
 .icon-design-target .select { min-width: 0; flex: 1; max-width: 320px }
-.icon-design-target .icon-follow { min-width: max-content; padding-inline: 6px; gap: 4px }
+.icon-design-target .icon-follow { min-width: 0; max-width: 55%; padding-inline: 6px; gap: 4px }
+.icon-design-target .icon-follow svg { flex: none }
 .icon-design-target .select__trigger { min-width: 0; font-size: 12px; height: 30px; min-height: 30px; padding-block: 0 }
 .icon-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px }
 .icon-tools .button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft) }
@@ -88,6 +89,7 @@
   justify-content: center;
   flex-direction: column;
   text-align: center;
+  overflow-wrap: anywhere;
   min-height: 54px;
   padding: 5px 2px;
   gap: 4px;
@@ -245,7 +247,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.icon-reading-control .button { font-size: inherit; padding-inline: 5px; gap: 4px; min-width: 0 }
+.icon-reading-control .button { font-size: inherit; padding-inline: 5px; gap: 4px; min-width: 0; max-width: 100% }
 .icon-reading-control .slider { display: block; min-width: 0; width: 100% }
 .icon-reading-control > span:last-child { min-width: 3.5ch; text-align: right }
 .icon-ghost {
@@ -269,15 +271,20 @@
 .icon-inspect .select { width: 100%; min-width: 0 }
 .icon-inspect .select__trigger { min-width: 0; font-size: 13px }
 .icon-fit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px }
-.icon-fit .button { min-width: 0; padding-inline: 4px; font-size: 12px }
+.icon-fit .button, .icon-panels .button {
+  width: 100%; min-width: 0; min-height: 32px; height: auto; padding: 5px 4px;
+  white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 12px;
+}
 .icon-scale { width: 100%; font-variant-numeric: tabular-nums; gap: 4px }
 .icon-number, .icon-color { display: flex; align-items: center; gap: 6px; font-size: 12px }
 .icon-number { justify-content: space-between; background: var(--surface-secondary); padding: 6px 8px; border-radius: 8px }
 .icon-number:focus-within, .icon-color:focus-within { outline: 2px solid var(--focus) }
 .icon-number > span, .icon-color code { color: var(--muted) }
+.icon-number > span, .icon-color > span:first-child { min-width: 0; overflow-wrap: anywhere }
 .icon-number input {
   color: var(--foreground);
   width: 46px;
+  flex: none;
   min-width: 0;
   background: transparent;
   text-align: right;
@@ -288,6 +295,7 @@
 .icon-color code { margin-left: auto; font-size: 11px }
 .icon-color > span:last-child {
   position: relative;
+  flex: none;
   border-radius: 7px;
   width: 35px;
   height: 25px;
@@ -316,7 +324,7 @@
     padding: 6px;
     border-bottom: var(--studio-divider);
   }
-  .icon-panels .button { width: 100%; min-width: 0; padding-inline: 2px; font-size: 12px }
+  .icon-panels .button { padding-inline: 2px }
   .icon-workspace :is(.icon-stack, .icon-properties, .icon-library) {
     grid-area: panel;
     max-height: none;

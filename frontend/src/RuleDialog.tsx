@@ -284,7 +284,7 @@ function ProtocolParameters({ file, change }: ParameterProps) {
                   </span>
                 )}
                 {frame.label != null && (
-                  <div className="flex gap-2 justify-end">
+                  <div className="flex flex-wrap gap-2 justify-end">
                     <Button
                       type="button"
                       size="sm"
@@ -486,16 +486,17 @@ export function RuleDialog({
       }}
     >
       <Modal.Container scroll="inside">
-        <Modal.Dialog className="sm:max-w-[620px]">
+        <Modal.Dialog className="wrap-anywhere sm:max-w-[620px]">
           <Modal.Header>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Modal.Heading>
                 {rule.imported ? t("导入配置") : t("编辑")} · {t("设备库规则")}
               </Modal.Heading>
-              <div role="group" aria-label={t("设备库规则")} className="mode-buttons">
+              <div role="group" aria-label={t("设备库规则")} className="mode-buttons grid grid-cols-2 items-stretch">
                 {[false, true].map((value) => (
                   <Button
                     key={String(value)}
+                    className="w-full"
                     type="button"
                     size="sm"
                     variant="ghost"

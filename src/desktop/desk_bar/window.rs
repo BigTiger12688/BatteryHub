@@ -1,7 +1,7 @@
 //! A tiny layered child per device. Only a desktop badge or a drag preview is
 //! a top-level window. Recreate our own HWND when switching parents, avoiding
 //! cross-process SetParent and changes to the shell's DPI context.
-use super::{Badge, Bounds};
+use super::{Badge, Bounds, foreground, game};
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{
@@ -15,12 +15,62 @@ use windows_sys::{
 
 const CLASS: *const u16 = w!("BatteryHub.DeviceMeter");
 
+fn pass_through(parent: isize, badge: Bounds, fullscreen: Option<Bounds>) -> bool {
+    parent == 0 && fullscreen.is_some_and(|area| area.overlaps(badge))
+}
+
+#[test]
+fn only_floating_badges_overlapping_the_game_pass_input_through() {
+    let left = Bounds {
+        x: -1920,
+        y: -400,
+        w: 1920,
+        h: 1080,
+    };
+    let mut badge = Bounds {
+        x: -26,
+        y: 0,
+        w: 26,
+        h: 24,
+    };
+    assert!(pass_through(0, badge, Some(left)));
+    assert!(!pass_through(12, badge, Some(left)));
+    assert!(!pass_through(0, badge, None));
+    badge.x = 0;
+    assert!(!pass_through(0, badge, Some(left)));
+    badge.x = -1;
+    assert!(pass_through(0, badge, Some(left)));
+}
+
+// A borderless game can occupy the screen without changing foreground HWND.
+// Reject a hit on a floating badge even before the next layout pass.
+fn protected_hit(hwnd: HWND) -> bool {
+    // SAFETY: Windows supplies this live badge HWND during hit testing.
+    unsafe {
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 {
+            return true;
+        }
+        if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD != 0 {
+            return false;
+        }
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut rect) != 0
+            && pass_through(0, rect.into(), game::fullscreen_bounds().map(Into::into))
+        {
+            foreground::request();
+            return true;
+        }
+        false
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if super::defer_metrics(msg) {
         return 0;
     }
     match msg {
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_NCHITTEST if protected_hit(hwnd) => HTTRANSPARENT as LRESULT,
         WM_NCHITTEST => HTCLIENT as LRESULT,
         WM_CONTEXTMENU | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_LBUTTONDOWN | WM_LBUTTONUP => 0,
         // SAFETY: forward the original arguments from Windows.
@@ -123,6 +173,30 @@ impl Window {
             unsafe {
                 ShowWindow(self.hwnd, SW_HIDE);
             }
+        }
+    }
+
+    pub fn accepts_input(&self) -> bool {
+        self.valid() && !protected_hit(self.hwnd)
+    }
+
+    pub fn sync_input(&self, rect: Bounds, fullscreen: Option<Bounds>) -> bool {
+        if self.parent != 0 {
+            return true;
+        }
+        if !self.valid() {
+            return false;
+        }
+        // SAFETY: update only our own layered popup, never Explorer's window.
+        // WS_EX_TRANSPARENT on the layer passes mouse input across processes.
+        unsafe {
+            let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
+            let next = if pass_through(self.parent, rect, fullscreen) {
+                style | WS_EX_TRANSPARENT
+            } else {
+                style & !WS_EX_TRANSPARENT
+            };
+            style == next || SetWindowLongW(self.hwnd, GWL_EXSTYLE, next as i32) != 0
         }
     }
 

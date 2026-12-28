@@ -105,11 +105,16 @@
 
 .parts-kinds {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .parts-picker {
   container-type: inline-size;
+}
+@container (width < 304px) {
+  .parts-kinds {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @container (min-width: 540px) {
   .parts-kinds {

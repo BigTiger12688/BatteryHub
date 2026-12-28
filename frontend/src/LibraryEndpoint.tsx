@@ -20,6 +20,7 @@ export function LibraryEndpoint({
     const dec = key === "length"
     return (
       <TextField
+        className="min-w-0"
         isDisabled={disabled}
         value={draft[key] ?? (dec ? (report.length ? String(report.length) : "") : hex(report[key], width))}
         onChange={(value) => {
@@ -29,7 +30,7 @@ export function LibraryEndpoint({
         }}
       >
         <Label>{title}</Label>
-        <Input dir="ltr" className="tabular-nums" spellCheck={false} />
+        <Input dir="ltr" className="w-full min-w-0 tabular-nums" spellCheck={false} />
       </TextField>
     )
   }

@@ -202,7 +202,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
         }}
       >
         <Modal.Container scroll="inside">
-          <Modal.Dialog className="device-trial sm:max-w-[560px]" dir="auto">
+          <Modal.Dialog className="device-trial wrap-anywhere sm:max-w-[560px]" dir="auto">
             <Modal.Header>
               <Modal.Heading className="flex items-center gap-2">
                 <Button
@@ -219,7 +219,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
-              <div className="grid min-w-0 gap-4 text-sm">
+              <div className="grid min-w-0 grid-cols-1 gap-4 text-sm">
                 {installed ? (
                   <div role="status" className="grid gap-2">
                     <strong dir="ltr">{libraryId}</strong>
@@ -348,7 +348,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                         </div>
                         {current.references.map((value, index) => (
                           <div className="grid min-w-0 gap-1.5" key={index}>
-                            <label htmlFor={"trial-ref-" + index} className="break-words">
+                            <label htmlFor={"trial-ref-" + index} className="wrap-anywhere">
                               {t("参考电量")}{current.references.length > 1 && " · " + candidate.profile.source.batteries?.[index].name}
                             </label>
                             <Input
@@ -452,6 +452,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
               {installed ? (
                 id > 0 && <Button
                   size="sm"
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1.5"
                   isDisabled={busy}
                   onPress={() => void run(async () => { await action("requestFeedback", { issue: id }) })}
                 >

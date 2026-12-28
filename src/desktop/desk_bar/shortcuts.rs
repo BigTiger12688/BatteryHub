@@ -1,5 +1,6 @@
 //! A single message queue owns and releases every optional RegisterHotKey.
 //! No keyboard hook, input injection or global key polling.
+use super::super::window_lifecycle;
 use super::{Bar, Runtime, game};
 use batteryhub::monitor::{GameOverlay, Shortcuts, parse_shortcut};
 use std::{
@@ -19,6 +20,20 @@ use windows_sys::Win32::UI::{
 
 const GAME_ID: i32 = 0x4247;
 const DESKTOP_ID: i32 = 0x4250;
+const SUGGESTION_ID: i32 = 0x4270;
+
+// Only on explicit first enable. Drop the temporary registration on this
+// thread before returning. The owner still checks for races when binding.
+pub(super) fn available_default(candidates: Vec<String>) -> Option<String> {
+    let mut probe = Hotkey::default();
+    candidates.into_iter().take(47).find(|candidate| {
+        if !candidate.starts_with("Ctrl+Alt+") || candidate.len() > "Ctrl+Alt+F11".len() {
+            return false;
+        }
+        probe.bind(SUGGESTION_ID, Some(candidate), false);
+        probe.bound()
+    })
+}
 
 fn held((mods, key): (u32, u32), down: impl Fn(u32) -> bool) -> bool {
     down(key)
@@ -40,16 +55,16 @@ fn lowest(m: &batteryhub::monitor::Monitor) -> String {
 
 pub(super) fn dispatch(app: &AppHandle, action: &str) {
     match action {
-        "toggle" => super::super::window_lifecycle::toggle(app),
+        "toggle" => window_lifecycle::toggle_shortcut(app),
         "refresh" | "pin" => super::super::tray_action(app, action),
         "lowest" => {
             let route = lowest(&app.state::<Runtime>().guard());
-            super::reveal(app, &route);
+            window_lifecycle::reveal_shortcut(app, &route);
         }
-        "game_page" => super::reveal(app, "game"),
-        "island_page" => super::reveal(app, "island"),
+        "game_page" => window_lifecycle::reveal_shortcut(app, "game"),
+        "island_page" => window_lifecycle::reveal_shortcut(app, "island"),
         "overview" | "settings" | "history" | "profiles" | "capture" | "library" | "help"
-        | "support" => super::reveal(app, action),
+        | "support" => window_lifecycle::reveal_shortcut(app, action),
         _ => {}
     }
 }
@@ -93,12 +108,11 @@ impl Hotkey {
 
     pub fn key_down(&self) -> bool {
         self.bound
-            && self.requested.is_some_and(|(_, code)| {
-                // SAFETY: virtual key of the user-configured shortcut.
-                unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(code as i32)
-                        < 0
-                }
+            && self.requested.is_some_and(|combo| {
+                held(combo, |code| {
+                    // SAFETY: no pointers, only the configured virtual keys.
+                    unsafe { GetAsyncKeyState(code as i32) < 0 }
+                })
             })
     }
     pub fn bound(&self) -> bool {
@@ -132,6 +146,51 @@ pub(super) struct DesktopKeys {
 }
 
 impl DesktopKeys {
+    // Settings changes can coalesce before the owner thread wakes up. The HUD
+    // binds first, so hand it a chord that a desktop action has just vacated.
+    // Invalidating the snapshot also forces a fresh read if the change races
+    // another wake-up or a queued WM_HOTKEY.
+    pub fn release_hud_binding(&mut self, chord: Option<&str>) {
+        let Some(next) = chord.and_then(parse_shortcut) else {
+            return;
+        };
+        for key in &mut self.keys {
+            if key.requested == Some(next) {
+                key.bind(key.id, None, false);
+                self.config = None;
+            }
+        }
+    }
+
+    fn reconcile(
+        keys: &mut [Hotkey; Shortcuts::COUNT],
+        config: &Shortcuts,
+        paused: bool,
+        retry: bool,
+    ) -> BTreeMap<&'static str, &'static str> {
+        // Release every outgoing binding before any registration, including
+        // swaps. Keep unrelated bindings, in particular a held quick list.
+        for (key, (action, chord)) in keys.iter_mut().zip(config.entries()) {
+            if (paused && action != "quick") || key.requested != chord.and_then(parse_shortcut) {
+                key.bind(key.id, None, false);
+            }
+        }
+        let mut status = BTreeMap::new();
+        for (idx, (action, chord)) in config.entries().into_iter().enumerate() {
+            if let Some(key) = chord {
+                let outcome = if paused && action != "quick" {
+                    "paused"
+                } else {
+                    let reg = &mut keys[idx];
+                    reg.bind(DESKTOP_ID + idx as i32, Some(key), retry);
+                    if reg.bound() { "active" } else { "conflict" }
+                };
+                status.insert(action, outcome);
+            }
+        }
+        status
+    }
+
     // Check only this already-activated chord, never idle key state. The
     // first released modifier ends the momentary window just like the key.
     pub fn quick_down(&self) -> bool {
@@ -140,15 +199,7 @@ impl DesktopKeys {
                 .iter()
                 .zip(c.entries())
                 .find(|(_, (action, _))| *action == "quick")
-                .is_some_and(|(key, _)| {
-                    key.bound
-                        && key.requested.is_some_and(|combo| {
-                            held(combo, |code| {
-                                // SAFETY: no pointers, only the configured virtual keys.
-                                unsafe { GetAsyncKeyState(code as i32) < 0 }
-                            })
-                        })
-                })
+                .is_some_and(|(key, _)| key.key_down())
         })
     }
 
@@ -208,34 +259,7 @@ impl DesktopKeys {
         let paused = has_keys && (!watch || game::fullscreen());
         let changed = reset || self.paused != paused;
         if changed || retry {
-            if reset || paused {
-                // Unbind before reassignment so two simultaneous changes can swap keys.
-                for (k, (action, _)) in self.keys.iter_mut().zip(c.entries()) {
-                    if reset || action != "quick" {
-                        k.bind(k.id, None, false)
-                    }
-                }
-            }
-            let mut status = BTreeMap::new();
-            for (idx, (action, chord)) in c.entries().into_iter().enumerate() {
-                if let Some(key) = chord {
-                    let reg = &mut self.keys[idx];
-                    // A deliberately held list never steals focus. This is
-                    // the only desktop shortcut allowed over a game.
-                    let suspended = paused && action != "quick";
-                    if !suspended {
-                        reg.bind(DESKTOP_ID + idx as i32, Some(key), retry)
-                    }
-                    let outcome = if suspended {
-                        "paused"
-                    } else if reg.bound() {
-                        "active"
-                    } else {
-                        "conflict"
-                    };
-                    status.insert(action, outcome);
-                }
-            }
+            let status = Self::reconcile(&mut self.keys, c, paused, retry || reset);
             let bar = app.state::<Bar>();
             let mut saved = bar.shortcuts.lock().unwrap_or_else(|e| e.into_inner());
             if *saved != status {
@@ -264,9 +288,275 @@ impl DesktopKeys {
 mod tests {
     use super::*;
 
+    // Preferred keys in the picker. Keep all desktop actions and the game
+    // overlay enabled together so a duplicate default cannot go unnoticed.
+    fn all_shortcuts(prefix: &str) -> (Shortcuts, GameOverlay) {
+        let chord = |key: &str| Some(format!("{prefix}+{key}"));
+        let desktop = Shortcuts {
+            quick: chord("Q"),
+            overview: chord("O"),
+            history: chord("H"),
+            settings: chord("S"),
+            island: chord("I"),
+            toggle: chord("W"),
+            lowest: chord("L"),
+            refresh: chord("R"),
+            pin: chord("P"),
+            game_page: chord("G"),
+            island_page: chord("D"),
+            profiles: chord("C"),
+            library: chord("V"),
+            capture: chord("U"),
+            help: chord("F1"),
+            support: chord("A"),
+        };
+        let overlay = GameOverlay {
+            shortcut: chord("B"),
+            ..Default::default()
+        };
+        assert!(desktop.valid(overlay.shortcut.as_deref()));
+        (desktop, overlay)
+    }
+
+    fn message(id: i32, binding: &str) -> MSG {
+        let (mods, key) = parse_shortcut(binding).unwrap();
+        MSG {
+            message: WM_HOTKEY,
+            wParam: id as usize,
+            lParam: ((key << 16) | mods) as isize,
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn releasing_any_required_key_closes_a_quick_view() {
+    fn desktop_routes_respect_game_pause_except_for_quick_view() {
+        for prefix in ["Ctrl+Alt", "Ctrl", "Alt", "Shift"] {
+            let (config, overlay) = all_shortcuts(prefix);
+            // Synthetic bindings must never unregister a real shortcut.
+            let mut desk = std::mem::ManuallyDrop::new(DesktopKeys {
+                config: Some(config.clone()),
+                ..Default::default()
+            });
+            for (index, (_, binding)) in config.entries().into_iter().enumerate() {
+                let key = &mut desk.keys[index];
+                key.id = DESKTOP_ID + index as i32;
+                key.requested = binding.and_then(parse_shortcut);
+                key.bound = true;
+            }
+            for paused in [false, true, false] {
+                desk.paused = paused;
+                for (index, (action, binding)) in config.entries().into_iter().enumerate() {
+                    let msg = message(DESKTOP_ID + index as i32, binding.unwrap());
+                    let expected = (!paused || action == "quick").then_some(action);
+                    assert_eq!(desk.event(&msg), expected);
+                }
+                let game = message(GAME_ID, overlay.shortcut.as_deref().unwrap());
+                assert_eq!(desk.event(&game), None);
+            }
+            drop(desk.config.take());
+        }
+    }
+
+    #[test]
+    fn handoff_compares_normalized_keys_and_invalidates_only_the_old_owner() {
+        let mut desk = DesktopKeys {
+            config: Some(Shortcuts {
+                quick: Some("Ctrl+Alt+Q".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        desk.keys[0].requested = parse_shortcut("Ctrl+Alt+Q");
+        desk.release_hud_binding(None);
+        desk.release_hud_binding(Some("Ctrl+Q"));
+        assert!(desk.config.is_some());
+        assert_eq!(desk.keys[0].requested, parse_shortcut("Ctrl+Alt+Q"));
+        desk.release_hud_binding(Some("Alt+Ctrl+Q"));
+        assert!(desk.config.is_none());
+        assert_eq!(desk.keys[0].requested, None);
+    }
+
+    // Only run on the non-interactive desktop, with three keys Windows has
+    // just confirmed are free. No key presses or window messages are sent.
+    fn verify_hotkey_handoff(bindings: &[String]) {
+        let mut desk = DesktopKeys::default();
+        let mut hud = Hotkey::default();
+        let mut c = Shortcuts {
+            quick: Some(bindings[0].clone()),
+            overview: Some(bindings[1].clone()),
+            ..Default::default()
+        };
+        let mut overlay = GameOverlay {
+            shortcut: Some(bindings[2].clone()),
+            ..Default::default()
+        };
+        desk.config = Some(c.clone());
+        let status = DesktopKeys::reconcile(&mut desk.keys, &c, false, false);
+        assert_eq!(status["quick"], "active");
+        assert_eq!(status["overview"], "active");
+        hud.update(Some(&overlay), false);
+        assert!(hud.bound());
+
+        // A notification for two rapid edits may arrive as a single snapshot.
+        // Reproduce the conflict that registering the HUD first would cause.
+        std::mem::swap(&mut c.quick, &mut overlay.shortcut);
+        let mut probe = Hotkey::default();
+        probe.bind(0x4401, overlay.shortcut.as_deref(), false);
+        assert!(probe.conflict());
+        desk.release_hud_binding(overlay.shortcut.as_deref());
+        hud.update(Some(&overlay), false);
+        assert!(hud.bound());
+        let status = DesktopKeys::reconcile(&mut desk.keys, &c, true, false);
+        assert_eq!(status["quick"], "active");
+        assert_eq!(status["overview"], "paused");
+        probe.bind(0x4401, c.overview.as_deref(), false);
+        assert!(
+            probe.bound(),
+            "the full-screen app must be free to take this key"
+        );
+        assert_eq!(
+            DesktopKeys::reconcile(&mut desk.keys, &c, false, false)["overview"],
+            "conflict"
+        );
+        drop(probe);
+        let status = DesktopKeys::reconcile(&mut desk.keys, &c, false, true);
+        assert_eq!(status["overview"], "active");
+        assert_eq!(status["quick"], "active");
+        std::mem::swap(&mut c.quick, &mut c.overview);
+        let status = DesktopKeys::reconcile(&mut desk.keys, &c, false, false);
+        assert_eq!(status["overview"], "active");
+        assert_eq!(status["quick"], "active");
+        assert!(hud.bound());
+    }
+
+    #[test]
+    #[ignore = "requires Windows permission to create a private desktop"]
+    fn native_shortcut_registration_conflict_retry_and_release() {
+        use std::{ptr::null, thread};
+        use windows_sys::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED;
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, CreateDesktopW, DESKTOP_CREATEWINDOW, DESKTOP_READOBJECTS,
+            DESKTOP_WRITEOBJECTS, SetThreadDesktop,
+        };
+
+        // Session-wide reservations still apply on a private desktop. Verify
+        // the conflict, then simulate the user picking another unused key.
+        fn resolve(key: &mut Hotkey, requested: &str) -> String {
+            if key.bound() {
+                return requested.into();
+            }
+            let error = std::io::Error::last_os_error();
+            assert!(key.conflict());
+            assert_eq!(
+                error.raw_os_error(),
+                Some(ERROR_HOTKEY_ALREADY_REGISTERED as i32),
+                "{requested}"
+            );
+            let (mods, _) = requested.rsplit_once('+').unwrap();
+            for letter in "EFJKMNTXYZ0123456789".chars() {
+                let alternative = format!("{mods}+{letter}");
+                key.bind(key.id, Some(&alternative), true);
+                if key.bound() {
+                    eprintln!("{requested} reserved: {error}. Tested {alternative}");
+                    return alternative;
+                }
+            }
+            panic!("no available alternative for {requested}");
+        }
+
+        let name: Vec<_> = format!("BatteryHubHotkeys-{}\0", std::process::id())
+            .encode_utf16()
+            .collect();
+        let rights = DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS;
+        // SAFETY: private, non-interactive desktop without switch rights. No
+        // keystrokes or window messages are sent to the user's desktop.
+        let desktop = unsafe { CreateDesktopW(name.as_ptr(), null(), null(), 0, rights, null()) };
+        assert!(!desktop.is_null(), "{:?}", std::io::Error::last_os_error());
+        let handle = desktop as usize;
+        let result = thread::spawn(move || {
+            // SAFETY: this worker has no other GUI state, and exits before close.
+            assert_ne!(unsafe { SetThreadDesktop(handle as _) }, 0);
+            for prefix in [
+                "Ctrl+Alt",
+                "Ctrl",
+                "Alt",
+                "Shift",
+                "Ctrl+Shift",
+                "Alt+Shift",
+                "Ctrl+Alt+Shift",
+            ] {
+                let (config, overlay) = all_shortcuts(prefix);
+                let mut desk = DesktopKeys {
+                    config: Some(config.clone()),
+                    ..Default::default()
+                };
+                let mut hud = Hotkey::default();
+                let mut bindings = Vec::new();
+                for (index, (action, binding)) in config.entries().into_iter().enumerate() {
+                    let id = DESKTOP_ID + index as i32;
+                    desk.keys[index].bind(id, binding, false);
+                    let actual = resolve(&mut desk.keys[index], binding.unwrap());
+                    let msg = message(id, &actual);
+                    assert_eq!(desk.event(&msg), Some(action));
+                    bindings.push(actual);
+                }
+                hud.update(Some(&overlay), false);
+                let actual = resolve(&mut hud, overlay.shortcut.as_deref().unwrap());
+                let game = message(GAME_ID, &actual);
+                assert!(hud.matches(&game));
+                assert_eq!(desk.event(&game), None);
+                bindings.push(actual);
+
+                if prefix == "Ctrl+Alt" {
+                    assert_eq!(available_default(bindings.clone()), None);
+                    // Match the full picker, including digits and F-keys when
+                    // the active actions and other apps occupy the letters.
+                    let candidates = ('A'..='Z')
+                        .chain('0'..='9')
+                        .map(|key| format!("Ctrl+Alt+{key}"))
+                        .chain((1..=11).map(|n| format!("Ctrl+Alt+F{n}")))
+                        .collect();
+                    let picked = available_default(candidates).expect("a free default shortcut");
+                    assert!(!bindings.contains(&picked));
+                    eprintln!("Free suggestion with 17 actions in use: {picked}");
+                    let mut owner = Hotkey::default();
+                    owner.bind(0x4400, Some(&picked), false);
+                    assert!(owner.bound(), "the suggestion must not retain the key");
+                }
+
+                // A second set of registrations must fail until Drop releases
+                // the first set, then succeed on explicit retry.
+                let mut probes = Vec::new();
+                for (i, binding) in bindings.iter().enumerate() {
+                    let mut probe = Hotkey::default();
+                    probe.bind(0x4300 + i as i32, Some(binding), false);
+                    assert!(probe.conflict(), "{binding:?}");
+                    probes.push((probe, binding));
+                }
+                drop((desk, hud));
+                for (mut probe, binding) in probes {
+                    probe.bind(probe.id, Some(binding), true);
+                    assert!(probe.bound(), "{binding:?}");
+                }
+                verify_hotkey_handoff(&bindings);
+                eprintln!(
+                    "{prefix}: {} shortcuts registered, routed and released",
+                    bindings.len()
+                );
+            }
+        })
+        .join();
+        // SAFETY: any Hotkey, including on panic, was dropped on the worker.
+        assert_ne!(unsafe { CloseDesktop(desktop) }, 0);
+        result.unwrap();
+    }
+
+    #[test]
+    fn releasing_any_required_key_ends_a_hold() {
         for (prefix, keys) in [
+            ("Ctrl", vec![VK_CONTROL]),
+            ("Alt", vec![VK_MENU]),
+            ("Shift", vec![VK_SHIFT]),
             ("Ctrl+Alt", vec![VK_MENU, VK_CONTROL]),
             ("Alt+Shift", vec![VK_MENU, VK_SHIFT]),
             ("Ctrl+Shift", vec![VK_CONTROL, VK_SHIFT]),
@@ -318,7 +608,7 @@ mod tests {
             bound: true,
         };
         // A synthetic binding owns no registration to be released on drop.
-        let key = std::mem::ManuallyDrop::new(key);
+        let mut key = std::mem::ManuallyDrop::new(key);
         let mut msg = MSG {
             message: WM_HOTKEY,
             wParam: DESKTOP_ID as usize,
@@ -334,6 +624,10 @@ mod tests {
         msg.lParam = (0x42 << 16) | 6;
         assert!(!key.matches(&msg));
         msg.lParam = (0x42 << 16) | 3 | MOD_NOREPEAT as isize;
+        assert!(key.matches(&msg));
+        key.requested = parse_shortcut("Ctrl+B");
+        assert!(!key.matches(&msg));
+        msg.lParam = (0x42 << 16) | MOD_CONTROL as isize;
         assert!(key.matches(&msg));
     }
 }

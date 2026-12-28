@@ -1,4 +1,17 @@
 @layer components {
+  .bh-help > .bh-bar .bh-search {
+    flex: 1 1 12rem;
+    min-width: min(100%, 12rem);
+  }
+
+  .bh-help > .bh-bar .button {
+    max-width: 100%;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .bh-reader .help-tree {
     min-width: 0;
     max-height: calc(100dvh - 104px);

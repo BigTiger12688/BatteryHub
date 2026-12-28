@@ -63,27 +63,56 @@ export function Choose({ label, value, choices, set, icon: Icon }: {
   </Select>
 }
 
-const modifiers = ["Ctrl+Alt", "Ctrl+Shift", "Alt+Shift", "Ctrl+Alt+Shift"]
+const modifiers = ["Ctrl", "Alt", "Shift"]
 const keys = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ...Array.from({length: 11}, (_,i) => "F" + (i + 1))]
-export function freeShortcut(preferred: string, taken: (string | null | undefined)[]) {
-  return [preferred, ...keys].map(key => "Ctrl+Alt+" + key).find(v => !taken.includes(v))!
+type AssignedKeys = (string | null | undefined)[]
+
+// Keep the user's field order, but compare the same modifier sets as Windows.
+function shortcutId(value: string) {
+  const parts = value.split("+")
+  const key = parts.pop()!
+  return [...parts.sort(), key].join("+")
+}
+export function shortcutInUse(value: string, taken: AssignedKeys) {
+  const id = shortcutId(value)
+  return taken.some(other => other && shortcutId(other) === id)
+}
+export async function freeShortcut(preferred: string, taken: AssignedKeys) {
+  const used = new Set(taken.filter((s): s is string => !!s).map(shortcutId))
+  const candidates = [...new Set([preferred, ...keys])]
+    .map(key => "Ctrl+Alt+" + key).filter(v => !used.has(shortcutId(v)))
+  // Only suggest a key for an unassigned action. Edits must keep the exact
+  // chord chosen by the user, even if another application currently owns it.
+  const available = await call<string | null>("suggest_shortcut", { candidates }).catch(() => null)
+  return available ?? candidates[0]
 }
 
 export function ShortcutControl({ value, set }: { value: string; set: (s:string) => void }) {
   const parts = value.split("+")
   const key = parts.pop()!
-  const combo = parts.join("+")
-  return <div className="game-key">
-    <Choose label={t("组合键")} value={combo} choices={modifiers.map(m => [m,m])}
-      set={v => set(v + "+" + key)} />
-    <span>+</span>
-    <Choose label={t("按键")} value={key} choices={keys.map(v => [v,v])}
-      set={v => set(combo + "+" + v)} />
-  </div>
+  const [first, ...rest] = parts
+  const remaining = modifiers.filter(m => m !== first)
+  // Keep the existing three-modifier bindings editable in the same three fields.
+  const pair = (rest.length === 2 ? rest : remaining).join("+")
+  const second = rest.join("+") || "none"
+  return <>
+    <div className="game-key" dir="ltr">
+      <Choose label={t("第一个修饰键")} value={first} choices={modifiers.map(m => [m,m])}
+        set={v => set([v, ...rest.map(m => m === v ? first : m), key].join("+"))} />
+      <span aria-hidden>+</span>
+      <Choose label={t("第二个修饰键（可选）")} value={second}
+        choices={[["none", t("不限")], ...remaining.map((m): [string, string] => [m,m]), [pair,pair]]}
+        set={v => set(v === "none" ? first + "+" + key : first + "+" + v + "+" + key)} />
+      <span aria-hidden>+</span>
+      <Choose label={t("按键")} value={key} choices={keys.map(v => [v,v])}
+        set={v => set([...parts,v].join("+"))} />
+    </div>
+    {!rest.length && <p><bdi dir="ltr">{first} + {key}</bdi> · {t("全局快捷键可能覆盖其他软件或游戏的按键。")}</p>}
+  </>
 }
 
 function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
-  defaultKey: string
+  defaultKey: () => Promise<string>
   status: Snapshot["gameOverlay"]; action: (a: Action) => void
 }) {
   const timed = c.mode !== "always"
@@ -92,7 +121,10 @@ function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
       <strong>{t("显示时机")}</strong>
       <Options label={t("显示时机")} value={c.mode}
         choices={[["always","常驻"],["shortcut","按键查看"]]}
-        select={mode => patch({ mode, ...(mode === "shortcut" && !c.shortcut ? { shortcut: defaultKey } : {}) })} />
+        select={mode => {
+          if (mode === "shortcut" && !c.shortcut) void defaultKey().then(shortcut => patch({ mode, shortcut }))
+          else patch({ mode })
+        }} />
       <p>{t(c.mode === "always" ? "持续显示所选设备。设置快捷键后，按一次隐藏，再按一次恢复。"
         : "轻按短暂查看，再按一次收起。长按 0.35 秒后松开也可收起。")}</p>
       {timed && !!c.shortcut && <SliderControl label={t("停留时间")} min={2} max={30}
@@ -102,7 +134,10 @@ function Behaviour({ c, patch, status, action, defaultKey }: Pane & {
       <div className="game-inline">
         <strong>{t("浮窗快捷键")}</strong>
         {c.mode !== "shortcut" && <Switch isSelected={!!c.shortcut} aria-label={t("启用浮窗快捷键")}
-          onChange={v => patch({ shortcut: v ? defaultKey : null })}>
+          onChange={v => {
+            if (v) void defaultKey().then(shortcut => patch({ shortcut }))
+            else patch({ shortcut: null })
+          }}>
           <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
         </Switch>}
       </div>
@@ -349,6 +384,10 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
     }
   }, [])
   const patch = (game_overlay: Partial<GameOverlay>) => {
+    if (game_overlay.shortcut && shortcutInUse(game_overlay.shortcut, Object.values(snap.settings.shortcuts ?? {}))) {
+      setError(t("快捷键不可用，请换一组或重试。"))
+      return
+    }
     setError("")
     const rollback = stage(game_overlay)
     void save({ game_overlay }).catch(e => {
@@ -407,7 +446,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         </Tabs.List>
       </Tabs.ListContainer>
       <Tabs.Panel id="timing"><Behaviour c={c} patch={patch} status={status} action={action}
-        defaultKey={freeShortcut("B", Object.values(snap.settings.shortcuts ?? {}))} /></Tabs.Panel>
+        defaultKey={() => freeShortcut("B", Object.values(snap.settings.shortcuts ?? {}))} /></Tabs.Panel>
       <Tabs.Panel id="style"><Placement c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="devices"><Devices c={c} patch={patch} devices={devices} /></Tabs.Panel>
     </Tabs>

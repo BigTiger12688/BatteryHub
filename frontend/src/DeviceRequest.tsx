@@ -129,7 +129,7 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
                   options={[["manual",loading ? t("正在扫描设备…") : t("手动填写型号")],
                     ...choices.map((d, i): [string,string] => [String(i), d.label])]} />
               </div>
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(130px,35%)] gap-3">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(130px,35%)] items-end gap-3">
                 <div className="min-w-0">
                   <label className="mb-2 block text-sm font-medium" htmlFor="request-model">{t("品牌和型号")}</label>
                   <Input id="request-model" value={model} disabled={loading || choosing} maxLength={64} className="w-full"

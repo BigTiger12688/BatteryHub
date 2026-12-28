@@ -136,14 +136,14 @@ export function Choice({
       }}
     >
       <Select.Trigger className="h-auto! min-h-9 w-full min-w-0 py-1.5">
-        <Select.Value className="whitespace-normal! break-words text-start" />
+        <Select.Value className="min-w-0 whitespace-normal! wrap-anywhere text-start" />
         <Select.Indicator />
       </Select.Trigger>
       <Select.Popover>
         <ListBox>
           {options.map(([key, name]) => (
             <ListBox.Item key={key} id={key} textValue={name}>
-              <span className="min-w-0 break-words">{name}</span>
+              <span className="min-w-0 wrap-anywhere">{name}</span>
               <ListBox.ItemIndicator />
             </ListBox.Item>
           ))}

@@ -11,8 +11,10 @@
 .gauge-settings :is(.label, output, .switch) { font-size: inherit }
 .gauge-settings p { line-height: 1.5; color: var(--muted); text-wrap: pretty }
 .gauge-settings .slider { width: 100%; min-width: 0; gap: 3px }
-.gauge-directions { display: flex; gap: 3px }
-.gauge-directions .button { flex: 1 0 auto; min-width: 0; padding-inline: 4px; gap: 5px; font-size: inherit }
-.gauge-directions:has(.button + .button:last-child) { flex-wrap: wrap }
+.gauge-directions { display: flex; gap: 3px; flex-wrap: wrap }
+.gauge-directions .button {
+  flex: 1 1 auto; min-width: 0; min-height: 32px; height: auto; padding: 4px; gap: 5px;
+  font-size: inherit; white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
 .gauge-directions .button[aria-pressed="true"] { color: var(--accent-soft-foreground); background: var(--accent-soft) }
 .gauge-directions .button svg { flex-shrink: 0 }

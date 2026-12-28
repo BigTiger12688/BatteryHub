@@ -108,15 +108,34 @@ impl Island {
         self.screen = None;
         self.geometry = None;
         self.check = None;
-        self.reset_interaction();
+        self.close();
+    }
+
+    pub fn foreground_changed(&mut self) {
+        self.invalidate_pointer();
+    }
+
+    fn invalidate_pointer(&mut self) {
+        self.check = None;
+        // A press or queued activation belongs to the previous foreground
+        // window. In particular it must not open BatteryHub over a new game.
+        self.pending = None;
+        self.tracking = false;
+        if self.ui.inside {
+            self.hover(None);
+            self.ui.leave(Instant::now());
+        }
     }
 
     pub fn metrics_changed(&mut self) {
         self.screen = None;
         self.geometry = None;
-        self.check = None;
-        self.pending = None;
-        self.hover(None);
+        if let Some(surface) = &mut self.surface {
+            surface.rect = Bounds::default();
+        }
+        // The old hit target may have moved to a different point or screen.
+        // Preserve keyboard timeouts and alerts that have no pointer owner.
+        self.invalidate_pointer();
         self.invalidate_page();
     }
 
@@ -506,6 +525,47 @@ mod tests {
         assert!(island.ui.pulsing());
         island.display_changed();
         assert!(!island.ui.pulsing());
+    }
+
+    #[test]
+    fn foreground_and_dpi_transitions_cancel_stale_mouse_gestures() {
+        for change in [Island::foreground_changed, Island::metrics_changed] {
+            let now = Instant::now();
+            let mut island = Island {
+                check: Some(now + Duration::from_secs(1)),
+                tracking: true,
+                ..Default::default()
+            };
+            island.ui.enter(now, Some(140));
+            change(&mut island);
+            assert!(island.check.is_none() && !island.tracking && !island.ui.inside);
+            assert_eq!(
+                island.ui.update(now + Duration::from_millis(200), false).0,
+                0.
+            );
+            island.ui.set_open(now, true, false);
+            island.ui.enter(now, None);
+            island.ui.press(Some(Hit::Settings));
+            island.pending = Some(Hit::Overview);
+            change(&mut island);
+            assert_eq!(island.ui.release(Some(Hit::Settings)), None);
+            assert!(island.pending.is_none());
+            assert_eq!(island.ui.update(now + Duration::from_secs(1), false).0, 0.);
+        }
+    }
+
+    #[test]
+    fn keyboard_panel_keeps_its_timeout_across_dpi_and_focus_changes() {
+        let now = Instant::now();
+        let mut island = Island::default();
+        island.ui.toggle_keyboard(now, 5, false);
+        island.metrics_changed();
+        island.foreground_changed();
+        assert_eq!(
+            island.ui.update(now + Duration::from_secs(1), false),
+            (1., 4000)
+        );
+        assert_eq!(island.ui.update(now + Duration::from_secs(5), false).0, 0.);
     }
 
     #[test]

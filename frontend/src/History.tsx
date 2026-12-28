@@ -438,7 +438,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-x-2 gap-y-4">
         {metrics.map(([label, value]) => (
           <div key={label}>
-            <dt className="text-xs text-muted break-all">{label}</dt>
+            <dt className="text-xs text-muted wrap-anywhere">{label}</dt>
             <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</dd>
           </div>
         ))}
@@ -708,7 +708,7 @@ export function History({ devices, selected, select }: Props) {
   const others = devices.filter((d) => d.key !== key)
   return (
     <div className="history-page flex min-w-0 flex-col gap-4" data-retain={other || days !== 1 ? "" : undefined}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="@container flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 basis-80 items-center gap-2">
           <Choose
             label={t("查看设备")}
@@ -734,7 +734,12 @@ export function History({ devices, selected, select }: Props) {
               </Button>
             </>
           ) : (
-            <Button variant="outline" isDisabled={!others.length} onPress={() => setOther(others[0].key)}>
+            <Button
+              className="h-auto min-h-9 max-w-1/2 whitespace-normal py-1"
+              variant="outline"
+              isDisabled={!others.length}
+              onPress={() => setOther(others[0].key)}
+            >
               <Plus size={15} aria-hidden />
               {t("对比设备")}
             </Button>
@@ -743,7 +748,7 @@ export function History({ devices, selected, select }: Props) {
         <div
           role="group"
           aria-label={t("时间范围")}
-          className="flex items-center gap-0.5 rounded-xl bg-default p-1"
+          className="grid w-full max-w-full grid-cols-3 gap-0.5 rounded-xl bg-default p-1 @xl:w-auto"
         >
           {ranges.map(([n, label]) => (
             <Button
@@ -751,9 +756,9 @@ export function History({ devices, selected, select }: Props) {
               size="sm"
               variant="ghost"
               aria-pressed={days === n}
-              className={
+              className={`h-auto min-h-8 w-full min-w-0 whitespace-normal py-1 ${
                 days === n ? "bg-surface text-foreground outline outline-separator" : "text-muted"
-              }
+              }`}
               onPress={() => setDays(n)}
             >
               {t(label)}

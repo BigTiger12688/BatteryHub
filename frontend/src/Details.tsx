@@ -223,7 +223,7 @@ export function Details({
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-medium">{t("低电提醒")}</span>
-                    <div role="group" aria-label={t("低电提醒")} className="mode-buttons">
+                    <div role="group" aria-label={t("低电提醒")} className="mode-buttons grid grid-cols-3 items-stretch">
                       {(
                         [
                           ["global", t("跟随全局")],
@@ -233,6 +233,7 @@ export function Details({
                       ).map(([key, label]) => (
                         <Button
                           key={key}
+                          className="w-full"
                           aria-pressed={mode === key}
                           variant="ghost"
                           size="sm"

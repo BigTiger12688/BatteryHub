@@ -743,7 +743,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
     <section
       ref={wizard}
       aria-label={t("自定义设备")}
-      className="@container flex min-w-0 flex-col gap-4 text-foreground"
+      className="@container flex min-w-0 flex-col gap-4 wrap-anywhere text-foreground"
     >
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-48 flex-1 text-sm leading-6 text-muted">

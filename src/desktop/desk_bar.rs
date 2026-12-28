@@ -1,5 +1,6 @@
 //! Independent per-device taskbar children. A dedicated event loop owns all
 //! native badges so neither Explorer nor drawing can block the WebView thread.
+mod foreground;
 mod island;
 mod overlay;
 mod placement;
@@ -276,6 +277,7 @@ const WAKE: u32 = WM_APP + 81;
 const DISPLAYS_CHANGED: u32 = WM_APP + 82;
 const RETRY_SHORTCUTS: u32 = WM_APP + 83;
 const METRICS_CHANGED: u32 = WM_APP + 84;
+const FOREGROUND_CHANGED: u32 = WM_APP + 85;
 
 // A per-window DPI change is sent directly to the window procedure. It may
 // never appear in PeekMessage, and the hidden controller may be on another
@@ -287,6 +289,17 @@ fn defer_metrics(message: u32) -> bool {
     }
     // SAFETY: the owner thread already has a message queue. No pointers.
     unsafe { PostThreadMessageW(GetCurrentThreadId(), METRICS_CHANGED, 0, 0) != 0 }
+}
+
+#[tauri::command]
+pub(super) fn suggest_shortcut(
+    window: tauri::WebviewWindow,
+    candidates: Vec<String>,
+) -> Option<String> {
+    if window.label() != "main" || window.state::<Runtime>().guard().demo {
+        return None;
+    }
+    shortcuts::available_default(candidates)
 }
 
 #[tauri::command]
@@ -353,7 +366,9 @@ pub(super) fn sync(app: &AppHandle) {
     if (items(app).is_empty() && !bar.hud.needed(app) && {
         let rt = app.state::<Runtime>();
         let m = rt.guard();
-        !m.settings.island.enabled && !m.settings.shortcuts.configured()
+        !m.settings.island.enabled
+            && !m.settings.shortcuts.configured()
+            && m.settings.game_mode != "auto"
     }) || bar
         .thread
         .compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Acquire)
@@ -575,6 +590,7 @@ impl Desktop {
         });
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
+        let fullscreen = game::fullscreen_bounds().map(Bounds::from);
         for (order, item) in desired.into_iter().enumerate() {
             let Some(primary) = self.screens.first() else {
                 break;
@@ -602,7 +618,9 @@ impl Desktop {
                 _ => Window::create(place.parent, &item.title, false),
             };
             let hover = self.hover.as_ref() == Some(&item.key);
-            if !win.show(place.rect, &item.badge, self.light, hover) {
+            if !win.sync_input(place.rect, fullscreen)
+                || !win.show(place.rect, &item.badge, self.light, hover)
+            {
                 if place.parent == 0 {
                     continue;
                 }
@@ -617,7 +635,9 @@ impl Desktop {
                 }
                 .place(&item, anchor, None, false);
                 win = Window::create(0, &item.title, false);
-                if !win.show(place.rect, &item.badge, self.light, hover) {
+                if !win.sync_input(place.rect, fullscreen)
+                    || !win.show(place.rect, &item.badge, self.light, hover)
+                {
                     continue;
                 }
             }
@@ -650,6 +670,9 @@ impl Desktop {
         let Some((key, entry)) = self.entries.iter().find(|(_, e)| e.win.hwnd == hwnd) else {
             return;
         };
+        if !entry.win.accepts_input() {
+            return;
+        }
         // A click or drag cancels even a cold, still-pending preview. Do not
         // reopen it over the drop position until the user leaves the badge.
         self.suppressed = Some(key.clone());
@@ -827,6 +850,7 @@ fn run(app: AppHandle) {
     let mut island = island::Island::default();
     let mut quick = island::quick::QuickOverlay::default();
     let mut keys = shortcuts::DesktopKeys::default();
+    let mut foreground = foreground::Watch::default();
     let mut msg = MSG::default();
     // SAFETY: only this thread consumes messages from its own queue.
     unsafe {
@@ -842,6 +866,7 @@ fn run(app: AppHandle) {
         quick.check_release(&keys);
         let mut topology = false;
         let mut metrics = false;
+        let mut switched = false;
         let mut retry = false;
         let mut released = None;
         // SAFETY: messages are dispatched only on this GUI thread. No monitor
@@ -856,6 +881,7 @@ fn run(app: AppHandle) {
             }
             match msg.message {
                 RETRY_SHORTCUTS => retry = true,
+                FOREGROUND_CHANGED => switched = true,
                 WM_HOTKEY => {
                     if let Some(key) = keys.event(&msg) {
                         // Process one action before accepting the next. The
@@ -878,8 +904,10 @@ fn run(app: AppHandle) {
                 }
                 WM_RBUTTONDOWN if desktop.drag.is_none() => desktop.press(&app, msg.hwnd, None),
                 WM_RBUTTONUP => {
-                    if let Some((key, _)) =
-                        desktop.entries.iter().find(|(_, e)| e.win.hwnd == msg.hwnd)
+                    if let Some((key, _)) = desktop
+                        .entries
+                        .iter()
+                        .find(|(_, e)| e.win.hwnd == msg.hwnd && e.win.accepts_input())
                     {
                         reveal(&app, &format!("taskbar:{key}"));
                     }
@@ -889,6 +917,15 @@ fn run(app: AppHandle) {
                 },
             }
         };
+        if switched {
+            foreground::acknowledge_foreground_change();
+            island.foreground_changed();
+            game::quiet(&app);
+            if desktop.drag.is_some() && game::fullscreen() {
+                desktop.drag = None;
+            }
+            notified = true;
+        }
         if topology {
             desktop.drag = None;
             desktop.scanned = None;
@@ -906,7 +943,14 @@ fn run(app: AppHandle) {
             island.metrics_changed();
             dirty = true;
         }
-        if topology || metrics {
+        if (topology || metrics) && desktop.drag.is_none() {
+            // Windows may relocate a popup while switching modes even when
+            // the final list of monitors and logical anchors is identical.
+            for entry in desktop.entries.values_mut() {
+                entry.win.rect = Bounds::default();
+            }
+        }
+        if switched || topology || metrics {
             quick.display_changed();
         }
         // A deferred refresh stays dirty while dragging. Check settings only
@@ -919,12 +963,12 @@ fn run(app: AppHandle) {
             desktop.drag = None;
         }
         dirty |= notified;
-        let overlay_delay = hud.tick(&app, notified);
+        let testing = hud.testing();
+        let overlay_delay = hud.tick(&app, notified, &mut keys);
         let (key_delay, action) = keys.tick(&app, notified, retry, shortcut);
         if let Some(route) = action.filter(|a| !matches!(*a, "island" | "quick")) {
             shortcuts::dispatch(&app, route)
         }
-        let quick_delay = quick.tick(&rt, &keys, notified, action == Some("quick"));
         let island_delay = island.tick(&app, notified, action == Some("island"));
         dirty |= desktop.tick_drag(&app, released);
         let delay = if desktop.drag.is_some() {
@@ -944,6 +988,22 @@ fn run(app: AppHandle) {
                 1000
             }
         };
+        // A held shortcut is the user's explicit request. Restore its layer
+        // last, after the game HUD, island and badges have moved.
+        let quick_delay = quick.tick(&rt, &keys, notified, action == Some("quick"));
+        if notified || testing != hud.testing() || !foreground.initialized() {
+            let m = rt.guard();
+            let s = &m.settings;
+            let needed = s.game_mode == "auto"
+                || s.island.enabled
+                || s.shortcuts.configured()
+                || !desktop.entries.is_empty()
+                || (rt.game_active.load(Ordering::Acquire)
+                    && (s.game_overlay.enabled || s.game_overlay.edge))
+                || hud.testing();
+            drop(m);
+            foreground.set(needed);
+        }
         // SAFETY: no event handles are supplied. Wake on queued input, IPC
         // updates, or the next display/Explorer check while badges exist.
         unsafe {

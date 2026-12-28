@@ -56,7 +56,10 @@
 .shape-shelf button:disabled { opacity: .45; cursor: default }
 .shape-inspector { display: grid; gap: 10px; min-width: 0 }
 .shape-mode { display: flex; flex-wrap: wrap; gap: 3px }
-.shape-mode .button { flex: 1 0 auto; font-size: 12px; padding-inline: 6px; min-width: 0 }
+.shape-mode .button {
+  flex: 1 1 auto; font-size: 12px; padding: 4px 6px; min-width: 0; min-height: 32px; height: auto;
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
 .shape-width { width: 100%; font-size: 12px }
 .shape-width :is(.label,output) { font-size: 12px }
 .shape-vertices { padding-top: 4px }
