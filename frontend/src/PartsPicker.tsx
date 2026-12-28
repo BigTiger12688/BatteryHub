@@ -17,12 +17,12 @@ import {
   BatteryPlus,
 } from "lucide-react"
 import { localeCode, t } from "./i18n"
+import { cellName } from "./reading"
 import "./parts-picker.css"
 
 export const say = (zh: string, en: string, tw: string) =>
   localeCode() === "zh-CN" ? zh : localeCode() === "zh-TW" ? tw : en
-export const partName = (name: string, kind?: string) =>
-  kind !== "headset" ? name : name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
+export const partName = cellName
 export const buildTitle = () => say("自由组合", "Build your own", "自由組合")
 export const micName = (name: string) => /^TX[1-8]$/i.test(name.trim())
 export const deviceKinds = () =>

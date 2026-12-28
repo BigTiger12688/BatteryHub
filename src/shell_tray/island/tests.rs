@@ -143,6 +143,36 @@ fn selection_requires_a_current_visible_value_and_respects_the_local_filter() {
 }
 
 #[test]
+fn status_and_gauge_are_independent_on_native_surfaces() {
+    let mut settings = Settings::default();
+    let mut d = sample("multi", 100);
+    d.level = "Full".into();
+    for &(locale, _) in batteryhub::localize::builtin_languages() {
+        settings.language = Some(locale.into());
+        d.inferred_full = false;
+        d.full = false;
+        let bars = translate(locale, "满格", "Full bars");
+        let charged = translate(locale, "已充满", "Fully charged");
+        for (full, inferred, expected) in [
+            (false, false, translate(locale, "已连接", "Connected")),
+            (
+                false,
+                true,
+                translate(locale, "可能已充满", "Likely fully charged"),
+            ),
+            (true, false, charged),
+        ] {
+            d.full = full;
+            d.inferred_full = inferred;
+            let row = Row::capture(&d, &settings, locale);
+            assert_eq!(row.value, if full { charged } else { bars }, "{locale}");
+            assert_eq!(row.subtitle, expected, "{locale}");
+            assert_eq!(row.value, super::super::composition::reading(&d, &settings));
+        }
+    }
+}
+
+#[test]
 fn parts_aliases_named_levels_and_low_warnings_are_not_synthetic_percentages() {
     let mut m = Monitor::default();
     m.devices = vec![
@@ -184,7 +214,7 @@ fn parts_aliases_named_levels_and_low_warnings_are_not_synthetic_percentages() {
     let buds = &c.rows[1];
     assert!(buds.charging);
     assert!(buds.subtitle.contains("左耳 63%"));
-    assert!(buds.subtitle.contains("右耳 未连接"));
+    assert!(buds.subtitle.contains("右耳 离线"));
     assert!(buds.subtitle.contains("充电盒 未知"));
     assert!(!buds.subtitle.contains("0%"));
     m.devices[0].connected = false;

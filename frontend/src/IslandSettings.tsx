@@ -30,7 +30,7 @@ function IslandPreview({ snap, c }: { snap: Snapshot; c: BatteryIsland }) {
   const gap = 6 * c.scale / 100
   const values = snap.devices.filter(d => !d.pref.hidden && (!c.devices || c.devices.includes(d.key)))
     .map(d => [d.key,d.title,d.icon,d.kind,d.live,d.level,d.connected,d.asleep,d.charging,d.percent,
-      d.full,d.hardwareLow,d.pref.display_icon,d.pref.levels,d.batteries])
+      d.full,d.reportedFull,d.inferredFull,d.hardwareLow,d.pref.display_icon,d.pref.levels,d.batteries])
   const s = snap.settings
   // Use the actual native pixels. The preview canvas shrinks only if the
   // available space is smaller than the selected display's artwork.

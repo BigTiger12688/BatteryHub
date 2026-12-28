@@ -16,6 +16,7 @@ import { describe, useDisplays } from "./DisplayPlacement"
 import { matches } from "./displayLayout"
 import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
 import { cellName, iconReading } from "./reading"
+import { stages } from "./thresholds"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import "./game-overlay.css"
 
@@ -457,7 +458,6 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   </>
 }
 
-const stages = ["电量偏低", "电量极低", "即将耗尽"] as const
 function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pane & {
   current: GameOverlay; devices: Device[]; status: Snapshot["gameOverlay"]
   action: (a: Action) => void; alerts: boolean

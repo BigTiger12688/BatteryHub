@@ -526,7 +526,7 @@ function Session({
           </div>
           {job.tested && (
             <strong className="bh-percent">
-              {formatReading(job.tested)}{job.tested.charging && <small> {t("充电中")}</small>}
+              {formatReading(job.tested)}{job.tested.charging && job.tested.level !== "Charging" && <small> {t("充电中")}</small>}
             </strong>
           )}
         </div>

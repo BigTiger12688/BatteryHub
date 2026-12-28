@@ -21,7 +21,10 @@ import {Identification} from "./Settings"
 import {RuleDialog} from "./RuleDialog"
 import {ProfileEditor} from "./ProfileEditor"
 import {DeviceRequest} from "./DeviceRequest"
-import {prepare} from "./i18n"
+import {agrees} from "./DeviceTrial"
+import {prepare, t} from "./i18n"
+import {cellName, cellReading, cellSummary, formatReading, stateLabel} from "./reading"
+import {stages} from "./thresholds"
 import "./styles.css"
 
 const p = new URLSearchParams(location.search)
@@ -101,6 +104,27 @@ window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
 Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copied=text}}})
 document.documentElement.className = document.documentElement.dataset.theme = p.has("dark")?"dark":"light"
 await prepare(p.get("lang")||"zh-CN")
+if (p.has("paired")) {
+  const bad = {online:true,percent:97,full:true,charging:true}
+  const top = {online:true,percent:100,level:"Full",full:false}
+  window.trialMatches = [
+    agrees(top,t("满格")), agrees(top,t("已充满")), agrees({...top,full:true},t("已充满")),
+    agrees({...bad,status:"error"},"97%"), agrees({...bad,status:"sleeping",online:false},t("休眠")),
+  ]
+  window.readoutLabels = [
+    ...stages.map(t),
+    ...["Empty","Critical","Low","Normal","Medium","High","Good","Full","Charging"].map(stateLabel),
+    formatReading({percent:100,level:"Full",reportedFull:true}),
+    formatReading({percent:100,level:"Full",full:true,reportedFull:false}),
+    cellSummary({online:true,percent:100,level:"Full",full:true}),
+    cellSummary({online:true,percent:20,level:"Charging",charging:true}),
+    ...["sleeping","offline","error","unknown"].map(status=>cellReading({...bad,status})),
+    cellReading({online:true,percent:-1}), cellReading({online:true,percent:0}),
+    ...["可能已充满","等待读数","上次电量","暂无电量记录","满格或已充满","区分 0% 和“暂无读数”"].map(t),
+    t("该时段暂无记录"), cellName("Left","headset"), cellName("Right","headset"),
+    cellName("Case","headset"), cellName("Left","microphone"),
+  ]
+}
 createRoot(document.getElementById("root")).render(<>
   <Toast.Provider />
   {view==="probe" ? <div className="settings-page devices"><Identification snap={ids} change={patch=>{window.sent=patch}}/></div>
@@ -351,6 +375,21 @@ try {
     await details("mode=passive&paired&lang="+lang+(dark ? "&dark&muted" : "&silent"))
     const bars = local("满格","Full bars"), charged = local("已充满","Fully charged")
     assert.ok(bars && charged && bars !== charged,lang+" distinct charge states")
+    const expected = [
+      ["电量偏低","Low battery"],["电量不足","Battery critical"],["即将耗尽","Almost empty"],
+      ["电量耗尽","Empty"],["电量极低","Critical"],["电量低","Low"],["正常","Normal"],
+      ["电量适中","Medium"],["电量较高","High"],["电量充足","Good"],["满格","Full bars"],["充电中","Charging"],
+      ["已充满","Fully charged"],["满格","Full bars"],["已充满","Fully charged"],["充电中","Charging"],
+      ["休眠","Asleep"],["离线","Offline"],["设备异常","Device error"],["未知","Unknown"],
+      ["暂无读数","No readings"],["0%","0%"],["可能已充满","Likely fully charged"],
+      ["等待读数","Waiting for a battery reading"],["上次电量","Last known"],["暂无电量记录","No battery history"],
+      ["满格或已充满","Full bars or fully charged"],["区分 0% 和“暂无读数”","Distinguish 0% from no reading"],
+      ["该时段暂无记录","No readings in range"],["左耳","Left ear"],["右耳","Right ear"],["充电盒","Case"],
+    ].map(([cn,en])=>cn==="0%" ? cn : local(cn,en))
+    expected.push("Left")
+    assert.ok(expected.every(label=>label?.trim()),lang+" incomplete battery translations")
+    assert.deepEqual(await page.evaluate(()=>window.readoutLabels),expected,lang+" battery states")
+    assert.deepEqual(await page.evaluate(()=>window.trialMatches),[true,false,true,false,true],lang+" trial references")
     const dialog = page.locator(".device-dialog")
     await dialog.getByText("HID · "+local("已连接","Connected")+" "+bars,{exact:true}).waitFor()
     assert.equal(await dialog.getByText(charged,{exact:true}).count(),1,lang+" one confirmed cell")

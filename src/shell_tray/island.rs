@@ -6,8 +6,8 @@ mod paint;
 use super::{composition::single_line, dock::GamePalette, icons};
 use batteryhub::{
     Device, DeviceIcon,
-    alerts::{Alert, Severity, part_reading},
-    localize::translate,
+    alerts::{Severity, part_reading},
+    localize::{component_name, translate},
     monitor::{BatteryIsland, Monitor, Settings, hardware_warning},
 };
 pub(crate) use layout::{Geometry, Hit, Placement};
@@ -35,7 +35,7 @@ fn value(locale: &str, d: &Device) -> String {
     if d.level.is_empty() {
         return format!("{}%", d.percent);
     }
-    let shown = Alert::Low.reading(locale, d);
+    let shown = d.localized_level(locale);
     single_line(shown.trim_start_matches("⚡ ").trim_start_matches("✓ "))
 }
 
@@ -65,13 +65,7 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
             .iter()
             .take(3)
             .map(|part| {
-                let label = match part.name.as_str() {
-                    _ if d.kind != "headset" => part.name.as_str(),
-                    "Left" => translate(locale, "左耳", "Left"),
-                    "Right" => translate(locale, "右耳", "Right"),
-                    "Case" => translate(locale, "充电盒", "Case"),
-                    name => name,
-                };
+                let label = component_name(locale, &d.kind, &part.name);
                 let reading = if part.reporting() {
                     if part.level.is_empty() {
                         format!(
@@ -89,9 +83,19 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
                 } else if part.status == "sleeping" {
                     asleep.to_owned()
                 } else if !part.online || part.status == "offline" {
-                    offline.to_owned()
-                } else {
+                    translate(locale, "离线", "Offline").to_owned()
+                } else if part.status == "error" {
+                    translate(locale, "设备异常", "Device error").to_owned()
+                } else if part.status == "unknown" {
                     translate(locale, "未知", "Unknown").to_owned()
+                } else if part.full {
+                    translate(locale, "已充满", "Fully charged").to_owned()
+                } else if part.inferred_full {
+                    translate(locale, "可能已充满", "Likely fully charged").to_owned()
+                } else if part.charging {
+                    translate(locale, "充电中", "Charging").to_owned()
+                } else {
+                    translate(locale, "暂无读数", "No readings").to_owned()
                 };
                 format!("{} {reading}", single_line(label))
             })
@@ -103,6 +107,8 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
     }
     if d.reported_full() == Some(true) {
         translate(locale, "已充满", "Fully charged")
+    } else if d.inferred_full {
+        translate(locale, "可能已充满", "Likely fully charged")
     } else if d.charging || d.level == "Charging" {
         translate(locale, "充电中", "Charging")
     } else {

@@ -10,7 +10,7 @@ import { TrayDefaults } from "./TrayDefaults"
 import { TaskbarDevices } from "./TaskbarDevices"
 import { GameOverlaySettings, SessionReadings } from "./GameOverlaySettings"
 import { call, type Device, type Settings, type Snapshot } from "./model"
-import { deviceIcon } from "./Devices"
+import { deviceIcon, status } from "./Devices"
 import { designNames } from "./designNames"
 import { deviceMatcher } from "./deviceMatcher"
 import { DeviceSearch } from "./DeviceSearch"
@@ -209,12 +209,15 @@ export function GameSettings({ snap, change, save, soundLink }: Props & {
       </div>
       {live.length > 0 ? <div className="game-devices">{live.map(d => {
         const Icon = deviceIcon(d)
-        const low = d.hardwareLow || (!d.charging && !d.full && lowReading(d, deviceLevels(d, s)[0]))
+        const limits = deviceLevels(d, s)
+        const low = d.hardwareLow || (!d.charging && !(d.reportedFull ?? d.full) && lowReading(d, limits[0]))
+        const reading = formatReading(d)
+        const label = status(d, limits)
         return <div key={d.key}>
           <Icon size={18} aria-hidden />
           <span className="min-w-0 flex-1">{d.title}</span>
-          <span className={low ? "text-danger" : "text-muted"}>{low ? t("电量偏低") : d.charging && d.level !== "Charging" ? t("充电中") : ""}</span>
-          <strong className={low ? "text-danger" : ""}>{formatReading(d)}</strong>
+          <span className={low ? "text-danger" : "text-muted"}>{label !== reading && label !== t("已连接") && label}</span>
+          <strong className={low ? "text-danger" : ""}>{reading}</strong>
         </div>
       })}</div> : <p className="text-muted">{t("暂无实时读数")}</p>}
     </Card>

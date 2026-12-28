@@ -9,7 +9,7 @@ import { t } from "./i18n"
 import "./batteryRules.css"
 
 const states: Record<State, [LucideIcon, string]> = {
-  charging: [Zap, "充电中"], full: [BatteryFull, "已充满"], low: [BatteryWarning, "设备报告低电"],
+  charging: [Zap, "充电中"], full: [BatteryFull, "满格或已充满"], low: [BatteryWarning, "设备报告低电"],
   medium: [BatteryMedium, "设备报告中等电量"], high: [BatteryFull, "设备报告高电量"],
   sleep: [Moon, "休眠"], offline: [Unplug, "未连接"], unknown: [CircleHelp, "电量未知"],
 }

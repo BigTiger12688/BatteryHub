@@ -76,10 +76,10 @@ export function GaugeTools({ring, value, markers = false, dense, change}: Props)
     {range("segments","分段数",1,40)}
     {g.segments > 1 && range("gap","分段间距",0,70,"%")}
     {dense && <p>{t("在 16 像素下分段较密。可减少分段数或调整间距。")}</p>}
-    <Switch className="w-full" aria-label={t("区分 0% 和无读数")} isSelected={g.markers}
+    <Switch className="w-full" aria-label={t("区分 0% 和“暂无读数”")} isSelected={g.markers}
       onChange={markers => change({ ...g, markers })}>
       <Switch.Content className="w-full justify-between gap-1">
-        <span>{t("区分 0% 和无读数")}</span>
+        <span>{t("区分 0% 和“暂无读数”")}</span>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Content>
     </Switch>

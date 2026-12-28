@@ -367,7 +367,8 @@
 .game-status::before { content:""; width: 7px; height: 7px; background: currentColor; border-radius: 50% }
 .game-status[data-active=true] { color: var(--success) }
 .game-devices { margin-top: -12px }
-.game-devices > div { display:flex; align-items:center; gap:10px; padding-block: 12px; font-size: 13px; font-variant-numeric: tabular-nums }
+.game-devices > div { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding-block: 12px; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap:anywhere }
+.game-devices > div > span:first-of-type { flex-basis: 8em }
 .game-devices > div + div { border-top: 1px solid var(--separator) }
 .game-devices > div svg { flex: none; color: var(--accent-ink) }
 .game-devices strong { min-width: 3em; text-align: end }

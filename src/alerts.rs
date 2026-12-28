@@ -52,23 +52,7 @@ impl Alert {
     }
 
     pub fn reading(self, locale: &str, device: &Device) -> String {
-        let status = match device.level.as_str() {
-            "Empty" => translate(locale, "电量耗尽", "Empty"),
-            "Critical" => translate(locale, "电量极低", "Critical"),
-            "Low" => translate(locale, "电量低", "Low"),
-            "Medium" => translate(locale, "电量适中", "Medium"),
-            "Normal" => translate(locale, "正常", "Normal"),
-            "High" => translate(locale, "电量较高", "High"),
-            "Good" => translate(locale, "电量充足", "Good"),
-            "Full" if device.reported_full() != Some(true) => {
-                translate(locale, "满格", "Full bars")
-            }
-            "Full" => translate(locale, "已充满", "Full"),
-            "Charging" => translate(locale, "充电中", "Charging"),
-            _ => return device.display_level(),
-        };
-        // Keep the same charging, full and last-known indicators as the meter.
-        device.display_level().replacen(&device.level, status, 1)
+        device.localized_level(locale)
     }
 }
 
@@ -418,6 +402,33 @@ mod tests {
             Severity::reading("Normal", 50, [90, 70, 60]),
             Severity::Normal
         );
+    }
+
+    #[test]
+    fn full_bars_are_distinct_from_finished_charging_in_every_language() {
+        for &(locale, _) in crate::localize::builtin_languages() {
+            let mut d = reading(100, false);
+            d.level = "Full".into();
+            let bars = translate(locale, "满格", "Full bars");
+            let charged = translate(locale, "已充满", "Fully charged");
+            let likely = translate(locale, "可能已充满", "Likely fully charged");
+            assert_ne!(bars, charged, "{locale}");
+            assert_ne!(bars, likely, "{locale}");
+            assert_ne!(charged, likely, "{locale}");
+            assert_eq!(d.localized_level(locale), bars, "{locale}");
+            d.inferred_full = true;
+            assert_eq!(Alert::LikelyFull.notification(locale, "A", &d).0, likely);
+            assert_eq!(d.localized_level(locale), bars);
+            d.inferred_full = false;
+            d.full = true;
+            let (title, message) = Alert::Full.notification(locale, "A", &d);
+            assert_eq!(title, charged);
+            assert_eq!(message, format!("A · ✓ {charged}"), "{locale}");
+            d.level = "4/4".into();
+            assert_eq!(d.localized_level(locale), "✓ 4/4");
+            d.level.clear();
+            assert_eq!(d.localized_level(locale), "✓ 100%");
+        }
     }
 
     #[test]

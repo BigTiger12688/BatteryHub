@@ -393,7 +393,11 @@ impl Slot {
         let tooltip = if s.hover && !s.pinned {
             String::new()
         } else {
-            let text = format!("{} · {}", s.name(d), d.display_level());
+            let text = format!(
+                "{} · {}",
+                s.name(d),
+                super::composition::labeled_level(d, s)
+            );
             let tip = wide::<128>(&text);
             String::from_utf16_lossy(&tip[..tip.iter().position(|&ch| ch == 0).unwrap_or(127)])
         };
@@ -1412,8 +1416,10 @@ mod tests {
         ));
         d.connected = true;
         d.level = "Normal".into();
+        m.settings.language = Some("zh-CN".into());
         let named = Slot::device(&d, &m.settings, 16);
         assert!(!named.tooltip.contains("43"));
+        assert_eq!(named.tooltip, "Desk mouse · 正常");
         assert!(matches!(
             named.face,
             Face::Battery(

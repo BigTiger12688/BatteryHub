@@ -34,7 +34,7 @@ export const iconStudioStrings: Record<string, string> = {
   "分段间距": "Segment gap",
   "在 16 像素下分段较密。可减少分段数或调整间距。": "Segments may blend at 16 px. Try fewer segments or adjust the gap.",
   "适配画布": "Fit layer to canvas",
-  "区分 0% 和无读数": "Mark zero and missing charge",
+  "区分 0% 和“暂无读数”": "Distinguish 0% from no reading",
   "图案比例": "Icon fit",
   "跟随设备": "Follow device",
   "图标线宽": "Icon stroke",

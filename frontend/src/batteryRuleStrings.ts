@@ -1,5 +1,6 @@
 export const batteryRuleStrings = {
   "默认设计": "Default design",
+  "满格或已充满": "Full bars or fully charged",
   "设备报告低电": "Low level reported",
   "设备报告中等电量": "Medium level reported",
   "设备报告高电量": "High level reported",

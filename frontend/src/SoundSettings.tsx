@@ -5,6 +5,7 @@ import { AudioLines, BellRing, ChevronRight, Gamepad2, Headphones, Play, Square,
 import { localizeMessage, t } from "./i18n"
 import { call, type Device, type Preference, type Settings, type Snapshot, type SoundEvent, type SoundTones, type SoundProfile } from "./model"
 import { deviceIcon } from "./Devices"
+import { stages } from "./thresholds"
 import { DeviceSearch } from "./DeviceSearch"
 import { deviceMatcher } from "./deviceMatcher"
 import { designNames } from "./designNames"
@@ -228,7 +229,7 @@ function modeStatus(field:Field, profile:SoundProfile) {
 }
 
 const eventNames: Record<SoundEvent,string> = {
-  low:"电量偏低", critical:"电量不足", emergency:"即将耗尽", today:"预计续航不足 8 小时",
+  low:stages[0], critical:stages[1], emergency:stages[2], today:"预计续航不足 8 小时",
   full:"已充满", likely_full:"可能已充满", charge_limit:"已达到充电目标",
 }
 

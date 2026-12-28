@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import { t } from "./i18n"
-import { cellName, formatCellStatus, formatReading, stateLabel } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatCellStatus, stateLabel } from "./reading"
 import type { Layer } from "./CardStudioLayout"
 import type { Device } from "./model"
 
@@ -25,11 +25,11 @@ export function cellCaptions(d:Device, item:Layer, percent:boolean):Captions | u
   if (!cells?.length || !hasCellReadings(d)) return
   const rows = cells.map(cell => {
     const label = cellName(cell.name,d.kind)
-    const valid = cell.online && cell.percent >= 0 && cell.percent <= 100 && (percent || stateLabel(cell.level))
+    const valid = cellReporting(cell) && (percent || stateLabel(cell.level))
     const status = formatCellStatus(cell)
-    const reading = valid ? formatReading(cell) : status
+    const reading = cellReading(cell, percent || !!stateLabel(cell.level))
     const flag = valid && (cell.full || cell.charging || cell.inferred_full) && reading !== status && status
-    const mute = cell.muted && t("已静音")
+    const mute = !cellUnavailable(cell) && cell.muted && t("已静音")
     const selected = view === "name" ? label : view === "value" ? reading :
       view === "state" ? [status,mute].filter(Boolean).join(" ") : undefined
     const full = selected ?? [label,reading,flag,mute].filter(Boolean).join(" ")

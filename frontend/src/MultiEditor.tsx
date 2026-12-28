@@ -3,7 +3,7 @@ import { Button, Disclosure, Input, Label, ListBox, Select, Switch, TextArea, Te
 import { Plus, SlidersHorizontal, Trash2 } from "lucide-react"
 import { t } from "./i18n"
 import type { Cell } from "./model"
-import { formatCellStatus, formatReading, stateLabel } from "./reading"
+import { cellUnavailable, formatCellStatus, formatReading, stateLabel } from "./reading"
 import {
   addPart,
   deviceStatuses,
@@ -39,11 +39,11 @@ const flagHint = () =>
   )
 
 function valueText(c: Cell) {
-  if (!c.online) return formatCellStatus(c)
+  if (cellUnavailable(c)) return formatCellStatus(c)
   const state = formatCellStatus(c)
   const reading = formatReading(c)
   return [
-    c.status === "sleeping" || c.status === "unknown" || c.status === "error" ? "" : reading,
+    reading,
     (c.full || c.charging || (c.status && c.status !== "normal")) && state !== reading && state,
     c.muted && t("已静音"),
   ]

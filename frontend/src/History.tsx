@@ -258,7 +258,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
       {!times.length ? (
         <div className="flex h-56 flex-col items-center justify-center gap-2 text-center text-sm text-muted">
           <ChartNoAxesCombined size={26} strokeWidth={1.6} aria-hidden />
-          <p className="font-medium text-foreground">{t("这段时间没有电量记录")}</p>
+          <p className="font-medium text-foreground">{t("该时段暂无记录")}</p>
         </div>
       ) : (
         <>

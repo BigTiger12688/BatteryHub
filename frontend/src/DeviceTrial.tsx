@@ -7,7 +7,7 @@ import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 import { copy } from "./clipboard"
 import type { Profile, Reading } from "./multiProfile"
-import { formatReading, formatCellStatus, stateLabel } from "./reading"
+import { cellName, cellUnavailable, formatReading, cellSummary, stateLabel } from "./reading"
 import { ConfirmTaskQuery, hasQuery } from "./ReportPlan"
 
 type Candidate = { profile: Profile; fingerprint: string }
@@ -24,9 +24,10 @@ const pair = (p: Profile) => hex(p.source.vid) + ":" + hex(p.source.pid)
 const MAX = 65536
 const MAX_SAMPLES = 32
 const cellsOf = (r: Reading) => r.batteries?.length ? r.batteries : [{ ...r, online: true }]
+type TrialCell = ReturnType<typeof cellsOf>[number]
 // Named readings can omit an empty status code yet still carry independent flags.
-const hasValue = (cell?: { online: boolean; level?: string; percent: number }) =>
-  !!cell?.online && (!!cell.level || (Number.isInteger(cell.percent) && cell.percent >= 0 && cell.percent <= 100))
+const hasValue = (cell?: { online: boolean; status?: string; level?: string; percent: number }) =>
+  !!cell && !cellUnavailable(cell) && (!!cell.level || (Number.isInteger(cell.percent) && cell.percent >= 0 && cell.percent <= 100))
 const covered = (samples: Sample[], count: number) =>
   samples.length > 0 && samples.every((s) => s.verdict === "match") &&
   Array.from({ length: count }, (_, i) =>
@@ -38,11 +39,13 @@ const covered = (samples: Sample[], count: number) =>
 
 // Parse the owner's observation separately from the decoded value. Only
 // canonical units enter a matched report, including translated state names.
-function referenceValue(text: string) {
+function referenceValue(text: string, cell?: TrialCell) {
   const raw = text.normalize("NFKC").trim().replace(/\s+/g, "")
+  // A top gauge alone cannot corroborate a claim that charging finished.
+  const confirmed = cell && "full" in cell && cell.full && !cellUnavailable(cell)
   const states = ["Empty", "Critical", "Low", "Normal", "Medium", "High", "Full", "Offline", "Sleeping"]
   const translated = (s: string) => s === "Offline" ? t("离线") : s === "Sleeping" ? t("休眠") : stateLabel(s)
-  const state = states.find((s) => [s, translated(s), s === "Full" ? t("已充满") : undefined].some(
+  const state = states.find((s) => [s, translated(s), s === "Full" && confirmed ? t("已充满") : undefined].some(
     (label) => label && label.replace(/\s+/g, "").toLowerCase() === raw.toLowerCase(),
   ))
   if (state) return state
@@ -52,11 +55,11 @@ function referenceValue(text: string) {
   return bars && Number(bars[1]) <= Number(bars[2]) ? raw : undefined
 }
 
-function agrees(cell: ReturnType<typeof cellsOf>[number], text: string) {
-  const ref = referenceValue(text)
+export function agrees(cell: TrialCell, text: string) {
+  const ref = referenceValue(text, cell)
   if (!ref) return false
-  if (!cell.online) return ref === "Offline"
   if ("status" in cell && cell.status === "sleeping") return ref === "Sleeping"
+  if (!cell.online || ("status" in cell && cell.status === "offline")) return ref === "Offline"
   return hasValue(cell) && ref === (cell.level || cell.percent + "%").replace(/^~/, "")
 }
 
@@ -94,7 +97,7 @@ function evidence(version: string, issue: number, c: Candidate, samples: Sample[
         if (!result) return { verdict, failure }
         const { release, reading: r } = result
         const cells = cellsOf(r)
-        const refs = references.map((text) => referenceValue(text) ?? text.trim())
+        const refs = references.map((text, i) => referenceValue(text, cells[i]) ?? text.trim())
         return {
           verdict,
           ...(cells.length === 1 ? { reference: refs[0] } : { references: refs }),
@@ -336,9 +339,9 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                           </div>
                           {current.result.reading.batteries?.map((cell, i) => (
                             <div key={i} className="mt-1 flex flex-wrap justify-between gap-2">
-                              <span className="break-all">{cell.name}</span>
+                              <span className="break-all">{cellName(cell.name, candidate.profile.kind)}</span>
                               <span>
-                                {hasValue(cell) && formatReading(cell)} {formatCellStatus(cell)} {cell.muted && t("已静音")}
+                                {cellSummary(cell)}
                               </span>
                             </div>
                           ))}
@@ -349,7 +352,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                         {current.references.map((value, index) => (
                           <div className="grid min-w-0 gap-1.5" key={index}>
                             <label htmlFor={"trial-ref-" + index} className="wrap-anywhere">
-                              {t("参考电量")}{current.references.length > 1 && " · " + candidate.profile.source.batteries?.[index].name}
+                              {t("参考电量")}{current.references.length > 1 && " · " + cellName(candidate.profile.source.batteries?.[index]?.name ?? "", candidate.profile.kind)}
                             </label>
                             <Input
                               id={"trial-ref-" + index}
@@ -400,8 +403,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                               <li key={i} className="flex flex-wrap items-center gap-2 break-words text-xs">
                                 <strong>#{i + 1}</strong>
                                 <span>{s.result ? (s.result.reading.batteries?.map((cell) =>
-                                  [cell.name, hasValue(cell) && formatReading(cell), formatCellStatus(cell), cell.muted && t("已静音")]
-                                    .filter(Boolean).join(" ")).join(" · ") || formatReading(s.result.reading)) : s.failure}</span>
+                                  cellName(cell.name, candidate.profile.kind) + " " + cellSummary(cell)).join(" · ") || formatReading(s.result.reading)) : s.failure}</span>
                                 <span className="min-w-0 flex-1 break-all">{s.references.join(" · ")}</span>
                                 <span>
                                   {s.verdict === "match" ? t("一致") : s.verdict === "mismatch" ? t("不一致") : ""}

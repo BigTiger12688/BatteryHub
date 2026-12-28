@@ -16,7 +16,7 @@ import {
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { call, type Cell, type Device } from "./model"
-import { formatCellStatus, formatReading } from "./reading"
+import { cellReading, cellUnavailable, formatCellStatus, formatReading } from "./reading"
 import { copy } from "./clipboard"
 import { PartsPicker, say, buildTitle, deviceKinds, partName, partLimit, resolveNames } from "./PartsPicker"
 import { localizeMessage, t } from "./i18n"
@@ -41,17 +41,17 @@ export function PartLevels({ cells, kind }: { cells: Cell[]; kind: string }) {
         <div key={cell.name}>
           <div>
             <strong>{partName(cell.name, kind)}</strong>
-            <b>{!cell.online ? formatCellStatus(cell) : formatReading(cell)}</b>
+            <b>{cellReading(cell)}</b>
           </div>
           <span>
-            {cell.online && cell.muted && (
+            {!cellUnavailable(cell) && cell.muted && (
               <>
                 <MicOff size={14} />
                 {t("已静音")}
               </>
             )}
-            {cell.online && cell.charging && <PlugZap size={14} />}
-            {cell.online && formatReading(cell) !== formatCellStatus(cell) && formatCellStatus(cell)}
+            {!cellUnavailable(cell) && cell.charging && !cell.full && <PlugZap size={14} />}
+            {cellReading(cell) !== formatCellStatus(cell) && formatCellStatus(cell)}
           </span>
         </div>
       ))}

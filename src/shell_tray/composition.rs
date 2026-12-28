@@ -2,15 +2,23 @@
 //! monitor lock. Native taskbar and notification icons share the same rules.
 use super::{Severity, canvas::Composition, icons::symbol};
 use batteryhub::{
-    Device, DeviceIcon,
-    alerts::Alert,
-    localize,
+    Device, DeviceIcon, localize,
     monitor::{IconLayout, Settings, battery_rules, hardware_warning, valid_icon_image},
 };
 use std::sync::Arc;
 
 pub(super) fn single_line(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(96).collect()
+}
+
+pub(super) fn labeled_level(d: &Device, s: &Settings) -> String {
+    if d.level.is_empty() {
+        return d.display_level();
+    }
+    match &s.language {
+        Some(locale) => d.localized_level(locale),
+        None => d.localized_level(&localize::system()),
+    }
 }
 
 pub(super) fn reading(d: &Device, s: &Settings) -> String {
@@ -20,12 +28,7 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
     if !d.live() && !d.holding() {
         return "—".into();
     }
-    let text = if d.level.is_empty() {
-        d.display_level()
-    } else {
-        let locale = s.language.clone().unwrap_or_else(localize::system);
-        Alert::Low.reading(&locale, d)
-    };
+    let text = labeled_level(d, s);
     // The preset dock draws its own charge indicator. The editor receives
     // just the reading, including the approximation marker for held values.
     single_line(text.trim_start_matches("⚡ ").trim_start_matches("✓ "))

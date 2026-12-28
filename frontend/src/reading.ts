@@ -3,7 +3,7 @@ import { t } from "./i18n"
 
 type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; reportedFull?: boolean; batteries?: Cell[] }
 
-export function cellName(name: string, kind: string) {
+export function cellName(name: string, kind?: string) {
   if (kind !== "headset") return name
   return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
 }
@@ -29,7 +29,7 @@ export function formatReading({ level, percent, charging, full, reportedFull, ba
     // changes. Prefer the native aggregate decision for multi-part devices;
     // individual cells and older snapshots still use their existing signals.
     const selected = batteries?.find((cell) =>
-      cell.online && cell.level === level && cell.percent === percent && cell.charging === charging,
+      cellReporting(cell) && cell.level === level && cell.percent === percent && cell.charging === charging,
     )
     if (reportedFull ?? full ?? selected?.full) return t("已充满")
   }
@@ -49,13 +49,39 @@ export function lowReading({ level, percent }: Reading, threshold: number) {
   return percent <= threshold
 }
 
+// Match Component::reporting in Rust. A receiver may retain the last
+// percentage and charge flags while reporting an unavailable component.
+export function cellUnavailable(cell: Pick<Cell, "online" | "status">) {
+  if (cell.status === "sleeping") return "休眠"
+  if (!cell.online || cell.status === "offline") return "离线"
+  if (cell.status === "error") return "设备异常"
+  if (cell.status === "unknown") return "未知"
+}
+
+export function cellReporting(cell: Pick<Cell, "online" | "status" | "percent">) {
+  return !cellUnavailable(cell) && Number.isInteger(cell.percent) && cell.percent >= 0 && cell.percent <= 100
+}
+
 export function formatCellStatus(cell: Cell) {
-  if (!cell.online || cell.status === "offline") return t("离线")
-  if (cell.status === "sleeping") return t("休眠")
-  if (cell.status === "error") return t("设备异常")
-  if (cell.status === "unknown") return t("未知")
-  if (cell.inferred_full) return t("可能已充满")
+  const unavailable = cellUnavailable(cell)
+  if (unavailable) return t(unavailable)
   if (cell.full) return t("已充满")
-  if (cell.charging) return t("充电中")
+  if (cell.inferred_full) return t("可能已充满")
+  if (cell.charging || cell.level === "Charging") return t("充电中")
   return t("在线")
+}
+
+export function cellReading(cell: Cell, showValue = true) {
+  if (!showValue) return formatCellStatus(cell)
+  if (cellReporting(cell)) return formatReading(cell)
+  if (cellUnavailable(cell) || cell.full || cell.inferred_full || cell.charging || cell.level === "Charging")
+    return formatCellStatus(cell)
+  return t("暂无读数")
+}
+
+export function cellSummary(cell: Cell) {
+  const reading = cellReading(cell)
+  const status = formatCellStatus(cell)
+  return [reading, status !== reading && status, !cellUnavailable(cell) && cell.muted && t("已静音")]
+    .filter(Boolean).join(" ")
 }

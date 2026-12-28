@@ -473,11 +473,37 @@ impl Device {
     }
 
     pub fn display_level(&self) -> String {
+        self.level_with_label(&self.level)
+    }
+
+    /// Translate only known gauge codes. Keep bar counts, vendor text,
+    /// percentages and the cache/charge markers intact.
+    pub fn localized_level(&self, locale: &str) -> String {
+        use localize::translate;
+        let label = match self.level.as_str() {
+            "Empty" => translate(locale, "电量耗尽", "Empty"),
+            "Critical" => translate(locale, "电量极低", "Critical"),
+            "Low" => translate(locale, "电量低", "Low"),
+            "Medium" => translate(locale, "电量适中", "Medium"),
+            "Normal" => translate(locale, "正常", "Normal"),
+            "High" => translate(locale, "电量较高", "High"),
+            "Good" => translate(locale, "电量充足", "Good"),
+            "Full" if self.reported_full() == Some(true) => {
+                translate(locale, "已充满", "Fully charged")
+            }
+            "Full" => translate(locale, "满格", "Full bars"),
+            "Charging" => translate(locale, "充电中", "Charging"),
+            other => other,
+        };
+        self.level_with_label(label)
+    }
+
+    fn level_with_label(&self, label: &str) -> String {
         if !self.connected {
             return "×".into();
         }
-        let value = if !self.level.is_empty() {
-            self.level.clone()
+        let value = if !label.is_empty() {
+            label.to_owned()
         } else if (0..=100).contains(&self.percent) {
             format!("{}%", self.percent)
         } else {

@@ -1,7 +1,7 @@
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useRef, useState, type KeyboardEvent } from "react"
-import { cellName, formatReading, formatCellStatus } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatReading } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
 import { DeviceAppearance, Placement } from "./DeviceDisplay"
@@ -128,10 +128,12 @@ export function Details({
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
-                    {d.batteries?.map((cell) => (
-                      <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]" key={cell.name}>
+                    {d.batteries?.map((cell) => {
+                      const unavailable = d.connected ? cellUnavailable(cell) : "离线"
+                      const reporting = cellReporting(cell)
+                      return <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]" key={cell.name}>
                         <strong>{cellName(cell.name, d.kind)}</strong>
-                        {cell.online && d.connected ? (
+                        {!unavailable ? (
                           <div className="flex flex-wrap gap-2 items-center">
                             {cell.muted && (
                               <span className="inline-flex gap-1 items-center">
@@ -139,23 +141,21 @@ export function Details({
                                 {t("已静音")}
                               </span>
                             )}
-                            {cell.inferred_full && <span>{t("可能已充满")}</span>}
-                            {cell.full && cell.level !== "Full" && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
-                            {!cell.full && cell.charging && (
+                            {reporting && !cell.full && cell.inferred_full && <span>{t("可能已充满")}</span>}
+                            {reporting && cell.full && cell.level !== "Full" && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
+                            {reporting && !cell.full && !cell.inferred_full && cell.charging && cell.level !== "Charging" && (
                               <span className="inline-flex gap-1 items-center">
                                 <Zap size={14} />
                                 {t("充电中")}
                               </span>
                             )}
-                            {cell.percent >= 0
-                              ? formatReading(cell)
-                              : !cell.full && !cell.charging && formatCellStatus(cell)}
+                            {cellReading(cell)}
                           </div>
                         ) : (
-                          <span className="text-muted">{t("离线")}</span>
+                          <span className="text-muted">{t(unavailable)}</span>
                         )}
                       </div>
-                    ))}
+                    })}
                     {d.detail && (
                       <p className="text-xs text-muted">
                         {localizeMessage(d.detail).replace("Noise reduction", () => t("降噪档位"))}

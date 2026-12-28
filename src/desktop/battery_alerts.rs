@@ -4,7 +4,7 @@ use super::{Runtime, alert_placement, game::quiet, language, reveal};
 use batteryhub::{
     Device,
     alerts::{Alert, Severity, fully_charged, part_reading},
-    localize::translate,
+    localize::{component_name, translate},
     monitor::{Monitor, Settings, hardware_warning},
 };
 use serde_json::{Value, json};
@@ -42,13 +42,7 @@ impl Notice {
         };
         let alias = settings.name(device);
         let name = if let Some(label) = part.as_deref() {
-            let part_name = match label {
-                _ if device.kind != "headset" => label,
-                "Left" => translate(locale, "左耳", "Left"),
-                "Right" => translate(locale, "右耳", "Right"),
-                "Case" => translate(locale, "充电盒", "Case"),
-                _ => label,
-            };
+            let part_name = component_name(locale, &device.kind, label);
             format!("{alias} · {part_name}")
         } else {
             alias.to_owned()
@@ -1019,7 +1013,7 @@ mod tests {
         };
         let right = part_reading(&d, &d.batteries[1]);
         let n = Notice::new("en", &settings, &right, Alert::Emergency);
-        assert_eq!(n.card["name"], "Earbuds · Right");
+        assert_eq!(n.card["name"], "Earbuds · Right ear");
         assert_eq!(n.card["percent"], 5);
         assert_eq!(n.key, d.key);
         settings.edit(&d.key).alias = "耳机".into();
@@ -1162,7 +1156,7 @@ mod tests {
             Some(("glass", 35))
         );
         assert_eq!(refreshed.card["percent"], 100);
-        assert_eq!(refreshed.card["name"], "Earbuds · Right");
+        assert_eq!(refreshed.card["name"], "Earbuds · Right ear");
 
         // A coarse bar cannot validate a numeric target. A numeric 100% can.
         d.batteries[1].level = "4/4".into();

@@ -40,7 +40,7 @@ function ListOptions({snap,save}:Props) {
   }
   const readings=snap.devices.filter(d=>!d.pref.hidden && (v.show_offline || d.connected)).map(d=>
     [d.key,d.title,d.icon,d.kind,d.live,d.level,d.connected,d.asleep,d.charging,d.percent,d.full,
-      d.hardwareLow,d.pref.display_icon,d.pref.levels,d.batteries])
+      d.reportedFull,d.inferredFull,d.hardwareLow,d.pref.display_icon,d.pref.levels,d.batteries])
   return <div className="quick-placement">
     <div className="game-field">
       <strong>{t("浮窗位置")}</strong>

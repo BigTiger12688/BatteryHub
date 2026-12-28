@@ -157,7 +157,7 @@ export const cardStudioStrings: Record<string, string> = {
   "最低 {n}%": "Low {n}%",
   "净变化 {n} 个百分点": "Change {n} pp",
   "未开启电量记录": "Recording is off",
-  "暂无电量记录": "No readings",
+  "暂无电量记录": "No battery history",
   "历史读取失败": "History unavailable",
   "读取中…": "Loading…",
   "该时段暂无记录": "No readings in range",

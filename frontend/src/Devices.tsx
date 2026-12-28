@@ -9,7 +9,7 @@ import "./CardStudioFace.css"
 import { useCharge, useDeviceEffects } from "./useMotion"
 import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
 import { PixelContext, PixelDevice } from "./PixelMark"
-import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
   AppWindow, Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
@@ -75,9 +75,9 @@ export function status(d: Device, levels: Levels, compact = false) {
     if (!d.charging && !stateLabel(d.level) && d.percent <= levels[1]) return warningLabel(d.percent, levels)
     return t("硬件低电信号")
   }
+  if (d.reportedFull ?? d.full) return t("已充满")
   if (d.inferredFull) return t("可能已充满")
-  if (d.full) return t("已充满")
-  if (d.charging) return t("充电中")
+  if (d.charging || d.level === "Charging") return t("充电中")
   if (d.systemPower && d.percent > levels[0]) {
     if (d.systemPower === "external") return t("已接通电源")
     if (d.systemPower === "battery") return t("电池供电")
@@ -85,6 +85,11 @@ export function status(d: Device, levels: Levels, compact = false) {
   }
   if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
+}
+// A named level can already convey the charge status in the value column.
+function statusBesideReading(d: Device, limits: Levels, compact = false) {
+  const label = status(d, limits, compact)
+  return d.live && d.level && label === formatReading(d) ? t("已连接") : label
 }
 function color(d: Device, low: number) {
   if (!d.live && !d.holding) return "faded"
@@ -104,22 +109,23 @@ function Connection({ d }: { d: Device }) {
 function Cells({ d, percent = true, compact = false }: { d: Device; percent?: boolean; compact?: boolean }) {
   const all = d.batteries ?? []
   const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name, d.kind).length > 9))
-  const lowest = all.find((c) => c.online && c.percent === d.percent && (c.level ?? "") === d.level && c.charging === d.charging)
+  const lowest = all.find((c) => cellReporting(c) && c.percent === d.percent && (c.level ?? "") === d.level && c.charging === d.charging)
+    ?? all.find(cellReporting)
     ?? all.find((c) => c.online)
     ?? all[0]
   const shown = summary ? [lowest] : all
   const title = summary ? all.map((cell) => cellName(cell.name, d.kind) + " " +
-    (!cell.online ? t("离线") : percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell))).join(" · ") : undefined
+    (d.connected ? cellReading(cell, percent) : t("离线"))).join(" · ") : undefined
   return (
     <span className={summary ? "cells cells-summary" : "cells"} title={title}>
       {shown.map((cell, i) => {
-        const linked = cell.online && d.connected
+        const linked = d.connected && !cellUnavailable(cell)
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
             <span className="cell-name" title={cellName(cell.name, d.kind)}>{cellName(cell.name, d.kind)}</span>{" "}
-            <b>{linked ? (percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell)) : t("离线")}</b>
+            <b>{d.connected ? cellReading(cell, percent) : t("离线")}</b>
             {linked && cell.full && !cell.charging && (!cell.level ? cell.percent !== 100 : cell.level !== "Full") && <Check size={12} aria-label={t("已充满")} />}
-            {linked && cell.charging && (
+            {linked && cell.charging && !cell.full && !cell.inferred_full && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
             )}
             {linked && cell.muted && <MicOff size={13} aria-label={t("已静音")} />}
@@ -486,7 +492,7 @@ function CustomTile({ open, ...props }: FaceProps & { open: (key: string) => voi
       style={target === "overview" ? { aspectRatio: width[target] + "/" + design.height } : { height: design.height }}
       title={target === "hover" ? d.title : undefined}
       aria-label={target === "hover" ? undefined :
-        [d.title, status(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
+        [d.title, statusBesideReading(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
       onClick={() => open(d.key)}>
       <CardFace {...props} />
     </button>
@@ -529,7 +535,7 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
                 ) : (
                   <i />
                 )}
-                {status(d, limits)}
+                {statusBesideReading(d, limits)}
               </span>
             </span>
           </span>
@@ -707,7 +713,8 @@ export function Hover({ snap }: { snap: Snapshot }) {
                   ) : (
                     <span className="runtime-line">
                       <span className="truncate" title={lastReadingTime(d)}>
-                        {[status(d, deviceLevels(d, snap.settings), true), age(d, "narrow")].filter(Boolean).join(" · ")}
+                        {[hover_percent ? statusBesideReading(d, deviceLevels(d, snap.settings), true)
+                          : status(d, deviceLevels(d, snap.settings), true), age(d, "narrow")].filter(Boolean).join(" · ")}
                       </span>
                       {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
                     </span>

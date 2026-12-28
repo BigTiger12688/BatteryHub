@@ -238,6 +238,16 @@ pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
     translate_with_packs(locale, cn, en, local_packs())
 }
 
+/// Translate reserved headset roles only. Keep component identifiers and custom names intact.
+pub fn component_name<'a>(locale: &str, kind: &str, name: &'a str) -> &'a str {
+    match (kind, name) {
+        ("headset", "Left") => translate(locale, "左耳", "Left ear"),
+        ("headset", "Right") => translate(locale, "右耳", "Right ear"),
+        ("headset", "Case") => translate(locale, "充电盒", "Case"),
+        _ => name,
+    }
+}
+
 fn translate_with_packs<'a>(locale: &str, cn: &'a str, en: &'a str, packs: &'a [Pack]) -> &'a str {
     static ROWS: OnceLock<BTreeMap<&str, Vec<&str>>> = OnceLock::new();
     static TW: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
