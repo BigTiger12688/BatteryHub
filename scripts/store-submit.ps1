@@ -18,10 +18,19 @@ $prefix = if ($Widget) { 'BatteryHubWidget' } else { 'BatteryHub' }
 if (!$readOnly) {
     $Package = (Get-Item -LiteralPath $Package).FullName
     $name = [IO.Path]::GetFileName($Package)
-    if ($name -cnotmatch ('^'+$prefix+'-(\d+\.\d+\.\d+\.0)-x64\.msix$')) { throw 'Unexpected package name' }
+    $extension = if ($Widget) { 'msixupload' } else { 'msix' }
+    if ($name -cnotmatch ('^'+$prefix+'-(\d+\.\d+\.\d+\.0)-x64\.'+$extension+'$')) { throw 'Unexpected package name' }
     $version = [version]$Matches[1]
     $archive = [IO.Compression.ZipFile]::OpenRead($Package)
+    $outer = $null
     try {
+        if ($Widget) {
+            $outer = $archive
+            $entries = @($outer.Entries)
+            if ($entries.Count -ne 1 -or $entries[0].FullName -cne "BatteryHubWidget_${version}_x64.msix" -or
+                $entries[0].Length -gt 64MB) { throw 'Unexpected Store upload contents' }
+            $archive = [IO.Compression.ZipArchive]::new($entries[0].Open(), 'Read')
+        }
         $xml = [xml]::new()
         $xml.XmlResolver = $null
         $stream = $archive.GetEntry('AppxManifest.xml').Open()
@@ -37,13 +46,18 @@ if (!$readOnly) {
             $executables = @($archive.Entries | Where-Object Name -like '*.exe')
             if ($apps.Count -ne 1 -or $apps[0].Id -cne 'Widget' -or
                 $executables.Count -ne 1 -or $executables[0].FullName -cne 'BatteryHubWidget.exe' -or
-                !$archive.GetEntry('BatteryHubWidget.v2') -or
+                !$archive.GetEntry('BatteryHubWidget.v2') -or !$archive.GetEntry('System.Runtime.dll') -or
+                @($xml.Package.Resources.Resource).Count -ne 26 -or
+                $xml.SelectSingleNode("//*[local-name()='StartupTask' or local-name()='Capability']") -or
                 !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Batteries' and @Name='microsoft.gameBarUIExtension']") -or
                 !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Strip' and @Name='microsoft.gameBarUIExtension']")) {
                 throw 'Wrong widget payload'
             }
         }
-    } finally { $archive.Dispose() }
+    } finally {
+        $archive.Dispose()
+        if ($outer) { $outer.Dispose() }
+    }
 }
 
 $tenant = [guid]::Parse($env:STORE_TENANT_ID)
@@ -97,7 +111,7 @@ function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
 function Get-CurrentVersion($submission) {
     $packages = @($submission.applicationPackages)
     if ($packages.Count -ne 1 -or $packages[0].architecture -ne 'x64' -or
-        $packages[0].fileName -notlike '*.msix' -or $packages[0].fileStatus -ne 'Uploaded') {
+        ($packages[0].fileName -notlike '*.msix' -and !($Widget -and $packages[0].fileName -like '*.msixupload')) -or $packages[0].fileStatus -ne 'Uploaded') {
         throw 'Expected one published x64 MSIX. Inspect Partner Center.'
     }
     $v = [version]::Parse($packages[0].version)

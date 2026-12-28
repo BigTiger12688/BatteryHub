@@ -76,4 +76,4 @@ jobs:
         shell: pwsh
         run: |
           if ($env:MODE -eq 'check') { ./scripts/store-submit.ps1 -Widget -CheckOnly }
-          else { ./scripts/store-submit.ps1 -Widget -Package (Get-Item package/*.msix).FullName }
+          else { ./scripts/store-submit.ps1 -Widget -Package (Get-Item package/*.msixupload).FullName }

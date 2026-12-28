@@ -40,7 +40,7 @@ try {
             return (@{
                 id = $(if ($Method -eq 'POST') {'13'} else {'12'})
                 fileUploadUrl='https://mock.blob.core.windows.net/upload'
-                applicationPackages=@(@{fileName='old.msix';architecture='x64';version=$revision;fileStatus='Uploaded'})
+                applicationPackages=@(@{fileName='old.msixupload';architecture='x64';version=$revision;fileStatus='Uploaded'})
                 pricing=@{priceId='Free'};visibility='Public';targetPublishMode='Immediate'
                 listings=@{en=@{baseListing=@{title='Widget';description='Widget description';releaseNotes='original'
                     images=@(@{imageType='Screenshot';fileStatus='Uploaded';id='test'})}}}
