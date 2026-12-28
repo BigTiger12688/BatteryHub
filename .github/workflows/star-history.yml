@@ -1,0 +1,36 @@
+name: Public star history
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */6 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: public-star-history
+  cancel-in-progress: false
+jobs:
+  chart:
+    if: github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/scripts
+      - run: node --test .github/scripts/star-curve.test.mjs
+      - name: Read the public star count
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          total=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.stargazers_count')
+          git fetch --depth=1 origin refs/heads/star-history
+          git show FETCH_HEAD:star-history.svg > previous.svg
+          node .github/scripts/star-curve.mjs "$total"
+      - name: Publish only the SVG
+        run: |
+          if cmp -s previous.svg star-history.svg; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          tree=$(printf '100644 blob %s\tstar-history.svg\n' "$(git hash-object -w star-history.svg)" | git mktree)
+          commit=$(git commit-tree "$tree" -p FETCH_HEAD -m 'Refresh public star history')
+          git push origin "$commit:refs/heads/star-history"

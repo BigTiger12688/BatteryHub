@@ -311,6 +311,8 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 
 如果 BatteryHub 帮到了你，欢迎通过微信、支付宝或 Ko-fi [给 BatteryHub 捐赠](https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=zh-CN)。你的支持让我有更多时间维护这个项目，修复电量误报、改进低电量提醒，并适配更多无线设备。捐赠完全自愿，所有功能均可免费使用。
 
+![BatteryHub GitHub Star 增长曲线](https://raw.githubusercontent.com/BigTiger12688/BatteryHub/star-history/star-history.svg)
+
 ### 推荐给朋友或社区
 
 <p align="center" class="share-links">

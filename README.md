@@ -311,6 +311,8 @@ If BatteryHub saves you a trip to a vendor app, give it a **Star** on [GitHub](h
 
 You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=en) with Ko-fi, WeChat or Alipay. Your support gives me more time to fix inaccurate battery readings, improve low-battery alerts, and add support for more wireless devices. Donations are optional and every feature is free.
 
+![BatteryHub GitHub Star history](https://raw.githubusercontent.com/BigTiger12688/BatteryHub/star-history/star-history.svg)
+
 ### Recommend BatteryHub to a friend or community
 
 <p align="center" class="share-links">
