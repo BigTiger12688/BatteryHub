@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**1,567 downloads / 次下载**　 · 　9 releases / 个正式版　 · 　2026-12-28 UTC
+**1,825 downloads / 次下载**　 · 　9 releases / 个正式版　 · 　2026-12-28 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,16 +8,16 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 32 | 4 | 19 | 17 | 36 |
-| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 799 | 32 | 430 | 401 | 831 |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 404 | 3 | 163 | 244 | 407 |
-| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 53 | 2 | 44 | 11 | 55 |
+| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 239 | 39 | 187 | 91 | 278 |
+| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 801 | 32 | 432 | 401 | 833 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 416 | 3 | 165 | 254 | 419 |
+| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 55 | 2 | 46 | 11 | 57 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 145 | 1 | 73 | 73 | 146 |
 | [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 66 | 0 | 22 | 44 | 66 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 8 | 0 | 5 | 3 | 8 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 9 | 0 | 5 | 4 | 9 |
-| **Total / 合计** | **1525** | **42** | **767** | **800** | **1567** |
+| **Total / 合计** | **1748** | **77** | **941** | **884** | **1825** |
 
 ## Daily activity / 每日下载量
 
@@ -25,7 +25,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-28 | 111 | 5 | 60 | 56 | 116 |
+| 2026-12-28 | 334 | 40 | 234 | 140 | 374 |
 | 2026-12-27 | 181 | 2 | 95 | 88 | 183 |
 | 2026-12-26 | 245 | 3 | 124 | 124 | 248 |
 | 2026-12-25 | 281 | 17 | 142 | 156 | 298 |
