@@ -22,7 +22,7 @@ pub(super) fn labeled_level(d: &Device, s: &Settings) -> String {
 }
 
 pub(super) fn reading(d: &Device, s: &Settings) -> String {
-    if !d.connected {
+    if !d.connected && !d.radio_silent {
         return "×".into();
     }
     if !d.live() && !d.holding() {

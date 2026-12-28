@@ -37,7 +37,12 @@ export function formatReading({ level, percent, charging, full, reportedFull, ba
   return percent >= 0 && percent <= 100 ? percent + "%" : t("暂无读数")
 }
 
+export function waitingForSignal(d: Device): boolean {
+  return !d.live && d.readingReason === "radioSilent"
+}
+
 export function iconReading(d: Device): string {
+  if (waitingForSignal(d) && !d.holding) return t("等待无线信号")
   if (!d.connected) return t("未连接")
   if (!d.live && !d.holding) return d.asleep ? t("休眠") : t("暂无读数")
   return (d.holding && !d.level ? "≈" : "") + formatReading(d)

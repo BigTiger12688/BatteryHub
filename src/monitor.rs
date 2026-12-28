@@ -1398,7 +1398,7 @@ impl Monitor {
     ) {
         use crate::hid::Absence;
         for d in &self.devices {
-            if d.connected
+            if (d.connected || d.radio_silent)
                 && Feed::of(&d.key) == Feed::Standard
                 // Non-input HID devices have no activity ID. Prefer the
                 // physical transport over a routed child or input identity.
@@ -1426,11 +1426,16 @@ impl Monitor {
 
     /// Each poller owns its own cache and history clock. A microphone heartbeat
     /// must never renew the grace period of a sleeping keyboard or gamepad.
-    pub fn receive(
+    pub fn receive(&mut self, feed: Feed, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
+        self.receive_with_activity(feed, input, now, crate::activity::active)
+    }
+
+    fn receive_with_activity(
         &mut self,
         feed: Feed,
         mut input: Vec<Device>,
         now: i64,
+        active: fn(&[Device]) -> HashSet<String>,
     ) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
@@ -1563,13 +1568,17 @@ impl Monitor {
         for d in &input {
             replayed.remove(&d.key);
         }
+        let mut first_quiet = HashSet::new();
         if feed == Feed::Standard {
-            self.observed_inputs.extend(
-                input
-                    .iter()
-                    .filter(|d| matches!(d.kind.as_str(), "keyboard" | "mouse"))
-                    .map(|d| d.key.clone()),
-            );
+            for d in &input {
+                if matches!(d.kind.as_str(), "keyboard" | "mouse")
+                    && self.observed_inputs.insert(d.key.clone())
+                    && (d.radio_silent || d.asleep || d.no_response)
+                    && !self.link_retries.contains(&d.key)
+                {
+                    first_quiet.insert(d.key.clone());
+                }
+            }
         }
         let mut input = normalize(input);
         self.charge.prune(now);
@@ -1693,7 +1702,13 @@ impl Monitor {
                 continue;
             } else {
                 self.initial_zeros.remove(&old.key);
-                incoming.push(disconnect(old.clone()));
+                let mut missing = disconnect(old.clone());
+                // The previous radio verdict belonged to a present receiver.
+                if missing.radio_silent {
+                    missing.radio_silent = false;
+                    missing.detail.clear();
+                }
+                incoming.push(missing);
                 incoming.last_mut().unwrap()
             };
             if crate::hid::distinct_identity(&old, current) {
@@ -1830,12 +1845,16 @@ impl Monitor {
             self.link_retries.retain(|key| replayed.contains(key));
         }
         if matches!(feed, Feed::Standard | Feed::Custom) {
-            self.apply_activity(&crate::activity::active(&self.devices));
-        }
-        if feed == Feed::Standard {
-            // A route just checked already has a normal retry deadline. Only
-            // untouched routes need an early check, including passive siblings.
-            self.link_wakes.retain(|key| replayed.contains(key));
+            let matched = active(&self.devices);
+            self.apply_activity(&matched);
+            if feed == Feed::Standard {
+                // Input during discovery can only be attributed after the first
+                // scan. Keep that wake once; the same recent input must not
+                // accelerate every subsequent negative reply.
+                self.link_wakes.retain(|key| {
+                    replayed.contains(key) || (first_quiet.contains(key) && matched.contains(key))
+                });
+            }
         }
         self.clear_expired_holds(now);
         self.sort();

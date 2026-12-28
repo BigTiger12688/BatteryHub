@@ -142,7 +142,7 @@ impl Badge {
             pct: (current && (!named || style == "glyph")).then_some(d.percent as u8),
             severity,
         };
-        let mark = if !d.connected {
+        let mark = if !d.connected && !d.radio_silent {
             Some(Mark::Offline)
         } else if d.live() && d.reported_full() == Some(true) {
             Some(Mark::Full)

@@ -336,7 +336,7 @@ impl Device {
         let d = self;
         let has_level = (0..=100).contains(&d.percent);
         let at = d.cached_at.or(last);
-        let state = if !d.connected {
+        let state = if !d.connected && !d.radio_silent {
             "disconnected"
         } else if d.live() {
             "current"
@@ -345,7 +345,7 @@ impl Device {
         } else {
             "unknown"
         };
-        let reason = if !d.connected {
+        let reason = if !d.connected && !d.radio_silent {
             "disconnected"
         } else if d.live() {
             "reported"
@@ -500,7 +500,7 @@ impl Device {
 
     fn level_with_label(&self, label: &str) -> String {
         if !self.connected {
-            return "×".into();
+            return if self.radio_silent { "—" } else { "×" }.into();
         }
         let value = if !label.is_empty() {
             label.to_owned()

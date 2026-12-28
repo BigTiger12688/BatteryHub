@@ -9,7 +9,7 @@ import "./CardStudioFace.css"
 import { useCharge, useDeviceEffects } from "./useMotion"
 import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
 import { PixelContext, PixelDevice } from "./PixelMark"
-import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, stateLabel, waitingForSignal } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
   AppWindow, Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
@@ -55,10 +55,10 @@ export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean })
 }
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
 export function status(d: Device, levels: Levels, compact = false) {
+  if (waitingForSignal(d)) return t("等待无线信号")
   if (!d.connected) return t("未连接")
   if (!d.live) {
     if (d.readingReason === "noResponse") return t("设备未响应")
-    if (d.readingReason === "radioSilent") return t("等待无线信号")
     if (d.readingReason === "deferred") return t("推迟查询")
     if (d.readingReason === "charging") return t("充电中")
     if (d.readingReason === "pending") return t("等待读数")
@@ -162,7 +162,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
   const value = known ? formatReading(d) : ""
   // Keep the gauge during the bounded sleep transition only.
   if (!d.live && !d.holding) {
-    const StateIcon = !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
+    const StateIcon = waitingForSignal(d) ? CircleDashed : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
     const last = value && show
     return (
       <span className="last-reading" title={lastReadingTime(d)}>
@@ -220,11 +220,11 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
   const pending = d.pendingReading && d.percent >= 0 && d.percent <= 100
   if (!pending && !d.live && !d.holding) {
     const last = d.percent >= 0 && d.percent <= 100
-    const Icon = last ? HistoryIcon : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
+    const Icon = last ? HistoryIcon : waitingForSignal(d) ? CircleDashed : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
     return (
       <span className="previous" title={lastReadingTime(d)}>
         <Icon size={16} strokeWidth={1.7} aria-hidden />
-        {last ? t("上次电量") : !d.connected ? t("等待重连") : d.asleep ? t("休眠") : t("等待读数")}
+        {last ? t("上次电量") : waitingForSignal(d) ? t("暂无读数") : !d.connected ? t("等待重连") : d.asleep ? t("休眠") : t("等待读数")}
         {last && age(d) && <span className="truncate">{age(d)}</span>}
         {last && <strong>{formatReading(d)}</strong>}
       </span>
@@ -524,7 +524,9 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
             <span className="device-meta">
               <Connection d={d} />
               <span className="state">
-                {!d.connected ? (
+                {waitingForSignal(d) ? (
+                  <CircleDashed size={13} />
+                ) : !d.connected ? (
                   <Unplug size={13} />
                 ) : d.asleep ? (
                   <Moon size={13} />

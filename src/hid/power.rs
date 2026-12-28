@@ -120,9 +120,11 @@ impl Silence {
     }
 }
 impl Traffic {
-    fn note_peer(&mut self) {
-        self.silence = None;
+    // A foreground scan can establish silence before the stream ever
+    // receives its first link frame. Consume that evidence only once.
+    fn note_peer(&mut self) -> bool {
         self.peer_seen = true;
+        self.silence.take().is_some() && self.key.is_some() && !self.other_reader
     }
 }
 pub(super) struct Scan {
@@ -629,11 +631,9 @@ fn watch(
                 if n == frame.len() {
                     let previous = state.link;
                     let sample = state.decode(&frame, now);
-                    if (sample.is_some() || state.link == Some((now, true)))
-                        && let Ok(mut t) = worker.traffic.lock()
-                    {
-                        t.note_peer();
-                    }
+                    let link_up = sample.is_none() && state.link == Some((now, true));
+                    let resumed = (sample.is_some() || link_up)
+                        && worker.traffic.lock().is_ok_and(|mut t| t.note_peer());
                     if sample.is_some() {
                         super::traffic::finish(None, super::traffic::Report::Gauge);
                         drop(batch.take());
@@ -648,10 +648,15 @@ fn watch(
                         drop(batch.take());
                         pending_query = None;
                     }
+                    // A validated up frame after a confirmed quiet scan is
+                    // not an echo of that scan, even inside the echo window.
+                    // A pending two-step query already owns its battery read.
                     if receiver
-                        && previous.is_some_and(|(_, up)| !up)
-                        && state.link == Some((now, true))
-                        && worker.independent(now).is_some()
+                        && link_up
+                        && pending_query.is_none()
+                        && (resumed
+                            || (previous.is_some_and(|(_, up)| !up)
+                                && worker.independent(now).is_some()))
                     {
                         notify_link(id);
                     }
@@ -1351,6 +1356,46 @@ mod tests {
             sample: Mutex::default(),
             traffic: Mutex::default(),
         }
+    }
+
+    #[test]
+    fn first_positive_stream_frame_after_a_quiet_scan_is_not_a_query_echo() {
+        let channel = Arc::new(test_channel());
+        let mut row = Device {
+            key: "wireless".into(),
+            radio_silent: true,
+            connected: false,
+            percent: -1,
+            ..Default::default()
+        };
+        let peer = || channel.traffic.lock().unwrap().note_peer();
+        assert!(!peer());
+        let scan = Scan::start(channel.clone(), true).unwrap();
+        scan.identify(&row, "rule");
+        assert!(channel.independent(Instant::now()).is_none());
+        assert!(peer());
+        drop(scan);
+        assert!(!peer());
+        // A new transaction, another reader or an online reply cannot
+        // authorize a second wake from a stale link verdict.
+        Scan::start(channel.clone(), true)
+            .unwrap()
+            .identify(&row, "rule");
+        let in_flight = Scan::start(channel.clone(), true).unwrap();
+        assert!(!peer());
+        in_flight.identify(&row, "rule");
+        drop(in_flight);
+        assert!(!peer());
+        Scan::start(channel.clone(), false)
+            .unwrap()
+            .identify(&row, "rule");
+        assert!(!peer());
+        row.radio_silent = false;
+        row.connected = true;
+        Scan::start(channel.clone(), true)
+            .unwrap()
+            .identify(&row, "rule");
+        assert!(!peer());
     }
 
     #[test]

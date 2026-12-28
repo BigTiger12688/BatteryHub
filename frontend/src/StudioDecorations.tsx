@@ -2,7 +2,7 @@ import { Label, ListBox, Select, Switch } from "@heroui/react"
 import { Check, CircleDot, CircleDashed, Ellipsis, Minus, Moon, TriangleAlert, Zap } from "lucide-react"
 import type { Layer } from "./CardStudioLayout"
 import type { Device, Levels } from "./model"
-import { lowReading } from "./reading"
+import { lowReading, waitingForSignal } from "./reading"
 import { t } from "./i18n"
 
 type Props = {
@@ -10,7 +10,8 @@ type Props = {
 }
 
 function StatusLight({ item, device: d, label, current, limits }: Props) {
-  const [Glyph, color, state] = !d.connected ? [Minus, "muted", "offline"] as const :
+  const [Glyph, color, state] = waitingForSignal(d) ? [CircleDashed, "muted", "waiting"] as const :
+    !d.connected ? [Minus, "muted", "offline"] as const :
     d.asleep ? [Moon, "muted", "sleep"] as const :
     !current ? d.readingReason === "charging" ? [Zap, "accent-ink", "charging"] as const
       : [Ellipsis, "muted", "waiting"] as const :

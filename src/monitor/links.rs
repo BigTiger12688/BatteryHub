@@ -142,6 +142,93 @@ impl LinkSchedule {
 mod tests {
     use super::*;
 
+    fn quiet(key: &str, kind: &str, slot: u16) -> Device {
+        Device {
+            key: key.into(),
+            kind: kind.into(),
+            usb_id: Some((7, slot)),
+            input_id: Some((7, slot)),
+            connected: false,
+            radio_silent: true,
+            percent: 0,
+            low_signal: true,
+            charging: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn first_quiet_reply_is_not_removal_or_a_battery_sample() {
+        for kind in ["mouse", "keyboard", "controller", "headset"] {
+            let mut m = Monitor::default();
+            let mut jobs = LinkSchedule::default();
+            let t = Instant::now();
+            let regular = t + Duration::from_secs(60);
+            assert!(
+                m.receive_with_activity(Feed::Standard, vec![quiet("a", kind, 0)], 100, |_| {
+                    HashSet::new()
+                })
+                .is_empty()
+            );
+            let d = &m.devices[0];
+            assert!(!d.live() && !d.connected && !d.low_signal && !d.charging);
+            assert_eq!((d.percent, m.minimum()), (-1, None));
+            let public = &m.status()["devices"][0];
+            assert_eq!(public["readingState"], "unknown");
+            assert_eq!(public["readingReason"], "radioSilent");
+            assert!(public["lastReadingAt"].is_null());
+            assert_eq!(jobs.next(&mut m, t, false, regular), regular);
+            let mut removed = vec![];
+            m.include_detached(&mut removed, |_| crate::hid::Absence::Removed);
+            assert_eq!(removed.len(), 1);
+            m.accept(removed, 102);
+            assert_eq!(m.status()["devices"][0]["readingReason"], "disconnected");
+        }
+    }
+
+    #[test]
+    fn first_matching_input_during_discovery_only_accelerates_its_own_route_once() {
+        for kind in ["mouse", "keyboard"] {
+            let mut m = Monitor::default();
+            m.settings.interval = 60;
+            let mut jobs = LinkSchedule::default();
+            let t = Instant::now();
+            let regular = t + Duration::from_secs(60);
+            let a = quiet("a", kind, 0);
+            let b = quiet("b", kind, 1);
+            let active = |_: &[Device]| HashSet::from(["a".into()]);
+            assert!(
+                m.receive_with_activity(Feed::Standard, vec![a.clone(), b.clone()], 100, active)
+                    .is_empty()
+            );
+            assert_eq!(m.minimum(), None);
+            assert!(m.last.is_empty());
+            assert_eq!(jobs.next(&mut m, t, false, regular), t + WAKE_DELAY);
+            let due = jobs.plan(&m, t + WAKE_DELAY, &BTreeSet::new(), false);
+            assert_eq!(due.hid.pairs, [(7, 0)].into());
+            assert!(due.hid.untouched.contains("b"));
+            m.receive_with_activity(Feed::Standard, vec![a.clone(), b.clone()], 101, active);
+            assert!(
+                jobs.next(&mut m, t + WAKE_DELAY, false, regular) >= t + Duration::from_secs(2)
+            );
+            assert!(m.last.is_empty());
+            let good = Device {
+                connected: true,
+                radio_silent: false,
+                low_signal: false,
+                charging: false,
+                percent: 58,
+                ..a
+            };
+            m.receive_with_activity(Feed::Standard, vec![good, b], 103, active);
+            assert_eq!(m.minimum(), Some(58));
+            assert_eq!(
+                jobs.next(&mut m, t + Duration::from_secs(3), false, regular),
+                regular
+            );
+        }
+    }
+
     fn setup() -> (Monitor, LinkSchedule, Instant) {
         let mut m = Monitor::default();
         m.settings.interval = 60;

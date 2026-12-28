@@ -44,7 +44,9 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
     let asleep = translate(locale, "休眠", "Asleep");
     let previous = translate(locale, "上次电量", "Last known");
     if !live {
-        let state = if !d.connected {
+        let state = if d.radio_silent && !d.connected {
+            translate(locale, "等待无线信号", "Waiting for signal")
+        } else if !d.connected {
             offline
         } else if d.sleeping_for_display() {
             asleep
