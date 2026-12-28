@@ -16,7 +16,7 @@ namespace BatteryHubWidget
     // are received. The widget never opens device handles or a network socket.
     sealed class BatteryView : Grid, IDisposable
     {
-        const string Channel = "BatteryHub.Hud.v2";
+        readonly string channel;
         const int Capacity = 64 + 1536 * 768 * 4;
         const int Magic = 0x42485732;
 
@@ -38,14 +38,24 @@ namespace BatteryHubWidget
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         IntPtr section, data;
         int last, displayTick;
+        int clickThrough;
+        void ReadClickThrough()
+        {
+            // Game Bar owns hit testing of the host window. This SDK
+            // property is read-only and applies to all pinned widgets.
+            try { clickThrough = widget.ClickThroughEnabled ? 2 : 4; }
+            catch (Exception) { clickThrough = 0; }
+        }
         double lastScale;
         bool disposed;
         WriteableBitmap bitmap;
         byte[] pixels;
 
-        public BatteryView(XboxGameBarWidget owner)
+        public BatteryView(XboxGameBarWidget owner, bool strip)
         {
             widget = owner;
+            channel = strip ? "BatteryHub.Strip.v1" : "BatteryHub.Hud.v2";
+            if (strip) hint.Text = "⠿   BatteryHub Strip";
             Background = new SolidColorBrush(Colors.Transparent);
             hint.Padding = new Thickness(14, 7, 14, 7);
             Children.Add(image);
@@ -67,7 +77,7 @@ namespace BatteryHubWidget
             if (disposed) return;
             if (!widget.Visible) { Stop(); return; }
             if (data != IntPtr.Zero) return;
-            section = CreateFileMappingFromApp(new IntPtr(-1), IntPtr.Zero, 4, Capacity, Channel);
+            section = CreateFileMappingFromApp(new IntPtr(-1), IntPtr.Zero, 4, Capacity, channel);
             if (section != IntPtr.Zero)
                 data = MapViewOfFileFromApp(section, 6, 0, new UIntPtr(Capacity));
             if (data == IntPtr.Zero) { Stop(); return; }
@@ -123,6 +133,7 @@ namespace BatteryHubWidget
             if (scale != lastScale || unchecked((uint)(now - displayTick)) >= 1500)
             {
                 Marshal.WriteInt32(data, 56, MonitorKey());
+                ReadClickThrough();
                 displayTick = now;
                 lastScale = scale;
                 if (bitmap != null) SetBudget(scale);
@@ -134,7 +145,7 @@ namespace BatteryHubWidget
             Opacity = pinnedOnly ? NormalizeOpacity(opacity) : 1;
             Marshal.WriteInt32(data, 48, (int)Math.Round(Opacity * 100));
             Marshal.WriteInt32(data, 52, (pinnedOnly ? 1 : 0) | (widget.Pinned ? 2 : 0));
-            Marshal.WriteInt32(data, 60, image.ActualWidth > 0 && image.ActualHeight > 0 ? 1 : 0);
+            Marshal.WriteInt32(data, 60, image.ActualWidth > 0 && image.ActualHeight > 0 ? (1 | clickThrough) : 0);
             Thread.MemoryBarrier();
             Marshal.WriteInt32(data, 40, now);
             int seq = Marshal.ReadInt32(data, 16);

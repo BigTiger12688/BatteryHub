@@ -21,10 +21,10 @@ import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import "./game-overlay.css"
 
 const defaults: GameOverlay = {
-  backend: "auto", enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
+  backend: "desktop", enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
   appearance: "theme", background: "#1B1B1B", foreground: "#FFFFFF",
   edge: true, edge_length: 72, edge_thickness: 4, edge_side: "top", edge_offset: 5000,
-  edge_monitors: null, edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
+  edge_backend:"desktop", edge_monitors: null, edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
   scale: 100, monitor: "", x: 9850, y: 200, devices: null, shortcut: null, seconds: 6,
 }
 type Patch = (p: Partial<GameOverlay>) => void
@@ -112,64 +112,124 @@ export function ShortcutControl({ value, set }: { value: string; set: (s:string)
   </>
 }
 
-type WidgetState = "ready" | "missing" | "install"
-function OverlayOutput({ c, patch, status }: Pane & {status: Snapshot["gameOverlay"]}) {
+type WidgetState = { strip: boolean; xbox: boolean; ready: boolean; version: string | null; removable: boolean }
+type WidgetAction = "open" | "open-strip" | "check" | "xbox" | "install" | "update" | `remove:${string}`
+type OutputProps = {status: Snapshot["gameOverlay"]; controls: ReturnType<typeof useWidgetManagement>}
+function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & OutputProps & {strip?: boolean}) {
+  const label = t(strip ? "指示条显示方式" : "浮窗显示方式")
+  const backend = strip ? c.edge_backend : c.backend
+  const shared = strip && c.backend === "gamebar"
+  return <div className="game-output">
+    <div className="game-inline">
+      <strong>{label}</strong>
+      <div className="game-output-choice">
+        <Choose label={label} value={backend}
+          choices={[["desktop",t(strip ? "屏幕边缘" : "桌面浮窗")],["gamebar","Xbox Game Bar"]]}
+          set={value => patch(strip ? {edge_backend:value as GameOverlay["backend"]} : {backend:value as GameOverlay["backend"]})} />
+      </div>
+    </div>
+    {backend === "gamebar" && <WidgetControls status={status} controls={controls} strip={strip} shared={shared} />}
+  </div>
+}
+
+function useWidgetManagement(enabled: boolean) {
   const [widget, setWidget] = useState<WidgetState>()
-  const [failed, setFailed] = useState(false)
+  const [confirm, setConfirm] = useState<string>()
+  const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const request = useRef(0)
-  async function run(action: "open" | "check" | "install") {
+  const working = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  async function run(action: WidgetAction, remaining = 0, previous?: string | null) {
+    if (working.current) return
     const id = ++request.current
-    setBusy(true)
-    setFailed(false)
+    working.current = true
+    if (!remaining) {
+      window.clearTimeout(timer.current)
+      setConfirm(undefined)
+      setBusy(true)
+      setError("")
+    }
     try {
       const next = await call<WidgetState>("game_bar_widget", { action })
-      if (id === request.current) setWidget(next)
-    } catch {
-      if (id === request.current) setFailed(true)
+      if (id !== request.current) return
+      setWidget(next)
+      // Store purchase/update is asynchronous and can be cancelled. Only
+      // Windows package registration establishes the installed version.
+      const watch = action === "install" || action === "update" || action === "xbox"
+      if (watch || (remaining > 1 && next.version === previous && next.xbox)) {
+        timer.current = window.setTimeout(() => void run("check", watch ? 30 : remaining - 1, next.version), 2000)
+      }
+    } catch (e) {
+      if (id === request.current) setError(String(e) === "playing" ? "全屏结束后再试。" : "操作未完成，请重试。")
     } finally {
-      if (id === request.current) setBusy(false)
+      if (id === request.current) {
+        working.current = false
+        setBusy(false)
+      }
     }
   }
   useEffect(() => {
+    if (!enabled) { setConfirm(undefined); setWidget(undefined); setBusy(false); setError(""); return }
     const check = () => void run("check")
     check()
     window.addEventListener("focus",check)
-    return () => { window.removeEventListener("focus",check); request.current++ }
-  }, [])
-  const desktop = c.backend === "desktop"
-  const ready = widget === "ready"
-  const name = widget === "missing" ? "Xbox Game Bar" : "BatteryHub"
-  return <div className="game-output">
+    return () => {
+      window.removeEventListener("focus",check)
+      window.clearTimeout(timer.current)
+      working.current = false
+      request.current++
+    }
+  }, [enabled])
+  return { widget, run, error, busy, timer, confirm, setConfirm }
+}
+
+function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boolean; shared:boolean}) {
+  const {widget,run,error,busy,timer,confirm,setConfirm}=controls
+  const ready=widget?.ready && (!strip || widget.strip)
+  if (shared) return <div className="game-inline">
+    {ready && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
+      <Move size={15} aria-hidden />{t("定位指示条")}
+    </Button>}
+    {error && <p role="alert" className="text-danger">{t(error)}</p>}
+  </div>
+  return <>
     <div className="game-inline">
-      <strong>{t("浮窗显示方式")}</strong>
-      <div className="game-output-choice">
-        <Choose label={t("浮窗显示方式")} value={c.backend}
-          choices={[["auto",t("自动切换")],["desktop",t("桌面浮窗")],["gamebar","Xbox Game Bar"]]}
-          set={value => patch({backend:value as GameOverlay["backend"]})} />
-      </div>
-    </div>
-    {!desktop && <div className="game-inline">
-      <div className="game-output-help">
-        <strong>{ready ? "Xbox Game Bar" : name}</strong>
-        {ready && <p>{t("在桌面按 Win+G，拖动小组件并固定。收起后按游戏设置显示。")}</p>}
-        {widget === "install" && <p>{t("小组件随商店版 BatteryHub 安装和更新。")}</p>}
-        <p>{c.backend === "gamebar" && t("按小组件位置显示")}{c.backend === "gamebar" && " · "}{t("未固定或不可用时，使用桌面浮窗。")}</p>
-        {failed && <p role="alert" className="text-danger">{t("无法打开，请重试。")}</p>}
-      </div>
+      {(ready || error) && <div className="game-output-help">
+        {ready && <p role="status">
+          {t("鼠标穿透")} · {status?.click_through === true ? t("已开启") : <>
+            {status?.click_through === false && t("已关闭") + " · "}{t("在 Win+G 顶部工具栏选择「启用单击浏览」，适用于所有固定的小组件。")}
+          </>}
+        </p>}
+        {error && <p role="alert" className="text-danger">{t(error)}</p>}
+      </div>}
       <div className="game-actions">
-        {widget && <Button size="sm" variant="secondary" isDisabled={busy}
-          onPress={() => void run(ready ? "open" : "install")}>
-          {ready ? <Move size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-          {ready ? t("打开并定位") : t("安装或更新") + " · " + name}
-        </Button>}
+        {widget && (!widget.xbox || !widget.version || ready) &&
+          <Button size="sm" variant="secondary" isDisabled={busy}
+            onPress={() => void run(ready ? (strip ? "open-strip" : "open") : widget.xbox ? "install" : "xbox")}>
+            {ready ? <Move size={15} aria-hidden /> : <Download size={15} aria-hidden />}
+            {ready ? t(strip ? "定位指示条" : "打开并定位") : widget.xbox ? t("安装小组件") : t("安装或更新") + " · Xbox Game Bar"}
+          </Button>}
+        {widget?.removable && widget.version && <>
+          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run("update")}>{t("更新小组件")}</Button>
+          <Button size="sm" variant="ghost" isDisabled={busy || !!confirm} onPress={() => {
+            window.clearTimeout(timer.current)
+            setConfirm(widget.version!)
+          }}>{t("卸载小组件")}</Button>
+        </>}
         <Button size="sm" isIconOnly variant="ghost" isDisabled={busy} aria-label={t("刷新")} onPress={() => void run("check")}>
           <RefreshCw size={15} aria-hidden />
         </Button>
       </div>
+    </div>
+    {confirm && confirm === widget?.version && widget.removable && <div className="game-inline" role="alert">
+      <span>{t("仅卸载小组件，保留 BatteryHub 和设备数据。")}</span>
+      <div className="game-actions">
+        <Button size="sm" variant="secondary" onPress={() => setConfirm(undefined)}>{t("取消")}</Button>
+        <Button size="sm" variant="danger" onPress={() => void run(`remove:${confirm}`)}>{t("卸载小组件")}</Button>
+      </div>
     </div>}
-    {status?.positioning && <span className="game-hint" data-active="true" role="status">Xbox Game Bar · {t("正在试显")}</span>}
-  </div>
+  </>
 }
 
 function Behaviour({ c, patch, status, action, defaultKey, keysEnabled }: Pane & {
@@ -282,10 +342,10 @@ function EdgeDisplays({ c, patch }: Pane) {
   const change = (next:string[]) => patch({edge_monitors:next.length ? next : null})
   return <div className="game-field game-outputs">
     <Options label={t("指示条显示器")} value={mode}
-      choices={[["follow","跟随游戏浮窗"],["all","所有显示器"],["choose","选择显示器"]]}
+      choices={[["follow",c.backend === "desktop" ? "跟随游戏浮窗" : "跟随前台窗口"],["all","所有显示器"],["choose","选择显示器"]]}
       select={next=>{
         if (mode === next) return
-        const initial = screens?.find(d=>matches(d,c.monitor)) ?? screens?.find(d=>d.primary) ?? screens?.[0]
+        const initial = screens?.find(d=>c.backend === "desktop" && matches(d,c.monitor)) ?? screens?.find(d=>d.primary) ?? screens?.[0]
         if (next!=="choose") patch({edge_monitors:next==="follow" ? null : []})
         else if(initial) change([initial.monitor])
       }} />
@@ -306,34 +366,44 @@ function EdgeDisplays({ c, patch }: Pane) {
   </div>
 }
 
-function Placement({ c, patch }: Pane) {
+function DesktopPosition({ c, patch }: Pane) {
   const displays = useDisplays()
   const current = displays?.find(m => matches(m, c.monitor))
   const missing = !!c.monitor && !current
   const choices: [string,string][] = [["follow",t("跟随前台窗口")]]
   displays?.forEach(m => choices.push([m.monitor,describe(m)]))
   if (missing) choices.push([c.monitor,t("已保存的显示器暂未连接")])
+  return <>
+    <strong>{t("浮窗位置")}</strong>
+    <Choose icon={Monitor} label={t("浮窗显示器")} value={current?.monitor ?? (c.monitor || "follow")}
+      choices={choices} set={monitor => patch({ monitor: monitor === "follow" ? "" : monitor })} />
+    <div className="game-placement">
+      <AnchorPicker game x={c.x} y={c.y} change={(x,y)=>patch({x,y})} />
+      <p>{t("点选位置或拖动真实浮窗。拖到另一块屏幕后会固定在那里。")}</p>
+    </div>
+    {missing && displays && <p>{t("暂时使用主屏，重新连接后恢复原位。")}</p>}
+  </>
+}
+
+function Appearance({ c, patch }: Pane) {
+  const desktop = c.backend === "desktop"
+  const looks = <>
+    {desktop && <strong>{t("浮窗外观")}</strong>}
+    <div className="game-looks">
+      <Options label={t("浮窗外观")} value={c.style}
+        choices={[["compact","图标和电量"],["name","带名称"],["ring","环形仪表"],["bar","横条电量"],
+          ["segments","分段电量"],["minimal","极简数字"],["dock","沿用任务栏设计"]]}
+        select={style => patch({style})} />
+    </div>
+  </>
   return <div className="game-fields">
     <div className="game-field">
-      <strong>{t("浮窗位置")}</strong>
-      <Choose icon={Monitor} label={t("浮窗显示器")} value={current?.monitor ?? (c.monitor || "follow")}
-        choices={choices} set={monitor => patch({ monitor: monitor === "follow" ? "" : monitor })} />
-      <div className="game-placement">
-        <AnchorPicker game x={c.x} y={c.y} change={(x,y)=>patch({x,y})} />
-        <p>{t("点选位置或拖动真实浮窗。拖到另一块屏幕后会固定在那里。")}</p>
-      </div>
-      {missing && displays && <p>{t("暂时使用主屏，重新连接后恢复原位。")}</p>}
+      {desktop ? <DesktopPosition c={c} patch={patch} /> : looks}
       <Options label={t("排列方向")} value={c.vertical ? "v" : "h"} choices={[["h","横向排列"],["v","纵向排列"]]}
         select={v => patch({vertical: v === "v"})} />
     </div>
     <div className="game-field">
-      <strong>{t("浮窗外观")}</strong>
-      <div className="game-looks">
-        <Options label={t("浮窗外观")} value={c.style}
-          choices={[["compact","图标和电量"],["name","带名称"],["ring","环形仪表"],["bar","横条电量"],
-            ["segments","分段电量"],["minimal","极简数字"],["dock","沿用任务栏设计"]]}
-          select={style => patch({style})} />
-      </div>
+      {desktop && looks}
       {c.style !== "dock" && <>
         <strong>{t("浮窗配色")}</strong>
         <Options label={t("浮窗配色")} value={c.appearance}
@@ -407,17 +477,22 @@ export function OverlayDevices({ devices, edge = false, list, update, specificHi
 
 function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
+  const widget = c.backend === "gamebar"
   if (s?.failed) return t("无法创建浮窗，请重试。")
   const outputs = s?.edge_displays?.join(", ") || s?.display
-  if (s?.edge && s.visible && !s.shown) return (s.game_bar_edge ? "Xbox Game Bar · " : "") + t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + outputs
+  const strip = t(s?.strip_preview || s?.preview ? "正在试显低电指示条" : "低电指示条已亮起")
+  if (s?.edge && s.visible && !s.shown) return strip + (outputs ? " · " + t("显示器") + " " + outputs : "")
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
-  if (s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
-  if (s?.visible) {
+  if (!widget && s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
+  if (s?.visible && (!widget || s.game_bar)) {
     const totals = s.shown < s.total ? " · " + s.shown + " / " + s.total : ""
-    const edge = s.edge ? " · " + (s.game_bar_edge ? "Xbox Game Bar · " : "") + t("低电指示条已亮起") + " · " + t("显示器") + " " + outputs : ""
-    return (s.game_bar ? "Xbox Game Bar · " : "") + t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals + edge
+    const edge = s.edge ? " · " + strip + ((!s.game_bar_edge || outputs !== s.display) && outputs ? " · " + t("显示器") + " " + outputs : "") : ""
+    return t(s.preview && !s.edge ? "正在试显" : "正在显示") + (s.display ? " · " + t("显示器") + " " + s.display : "") + totals + edge
   }
-  if (!c.enabled) return t("浮窗已关闭，仍可试显和定位。")
+  if (!c.enabled) return t(widget ? "已关闭" : "浮窗已关闭，仍可试显和定位。")
+  if (widget && s?.positioning) return t("正在试显")
+  if (widget && c.mode === "always" && !s?.suppressed) return t("等待显示")
+  if (widget && !snap.gameActive) return snap.settings.game_mode === "auto" ? t("等待全屏") : t("游戏模式") + " · " + t("已关闭")
   if (!snap.gameActive) return t(snap.settings.game_mode === "auto"
     ? "等待全屏应用，仍可试显和定位。" : "游戏模式已关闭，仍可试显和定位。")
   if (c.mode === "shortcut" && snap.settings.shortcuts_enabled === false) return t("快捷键已停用，已保留按键设置。")
@@ -432,6 +507,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   const [c, stage] = usePendingAppearance(current, true)
   const dark = useDarkMode(snap.settings.dark)
   const status = snap.gameOverlay
+  const controls = useWidgetManagement(c.backend === "gamebar" || c.edge_backend === "gamebar")
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const selected = devices.filter(d => d.live && (!c.devices || c.devices.includes(d.key)))
   const [error, setError] = useState("")
@@ -452,6 +528,11 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
       return
     }
     setError("")
+    const switched = (game_overlay.backend && game_overlay.backend !== c.backend)
+      || (game_overlay.edge_backend && game_overlay.edge_backend !== c.edge_backend)
+    if (switched && (status?.preview || previewRequested.current)) {
+      action("cancel")
+    }
     const rollback = stage(game_overlay)
     void save({ game_overlay }).catch(e => {
       rollback()
@@ -463,8 +544,9 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
     if (action !== "retry") previewRequested.current = action !== "cancel"
     void call("game_overlay_action", { action }).catch(e => setError(localizeMessage(e)))
   }
+  const desktop = c.backend === "desktop"
   const tabs = [
-    ["timing", Keyboard, "显示与快捷键"], ["style", SlidersHorizontal, "位置和外观"], ["devices", CircleDot, "浮窗设备"],
+    ["timing", Keyboard, "显示与快捷键"], ["style", SlidersHorizontal, desktop ? "位置和外观" : "浮窗外观"], ["devices", CircleDot, "浮窗设备"],
   ] as const
   return <>
   <Card className="personal-panel game-overlay">
@@ -476,20 +558,20 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
     </div>
-    <OverlayOutput c={c} patch={patch} status={status} />
+    <OverlayOutput c={c} patch={patch} status={status} controls={controls} />
     <div className="game-stage">
       {selected.length > 0 ? <div className="game-demo" style={{ opacity:c.opacity/100 }} aria-hidden>
         <NativeBadgePreview command="preview_game_overlay"
           data={[dark,current.style,current.vertical,current.appearance,current.foreground,current.background,current.scale,
-            current.monitor,status?.display,status?.fallback,current.devices,selected.map(d => [d.key,badgeData(d,snap.settings)])]} />
+            current.backend,desktop && current.monitor,status?.display,status?.fallback,status?.positioning,current.devices,selected.map(d => [d.key,badgeData(d,snap.settings)])]} />
       </div> : <span>{statusText(snap,c,0)}</span>}
     </div>
     <div className="game-inline">
       <span className="game-hint" role="status" data-active={!!status?.visible}>
         {selected.length > 0 ? statusText(snap,c,selected.length) : t("只显示在线设备的实时电量。")}
       </span>
-      <div className="game-actions">
-        {status?.preview && <Button size="sm" variant="secondary" onPress={() => action("cancel")}>
+      {desktop && <div className="game-actions">
+        {status?.preview && !status.edge && <Button size="sm" variant="secondary" onPress={() => action("cancel")}>
           <X size={14} aria-hidden />{t(status.editing ? "取消定位" : "结束试显")}
         </Button>}
         {!status?.preview && <Button size="sm" variant="secondary" isDisabled={!selected.length} onPress={() => action("preview")}>
@@ -498,7 +580,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
         {!status?.editing && <Button size="sm" variant="secondary" isDisabled={!selected.length} onPress={() => action("place")}>
           <Move size={15} aria-hidden />{t("拖动定位")}
         </Button>}
-      </div>
+      </div>}
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
     <Tabs className="game-tabs" defaultSelectedKey="timing" variant="secondary">
@@ -512,27 +594,29 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
       <Tabs.Panel id="timing"><Behaviour c={c} patch={patch} status={status} action={action}
         keysEnabled={snap.settings.shortcuts_enabled!==false}
         defaultKey={() => freeShortcut("B", Object.values(snap.settings.shortcuts ?? {}))} /></Tabs.Panel>
-      <Tabs.Panel id="style"><Placement c={c} patch={patch} /></Tabs.Panel>
+      <Tabs.Panel id="style"><Appearance c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="devices"><Devices c={c} patch={patch} devices={devices} /></Tabs.Panel>
     </Tabs>
     {c.backend === "desktop" && <p className="game-foot">{t("平时鼠标可穿透。建议使用窗口化或无边框全屏，独占全屏可能遮住浮窗。")}</p>}
   </Card>
-  <EdgeSettings c={c} current={current} patch={patch} devices={devices} status={status} action={action}
+  <EdgeSettings controls={controls} c={c} current={current} patch={patch} devices={devices} status={status} action={action}
     alerts={snap.settings.low_alerts !== false} />
   </>
 }
 
-function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pane & {
-  current: GameOverlay; devices: Device[]; status: Snapshot["gameOverlay"]
+function EdgeSettings({ c, current, patch, devices, status, action, alerts, controls }: Pane & OutputProps & {
+  current: GameOverlay; devices: Device[]
   action: (a: Action) => void; alerts: boolean
 }) {
   const [stage, setStage] = useState(1)
   const severity = severities[stage]
-  const testing = status?.preview && status.edge
+  const desktop = c.edge_backend === "desktop"
+  const testing = status?.strip_preview ?? (status?.preview && status.edge)
   const selectStage = (i: number) => {
     setStage(i)
     if (testing) action(`signal-${severities[i]}`)
   }
+  const edgeLabel = t(desktop ? "屏幕边缘" : "指示条位置")
   const vertical = c.edge_side === "left" || c.edge_side === "right"
   const offset = c.edge_offset / 100
   const length = current.edge_side === "left" || current.edge_side === "right" ? current.edge_length : 0
@@ -546,14 +630,15 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
     </div>
-    <p className="text-muted">{t("游戏中独立提醒，可单独选择触发设备。")}</p>
+    <OverlayOutput c={c} patch={patch} status={status} controls={controls} strip />
+    <p className="text-muted">{t(desktop ? "游戏中独立提醒，可单独选择触发设备。" : "按 Win+G，将独立指示条拖到屏幕边缘并固定。")}</p>
     <div className="game-stage game-edge-stage" data-side={c.edge_side} dir="ltr"
       style={{ minHeight: Math.max(96, length + 34) }}
       aria-label={t("低电指示条") + " · " + t(stages[stage])} role="img">
       <span aria-hidden style={{flexGrow:offset}} />
       <div className="game-demo" aria-hidden>
         <NativeBadgePreview command="preview_game_overlay" args={{ severity }}
-          data={[current.monitor,current.edge_monitors,status?.edge_displays,status?.edge_fallback,current.edge_length,current.edge_thickness,current.edge_side,current.edge_colors]} />
+          data={[current.edge_backend,desktop && current.backend,desktop && current.backend==="desktop" && current.monitor,desktop && current.edge_monitors,status?.edge_displays,status?.edge_fallback,current.edge_length,current.edge_thickness,current.edge_side,current.edge_colors]} />
       </div>
       <span aria-hidden style={{flexGrow:100-offset}} />
     </div>
@@ -561,24 +646,24 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
       <Options label={t("提醒档位")} value={severity}
         choices={severities.map((id,i) => [id,stages[i]] as const)}
         select={value => selectStage(severities.indexOf(value))} />
-      <Button size="sm" variant="secondary" isDisabled={status?.editing}
+      {(desktop || status?.strip_pinned || testing) && <Button size="sm" variant="secondary" isDisabled={status?.editing}
         onPress={() => action(testing ? "cancel" : `signal-${severity}`)}>
         <Eye size={15} aria-hidden />{t(testing ? "结束试显" : "试显指示条")}
-      </Button>
+      </Button>}
     </div>
-    <Tabs className="game-tabs" defaultSelectedKey="layout" variant="secondary">
+    <Tabs key={c.edge_backend} className="game-tabs" defaultSelectedKey="layout" variant="secondary">
       <Tabs.ListContainer>
         <Tabs.List aria-label={t("低电指示条")}>
           <Tabs.Tab id="layout"><Palette size={15} aria-hidden /><span>{t("位置和颜色")}</span><Tabs.Indicator /></Tabs.Tab>
-          <Tabs.Tab id="screens"><Monitor size={15} aria-hidden /><span>{t("指示条显示器")}</span><Tabs.Indicator /></Tabs.Tab>
+          {desktop && <Tabs.Tab id="screens"><Monitor size={15} aria-hidden /><span>{t("指示条显示器")}</span><Tabs.Indicator /></Tabs.Tab>}
           <Tabs.Tab id="triggers"><CircleDot size={15} aria-hidden /><span>{t("触发设备")}</span><Tabs.Indicator /></Tabs.Tab>
         </Tabs.List>
       </Tabs.ListContainer>
       <Tabs.Panel id="layout">
         <div className="game-fields">
           <div className="game-field">
-            <strong>{t("屏幕边缘")}</strong>
-            <Options label={t("屏幕边缘")} value={c.edge_side}
+            <strong>{edgeLabel}</strong>
+            <Options label={edgeLabel} value={c.edge_side}
               choices={[["top","顶部"],["bottom","底部"],["left","左侧"],["right","右侧"]]}
               select={edge_side => patch({edge_side})} />
             <SliderControl label={t(vertical ? "距顶部" : "距左侧")} value={offset}
@@ -605,7 +690,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
           </div>
         </div>
       </Tabs.Panel>
-      <Tabs.Panel id="screens"><EdgeDisplays c={c} patch={patch} /></Tabs.Panel>
+      {desktop && <Tabs.Panel id="screens"><EdgeDisplays c={c} patch={patch} /></Tabs.Panel>}
       <Tabs.Panel id="triggers"><Devices c={c} patch={patch} devices={devices} edge /></Tabs.Panel>
     </Tabs>
     <p className="game-foot">{t(alerts ? "只提醒最紧急的设备，静音设备除外。" : "低电量通知已关闭，指示条不会自动亮起。")}</p>

@@ -1,6 +1,7 @@
 # Run on the protected main branch. Never execute code from the uploaded package.
 [CmdletBinding(DefaultParameterSetName='Publish')]
 param(
+    [switch]$Widget,
     [Parameter(Mandatory,ParameterSetName='Publish')][string]$Package,
     [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly,
     [Parameter(Mandatory,ParameterSetName='Audit')][switch]$VerifyOnly
@@ -10,10 +11,14 @@ $ProgressPreference = 'SilentlyContinue'
 $readOnly = $PSCmdlet.ParameterSetName -ne 'Publish'
 . "$PSScriptRoot/store-guard.ps1"
 . "$PSScriptRoot/store-backup.ps1"
+if ($Widget -and ($VerifyOnly -or $env:STORE_CHECK_ARCHIVE -eq 'yes')) { throw 'Main app archive only' }
+$productId = if ($Widget) { '9PH2K2WKGSBD' } else { '9NZNK4HHV1Z3' }
+$identityName = if ($Widget) { 'BigTiger.BatteryHubGameBarWidget' } else { 'BigTiger.BatteryHubbyBigTiger' }
+$prefix = if ($Widget) { 'BatteryHubWidget' } else { 'BatteryHub' }
 if (!$readOnly) {
     $Package = (Get-Item -LiteralPath $Package).FullName
     $name = [IO.Path]::GetFileName($Package)
-    if ($name -cnotmatch '^BatteryHub-(\d+\.\d+\.\d+\.0)-x64\.msix$') { throw 'Unexpected package name' }
+    if ($name -cnotmatch ('^'+$prefix+'-(\d+\.\d+\.\d+\.0)-x64\.msix$')) { throw 'Unexpected package name' }
     $version = [version]$Matches[1]
     $archive = [IO.Compression.ZipFile]::OpenRead($Package)
     try {
@@ -22,10 +27,21 @@ if (!$readOnly) {
         $stream = $archive.GetEntry('AppxManifest.xml').Open()
         try { $xml.Load($stream) } finally { $stream.Dispose() }
         $identity = $xml.Package.Identity
-        if ($identity.Name -cne 'BigTiger.BatteryHubbyBigTiger' -or
+        if ($identity.Name -cne $identityName -or
             $identity.Publisher -cne 'CN=58B631CD-0857-48C6-8421-18B89975C5C3' -or
             $identity.ProcessorArchitecture -ne 'x64' -or $identity.Version -ne $version.ToString()) {
             throw 'Wrong package identity, architecture or version'
+        }
+        if ($Widget) {
+            $apps = @($xml.Package.Applications.Application)
+            $executables = @($archive.Entries | Where-Object Name -like '*.exe')
+            if ($apps.Count -ne 1 -or $apps[0].Id -cne 'Widget' -or
+                $executables.Count -ne 1 -or $executables[0].FullName -cne 'BatteryHubWidget.exe' -or
+                !$archive.GetEntry('BatteryHubWidget.v2') -or
+                !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Batteries' and @Name='microsoft.gameBarUIExtension']") -or
+                !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Strip' and @Name='microsoft.gameBarUIExtension']")) {
+                throw 'Wrong widget payload'
+            }
         }
     } finally { $archive.Dispose() }
 }
@@ -33,7 +49,7 @@ if (!$readOnly) {
 $tenant = [guid]::Parse($env:STORE_TENANT_ID)
 $client = [guid]::Parse($env:STORE_CLIENT_ID)
 $base = 'https://manage.devcenter.microsoft.com'
-$app = "$base/v1.0/my/applications/9NZNK4HHV1Z3"
+$app = "$base/v1.0/my/applications/$productId"
 if (!$env:ACTIONS_ID_TOKEN_REQUEST_TOKEN -or !$env:ACTIONS_ID_TOKEN_REQUEST_URL) {
     throw 'GitHub OIDC unavailable. Check id-token: write in the protected Store job.'
 }
@@ -89,10 +105,10 @@ function Get-CurrentVersion($submission) {
 }
 if ($VerifyOnly) { Invoke-StoreAudit; return }
 $product = Invoke-StoreApi GET ''
-if ($product.id -ne '9NZNK4HHV1Z3') { throw 'Unexpected Store product' }
+if ($product.id -ne $productId) { throw 'Unexpected Store product' }
 $published = $product.lastPublishedApplicationSubmission.id
 if ($CheckOnly) {
-    Write-Host "Read BatteryHub successfully. Published: $([bool]$published). Pending submission: $([bool]$product.pendingApplicationSubmission)."
+    Write-Host "Read $productId successfully. Published: $([bool]$published). Pending submission: $([bool]$product.pendingApplicationSubmission)."
     if ($env:STORE_CHECK_ARCHIVE -eq 'yes' -and $published -match '^\d+$') {
         $live = Invoke-StoreApi GET "/submissions/$published"
         $projection = Get-StoreSnapshot $live
@@ -110,14 +126,27 @@ if ($live.id -ne $published) { throw 'Unexpected published submission' }
 $current = Get-CurrentVersion $live
 if ($version -le $current) { Write-Host "Store already has $current or later"; return }
 $baseline = Get-StoreSnapshot $live
-Assert-StoreBaseline $baseline
-$tag = 'V'+$version.ToString(3)
-$languages = @($baseline.listings.Keys | ForEach-Object { $_.ToLowerInvariant() })
-$raw = & node "$PSScriptRoot/store-notes.mjs" $tag @languages
-if ($LASTEXITCODE) { throw "Cannot generate complete notes for $tag" }
-$notes = $raw | ConvertFrom-Json -AsHashtable
-if ($notes.Count -ne $languages.Count) { throw 'Incomplete Store notes' }
-Save-StoreSnapshot $baseline $published before $current
+if ($Widget) {
+    if (!$baseline.listings -or !$baseline.pricing -or !$baseline.visibility -or !$baseline.targetPublishMode) {
+        throw 'Incomplete widget listing'
+    }
+    foreach ($listing in $baseline.listings.Values) {
+        $baseListing = $listing.baseListing
+        if (!$baseListing.title -or !$baseListing.description -or
+            !($baseListing.images | Where-Object { $_.imageType -eq 'Screenshot' -and $_.fileStatus -eq 'Uploaded' })) {
+            throw 'Incomplete widget content'
+        }
+    }
+} else {
+    Assert-StoreBaseline $baseline
+    $tag = 'V'+$version.ToString(3)
+    $languages = @($baseline.listings.Keys | ForEach-Object { $_.ToLowerInvariant() })
+    $raw = & node "$PSScriptRoot/store-notes.mjs" $tag @languages
+    if ($LASTEXITCODE) { throw "Cannot generate complete notes for $tag" }
+    $notes = $raw | ConvertFrom-Json -AsHashtable
+    if ($notes.Count -ne $languages.Count) { throw 'Incomplete Store notes' }
+    Save-StoreSnapshot $baseline $published before $current
+}
 $zip = Join-Path ([IO.Path]::GetTempPath()) ("batteryhub-" + [guid]::NewGuid() + ".zip")
 try {
     $payload = [IO.Compression.ZipFile]::Open($zip, 'Create')
@@ -131,11 +160,17 @@ try {
     Assert-StoreMatch $baseline $draft 'cloned draft'
     if ($draft.notesForCertification -cne $live.notesForCertification) { throw 'Changed certification notes' }
     $expected = Get-StoreSnapshot $live
-    foreach ($language in $expected.listings.Keys) {
-        $note = $notes[$language.ToLowerInvariant()]
-        if ([string]::IsNullOrWhiteSpace($note)) { throw "Missing notes for $language" }
-        $expected.listings[$language].baseListing.releaseNotes = $note
-        $draft.listings.$language.baseListing | Add-Member -Force -NotePropertyName releaseNotes -NotePropertyValue $note
+    if ($Widget) {
+        # The widget has an independent version and no desktop release notes.
+        $expected.targetPublishMode = 'Manual'
+        $draft.targetPublishMode = 'Manual'
+    } else {
+        foreach ($language in $expected.listings.Keys) {
+            $note = $notes[$language.ToLowerInvariant()]
+            if ([string]::IsNullOrWhiteSpace($note)) { throw "Missing notes for $language" }
+            $expected.listings[$language].baseListing.releaseNotes = $note
+            $draft.listings.$language.baseListing | Add-Member -Force -NotePropertyName releaseNotes -NotePropertyValue $note
+        }
     }
     $path = "/submissions/$($draft.id)"
     $upload = [uri]$draft.fileUploadUrl
@@ -156,8 +191,10 @@ try {
         $saved.notesForCertification -cne $live.notesForCertification) { throw 'Invalid Store draft readback' }
     Assert-StoreMatch $expected $saved 'saved draft'
     Assert-StorePackages $saved $oldFile $name
-    Save-StoreSnapshot $expected $draft.id expected $version
-    Add-StoreAudit $expected $draft.id $version
+    if (!$Widget) {
+        Save-StoreSnapshot $expected $draft.id expected $version
+        Add-StoreAudit $expected $draft.id $version
+    }
     $null = Invoke-StoreApi POST "$path/commit"
     $result = Invoke-StoreApi GET "$path/status"
     Test-StoreStatus $result

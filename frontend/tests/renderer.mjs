@@ -163,7 +163,10 @@ function installMock() {
       }
       if (cmd==="game_bar_widget") {
         if (args.action!=="check") window.widgetAction=args.action
-        return window.widgetState ?? "ready"
+        if (args.action.startsWith("remove:")) window.widgetState = "install"
+        const state = window.widgetState ?? "ready"
+        const ready = state === "ready" || state === "local"
+        return { xbox:state !== "missing", ready, strip:ready, version:ready ? "1.1.1.0" : null, removable:state === "ready" }
       }
       if (cmd==="game_overlay_action") {
         const edge=args.action.startsWith("signal")
@@ -2943,7 +2946,7 @@ async function personalization(page) {
   const edge=page.locator(".game-edge")
   await edge.getByRole("button",{name:"试显指示条"}).click()
   await page.waitForFunction(()=>window.hud?.edge===true)
-  await game.getByRole("button",{name:"结束试显"}).click()
+  await edge.getByRole("button",{name:"结束试显"}).click()
   for (const label of ["拖动定位","试显指示条"]) {
     await button(label).click()
     await page.waitForFunction(()=>window.hud?.preview===true)
@@ -3014,35 +3017,93 @@ async function personalization(page) {
   assert.equal(await game.locator("[data-style-files]").count(),0)
   assert.equal((await config()).monitor,"second")
   assert.deepEqual((await config()).edge_devices,selectedTriggers)
+  await game.getByRole("button",{name:"试显 8 秒"}).click()
+  await page.waitForFunction(()=>window.hud?.preview===true)
   const output = game.locator(".game-output")
+  await output.locator(".select__trigger").click()
+  assert.equal(await page.getByRole("option",{name:"自动切换",exact:true}).count(),0)
+  await page.getByRole("option",{name:"Xbox Game Bar",exact:true}).click()
+  await page.waitForFunction(()=>window.hud?.preview===false)
   await output.getByRole("button",{name:"打开并定位"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"open")
-  for (const [name, key] of [["桌面浮窗","desktop"],["Xbox Game Bar","gamebar"],["自动切换","auto"]]) {
+  for (const [name, key] of [["桌面浮窗","desktop"],["Xbox Game Bar","gamebar"]]) {
     await output.locator(".select__trigger").click()
     await page.getByRole("option",{name,exact:true}).click()
     await page.waitForFunction(v=>window.preferences.game_overlay.backend===v,key)
     assert.equal((await config()).monitor,"second")
     assert.deepEqual((await config()).edge_devices,selectedTriggers)
-    assert.equal(await output.getByRole("button",{name:"打开并定位"}).count(),key==="desktop"?0:1)
+    const desktop = key==="desktop"
+    if (!desktop) await output.getByRole("button",{name:"打开并定位"}).waitFor()
+    assert.equal(await output.locator(".game-actions").count(),desktop?0:1)
+    assert.doesNotMatch(await output.innerText(),/BatteryHub Game Bar Widget|1\.1\.1\.0|常驻模式下/)
+    assert.equal(await game.locator(".game-placement").count(),desktop?1:0)
+    assert.equal(await game.locator(".game-looks button").count(),7)
+    assert.equal(await game.getByRole("button",{name:"纵向排列"}).count(),1)
+    assert.equal(await game.getByRole("button",{name:"拖动定位"}).count(),desktop?1:0)
+    assert.equal(await edge.getByRole("tab",{name:"指示条显示器"}).count(),1)
+    assert.equal(await edge.getByRole("button",{name:"试显指示条"}).count(),1)
+    const saved = await config()
+    assert.deepEqual([saved.x,saved.y,saved.vertical],[150,9800,true])
+    if(desktop) {
+      await tab("指示条显示器")
+      await button("选择显示器").click()
+      await game.getByRole("button",{name:"拖动定位"}).click()
+      await page.waitForFunction(()=>window.hud?.editing===true)
+    }
   }
-  for (const [state, name] of [["missing","Xbox Game Bar"],["install","BatteryHub"]]) {
+  await page.waitForFunction(()=>window.hud?.preview===false)
+  assert.deepEqual((await config()).edge_monitors,["second"])
+  const stripOutput=edge.locator(".game-output")
+  await stripOutput.locator(".select__trigger").click()
+  await page.getByRole("option",{name:"Xbox Game Bar",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.game_overlay.edge_backend==="gamebar")
+  assert.equal(await edge.getByRole("tab",{name:"指示条显示器"}).count(),0)
+  assert.equal(await edge.getByRole("button",{name:"试显指示条"}).count(),0)
+  await stripOutput.getByRole("button",{name:"定位指示条"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"open-strip")
+  await output.locator(".select__trigger").click()
+  await page.getByRole("option",{name:"桌面浮窗",exact:true}).click()
+  await stripOutput.getByRole("button",{name:"定位指示条"}).waitFor()
+  assert.equal((await config()).edge_backend,"gamebar")
+  assert.equal(await game.locator(".game-placement").count(),1)
+  await output.locator(".select__trigger").click()
+  await page.getByRole("option",{name:"Xbox Game Bar",exact:true}).click()
+  await page.evaluate(()=>{window.hud={game_bar_pinned:true,strip_pinned:false};window.fire("changed")})
+  assert.equal(await edge.getByRole("button",{name:"试显指示条"}).count(),0)
+  await page.evaluate(()=>{window.hud={strip_pinned:true};window.fire("changed")})
+  await edge.getByRole("button",{name:"试显指示条"}).click()
+  await edge.getByRole("button",{name:"结束试显"}).click()
+  await page.waitForFunction(()=>window.hud?.preview===false)
+  await output.getByRole("button",{name:"更新小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"update")
+  await output.getByRole("button",{name:"卸载小组件"}).click()
+  await output.getByRole("alert").getByRole("button",{name:"取消"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"update")
+  await output.getByRole("button",{name:"卸载小组件"}).click()
+  await output.getByRole("alert").getByRole("button",{name:"卸载小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"remove:1.1.1.0")
+  await page.evaluate(()=>window.widgetState="local")
+  await output.getByRole("button",{name:"刷新"}).click()
+  await output.getByRole("button",{name:"打开并定位"}).waitFor()
+  assert.equal(await output.getByRole("button",{name:"卸载小组件"}).count(),0)
+  for (const [state, name] of [["missing","安装或更新 · Xbox Game Bar"],["install","安装小组件"]]) {
     await page.evaluate(state=>window.widgetState=state,state)
     await output.getByRole("button",{name:"刷新"}).click()
-    await output.getByRole("button",{name:"安装或更新 · "+name}).click()
-    assert.equal(await page.evaluate(()=>window.widgetAction),"install")
+    await output.getByRole("button",{name}).click()
+    assert.equal(await page.evaluate(()=>window.widgetAction),state==="missing"?"xbox":"install")
   }
   await page.evaluate(()=>window.widgetState="ready")
   await output.getByRole("button",{name:"刷新"}).click()
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const panel of [game,edge]) {
-      assert(await panel.getByRole("tab").evaluateAll(tabs=>tabs.length===3 &&
+      assert(await panel.getByRole("tab").evaluateAll(tabs=>tabs.length===(tabs[0].closest(".game-edge")?2:3) &&
         tabs.every(t=>t.offsetTop===tabs[0].offsetTop && Math.abs(t.offsetWidth-tabs[0].offsetWidth)<=1)),
         "Game tabs share one row at "+width)
     }
-    for (const name of ["显示与快捷键","位置和外观","浮窗设备"]){
+    for (const name of ["显示与快捷键","浮窗外观","浮窗设备"]){
       await tab(name)
-      if (name==="位置和外观") {
+      if (name==="浮窗外观") {
         assert(await game.locator(".game-looks .mode-buttons").evaluate(group=>{
           const buttons=group.querySelectorAll("button")
           const {columnGap,paddingLeft,paddingRight}=getComputedStyle(group)

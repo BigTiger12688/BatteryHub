@@ -26,7 +26,7 @@
 .game-overlay .game-tabs, .game-edge .game-tabs { width: 100%; gap: 4px; min-width: 0 }
 .game-tabs .tabs__list-container { max-width: 100%; border-bottom: 1px solid var(--separator) }
 .game-tabs .tabs__list[data-orientation="horizontal"] {
-  display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  display: grid; width: 100%; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
 }
 .game-tabs .tabs__tab { min-width: 0; padding: 9px 12px; font-size: 13px; gap: 6px; height: auto; text-align: center }
 .game-tabs .tabs__tab svg { flex: none }
@@ -147,9 +147,11 @@
 .game-output-choice { flex: 0 1 250px; min-width: 0; max-width: 100% }
 .game-output-choice .select { width: 100% }
 .game-output-help { flex: 1 1 290px; min-width: 0 }
-.game-output-help p:not([role]) { color: var(--muted); line-height: 1.55; margin-top: 3px }
+.game-output-help p[role="status"] { color: var(--muted); line-height: 1.55; overflow-wrap: anywhere }
 .game-output .game-actions { max-width: 100% }
 .game-output .button { max-width: 100%; overflow-wrap: anywhere }
 @container game (max-width: 440px) {
   .game-output-choice { flex-basis: 100% }
+  .game-output .game-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100% }
+  .game-output .game-actions .button { width: 100%; min-width: 0 }
 }

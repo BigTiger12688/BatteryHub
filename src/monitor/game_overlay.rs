@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct GameOverlay {
     pub enabled: bool,
+    #[serde(deserialize_with = "read_backend")]
     pub backend: String,
     pub edge: bool,
+    pub edge_backend: String,
     pub edge_length: u16,
     pub edge_thickness: u16,
     pub edge_side: String,
@@ -38,12 +40,24 @@ pub struct GameOverlay {
     pub seconds: u8,
 }
 
+// Pre-release automatic profiles used the desktop overlay without an
+// installed widget. Never opt existing users into a persistent pinned view.
+fn read_backend<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = String::deserialize(d)?;
+    Ok(if value == "auto" {
+        "desktop".into()
+    } else {
+        value
+    })
+}
+
 impl Default for GameOverlay {
     fn default() -> Self {
         Self {
             enabled: false,
-            backend: "auto".into(),
+            backend: "desktop".into(),
             edge: true,
+            edge_backend: "desktop".into(),
             edge_length: 72,
             edge_thickness: 4,
             edge_side: "top".into(),
@@ -75,6 +89,13 @@ impl GameOverlay {
     pub fn deserialize_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let mut v = serde_json::Value::deserialize(d)?;
         if let Some(o) = v.as_object_mut() {
+            // Existing installations used a shared output. Migrate once,
+            // then let each surface retain its own choice.
+            if !o.contains_key("edge_backend")
+                && o.get("backend").and_then(|v| v.as_str()) == Some("gamebar")
+            {
+                o.insert("edge_backend".into(), "gamebar".into());
+            }
             if let Some(old) = o.remove("light")
                 && old.as_bool() == Some(true)
                 && !o.contains_key("appearance")
@@ -90,8 +111,13 @@ impl GameOverlay {
         serde_json::from_value(v).map_err(serde::de::Error::custom)
     }
 
+    pub fn watches_game_bar(&self) -> bool {
+        (self.enabled && self.backend == "gamebar") || (self.edge && self.edge_backend == "gamebar")
+    }
+
     pub fn valid(&self) -> bool {
-        matches!(self.backend.as_str(), "auto" | "desktop" | "gamebar")
+        matches!(self.backend.as_str(), "desktop" | "gamebar")
+            && matches!(self.edge_backend.as_str(), "desktop" | "gamebar")
             && matches!(self.mode.as_str(), "always" | "shortcut")
             && (24..=240).contains(&self.edge_length)
             && (2..=12).contains(&self.edge_thickness)
@@ -193,6 +219,22 @@ pub fn parse_shortcut(s: &str) -> Option<(u32, u32)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn outputs_migrate_once_then_stay_independent() {
+        let mut c = GameOverlay::deserialize_setting(
+            serde_json::json!({"backend":"gamebar","enabled":false}),
+        )
+        .unwrap();
+        assert_eq!(c.edge_backend, "gamebar");
+        assert!(c.watches_game_bar());
+        c.edge_backend = "desktop".into();
+        let mut saved =
+            GameOverlay::deserialize_setting(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(saved, c);
+        assert!(!saved.watches_game_bar());
+        saved.edge_backend = "auto".into();
+        assert!(!saved.valid());
+    }
     #[test]
     fn game_appearance_and_signal_selection_are_validated_independently() {
         use serde_json::json;

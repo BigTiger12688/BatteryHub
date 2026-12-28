@@ -1,3 +1,4 @@
+using System;
 using Microsoft.Gaming.XboxGameBar;
 using Windows.ApplicationModel.Activation;
 using Windows.UI.Xaml;
@@ -18,24 +19,31 @@ namespace BatteryHubWidget
             var frame = new Frame();
             window.Content = frame;
             var widget = new XboxGameBarWidget(launch, window.CoreWindow, frame);
-            var view = new BatteryView(widget);
+            var view = new BatteryView(widget, widget.AppExtensionId == "Strip");
             frame.Content = new Page { Content = view };
             window.Closed += (s, e) => view.Dispose();
             window.Activate();
         }
 
-        protected override void OnLaunched(LaunchActivatedEventArgs args)
+        // Only OnActivated owns the actual Game Bar view. Store "Open" and
+        // ordinary shell launches must not create a second desktop window.
+        protected override async void OnLaunched(LaunchActivatedEventArgs args)
         {
-            if (args.PrelaunchActivated) return;
+            if (args.PrelaunchActivated || Window.Current.Content != null) return;
             var window = Window.Current;
-            if (window.Content == null)
-                window.Content = new TextBlock {
-                    Text = "Win + G   →   BatteryHub   →   📌",
-                    FontSize = 20,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-            window.Activate();
+            var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
+            try
+            {
+                string family = Windows.ApplicationModel.Package.Current.Id.FamilyName;
+                var uri = new System.Uri("ms-gamebar://launch/activate/" + family + "_Widget_Batteries");
+                await Windows.System.Launcher.LaunchUriAsync(uri);
+            }
+            catch (System.Exception) { /* Game Bar may be disabled or missing. */ }
+            // Activation can arrive while LaunchUriAsync is in flight. Never
+            // close a view that Game Bar now owns or exit the widget process.
+            if (window.Content != null) return;
+            try { await view.TryConsolidateAsync(); }
+            catch (System.Exception) { /* The shell already consolidated this view. */ }
         }
     }
 }

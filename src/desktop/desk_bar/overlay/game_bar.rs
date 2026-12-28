@@ -28,12 +28,35 @@ const MAX_H: i32 = 768;
 const HEADER: usize = 64;
 const CAPACITY: usize = HEADER + (MAX_W * MAX_H * 4) as usize;
 const MAGIC: u32 = 0x42485732;
-const STORE: &str = "BigTiger.BatteryHubbyBigTiger_j8zxvp9c2gpvg";
+const STORE: &str = "BigTiger.BatteryHubGameBarWidget_j8zxvp9c2gpvg";
 const LOCAL: &str = "BigTiger.BatteryHub.GameBar_n8aefmf1hrkhg";
 const XBOX: &str = "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe";
 const WIDGET: &str = "BatteryHubWidget.exe";
 
-fn installed(family: &str, widget: bool) -> bool {
+const PRODUCT: &str = "9PH2K2WKGSBD";
+const XBOX_PRODUCT: &str = "9NZKPSTSNW4P";
+
+#[derive(serde::Serialize, Debug)]
+pub(crate) struct WidgetState {
+    xbox: bool,
+    strip: bool,
+    ready: bool,
+    version: Option<String>,
+    removable: bool,
+}
+
+struct Package {
+    full: String,
+    strip: bool,
+    ready: bool,
+}
+impl Package {
+    fn version(&self) -> Option<String> {
+        self.full.split('_').nth(1).map(str::to_owned)
+    }
+}
+
+fn installed(family: &str) -> Option<Package> {
     let name: Vec<u16> = family.encode_utf16().chain([0]).collect();
     let mut names = [ptr::null_mut(); 32];
     let mut count = names.len() as u32;
@@ -50,47 +73,107 @@ fn installed(family: &str, widget: bool) -> bool {
             data.as_mut_ptr(),
         ) != 0
         {
-            return false;
+            return None;
         }
-        names.iter().take(count as usize).any(|&p| {
-            if !widget {
-                return true;
-            }
-            let mut path = [0u16; 2048];
-            let mut len = path.len() as u32;
-            if GetPackagePathByFullName(p, &mut len, path.as_mut_ptr()) != 0 || len < 2 {
-                return false;
-            }
-            let root =
-                std::path::PathBuf::from(String::from_utf16_lossy(&path[..len as usize - 1]));
-            root.join(WIDGET).is_file() && root.join("BatteryHubWidget.v2").is_file()
-        })
+        names
+            .iter()
+            .take(count as usize)
+            .filter_map(|&p| {
+                let full = windows::core::PCWSTR(p).to_string().ok()?;
+                let mut path = [0u16; 2048];
+                let mut len = path.len() as u32;
+                if GetPackagePathByFullName(p, &mut len, path.as_mut_ptr()) != 0 || len < 2 {
+                    return None;
+                }
+                let root =
+                    std::path::PathBuf::from(String::from_utf16_lossy(&path[..len as usize - 1]));
+                Some(Package {
+                    full,
+                    strip: std::fs::read_to_string(root.join("AppxManifest.xml"))
+                        .is_ok_and(|xml| xml.contains(r#"Id="Strip""#)),
+                    ready: root.join(WIDGET).is_file()
+                        && root.join("BatteryHubWidget.v2").is_file(),
+                })
+            })
+            .max_by_key(|p| p.ready)
     }
 }
-pub(crate) fn manage(action: &str) -> Result<&'static str, String> {
-    let xbox = installed(XBOX, false);
-    let family = [STORE, LOCAL].into_iter().find(|f| installed(f, true));
-    let state = if !xbox {
-        "missing"
-    } else if family.is_none() {
-        "install"
-    } else {
-        "ready"
+
+fn store_url(product: &str) -> String {
+    format!("ms-windows-store://pdp/?ProductId={product}&mode=mini")
+}
+fn standalone(full: &str) -> bool {
+    let Some((name, publisher)) = STORE.split_once('_') else {
+        return false;
+    };
+    matches!(full.split('_').collect::<Vec<_>>().as_slice(),[n,v,"x64","",p]
+        if *n==name && *p==publisher && v.split('.').count()==4 && v.split('.').all(|part|part.parse::<u16>().is_ok()))
+}
+
+fn remove_widget(full: &str) -> Result<(), String> {
+    use windows::{Management::Deployment::PackageManager, core::HSTRING};
+    if !standalone(full) || installed(STORE).is_none_or(|p| p.full != full) {
+        return Err("unavailable".into());
+    }
+    let result = PackageManager::new()
+        .and_then(|manager| manager.RemovePackageAsync(&HSTRING::from(full)))
+        .and_then(|op| op.join())
+        .and_then(|result| result.ExtendedErrorCode())
+        .map_err(|_| "remove")?;
+    if result.is_err() || installed(STORE).is_some() {
+        return Err("remove".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn manage(action: &str) -> Result<WidgetState, String> {
+    // A version-bound confirmation cannot remove a newly updated package.
+    // Never accept a URL, package name, path or family from the renderer.
+    if action != "check" {
+        batteryhub::account::desktop_needs_elevation().map_err(|_| "account")?;
+        if !matches!(action, "open" | "open-strip") && super::super::super::game::fullscreen() {
+            return Err("playing".into());
+        }
+    }
+    let xbox = installed(XBOX).is_some();
+    let store = installed(STORE);
+    let local = installed(LOCAL);
+    let selected = store.as_ref().or(local.as_ref());
+    let ready = xbox && selected.is_some_and(|p| p.ready);
+    let state = WidgetState {
+        xbox,
+        strip: ready && selected.is_some_and(|p| p.strip),
+        ready,
+        version: selected.and_then(Package::version),
+        removable: store.as_ref().is_some_and(|p| standalone(&p.full)),
     };
     let uri = match action {
         "check" => return Ok(state),
-        "install" if !xbox => "ms-windows-store://pdp/?ProductId=9NZKPSTSNW4P".to_owned(),
-        "install" => "ms-windows-store://pdp/?ProductId=9NZNK4HHV1Z3".to_owned(),
-        "open" if state == "ready" => format!(
-            "ms-gamebar://launch/activate/{}_Widget_Batteries",
-            family.unwrap()
+        "xbox" if !xbox => store_url(XBOX_PRODUCT),
+        "install" if store.is_none() && xbox => store_url(PRODUCT),
+        "update" if store.is_some() => store_url(PRODUCT),
+        "open-strip" if state.strip => format!(
+            "ms-gamebar://launch/activate/{}_Widget_Strip",
+            if store.is_some() { STORE } else { LOCAL }
         ),
+        "open" if ready => format!(
+            "ms-gamebar://launch/activate/{}_Widget_Batteries",
+            if store.is_some() { STORE } else { LOCAL }
+        ),
+        action if action.starts_with("remove:") && state.removable => {
+            let package = store.ok_or("unavailable")?;
+            if package.version().as_deref() != action.strip_prefix("remove:") {
+                return Err("changed".into());
+            }
+            remove_widget(&package.full)?;
+            return manage("check");
+        }
         _ => return Err("unavailable".into()),
     };
     super::super::super::platform::open_page(&uri).map_err(|e| e.to_string())?;
     Ok(state)
 }
-fn channel(package: &str) -> Option<Vec<u16>> {
+fn channel(package: &str, suffix: &str) -> Option<Vec<u16>> {
     let family: Vec<u16> = package.encode_utf16().chain([0]).collect();
     let mut sid = ptr::null_mut();
     let mut path = [0u16; 512];
@@ -115,13 +198,25 @@ fn channel(package: &str) -> Option<Vec<u16>> {
     }
     let len = path.iter().position(|&x| x == 0)?;
     let mut name = path[..len].to_vec();
-    name.extend("\\BatteryHub.Hud.v2\0".encode_utf16());
+    name.extend(suffix.encode_utf16());
+    name.push(0);
     Some(name)
 }
 
-fn channels() -> &'static [Vec<u16>] {
-    static NAMES: OnceLock<Vec<Vec<u16>>> = OnceLock::new();
-    NAMES.get_or_init(|| [STORE, LOCAL].into_iter().filter_map(channel).collect())
+fn channels() -> &'static [Option<Vec<u16>>; 4] {
+    static NAMES: OnceLock<[Option<Vec<u16>>; 4]> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        [
+            channel(STORE, r"\BatteryHub.Hud.v2"),
+            channel(LOCAL, r"\BatteryHub.Hud.v2"),
+            channel(STORE, r"\BatteryHub.Strip.v1"),
+            channel(LOCAL, r"\BatteryHub.Strip.v1"),
+        ]
+    })
+}
+
+fn readers(strip: bool) -> std::ops::Range<usize> {
+    if strip { 2..4 } else { 0..2 }
 }
 struct View(MEMORY_MAPPED_VIEW_ADDRESS);
 impl Drop for View {
@@ -132,13 +227,33 @@ impl Drop for View {
         }
     }
 }
+pub(super) fn preview_geometry(strip: bool) -> Option<(u32, Bounds)> {
+    // SAFETY: both processes use the same wrapping system clock.
+    let now = unsafe { GetTickCount() };
+    readers(strip)
+        .filter_map(View::open)
+        .find(|v| v.alive(now) && matches!(v.get(13), 0 | 2 | 3))
+        .map(|v| v.geometry())
+}
+
 impl View {
+    fn geometry(&self) -> (u32, Bounds) {
+        let area = Bounds {
+            x: 0,
+            y: 0,
+            w: self.get(1).clamp(96, MAX_W as u32) as i32,
+            h: self.get(2).clamp(48, MAX_H as u32) as i32,
+        };
+        let dpi = self.get(3).clamp(96, 768);
+        (dpi, area)
+    }
+
     fn alive(&self, now: u32) -> bool {
         now.wrapping_sub(self.get(10)) <= 1800 && self.get(12) != 0
     }
 
     fn open(index: usize) -> Option<Self> {
-        let name = channels().get(index)?;
+        let name = channels().get(index)?.as_ref()?;
         // SAFETY: the NUL-terminated path comes from Windows. Only map
         // existing sections, and require our complete bounded capacity.
         unsafe {
@@ -194,6 +309,7 @@ pub(super) struct Route {
     pub pending: bool,
     pub connected: bool,
     pub positioning: bool,
+    pub click_through: Option<bool>,
 }
 fn locate(screens: &[Screen], key: u32) -> Option<usize> {
     if screens.len() == 1 {
@@ -212,110 +328,72 @@ fn locate(screens: &[Screen], key: u32) -> Option<usize> {
 
 #[derive(PartialEq, Eq)]
 struct Picture {
-    hud: Option<Frame>,
-    signal: Option<Frame>,
+    frame: Frame,
     size: (i32, i32),
-    bar: Bounds,
-    origin: (i32, i32),
+    bar: Option<Bounds>,
     alpha: u8,
     preview: bool,
 }
 impl Picture {
-    fn build(
+    fn strip(
         c: &GameOverlay,
-        tiles: &[Badge],
         level: Severity,
         area: Bounds,
         dpi: u32,
         preview: bool,
     ) -> Option<Self> {
-        let signal = Frame::signal(c, dpi, area, level);
-        let (dx, dy) = signal
-            .as_ref()
-            .map(|s| {
-                if matches!(c.edge_side.as_str(), "left" | "right") {
-                    (s.size.0 + 2, 0)
-                } else {
-                    (0, s.size.1 + 2)
-                }
-            })
-            .unwrap_or_default();
-        let usable = |w: i32, h: i32| Bounds {
-            x: 0,
-            y: 0,
-            w: w - dx,
-            h: h - dy,
+        let frame = Frame::signal(c, dpi, area, level)?;
+        let bar = Some(layout::place_signal(area, frame.size, c));
+        Some(Self {
+            frame,
+            size: (area.w, area.h),
+            bar,
+            alpha: 100,
+            preview,
+        })
+    }
+    fn hud(
+        c: &GameOverlay,
+        tiles: &[Badge],
+        area: Bounds,
+        dpi: u32,
+        preview: bool,
+    ) -> Option<Self> {
+        let mut hud = Frame::build(c, tiles, dpi, area, false);
+        let max = Bounds {
+            w: MAX_W,
+            h: MAX_H,
+            ..area
         };
-        let mut hud = Frame::build(c, tiles, dpi, usable(area.w, area.h), false);
         for density in [dpi, 96, 48] {
             if hud.as_ref().map_or(0, Frame::count) == tiles.len() {
                 break;
             }
-            let candidate = Frame::build(c, tiles, density, usable(MAX_W, MAX_H), false);
+            let candidate = Frame::build(c, tiles, density, max, false);
             if candidate.as_ref().map(Frame::count) > hud.as_ref().map(Frame::count) {
                 hud = candidate;
             }
         }
-        if hud.is_none() && signal.is_none() {
-            return None;
-        }
-        let (w, h) = hud.as_ref().map(|f| f.size).unwrap_or_default();
-        let (width, height) = if signal.is_some() {
-            (area.w.max(w + dx), area.h.max(h + dy))
-        } else {
-            (w, h)
-        };
-        let origin = (
-            (width - dx - w) / 2 + if c.edge_side == "left" { dx } else { 0 },
-            (height - dy - h) / 2 + if c.edge_side == "top" { dy } else { 0 },
-        );
-        let bar = signal
-            .as_ref()
-            .map(|s| {
-                layout::place_signal(
-                    Bounds {
-                        w: width,
-                        h: height,
-                        ..area
-                    },
-                    s.size,
-                    c,
-                )
-            })
-            .unwrap_or_default();
+        let frame = hud?;
         Some(Self {
-            hud,
-            signal,
-            size: (width, height),
-            bar,
-            origin,
+            size: frame.size,
+            frame,
+            bar: None,
             alpha: c.opacity,
             preview,
         })
     }
     fn draw(&self) -> Vec<u8> {
+        let bytes = self.frame.draw();
+        let Some(bar) = self.bar else { return bytes };
         let (w, h) = self.size;
-        if self.signal.is_none() {
-            return self.hud.as_ref().unwrap().draw();
-        }
         let mut out = vec![0; (w * h * 4) as usize];
-        let mut copy = |frame: &Frame, x: i32, y: i32, opacity: u8| {
-            let mut bytes = frame.draw();
-            if opacity < 100 {
-                for b in &mut bytes {
-                    *b = ((u16::from(*b) * u16::from(opacity) + 50) / 100) as u8;
-                }
-            }
-            for (i, row) in bytes.chunks_exact(frame.size.0 as usize * 4).enumerate() {
-                let at = ((y as usize + i) * w as usize + x as usize) * 4;
-                out[at..at + row.len()].copy_from_slice(row);
-            }
-        };
-        if let Some(f) = &self.hud {
-            copy(f, self.origin.0, self.origin.1, self.alpha);
-        }
-        if let Some(f) = &self.signal {
-            copy(f, self.bar.x, self.bar.y, 100);
+        for (i, row) in bytes
+            .chunks_exact(self.frame.size.0 as usize * 4)
+            .enumerate()
+        {
+            let at = ((bar.y as usize + i) * w as usize + bar.x as usize) * 4;
+            out[at..at + row.len()].copy_from_slice(row);
         }
         out
     }
@@ -334,11 +412,11 @@ impl Drop for Publisher {
 }
 pub(super) struct Output<'a> {
     pub config: &'a GameOverlay,
+    pub strip: bool,
     pub tiles: &'a [Badge],
     pub level: Severity,
     pub screens: &'a [Screen],
     pub selected: usize,
-    pub edges: &'a [usize],
 }
 impl Publisher {
     pub(super) fn clear(&mut self) {
@@ -355,13 +433,18 @@ impl Publisher {
         output: Output<'_>,
         preview: impl FnOnce() -> Vec<Badge>,
     ) -> Route {
-        if output.config.backend == "desktop" {
+        let backend = if output.strip {
+            &output.config.edge_backend
+        } else {
+            &output.config.backend
+        };
+        if backend != "gamebar" {
             self.clear();
             return Route::default();
         }
         // SAFETY: GetTickCount has no preconditions. Both processes use its wrapping clock.
         let now = unsafe { GetTickCount() };
-        for index in 0..channels().len() {
+        for index in readers(output.strip) {
             let Some(view) = View::open(index) else {
                 continue;
             };
@@ -386,45 +469,47 @@ impl Publisher {
     fn update(&mut self, v: &View, now: u32, out: Output<'_>, preview: Option<&[Badge]>) -> Route {
         let Output {
             config: c,
+            strip,
             tiles,
             level,
             screens,
             selected,
-            edges,
         } = out;
         let positioning = preview.is_some();
         let mut route = Route {
             connected: true,
+            click_through: match v.get(15) {
+                3 => Some(true),
+                5 => Some(false),
+                _ => None, // Legacy widgets report only image size.
+            },
             positioning,
             ..Route::default()
         };
         let actual = locate(screens, v.get(14));
-        // An explicit desktop target must not silently move to another screen.
-        // In Game Bar mode placement is owned by the pinned widget itself.
-        let widget_first = c.backend == "gamebar";
-        let hud_ok = widget_first || actual.map_or(c.monitor.is_empty(), |i| i == selected);
         let idx = actual.unwrap_or(selected);
-        let edge_ok = match c.edge_monitors.as_ref() {
-            None => hud_ok,
-            Some(ids) => {
-                actual.is_some_and(|i| edges.contains(&i))
-                    || (ids.is_empty() && actual.is_none() && widget_first)
-            }
-        };
-        let requested = preview.unwrap_or(if hud_ok { tiles } else { &[] });
-        let level = if edge_ok && !positioning {
-            level
+        let (dpi, area) = v.geometry();
+        // A placement guide only exists while the Game Bar editor is open.
+        // A pinned strip with no real warning has no pixels or battery data.
+        let frame = if strip {
+            let guide = positioning && (level == Severity::Normal || v.get(13) != 2);
+            Picture::strip(
+                c,
+                if guide { Severity::Low } else { level },
+                area,
+                dpi,
+                guide,
+            )
         } else {
-            Severity::Normal
+            let resident = v.get(13) == 2 && c.enabled && c.mode == "always" && !tiles.is_empty();
+            let requested = if resident {
+                tiles
+            } else {
+                preview.unwrap_or(tiles)
+            };
+            Picture::hud(c, requested, area, dpi, positioning && !resident)
         };
-        let area = Bounds {
-            x: 0,
-            y: 0,
-            w: v.get(1).clamp(96, MAX_W as u32) as i32,
-            h: v.get(2).clamp(48, MAX_H as u32) as i32,
-        };
-        let dpi = v.get(3).clamp(96, 768);
-        let Some(frame) = Picture::build(c, requested, level, area, dpi, positioning) else {
+        let Some(frame) = frame else {
             if self.last.take().is_some() || matches!(v.get(7), 1 | 3) {
                 v.clear();
             }
@@ -436,22 +521,17 @@ impl Publisher {
         let acknowledged = seq != 0
             && seq == self.sequence
             && v.get(11) == seq
-            && v.get(15) != 0
+            && matches!(v.get(15), 1 | 3 | 5)
             && v.get(13) == 3;
-        if !positioning
-            && acknowledged
-            && let Some(old) = &self.last
-            && !old.preview
-        {
-            if frame.hud.is_some() && old.hud.is_some() {
-                route.hud = Some(idx);
-                route.count = frame.hud.as_ref().map_or(0, Frame::count);
-            }
-            if frame.signal.is_some() && old.signal.is_some() {
+        if !positioning && same && acknowledged && !frame.preview {
+            if strip {
                 route.edge = Some(idx);
+            } else {
+                route.hud = Some(idx);
+                route.count = frame.frame.count();
             }
         }
-        route.pending = !positioning && !acknowledged && !same;
+        route.pending = !positioning && !same;
         if same {
             v.put(9, now);
             return route;
@@ -473,15 +553,8 @@ impl Publisher {
         }
         v.put(5, w as u32);
         v.put(6, h as u32);
-        v.put(7, if positioning { 3 } else { 1 });
-        v.put(
-            8,
-            if frame.signal.is_some() {
-                100
-            } else {
-                u32::from(c.opacity)
-            },
-        );
+        v.put(7, if frame.preview { 3 } else { 1 });
+        v.put(8, u32::from(frame.alpha));
         v.put(9, now);
         v.put(4, next);
         self.sequence = next;
@@ -541,11 +614,11 @@ mod tests {
     fn inputs<'a>(config: &'a GameOverlay, tiles: &'a [Badge]) -> Output<'a> {
         Output {
             config,
+            strip: false,
             tiles,
             level: Severity::Normal,
             screens: &[],
             selected: 0,
-            edges: &[],
         }
     }
     fn screen(id: &str, x: i32, dpi: u32) -> Screen {
@@ -600,7 +673,48 @@ mod tests {
         assert_eq!(v.get(7), 3);
     }
     #[test]
-    fn automatic_respects_monitor_while_pinned_override_keeps_other_signals() {
+    fn pinned_resident_keeps_pixels_when_game_bar_closes_or_focus_switches_screens() {
+        let screens = [screen("first", 0, 144), screen("second", -1920, 96)];
+        let v = view();
+        v.put(14, display_id("second"));
+        let mut publisher = Publisher::default();
+        let c = GameOverlay {
+            enabled: true,
+            backend: "gamebar".into(),
+            ..Default::default()
+        };
+        let tiles = [sample()];
+        let output = || Output {
+            screens: &screens,
+            selected: 0,
+            ..inputs(&c, &tiles)
+        };
+        v.put(13, 2);
+        assert!(
+            publisher
+                .update(&v, 100, output(), Some(&tiles))
+                .positioning
+        );
+        assert_eq!(v.get(7), 1);
+        let seq = v.get(4);
+        v.put(11, seq);
+        v.put(15, 1);
+        v.put(13, 3);
+        assert_eq!(publisher.update(&v, 200, output(), None).hud, Some(1));
+        assert_eq!(v.get(4), seq);
+        assert_eq!(v.get(9), 200);
+        for (value, expected) in [(1, None), (5, Some(false)), (3, Some(true))] {
+            v.put(15, value);
+            let route = publisher.update(&v, 250, output(), None);
+            assert_eq!(route.hud, Some(1));
+            assert_eq!(route.click_through, expected);
+        }
+        publisher.update(&v, 300, inputs(&c, &[]), None);
+        assert_eq!(v.get(7), 2);
+    }
+
+    #[test]
+    fn pinned_monitor_and_independent_signals() {
         let screens = [screen("left", -1920, 192), screen("right", 0, 96)];
         let v = view();
         v.put(14, display_id("LEFT"));
@@ -611,23 +725,54 @@ mod tests {
             ..Default::default()
         };
         let tiles = [sample()];
-        for backend in ["auto", "gamebar"] {
-            c.backend = backend.into();
-            let send = || Output {
-                config: &c,
+        c.backend = "gamebar".into();
+        c.edge_backend = "gamebar".into();
+        let hud = view();
+        hud.put(14, display_id("right"));
+        let mut hp = Publisher::default();
+        let hud_out = || Output {
+            screens: &screens,
+            ..inputs(&c, &tiles)
+        };
+        hp.update(&hud, 100, hud_out(), None);
+        let original = hud.get(4);
+        hud.put(11, original);
+        hud.put(15, 3);
+        for targets in [None, Some(vec![]), Some(vec!["right".into()])] {
+            let cfg = GameOverlay {
+                edge_monitors: targets,
+                ..c.clone()
+            };
+            let send = |level| Output {
+                config: &cfg,
+                strip: true,
                 tiles: &tiles,
-                level: Severity::Critical,
+                level,
                 screens: &screens,
                 selected: 1,
-                edges: &[0, 1],
             };
-            p.update(&v, 100, send(), None);
+            let first = p.update(&v, 100, send(Severity::Critical), None);
+            assert!(first.pending && first.edge.is_none());
             v.put(11, v.get(4));
-            v.put(15, 1);
-            let route = p.update(&v, 150, send(), None);
-            assert_eq!(route.hud, (backend == "gamebar").then_some(0));
-            assert_eq!(route.edge, Some(0));
+            v.put(15, 3);
+            let route = p.update(&v, 150, send(Severity::Critical), None);
+            assert_eq!((route.hud, route.edge), (None, Some(0)));
+            assert_eq!(v.get(8), 100);
+            assert_eq!(hp.update(&hud, 150, hud_out(), None).hud, Some(1));
+            assert_eq!(original, hud.get(4));
+            p.update(&v, 160, send(Severity::Normal), None);
+            assert_eq!(v.get(7), 2);
         }
+        v.put(13, 0);
+        let guide = || Output {
+            strip: true,
+            ..inputs(&c, &[])
+        };
+        p.update(&v, 170, guide(), Some(&[]));
+        assert_eq!(v.get(7), 3);
+        v.put(13, 3);
+        p.update(&v, 180, guide(), None);
+        assert_eq!(v.get(7), 2);
         assert_eq!(locate(&screens, 0), None);
         assert_eq!(locate(&screens[..1], 0), Some(0));
         assert_eq!(
@@ -652,17 +797,12 @@ mod tests {
                         ..Default::default()
                     };
                     let area = Bounds { x: 0, y: 0, w, h };
-                    let pic =
-                        Picture::build(&c, &tiles, Severity::Emergency, area, dpi, false).unwrap();
-                    assert!(pic.size.0 <= MAX_W && pic.size.1 <= MAX_H);
-                    let size = pic.hud.as_ref().unwrap().size;
-                    let rect = Bounds {
-                        x: pic.origin.0,
-                        y: pic.origin.1,
-                        w: size.0,
-                        h: size.1,
-                    };
-                    assert!(!rect.overlaps(pic.bar));
+                    let pic = Picture::strip(&c, Severity::Emergency, area, dpi, false).unwrap();
+                    let hud = Picture::hud(&c, &tiles, area, dpi, false).unwrap();
+                    assert!(hud.bar.is_none() && hud.frame.count() > 0);
+                    assert!(hud.size.0 <= MAX_W && hud.size.1 <= MAX_H);
+                    assert!(pic.bar.is_some() && pic.frame.count() == 0);
+                    assert_eq!(pic.size, (w, h));
                     let bytes = pic.draw();
                     assert_eq!(bytes.len(), (pic.size.0 * pic.size.1 * 4) as usize);
                     assert!(bytes.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
@@ -691,23 +831,40 @@ mod tests {
     #[test]
     fn profiles_and_widget_commands_are_closed_sets() {
         let legacy: GameOverlay = serde_json::from_str("{}").unwrap();
-        assert_eq!(legacy.backend, "auto");
+        assert_eq!(legacy.backend, "desktop");
+        let old: GameOverlay =
+            serde_json::from_str(r#"{"backend":"auto","enabled":true}"#).unwrap();
+        assert!(old.enabled);
+        assert_eq!(old.backend, "desktop");
         for backend in ["auto", "desktop", "gamebar", "other"] {
             let cfg = GameOverlay {
                 backend: backend.into(),
                 ..Default::default()
             };
-            assert_eq!(cfg.valid(), backend != "other");
+            assert_eq!(cfg.valid(), matches!(backend, "desktop" | "gamebar"));
         }
-        assert_eq!(channels().len(), 2);
+        assert_eq!(channels().len(), 4);
+        assert!(channels().iter().all(Option::is_some));
+        assert_ne!(channels()[0], channels()[2]);
         assert_ne!(channels()[0], channels()[1]);
+        assert!(standalone(
+            "BigTiger.BatteryHubGameBarWidget_1.1.1.0_x64__j8zxvp9c2gpvg"
+        ));
+        for wrong in [
+            "BigTiger.BatteryHubbyBigTiger_1.3.0.0_x64__j8zxvp9c2gpvg",
+            "BigTiger.BatteryHub.GameBar_1.1.0.0_x64__n8aefmf1hrkhg",
+            "BigTiger.BatteryHubGameBarWidget_1.1.1.0_x64__fake",
+        ] {
+            assert!(!standalone(wrong));
+        }
+        assert!(store_url(PRODUCT).contains("9PH2K2WKGSBD"));
         assert!(manage("untrusted").is_err());
     }
     #[test]
     #[ignore = "Reads this user's local Game Bar package registrations"]
     fn installed_widget() {
         let state = manage("check").unwrap();
-        println!("Game Bar registration: {state}");
-        assert_eq!(state, "ready");
+        println!("Game Bar registration: {state:?}");
+        assert!(state.ready);
     }
 }

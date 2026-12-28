@@ -249,9 +249,12 @@ pub(super) async fn preview_island(
 pub(super) async fn game_bar_widget(
     app: AppHandle,
     action: String,
-) -> Result<&'static str, String> {
-    let state = overlay::game_bar::manage(&action)?;
-    if action == "open" {
+) -> Result<overlay::game_bar::WidgetState, String> {
+    let open = matches!(action.as_str(), "open" | "open-strip");
+    let state = tauri::async_runtime::spawn_blocking(move || overlay::game_bar::manage(&action))
+        .await
+        .map_err(|_| "unavailable")??;
+    if open {
         app.state::<Bar>()
             .hud
             .opening
@@ -1050,7 +1053,7 @@ fn run(app: AppHandle) {
             let m = rt.guard();
             let s = &m.settings;
             let needed = s.game_mode == "auto"
-                || (s.game_overlay.enabled && s.game_overlay.backend != "desktop")
+                || s.game_overlay.watches_game_bar()
                 || s.island.enabled
                 || (s.shortcuts_enabled && s.shortcuts.configured())
                 || !desktop.entries.is_empty()

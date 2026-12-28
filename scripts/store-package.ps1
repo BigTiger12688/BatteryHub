@@ -48,6 +48,8 @@ try {
     })
     if (($languages | Sort-Object -Unique).Count -ne $languages.Count -or
         (Compare-Object $languages $installerLanguages -CaseSensitive)) { throw 'Check the UI and installer locales' }
+    # Use a concrete Windows language tag for the app's Latin Uzbek locale.
+    $languages = @($languages -replace '^uz$', 'uz-Latn-UZ')
     $resources = $manifest.Package.Resources
     $resources.RemoveAll()
     foreach ($language in $languages) {
@@ -75,7 +77,6 @@ try {
             $icon.Dispose()
         }
     }
-    & "$PSScriptRoot/store-widget.ps1" -Stage $stage.FullName -MakeAppx $tools.FullName
     $output = New-Item -ItemType Directory -Path 'dist/store' -Force
     $msix = Join-Path $output.FullName "BatteryHub-$storeVersion-x64.msix"
     & $tools.FullName pack /d $stage.FullName /p $msix /o /l
@@ -94,13 +95,10 @@ try {
     if ($packed.Package.Identity.Version -ne $storeVersion -or
         $packed.Package.Identity.Name -cne 'BigTiger.BatteryHubbyBigTiger' -or
         $packed.Package.Identity.Publisher -cne 'CN=58B631CD-0857-48C6-8421-18B89975C5C3' -or
-        @(Get-ChildItem $verify -Recurse -Filter '*.exe').Count -ne 2 -or
-        !(Test-Path (Join-Path $verify 'BatteryHubWidget.exe')) -or
-        (Get-Content -LiteralPath (Join-Path $verify 'BatteryHubWidget.v2') -Raw).Trim() -cne 'BatteryHub.Hud.v2' -or
-        @($packed.Package.Applications.Application).Count -ne 2 -or
+        @(Get-ChildItem $verify -Recurse -Filter '*.exe').Count -ne 1 -or
+        @($packed.Package.Applications.Application).Count -ne 1 -or
         !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='BatteryHub' and @Executable='BatteryHub.exe']//*[local-name()='StartupTask' and @TaskId='BatteryHubLogin' and @Enabled='false']") -or
-        !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='Widget' and @Executable='BatteryHubWidget.exe']/*[local-name()='VisualElements' and @AppListEntry='none']") -or
-        !$packed.SelectSingleNode("//*[local-name()='Application' and @Id='Widget']//*[local-name()='AppExtension' and @Id='Batteries' and @Name='microsoft.gameBarUIExtension']")) { throw 'Unexpected Store identity or payload' }
+        $packed.SelectSingleNode("//*[local-name()='AppExtension' and @Name='microsoft.gameBarUIExtension']")) { throw 'Unexpected Store identity or payload' }
     Get-FileHash -Algorithm SHA256 -LiteralPath $msix
     if ($env:GITHUB_OUTPUT) { "package=$msix" | Add-Content -LiteralPath $env:GITHUB_OUTPUT }
 } finally {

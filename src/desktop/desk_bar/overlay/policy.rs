@@ -30,6 +30,22 @@ pub(super) enum Content {
 }
 
 impl Policy {
+    pub fn switch_output(&mut self, old: &GameOverlay, next: &GameOverlay) {
+        let changed = old.backend != next.backend;
+        if changed {
+            self.reset_key();
+        }
+        // A queued desktop preview or drag must never replace a pinned HUD.
+        // A strip sample is valid on either output but stays on its original one.
+        if changed
+            || old.edge_backend != next.edge_backend
+            || (next.backend == "gamebar" && self.sample_edge.is_none())
+        {
+            self.manual = None;
+            self.sample_edge = None;
+        }
+    }
+
     pub fn reset_key(&mut self) {
         self.suppressed = false;
         self.peek = None;
@@ -143,8 +159,22 @@ impl Policy {
         }
     }
 
+    pub fn testing_strip(&self) -> bool {
+        self.testing() && self.sample_edge.is_some()
+    }
+
+    // Only a pinned Game Bar view can consume this outside a game.
+    // It must never enable a desktop window, warning, or keyboard binding.
+    pub fn persistent_widget(&self, c: &GameOverlay) -> bool {
+        c.enabled
+            && c.backend == "gamebar"
+            && c.mode == "always"
+            && !self.suppressed
+            && (!self.testing() || self.testing_strip())
+    }
+
     pub fn content(&self, c: &GameOverlay, active: bool) -> Content {
-        if self.testing() {
+        if self.testing() && !(c.backend == "gamebar" && self.testing_strip()) {
             return if self.sample_edge.is_some() {
                 Content::Edge
             } else {
@@ -164,6 +194,75 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_outputs_cancels_samples_and_drag_but_the_pin_accepts_its_own_strip_test() {
+        let mut p = Policy::default();
+        let desktop = GameOverlay::default();
+        let widget = GameOverlay {
+            backend: "gamebar".into(),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        for action in [
+            Action::Preview,
+            Action::Place,
+            Action::TestEdge(Severity::Low),
+        ] {
+            p.request(action, now);
+            p.switch_output(&desktop, &widget);
+            assert!(!p.testing());
+            p.request(action, now);
+            p.switch_output(&widget, &widget);
+            assert_eq!(p.testing(), matches!(action, Action::TestEdge(_)));
+            assert!(!p.editing());
+            p.switch_output(&widget, &desktop);
+            assert!(!p.testing());
+        }
+    }
+
+    #[test]
+    fn pin_outlives_game_detection_without_waking_the_desktop_overlay() {
+        let mut p = Policy::default();
+        let mut c = GameOverlay {
+            enabled: true,
+            edge: true,
+            ..Default::default()
+        };
+        {
+            c.backend = "gamebar".into();
+            assert!(p.persistent_widget(&c));
+            assert_eq!(p.content(&c, false), Content::Hide);
+            assert_eq!(
+                p.signal(&c, false, || panic!("desktop warning")),
+                Severity::Normal
+            );
+            p.key(&c, Instant::now());
+            assert!(!p.persistent_widget(&c));
+            p.reset_key();
+            p.request(Action::Preview, Instant::now());
+            assert!(!p.persistent_widget(&c));
+            p.request(Action::TestEdge(Severity::Low), Instant::now());
+            assert!(p.persistent_widget(&c));
+            assert_eq!(p.content(&c, true), Content::All);
+            assert_eq!(p.signal(&c, false, || panic!("manual")), Severity::Low);
+            assert!(p.expire(Instant::now() + Duration::from_secs(8)));
+            assert!(!p.testing_strip());
+            assert_eq!(
+                p.signal(&c, true, || Severity::Critical),
+                Severity::Critical
+            );
+            p.request(Action::Cancel, Instant::now());
+        }
+        c.mode = "shortcut".into();
+        assert!(!p.persistent_widget(&c));
+        c.mode = "always".into();
+        c.enabled = false;
+        assert!(!p.persistent_widget(&c));
+        c.enabled = true;
+        c.backend = "desktop".into();
+        assert!(!p.persistent_widget(&c));
+    }
+
     #[test]
     fn game_key_peeks_expire_and_never_resume_a_suppressed_window_by_accident() {
         let mut p = Policy::default();

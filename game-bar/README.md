@@ -2,20 +2,19 @@
 
 ## 赛前定位
 
-1. 启动 BatteryHub，在「游戏模式」中选择「自动切换」或「Xbox Game Bar」。点击「打开并定位」。若显示安装入口，请先安装 Xbox Game Bar 以及含小组件的 BatteryHub 商店版。
-2. 在桌面按 **Win + G**，打开 BatteryHub 小组件，拖到游戏所在的屏幕，调整大小并点图钉。预览使用已有读数。没有读数时显示 BatteryHub 占位标记。
-3. 收起游戏栏即可结束预览。游戏中由主程序控制显示时机、设备、样式、主题、低电指示与快捷键。Windows 保存小组件的位置和额外透明度。「试显 8 秒」和「拖动定位」只调整普通桌面浮窗。
-4. 自动模式优先遵守目标屏幕。选择 Xbox Game Bar 时以固定位置为准。小组件未固定或停止响应时恢复桌面浮窗。独占全屏可能遮挡桌面浮窗，具体兼容性取决于游戏、系统和游戏栏设置。
+安装版、便携版和商店版均可在「游戏模式」单独安装、更新或卸载 BatteryHub Game Bar Widget。启用游戏电量浮窗，选择「Xbox Game Bar」，点击「打开并定位」。按 Win + G，拖到目标屏幕并固定。选择「常驻」后，收起游戏栏仍会在桌面和游戏中显示所选设备的实时电量。没有有效读数时不显示电量。要让点击落到下方游戏，请在游戏栏顶部工具栏选择「启用单击浏览」，这会影响所有固定的小组件。桌面浮窗的位置单独保存。
+
+电量和低电指示条可独立选择输出方式。按 Win + G，分别固定 BatteryHub 和 BatteryHub Strip，把后者拖到屏幕边缘。具体边界由游戏栏决定。收起游戏栏后可以试显指示条。游戏期间隐藏电量不会关闭独立的低电提醒。桌面浮窗的多屏设置单独保留。需要普通桌面浮窗时，请手动切换显示方式。独占全屏可能遮挡桌面浮窗，具体兼容性取决于游戏、系统和游戏栏设置。
 
 ## Before playing
 
-In Game mode, choose automatic switching or Xbox Game Bar and open the widget. On the desktop press **Win + G**, select BatteryHub, resize and move it to the target monitor, then pin it. Existing readings are used for placement. A dash appears if none are available. Dismiss Game Bar to end the preview. The desktop display test and drag controls keep their own position.
+Installer, portable and Store users can install, update or remove BatteryHub Game Bar Widget separately in Game mode. Enable the battery overlay, select Xbox Game Bar, then open the widget. Press Win + G, drag the widget to your screen and pin it. In Always mode the pinned widget keeps showing available live readings on the desktop and in games after you dismiss Game Bar. Enable click-through on the Game Bar toolbar to pass clicks to the game. This affects all pinned widgets. The desktop overlay keeps its own position.
 
-Auto respects the selected monitor. Xbox Game Bar follows the pin. Desktop mode uses only the standard window. If the widget is unavailable, unpinned or stops acknowledging frames, the desktop overlay resumes. Some exclusive games can hide ordinary desktop windows. The widget mirrors the game HUD and can show a low battery strip inside its bounds. Game Bar controls placement and extra opacity.
+Xbox Game Bar follows the pin. Desktop mode uses only the standard window. Switch to Desktop manually to use the ordinary window instead. Some exclusive games can hide ordinary desktop windows. The package registers two independent widgets. Move and pin BatteryHub Strip separately near the edge allowed by Game Bar. Each widget has its own frame buffer, heartbeat and acknowledgement. Dismiss Game Bar to test it. During gameplay the strip can appear without the battery readings. Desktop monitor preferences are saved separately. Game Bar controls placement and extra opacity.
 
 ## Distribution
 
-The Store build combines the desktop app and the hidden widget in one x64 MSIX. Store updates and removal cover both. The installer and portable app can use the widget from that Store package. The installation link opens the **full BatteryHub Store app**. Only one desktop client needs to run. Removing the standalone client leaves the separately installed Store package intact. No automatic sideloading or changes to Game Bar settings are required.
+The widget has its own Microsoft Store identity and version. Removing it leaves BatteryHub, device profiles and history intact. See [Store automation](../store/README.md#xbox-game-bar). The desktop installer and the portable ZIP do not install it silently.
 
 The widget accepts premultiplied BGRA pixels and display metadata over shared memory in the current login session. It never queries hardware or reads game processes. The reader clears stale frames after three seconds. Closing Game Bar hides positioning frames even if the desktop process stops.
 
@@ -26,7 +25,7 @@ Use Windows developer mode, Xbox Game Bar, Visual Studio 2022 with UWP and .NET 
 ~~~powershell
 msbuild .\BatteryHubWidget.csproj /restore /t:Build /p:Configuration=Release /p:Platform=x64
 if ($LASTEXITCODE) { throw 'Build failed' }
-$pkg = Get-Item '.\AppPackages\BatteryHubWidget_1.1.0.0_x64_Test\BatteryHubWidget_1.1.0.0_x64.msix'
+$pkg = Get-Item '.\AppPackages\BatteryHubWidget_1.2.0.0_x64_Test\BatteryHubWidget_1.2.0.0_x64.msix'
 $layout = Join-Path $env:LOCALAPPDATA 'BatteryHubGameBarTest'
 if (Test-Path -LiteralPath $layout) { throw 'Choose an unused layout directory' }
 MakeAppx.exe unpack /p $pkg.FullName /d $layout
@@ -34,4 +33,4 @@ if ($LASTEXITCODE) { throw 'Unpack failed' }
 Add-AppxPackage -Register "$layout\AppxManifest.xml"
 ~~~
 
-The developer package uses a separate identity. Close and uninstall **BatteryHub Game Bar** before removing its registered folder. For Store packaging, use [the Store build script](../scripts/store-package.ps1) so the native widget and its resource index are built for the Store identity.
+The developer package uses a separate identity. Close and uninstall **BatteryHub Game Bar** before removing its registered folder. For Store packaging, use [the Store build script](../scripts/store-widget.ps1) so the native widget and its resource index are built for the Store identity.
