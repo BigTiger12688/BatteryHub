@@ -11,7 +11,7 @@ use batteryhub::{
     monitor::{BatteryIsland, Monitor, Settings, hardware_warning},
 };
 pub(crate) use layout::{Geometry, Hit, Placement};
-pub(crate) use paint::{Artwork, QuickList};
+pub(crate) use paint::Artwork;
 use std::cmp::Reverse;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

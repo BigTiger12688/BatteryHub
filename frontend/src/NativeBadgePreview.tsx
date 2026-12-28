@@ -18,7 +18,7 @@ export function badgeData(d: Device, settings: Settings) {
 }
 
 type Props = {
-  command: "preview_taskbar_icon" | "preview_game_overlay" | "preview_island" | "preview_quick_list"
+  command: "preview_taskbar_icon" | "preview_game_overlay" | "preview_island"
   args?: Record<string, unknown>
   data: unknown[]
 }
@@ -66,7 +66,7 @@ export function NativeBadgePreview({ command, args, data }: Props) {
         // Native bytes are physical pixels. Scale both axes via the canvas
         // aspect ratio even when the surrounding preview limits its width.
         const logicalWidth = width / devicePixelRatio
-        canvas.style.width = command === "preview_quick_list" ? "" : logicalWidth + "px"
+        canvas.style.width = logicalWidth + "px"
         canvas.style.setProperty("--preview-width", logicalWidth + "px")
         canvas.style.height = "auto"
         canvas.style.aspectRatio = width + " / " + height

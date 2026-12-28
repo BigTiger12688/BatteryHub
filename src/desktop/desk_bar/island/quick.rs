@@ -1,162 +1,292 @@
-//! A shortcut-owned overlay. RegisterHotKey delivers the start. Only while
-//! held do we check for release, and the HWND is destroyed before the next
-//! wait. It cannot activate itself or intercept game input.
-use super::super::{Runtime, shortcuts::DesktopKeys};
-use super::{Screen, Surface, absolute, screens, target};
-use crate::shell_tray::{dock::Badge, island::QuickList};
-use std::time::Instant;
+//! The shortcut worker owns the hold. A separate, passive host renders the
+//! same React tray list without taking over a pinned or hovered window.
+use super::super::{Bar, Bounds, Runtime, shortcuts::DesktopKeys};
+use super::{screens, target};
+use batteryhub::monitor::QuickView;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
-pub(in crate::desktop::desk_bar) fn preview(view: &QuickList, dpi: u32) -> Option<Vec<u8>> {
-    let dpi = dpi.clamp(96, 768);
-    let displays = screens::list(false);
-    let (width, height) = target(&displays, &view.config.monitor).map_or((1920, 1040), |s| {
-        let scaled = |v: i32| (i64::from(v) * i64::from(dpi) / i64::from(s.dpi.max(1))) as i32;
-        (scaled(s.work.w), scaled(s.work.h))
-    });
-    let (frame, bytes, _) = view.draw(dpi, width, height, 0)?;
-    Some(Badge::preview_pixels(frame.w, frame.h, &bytes))
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::desktop::desk_bar) struct Request {
+    ticket: u32,
+    work: Bounds,
+    dpi: u32,
+    config: QuickView,
+}
+
+impl Request {
+    fn placement(&self, width: u32, height: u32) -> Bounds {
+        let scale = |n: u32| {
+            (u64::from(n) * u64::from(self.dpi))
+                .div_ceil(96)
+                .min(i32::MAX as u64) as i32
+        };
+        let work = self.work;
+        let w = scale(width).clamp(1, work.w.max(1));
+        let h = scale(height).clamp(1, work.h.max(1));
+        let align = |space: i32, pos: u8| {
+            let pad = scale(12).min(space / 2);
+            pad + ((i64::from(space - 2 * pad) * i64::from(pos.min(100)) + 50) / 100) as i32
+        };
+        Bounds {
+            x: work.x + align(work.w - w, self.config.x),
+            y: work.y + align(work.h - h, self.config.y),
+            w,
+            h,
+        }
+    }
+}
+
+fn current(app: &AppHandle) -> Option<Request> {
+    app.state::<Bar>()
+        .quick
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub(in crate::desktop::desk_bar) fn viewport(app: &AppHandle) -> Option<serde_json::Value> {
+    let req = current(app)?;
+    let logical = |v: i32| (i64::from(v) * 96 / i64::from(req.dpi)).max(1);
+    Some(
+        serde_json::json!({"ticket":req.ticket, "width":logical(req.work.w), "height":logical(req.work.h)}),
+    )
+}
+
+// Move before sizing: WM_DPICHANGED can replace the first suggested rectangle.
+fn place(hwnd: HWND, rect: Bounds, valid: impl Fn() -> bool) {
+    // SAFETY: the caller borrows the host on its owner thread. Neither move
+    // activates the window. A late response cannot show a released hold.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            rect.x,
+            rect.y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE,
+        );
+        if valid() {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
+pub(in crate::desktop::desk_bar) fn present(
+    window: &WebviewWindow,
+    ticket: u32,
+    width: u32,
+    height: u32,
+) {
+    let app = window.app_handle();
+    let Some(req) = current(app).filter(|r| r.ticket == ticket) else {
+        return;
+    };
+    if let Ok(handle) = window.hwnd() {
+        place(handle.0 as HWND, req.placement(width, height), || {
+            current(app).is_some_and(|r| r.ticket == ticket)
+        });
+    }
+}
+
+fn host(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(window) = app.get_webview_window("quick") {
+        return Some(window);
+    }
+    let window =
+        WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("index.html#quick".into()))
+            .title("BatteryHub")
+            .inner_size(344., 116.)
+            .decorations(false)
+            .resizable(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .focused(false)
+            .focusable(false)
+            .build()
+            .ok()?;
+    // Never display a host that could absorb clicks from the foreground game.
+    if window.set_ignore_cursor_events(true).is_err() {
+        let _ = window.destroy();
+        return None;
+    }
+    Some(window)
 }
 
 #[derive(Default)]
 pub(in crate::desktop::desk_bar) struct QuickOverlay {
-    started: Option<Instant>,
-    view: Option<QuickList>,
-    screen: Option<Screen>,
-    surface: Option<Surface>,
-    pages: usize,
-    page: usize,
+    bound: bool,
+    held: bool,
+    ticket: u32,
     dirty: bool,
+    screen: Option<super::Screen>,
 }
 
 impl QuickOverlay {
     pub fn display_changed(&mut self) {
         self.screen = None;
-        // A mode switch can move the real HWND even if the same work area
-        // comes back. Keep the current hold, but reapply its position.
-        if let Some(surface) = &mut self.surface {
-            surface.rect = Default::default();
-        }
+        self.dirty = true;
     }
 
-    pub fn release(&mut self) {
-        if self.started.is_some() {
-            *self = Self::default();
-        }
-    }
-
-    pub fn check_release(&mut self, keys: &DesktopKeys) {
-        if self.started.is_some() && !keys.quick_down() {
-            self.release()
-        }
-    }
-
-    fn restore_layer(&self) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        if let Some(surface) = &self.surface
-            && let raised = super::super::LAST_RAISED.replace(std::ptr::null_mut())
-            && !raised.is_null()
-            && raised != surface.handle
-        {
-            // SAFETY: the held list belongs to this GUI thread. Do not move,
-            // activate, rasterize, or change the input mode of the window.
-            unsafe {
-                SetWindowPos(
-                    surface.handle,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
-                );
+    fn release(&mut self, app: &AppHandle) {
+        self.held = false;
+        self.screen = None;
+        *app.state::<Bar>()
+            .quick
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window("quick") {
+                // The host is shown directly with SWP_NOACTIVATE. Tao can still
+                // consider it hidden, so pair that native show with a native hide.
+                if current(&handle).is_none()
+                    && let Ok(hwnd) = window.hwnd()
+                {
+                    // SAFETY: hide our own non-activating host on its UI thread.
+                    unsafe { ShowWindow(hwnd.0 as HWND, SW_HIDE) };
+                }
+                let _ = window.emit_to("quick", "quick-change", ());
             }
+        });
+    }
+
+    pub fn check_release(&mut self, app: &AppHandle, keys: &DesktopKeys) {
+        if self.held && !keys.quick_down() {
+            self.release(app)
         }
     }
 
-    fn paint(&mut self, held: impl Fn() -> bool) -> bool {
-        let (Some(view), Some(screen)) = (&self.view, &self.screen) else {
-            return false;
+    fn publish(&mut self, app: &AppHandle, keys: &DesktopKeys) -> bool {
+        let config = {
+            let rt = app.state::<Runtime>();
+            let Ok(m) = rt.monitor.try_lock() else {
+                return false;
+            };
+            m.settings.quick_view.clone()
         };
-        let work = screen.work;
-        let Some((frame, bytes, pages)) = view.draw(screen.dpi, work.w, work.h, self.page) else {
-            return false;
+        let previous = current(app);
+        if self.screen.is_none()
+            || previous
+                .as_ref()
+                .is_none_or(|r| r.config.monitor != config.monitor)
+        {
+            self.screen = target(&screens::list(false), &config.monitor).cloned();
+        }
+        let Some(screen) = &self.screen else {
+            self.release(app);
+            return true;
         };
-        self.pages = pages;
-        // Release may have happened during monitor enumeration or rasterization.
-        // Do not flash the list after a very short tap.
-        if !held() {
-            return false;
+        if !keys.quick_down() {
+            self.release(app);
+            return true;
         }
-        if self.surface.is_none() {
-            self.surface = Surface::new(true)
+        let req = Request {
+            ticket: self.ticket.wrapping_add(1),
+            work: screen.work,
+            dpi: screen.dpi.max(1),
+            config,
+        };
+        if !self.dirty
+            && previous
+                .as_ref()
+                .is_some_and(|r| r.work == req.work && r.dpi == req.dpi && r.config == req.config)
+        {
+            return true;
         }
-        self.surface
-            .as_mut()
-            .is_some_and(|s| s.present(absolute(work, frame), Some(&bytes), 100))
+        self.ticket = req.ticket;
+        *app.state::<Bar>()
+            .quick
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(req);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if current(&handle).is_some()
+                && let Some(window) = host(&handle)
+            {
+                let _ = window.emit_to("quick", "quick-change", ());
+            }
+        });
+        true
     }
 
-    pub fn tick(&mut self, rt: &Runtime, keys: &DesktopKeys, notified: bool, pressed: bool) -> u32 {
-        if pressed && self.started.is_none() {
-            self.started = Some(Instant::now());
+    pub fn tick(
+        &mut self,
+        app: &AppHandle,
+        keys: &DesktopKeys,
+        notified: bool,
+        pressed: bool,
+    ) -> u32 {
+        self.check_release(app, keys);
+        let bound = keys.quick_bound();
+        if self.bound != bound {
+            self.bound = bound;
+            // Only the explicitly enabled shortcut needs a warm webview.
+            // No snapshots, listeners for readings or timers run while hidden.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if bound {
+                    host(&handle);
+                } else if let Some(window) = handle.get_webview_window("quick") {
+                    let _ = window.destroy();
+                }
+            });
+        }
+        if pressed && !self.held && keys.quick_down() {
+            self.held = true;
             self.dirty = true;
         }
-        self.check_release(keys);
-        let Some(started) = self.started else {
+        if !self.held {
             return u32::MAX;
-        };
-        let mut redraw = self.surface.is_none();
+        }
         if self.dirty || notified {
-            let Ok(m) = rt.monitor.try_lock() else {
-                self.dirty = true;
-                return 8;
-            };
-            let next = QuickList::capture(&m, &super::super::super::language(&m.settings));
-            drop(m);
-            self.dirty = false;
-            if self.view.as_ref() != Some(&next) {
-                if self
-                    .view
-                    .as_ref()
-                    .is_none_or(|v| v.config.monitor != next.config.monitor)
+            self.dirty = !self.publish(app, keys)
+        }
+        if !super::super::LAST_RAISED
+            .replace(std::ptr::null_mut())
+            .is_null()
+        {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window("quick")
+                    && let Ok(hwnd) = window.hwnd()
                 {
-                    self.screen = None;
+                    // SAFETY: only restore Z order, never show a hidden window.
+                    unsafe {
+                        SetWindowPos(
+                            hwnd.0 as HWND,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE,
+                        );
+                    }
                 }
-                self.view = Some(next);
-                redraw = true;
-            }
+            });
         }
-        if self.screen.is_none() {
-            let monitors = screens::list(false);
-            self.screen = self
-                .view
-                .as_ref()
-                .and_then(|v| target(&monitors, &v.config.monitor))
-                .cloned();
-            redraw = true;
-        }
-        let page = ((started.elapsed().as_secs() / 5) as usize) % self.pages.max(1);
-        if page != self.page {
-            self.page = page;
-            redraw = true;
-        }
-        if redraw && !self.paint(|| keys.quick_down()) {
-            self.release();
-            return u32::MAX;
-        }
-        self.restore_layer();
         8
     }
 }
 
-// Run only on the test's private desktop, never on the interactive desktop.
+// Use an isolated passive surface to exercise the real Windows placement path.
 #[cfg(test)]
 pub(super) fn verify_quick_window() {
-    use super::Bounds;
-    use batteryhub::monitor::Monitor;
-    use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
-    let mut m = Monitor::default();
-    m.devices = batteryhub::demo();
-    // SAFETY: no parameters, captures only a handle for a focus assertion.
+    use windows_sys::Win32::Foundation::RECT;
+    // SAFETY: only query foreground state on the isolated test desktop.
     let before = unsafe { GetForegroundWindow() };
     for (dpi, x, y, w, h) in [
         (96, 0, 0, 1920, 1040),
@@ -165,108 +295,127 @@ pub(super) fn verify_quick_window() {
         (216, 0, -1440, 2560, 1440),
     ] {
         let work = Bounds { x, y, w, h };
-        let screen = Screen {
-            id: "qa".into(),
-            name: "qa".into(),
-            primary: true,
-            area: work,
-            work,
-            dpi,
-            host: None,
-        };
-        let mut ctrl = QuickOverlay {
-            started: Some(Instant::now()),
-            screen: Some(screen.clone()),
-            ..Default::default()
-        };
-        let positions = [0, 50, 100]
-            .into_iter()
-            .flat_map(|x| [0, 50, 100].map(|y| (x, y)))
-            .chain([(8, 93), (49, 1)]);
-        for (x, y) in positions {
-            m.settings.quick_view.x = x;
-            m.settings.quick_view.y = y;
-            ctrl.view = Some(QuickList::capture(&m, "en"));
-            assert!(ctrl.paint(|| true));
-            let s = ctrl.surface.as_ref().unwrap();
-            let rect = s.rect;
+        let window = super::Surface::new(true).unwrap();
+        for (x, y) in [(0, 100), (100, 0), (50, 50), (63, 25)] {
+            let req = Request {
+                ticket: 1,
+                dpi,
+                work,
+                config: QuickView {
+                    x,
+                    y,
+                    ..Default::default()
+                },
+            };
+            let rect = req.placement(344, 302);
             assert!(
                 rect.x >= work.x
                     && rect.y >= work.y
-                    && rect.x + rect.w <= work.x + work.w
-                    && rect.y + rect.h <= work.y + work.h
+                    && rect.x + rect.w <= work.x + w
+                    && rect.y + rect.h <= work.y + h
             );
             if x == 50 {
-                assert!((2 * (rect.x - work.x) + rect.w - work.w).abs() <= 1)
+                assert!((2 * (rect.x - work.x) + rect.w - w).abs() <= 1)
             }
             if y == 50 {
-                assert!((2 * (rect.y - work.y) + rect.h - work.h).abs() <= 1)
+                assert!((2 * (rect.y - work.y) + rect.h - h).abs() <= 1)
             }
-            // SAFETY: s is our own live layered window on this thread.
+            place(window.handle, rect, || false);
+            // SAFETY: the isolated window belongs to this thread.
+            unsafe { assert_eq!(IsWindowVisible(window.handle), 0) }
+            place(window.handle, rect, || true);
+            let mut actual = RECT::default();
+            // SAFETY: test-only queries and hide on the same window.
             unsafe {
-                let mut bounds = RECT::default();
-                assert_ne!(GetWindowRect(s.handle, &mut bounds), 0);
-                assert_eq!(Bounds::from(bounds), rect);
+                assert_ne!(GetWindowRect(window.handle, &mut actual), 0);
+                assert_eq!(Bounds::from(actual), rect);
                 assert_eq!(
-                    SendMessageW(s.handle, WM_NCHITTEST, 0, 0),
+                    SendMessageW(window.handle, WM_NCHITTEST, 0, 0),
                     HTTRANSPARENT as isize
                 );
-                assert_eq!(
-                    SendMessageW(s.handle, WM_MOUSEACTIVATE, 0, 0),
-                    MA_NOACTIVATE as isize
-                );
                 assert_eq!(GetForegroundWindow(), before);
+                ShowWindow(window.handle, SW_HIDE);
             }
         }
-        let hwnd = ctrl.surface.as_ref().unwrap().handle;
-        let expected = ctrl.surface.as_ref().unwrap().rect;
-        assert_eq!(super::super::LAST_RAISED.get(), hwnd);
-        ctrl.restore_layer();
-        let mut island = Surface::new(false).unwrap();
-        let pixels = vec![255; (expected.w * expected.h * 4) as usize];
-        assert!(island.present(expected, Some(&pixels), 100));
-        // SAFETY: both real windows are on the isolated test desktop.
-        unsafe {
-            assert_eq!(GetWindow(hwnd, GW_HWNDPREV), island.handle);
-            ctrl.restore_layer();
-            assert_eq!(GetWindow(island.handle, GW_HWNDPREV), hwnd);
-            assert_eq!(GetForegroundWindow(), before);
-            assert!(super::super::LAST_RAISED.get().is_null());
-            assert!(island.present(expected, None, 100));
-            assert!(super::super::LAST_RAISED.get().is_null());
-        }
-        drop(island);
-        // SAFETY: only relocate this test's window on its isolated desktop.
-        unsafe {
-            assert_ne!(
-                SetWindowPos(
-                    hwnd,
-                    std::ptr::null_mut(),
-                    x + 5,
-                    y + 5,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-                ),
-                0
-            );
-        }
-        ctrl.display_changed();
-        assert!(ctrl.started.is_some() && ctrl.screen.is_none());
-        ctrl.screen = Some(screen.clone());
-        assert!(ctrl.paint(|| true));
-        let mut actual = RECT::default();
-        // SAFETY: query our own window after the display refresh.
-        assert_ne!(unsafe { GetWindowRect(hwnd, &mut actual) }, 0);
-        assert_eq!(Bounds::from(actual), expected);
-        assert_eq!(unsafe { GetForegroundWindow() }, before);
-        ctrl.check_release(&DesktopKeys::default());
-        assert!(ctrl.started.is_none() && ctrl.surface.is_none());
-        // SAFETY: Windows validates a handle to a window we just dropped.
-        assert_eq!(unsafe { IsWindow(hwnd) }, 0);
-        ctrl.view = Some(QuickList::capture(&m, "en"));
-        ctrl.screen = Some(screen);
-        assert!(!ctrl.paint(|| false));
-        assert!(ctrl.surface.is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "briefly shows the actual passive WebView2 shortcut with demo devices"]
+fn quick_webview_roundtrip() {
+    use crate::desktop::{self, desk_bar};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    let monitor = batteryhub::monitor::Monitor::open(true);
+    let app = desktop::desktop_builder()
+        .any_thread()
+        .manage(desktop::desktop_runtime(monitor, false))
+        .manage(Bar::default())
+        .invoke_handler(tauri::generate_handler![
+            desktop::snapshot,
+            desk_bar::quick_viewport,
+            desk_bar::quick_ready
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let window = host(&handle).expect("create passive quick host");
+            thread::spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut overlay = QuickOverlay::default();
+                    let hwnd = window.hwnd().unwrap().0 as HWND;
+                    let wait = |visible: bool| {
+                        let start = Instant::now();
+                        // SAFETY: inspect this test's top level window only.
+                        while unsafe { IsWindowVisible(hwnd) != 0 } != visible {
+                            assert!(
+                                start.elapsed() < Duration::from_secs(10),
+                                "visibility did not reach {visible}"
+                            );
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                    };
+                    wait(false);
+                    let displays = screens::list(false);
+                    let screen = target(&displays, "").unwrap();
+                    for ticket in 1..=2 {
+                        let start = Instant::now();
+                        *handle.state::<Bar>().quick.lock().unwrap() = Some(Request {
+                            ticket,
+                            work: screen.work,
+                            dpi: screen.dpi,
+                            config: QuickView::default(),
+                        });
+                        window.emit_to("quick", "quick-change", ()).unwrap();
+                        wait(true);
+                        // SAFETY: read only window attributes and focus.
+                        unsafe {
+                            assert_ne!(GetForegroundWindow(), hwnd);
+                            assert_ne!(
+                                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT,
+                                0
+                            );
+                        }
+                        let size = window.inner_size().unwrap();
+                        eprintln!(
+                            "quick {ticket} visible in {:?}, size {size:?}",
+                            start.elapsed()
+                        );
+                        assert!(size.height > 116);
+                        overlay.release(&handle);
+                        wait(false);
+                        // A late frame from the previous press must be ignored.
+                        present(&window, ticket, 344, 116);
+                        wait(false);
+                    }
+                }));
+                handle.exit(i32::from(result.is_err()));
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .unwrap();
+    assert_eq!(app.run_return(|_, _| {}), 0);
 }

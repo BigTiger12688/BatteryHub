@@ -9,10 +9,10 @@ async function start() {
     document.body.classList.add("popup")
     const { AlertWindow } = await import("./BatteryAlert")
     root.render(<AlertWindow />)
-  } else if (location.hash === "#hover") {
+  } else if (location.hash === "#hover" || location.hash === "#quick") {
     document.body.classList.add("popup")
     const { TrayPreview } = await import("./TrayPreview")
-    root.render(<TrayPreview />)
+    root.render(<TrayPreview quick={location.hash === "#quick"} />)
   } else {
     const { Shell } = await import("./Shell")
     root.render(<Shell />)

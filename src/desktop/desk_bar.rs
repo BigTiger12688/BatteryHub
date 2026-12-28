@@ -43,6 +43,7 @@ thread_local! {
 #[derive(Default)]
 pub(super) struct Bar {
     hud: overlay::Shared,
+    quick: Mutex<Option<island::quick::Request>>,
     shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
     island_notice: Mutex<Option<(Instant, u8, super::battery_alerts::Notice)>>,
     thread: AtomicU32,
@@ -201,6 +202,8 @@ pub(super) fn taskbars() -> Vec<serde_json::Value> {
                 "left": s.area.x,
                 "top": s.area.y,
                 "dpi": s.dpi,
+                "workWidth": s.work.w,
+                "workHeight": s.work.h,
                 "width": s.area.w,
                 "height": s.area.h
             })
@@ -209,19 +212,18 @@ pub(super) fn taskbars() -> Vec<serde_json::Value> {
 }
 
 #[tauri::command]
-pub(super) async fn preview_quick_list(
-    state: tauri::State<'_, Runtime>,
-    dpi: u32,
-) -> Result<tauri::ipc::Response, String> {
-    let view = {
-        let m = state.guard();
-        crate::shell_tray::island::QuickList::capture(&m, &super::language(&m.settings))
-    };
-    let data = tauri::async_runtime::spawn_blocking(move || island::quick::preview(&view, dpi))
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("图标预览失败")?;
-    Ok(tauri::ipc::Response::new(data))
+pub(super) fn quick_viewport(window: tauri::WebviewWindow) -> Option<serde_json::Value> {
+    if window.label() != "quick" {
+        return None;
+    }
+    island::quick::viewport(window.app_handle())
+}
+
+#[tauri::command]
+pub(super) fn quick_ready(window: tauri::WebviewWindow, ticket: u32, width: u32, height: u32) {
+    if window.label() == "quick" {
+        island::quick::present(&window, ticket, width, height);
+    }
 }
 
 #[tauri::command]
@@ -893,7 +895,7 @@ fn run(app: AppHandle) {
     let mut last: Option<Instant> = None;
     while !rt.stopped.load(Ordering::Acquire) {
         let mut notified = false;
-        quick.check_release(&keys);
+        quick.check_release(&app, &keys);
         let mut topology = false;
         let mut metrics = false;
         let mut switched = false;
@@ -1023,7 +1025,7 @@ fn run(app: AppHandle) {
         };
         // A held shortcut is the user's explicit request. Restore its layer
         // last, after the game HUD, island and badges have moved.
-        let quick_delay = quick.tick(&rt, &keys, notified, action == Some("quick"));
+        let quick_delay = quick.tick(&app, &keys, notified, action == Some("quick"));
         if notified || testing != hud.testing() || !foreground.initialized() {
             let m = rt.guard();
             let s = &m.settings;

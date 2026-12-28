@@ -294,7 +294,7 @@ pub(super) async fn import_design_assets(
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         restore(&json, references(media.clone())?, &window.state::<Store>())?;
-        card_media::notify_hover(&window, &media);
+        card_media::notify_popups(&window, &media);
         Ok::<_, String>(())
     })
     .await

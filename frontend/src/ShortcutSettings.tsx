@@ -4,7 +4,8 @@ import { BatteryMedium, Gamepad2, Keyboard, PanelsTopLeft } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { call, type DesktopKey, type QuickView, type Settings, type Snapshot } from "./model"
 import { AnchorPicker, freeShortcut, MonitorPicker, ShortcutControl, shortcutInUse, SliderControl } from "./GameOverlaySettings"
-import { NativeBadgePreview } from "./NativeBadgePreview"
+import { Hover } from "./Devices"
+import { matches } from "./displayLayout"
 import { usePendingAppearance } from "./usePendingAppearance"
 import { useDisplays } from "./DisplayPlacement"
 import "./quick-view.css"
@@ -29,7 +30,7 @@ type Props = {
 
 function ListOptions({snap,save}:Props) {
   const s=snap.settings
-  const displays=useDisplays()
+  const displays=useDisplays() ?? []
   const defaults=useMemo<QuickView>(()=>({monitor:"",x:50,y:50,scale:100,show_offline:true,...s.quick_view}),[s.quick_view])
   const [v,stage]=usePendingAppearance(defaults,true)
   const [error,fail]=useState("")
@@ -38,9 +39,8 @@ function ListOptions({snap,save}:Props) {
     const undo=stage(quick_view)
     void save({quick_view}).catch(e=>{undo();fail(localizeMessage(e))})
   }
-  const readings=snap.devices.filter(d=>!d.pref.hidden && (v.show_offline || d.connected)).map(d=>
-    [d.key,d.title,d.icon,d.kind,d.live,d.level,d.connected,d.asleep,d.charging,d.percent,d.full,
-      d.reportedFull,d.inferredFull,d.hardwareLow,d.pref.display_icon,d.pref.levels,d.batteries])
+  const screen=displays.find(d=>d.available && matches(d,v.monitor)) ?? displays.find(d=>d.primary) ?? displays[0]
+  const logical=(px:number)=>Math.floor(px*96/(screen?.dpi || 96))
   return <div className="quick-placement">
     <div className="game-field">
       <strong>{t("浮窗位置")}</strong>
@@ -65,8 +65,10 @@ function ListOptions({snap,save}:Props) {
       <strong>{t("预览")}</strong>
       <div className="quick-preview" dir="ltr">
         <div style={{left:v.x+"%",top:v.y+"%",transform:"translate(-"+v.x+"%,-"+v.y+"%)"}}>
-          <NativeBadgePreview command="preview_quick_list"
-            data={[s.quick_view,readings,s.language,s.levels,s.dark,s.theme_dark,s.theme_light,displays]} />
+          <Hover snap={{...snap,settings:{...s,quick_view:v}}} quick={{
+            width:logical(screen?.workWidth ?? screen?.width ?? 1920),
+            height:logical(screen?.workHeight ?? screen?.height ?? 1080),
+          }} />
         </div>
       </div>
     </div>

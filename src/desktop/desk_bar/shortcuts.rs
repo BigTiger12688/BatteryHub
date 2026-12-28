@@ -204,6 +204,14 @@ impl DesktopKeys {
 
     // Check only this already-activated chord, never idle key state. The
     // first released modifier ends the momentary window just like the key.
+    pub fn quick_bound(&self) -> bool {
+        self.config.as_ref().is_some_and(|c| {
+            self.keys
+                .iter()
+                .zip(c.entries())
+                .any(|(key, (action, _))| action == "quick" && key.bound())
+        })
+    }
     pub fn quick_down(&self) -> bool {
         self.config.as_ref().is_some_and(|c| {
             self.keys

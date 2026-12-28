@@ -1,3 +1,4 @@
+import { QuickFrame, type QuickBox } from "./QuickFrame"
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
@@ -653,13 +654,15 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
   )
 })
 
-export function Hover({ snap }: { snap: Snapshot }) {
+export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
   const { pinned, hover_percent, hover_locked } = snap.settings
   const pixel = useContext(PixelContext)
-  const focused = !pinned && snap.hoverKey
+  const focused = !quick && !pinned && snap.hoverKey
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
   const list = snap.devices
-    .filter(d => iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
+    .filter(d => quick
+      ? !d.pref.hidden && (snap.settings.quick_view?.show_offline !== false || d.connected)
+      : iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
     .map(d => ({ d, design: displayDesign(layouts, focused ? "hover" : "tray", d, snap.settings, pixel) }))
   const first = list[0]
   if (focused && first?.design?.width) {
@@ -679,13 +682,58 @@ export function Hover({ snap }: { snap: Snapshot }) {
       </section>
     )
   }
+  const title = <>
+    <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
+    <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region={quick || hover_locked ? undefined : true}>
+      {focused ? t("设备详情") : "BatteryHub"}
+    </strong>
+  </>
+  const rows = list.map(({ d, design }) => design ? (
+    <div className="studio-list" key={d.key} data-hover-key={focused ? d.key : undefined}>
+      <CustomTile d={d} target={focused ? "hover" : "tray"} settings={snap.settings} design={design} updated={snap.updated}
+        open={key => void action("inspect", { key })} />
+    </div>
+  ) : (
+    <button
+      key={d.key}
+      className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}
+      onClick={() => void action("inspect", { key: d.key })}
+    >
+      <SymbolIcon d={d} small />
+      <span className="min-w-0 flex-1 flex flex-col gap-1">
+        <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
+        <span className="text-xs text-muted truncate">
+          {d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
+            <>
+              <Cells d={d} percent={hover_percent} compact />
+              {snap.settings.record && snap.settings.hover_runtime &&
+                <RuntimeEstimate d={d} part={cellName(d.forecast?.part ?? "", d.kind)} />}
+            </>
+          ) : (
+            <span className="runtime-line">
+              <span className="truncate" title={lastReadingTime(d)}>
+                {[hover_percent ? statusBesideReading(d, deviceLevels(d, snap.settings), true)
+                  : status(d, deviceLevels(d, snap.settings), true), age(d, "narrow")].filter(Boolean).join(" · ")}
+              </span>
+              {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
+            </span>
+          )}
+        </span>
+      </span>
+      <MiniReading d={d} show={hover_percent} />
+    </button>
+  ))
+  const empty = (
+    <div className="text-center text-sm text-muted p-4">
+      {snap.polling ? t("正在扫描设备…") : t("未找到设备")}
+    </div>
+  )
+  if (quick) return <QuickFrame box={quick} scale={snap.settings.quick_view?.scale ?? 100}
+    title={title} rows={rows} heights={list.map(({design}) => design ? design.height + 8 : 62)} empty={empty} />
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region={hover_locked ? undefined : true}>
-        <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
-        <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region={hover_locked ? undefined : true}>
-          {focused ? t("设备详情") : "BatteryHub"}
-        </strong>
+        {title}
         <Button
           size="sm"
           variant="ghost"
@@ -707,47 +755,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
       </header>
       <div className="hover-list"
         key={!pinned ? list[0]?.d.key : undefined}>
-        {list.length ? (
-          list.map(({ d, design }) => design ? (
-            <div className="studio-list" key={d.key} data-hover-key={focused ? d.key : undefined}>
-              <CustomTile d={d} target={focused ? "hover" : "tray"} settings={snap.settings} design={design} updated={snap.updated}
-                open={key => void action("inspect", { key })} />
-            </div>
-          ) : (
-            <button
-              key={d.key}
-              className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}
-              onClick={() => void action("inspect", { key: d.key })}
-            >
-              <SymbolIcon d={d} small />
-              <span className="min-w-0 flex-1 flex flex-col gap-1">
-                <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
-                <span className="text-xs text-muted truncate">
-                  {d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
-                    <>
-                      <Cells d={d} percent={hover_percent} compact />
-                      {snap.settings.record && snap.settings.hover_runtime &&
-                        <RuntimeEstimate d={d} part={cellName(d.forecast?.part ?? "", d.kind)} />}
-                    </>
-                  ) : (
-                    <span className="runtime-line">
-                      <span className="truncate" title={lastReadingTime(d)}>
-                        {[hover_percent ? statusBesideReading(d, deviceLevels(d, snap.settings), true)
-                          : status(d, deviceLevels(d, snap.settings), true), age(d, "narrow")].filter(Boolean).join(" · ")}
-                      </span>
-                      {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
-                    </span>
-                  )}
-                </span>
-              </span>
-              <MiniReading d={d} show={hover_percent} />
-            </button>
-          ))
-        ) : (
-          <div className="text-center text-sm text-muted p-4">
-            {snap.polling ? t("正在扫描设备…") : t("未找到设备")}
-          </div>
-        )}
+        {rows.length ? rows : empty}
       </div>
       <footer>
         <Button variant="ghost" size="sm" onPress={() => void action("settings")}>

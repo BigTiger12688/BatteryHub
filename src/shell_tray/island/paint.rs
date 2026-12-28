@@ -6,9 +6,6 @@ use crate::shell_tray::dock::{Badge, text_mask};
 use batteryhub::DeviceIcon;
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-mod quick;
-pub(crate) use quick::QuickList;
-
 type Rgb = [u8; 3];
 
 fn ink([r, g, b]: Rgb, alpha: u8) -> Paint<'static> {

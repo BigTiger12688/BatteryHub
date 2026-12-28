@@ -41,13 +41,16 @@ pub(super) struct Asset {
     pub(super) mime: String,
 }
 
-// The hover webview has its own object-URL cache. Never create it just
-// for a notification, or send file paths or image bytes through events.
-pub(super) fn notify_hover(window: &WebviewWindow, assets: &[Asset]) {
-    if !assets.is_empty()
-        && let Some(hover) = window.get_webview_window("hover")
-    {
-        let _ = hover.emit_to("hover", "studio-media-restored", assets);
+// Each popup has its own object-URL cache. Only notify existing windows,
+// without sending file paths or image bytes through events.
+pub(super) fn notify_popups(window: &WebviewWindow, assets: &[Asset]) {
+    if assets.is_empty() {
+        return;
+    }
+    for label in ["hover", "quick"] {
+        if let Some(popup) = window.get_webview_window(label) {
+            let _ = popup.emit_to(label, "studio-media-restored", assets);
+        }
     }
 }
 
@@ -561,7 +564,7 @@ pub(super) async fn pick_card_media(
     tauri::async_runtime::spawn_blocking(move || {
         let owner = window.hwnd().map_err(|_| PICKER)?;
         let asset = pick(owner.0, &kind, &window.state::<Store>())?;
-        notify_hover(&window, asset.as_slice());
+        notify_popups(&window, asset.as_slice());
         Ok::<_, String>(asset)
     })
     .await
@@ -573,7 +576,7 @@ pub(super) async fn card_media_bytes(
     window: WebviewWindow,
     id: String,
 ) -> Result<tauri::ipc::Response, String> {
-    if !matches!(window.label(), "main" | "hover") {
+    if !matches!(window.label(), "main" | "hover" | "quick") {
         return Err(INVALID.into());
     }
     tauri::async_runtime::spawn_blocking(move || {

@@ -594,8 +594,9 @@ fn snapshot_data(
     };
     // Resolve the target once. A taskbar-only device has no tray slot and
     // must be matched by identity before the aggregate tray filter is used.
-    let hover = page.as_deref() == Some("hover");
-    let hover_key = if hover && !m.settings.pinned {
+    let quick = page.as_deref() == Some("quick");
+    let hover = quick || page.as_deref() == Some("hover");
+    let hover_key = if hover && !quick && !m.settings.pinned {
         crate::shell_tray::hover_target()
     } else {
         None
@@ -603,10 +604,15 @@ fn snapshot_data(
     let visible = m.devices.iter().filter(|d| {
         batteryhub::hid::custom::native::visible(d)
             && (!hover
-                || hover_key.as_ref().map_or_else(
-                    || m.settings.in_tray(d),
-                    |key| key == &d.key && m.settings.icons_visible(d),
-                ))
+                || if quick {
+                    !m.settings.pref(&d.key).hidden
+                        && (m.settings.quick_view.show_offline || d.connected)
+                } else {
+                    hover_key.as_ref().map_or_else(
+                        || m.settings.in_tray(d),
+                        |key| key == &d.key && m.settings.icons_visible(d),
+                    )
+                })
     });
     let view = view_settings(
         &m.settings,
@@ -618,7 +624,7 @@ fn snapshot_data(
         // The editor can preview a runtime layer before a design is saved.
         && (page.as_deref() == Some("settings")
             || (!hover && m.settings.card_runtime)
-            || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
+            || (matches!(page.as_deref(), None | Some("hover" | "quick")) && m.settings.hover_runtime)
             || layout_runtime(
                 &view.card_layouts,
                 page.as_deref(),
@@ -1118,7 +1124,7 @@ fn layout_runtime(layouts: &str, page: Option<&str>, hover_key: Option<&str>) ->
         .is_some_and(has_runtime);
     }
     let contains = |scope: &Value| match page {
-        Some("hover") => has_runtime(&scope["tray"]),
+        Some("hover" | "quick") => has_runtime(&scope["tray"]),
         Some("settings") | None => {
             has_runtime(&scope["overview"])
                 || has_runtime(&scope["tray"])
@@ -1799,6 +1805,26 @@ fn intercept_close(label: &str) -> bool {
     matches!(label, "main" | "hover" | "battery-alert")
 }
 
+fn desktop_runtime(m: Monitor, launch_history: bool) -> Runtime {
+    let demo = m.demo;
+    Runtime {
+        monitor: Mutex::new(m),
+        checks: Mutex::new(updates::Checks::load(demo)),
+        refresh: AtomicU64::new(1),
+        manual: AtomicU64::new(0),
+        polling: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        game_active: AtomicBool::new(false),
+        game_session: Mutex::default(),
+        game_epoch: AtomicU64::new(0),
+        budget_revision: AtomicU64::new(0),
+        pollers: Mutex::default(),
+        host_power: Default::default(),
+        idle: Mutex::default(),
+        launch_history,
+    }
+}
+
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     #[cfg(not(feature = "ms-store"))]
     let elevate = !demo && platform::elevation::should_relaunch(tray)?;
@@ -1849,22 +1875,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 }
             });
     }
-    let rt = Runtime {
-        monitor: Mutex::new(m),
-        checks: Mutex::new(updates::Checks::load(demo)),
-        refresh: AtomicU64::new(1),
-        manual: AtomicU64::new(0),
-        polling: AtomicBool::new(false),
-        stopped: AtomicBool::new(false),
-        game_active: AtomicBool::new(false),
-        game_session: Mutex::default(),
-        game_epoch: AtomicU64::new(0),
-        budget_revision: AtomicU64::new(0),
-        pollers: Mutex::default(),
-        host_power: Default::default(),
-        idle: Mutex::default(),
-        launch_history,
-    };
+    let rt = desktop_runtime(m, launch_history);
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         snapshot,
         history,
@@ -1883,7 +1894,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         fonts::installed_fonts,
         desk_bar::taskbars,
         desk_bar::preview_island,
-        desk_bar::preview_quick_list,
+        desk_bar::quick_viewport,
+        desk_bar::quick_ready,
         desk_bar::suggest_shortcut,
         desk_bar::retry_shortcuts,
         desk_bar::game_overlay_action,

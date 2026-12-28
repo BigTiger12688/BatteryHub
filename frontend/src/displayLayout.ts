@@ -1,6 +1,7 @@
 import type { Preference } from "./model"
 
 export type Display = {
+  workWidth?: number; workHeight?: number
   monitor: string
   name: string
   number: number

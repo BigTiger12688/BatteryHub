@@ -169,13 +169,13 @@ function installMock() {
         return
       }
       if (cmd==="retry_shortcuts") return
-      if (cmd==="preview_quick_list") {
-        const width=Math.round(354*args.dpi/96), height=Math.round(500*args.dpi/96)
-        const bytes=new Uint8Array(4+width*height*4).fill(112)
-        const header=new DataView(bytes.buffer)
-        header.setUint16(0,width,true)
-        header.setUint16(2,height,true)
-        return bytes.buffer
+      if (cmd==="quick_viewport") {
+        window.quickQueried=true
+        return window.quickBox ?? null
+      }
+      if (cmd==="quick_ready") {
+        window.readyQuick=args
+        return
       }
       if (cmd==="preview_island") {
         window.islandStages ??= []
@@ -2145,7 +2145,7 @@ async function checkIslandSettings(page) {
   assert.equal(await quick.locator(".quick-position").count(),0)
   await quick.locator(".shortcut-row .switch__control").click()
   await quick.locator(".quick-preview").scrollIntoViewIfNeeded()
-  await page.waitForFunction(()=>document.querySelector(".quick-preview canvas")?.width>28)
+  await page.waitForFunction(()=>document.querySelector(".quick-preview .quick-display")?.getBoundingClientRect().width>28)
   assert.equal(await page.evaluate(()=>window.preferences.shortcuts.quick),"Ctrl+Alt+Q")
   const quickKeys=quick.locator(".game-key .select__trigger")
   assert.equal(await quickKeys.count(),3)
@@ -2175,7 +2175,7 @@ async function checkIslandSettings(page) {
     },i)
     await quick.locator(".quick-preview").scrollIntoViewIfNeeded()
     const error=await quick.locator(".quick-preview").evaluate((el,i)=>{
-      const box=el.getBoundingClientRect(), canvas=el.querySelector("canvas").getBoundingClientRect()
+      const box=el.getBoundingClientRect(), canvas=el.querySelector(".quick-display").getBoundingClientRect()
       const x=canvas.x-box.x-el.clientLeft-(el.clientWidth-canvas.width)*(i%3)/2
       const y=canvas.y-box.y-el.clientTop-(el.clientHeight-canvas.height)*Math.floor(i/3)/2
       return Math.max(Math.abs(x),Math.abs(y))
@@ -3427,6 +3427,36 @@ async function measure(folder, alert, check, previewScale=0) {
     await route.fulfill({body, contentType})
   })
   if (previewScale) {
+    await page.goto("http://127.0.0.1/index.html#quick")
+    await page.waitForFunction(()=>window.quickQueried)
+    assert.equal(await page.evaluate(()=>window.snapshots.length),0)
+    await page.evaluate(()=>{
+      window.hide(true)
+      window.hoverKey="k2"
+      window.quickBox={ticket:1,width:1400,height:1500}
+      window.fire("quick-change")
+    })
+    await page.waitForFunction(()=>window.readyQuick?.ticket===1)
+    assert.equal(await page.locator(".quick-panel[inert] .peek").count(),18)
+    assert.equal(await page.locator("footer, header button, [data-tauri-drag-region]").count(),0)
+    assert.match(await page.locator(".peek").first().innerText(),/上次电量/)
+    assert.deepEqual(await page.evaluate(()=>window.readyQuick),{ticket:1,width:344,height:1170})
+    await page.evaluate(()=>{
+      window.hide(false)
+      window.preferences.quick_view={scale:125,show_offline:false}
+      window.preferences.card_layouts=JSON.stringify({version:1,byDevice:{k1:{tray:{height:86,items:[
+        {kind:"text",x:10,y:10,w:100,h:20,text:"Quick custom"}
+      ]}}}})
+      window.setDeviceState(2,{live:false,connected:false})
+    })
+    await page.locator('.quick-panel .studio-tile[data-device-key="k1"]').getByText("Quick custom").waitFor()
+    assert.equal(await page.locator(".quick-panel .peek").count(),16)
+    await page.waitForFunction(()=>window.readyQuick?.width===430)
+    await page.evaluate(()=>{window.quickBox=null;window.fire("quick-change")})
+    await page.locator(".quick-panel").waitFor({state:"detached"})
+    assert(await page.evaluate(()=>window.actions.length===0 && window.snapshots.every(s=>s.page==="quick")))
+    await page.goto("about:blank")
+    loaded.clear()
     await page.goto("http://127.0.0.1/index.html#hover")
     const preview=page.locator(".panel")
     await preview.waitFor()
