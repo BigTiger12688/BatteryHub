@@ -53,16 +53,16 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 ![Device dashboard](docs/social-main.png)
 
-| 🧩 Devices & profiles | 🔋 Battery & runtime | 🎮 Desktop & gaming | 🔔 Alerts & settings |
-| :---: | :---: | :---: | :---: |
-| [Device library](#-find-a-profile-or-build-your-own) | [Dashboard](#-every-battery-on-one-dashboard) | [Dynamic Island](#️-dynamic-island-brings-changes-into-view) | [Low battery alerts](#-set-alert-levels-and-charge-targets) |
-| [Custom devices](#-find-a-profile-or-build-your-own) | [Component levels](#-every-battery-on-one-dashboard) | [Game mode](#-keep-low-battery-warnings-at-the-edge-of-the-game) | [Charge targets](#-set-alert-levels-and-charge-targets) |
-| [Profile sharing](#-share-the-work-with-owners-of-the-same-device) | [PC battery](#-include-your-windows-pcs-own-battery) | [Quick view hotkey](#️-hold-a-shortcut-to-check-every-battery) | [Alert sounds](#-recognize-a-device-by-its-sound) |
-| [Rule editor](#-adjust-a-rule-without-rebuilding-it) | [Battery analysis](#-see-why-the-percentage-changed) | [Card designer](#-build-a-card-that-changes-with-the-battery) | [Polling settings](#️-choose-when-to-poll) |
-| [Advanced editor](#️-edit-queries-and-component-mappings) | [Learning & calibration](#-see-why-the-percentage-changed) | [Tray icons](#️-one-tray-icon-or-one-per-device) | [Device detection](#-diagnose-detection-problems) |
-| [AI assistance](#-use-your-own-ai-client) | [Battery history](#-trace-a-charge-through-your-history) | [Taskbar & displays](#️-arrange-devices-across-displays) | [App & library updates](#-update-the-app-and-library-separately) |
-| [USB capture](#-inspect-usb-requests-and-replies) | [Runtime estimates](#-trace-a-charge-through-your-history) | [Themes & languages](#️-start-with-snow-and-choose-your-own-palette) | [Offline help](#-find-answers-offline) |
-| [Request support](#-request-support-for-a-device) | [Traffic & power use](#-reduce-polling-and-inspect-device-traffic) | [Device preferences](#-tune-a-single-device) | [Data & diagnostics](#️-locate-local-data-and-diagnostic-reports) |
+| 🧩 Devices & rules | 🔋 Battery | 🖥️ Desktop & games | 🔔 Alerts & setup | 🧰 Tools & help |
+| :---: | :---: | :---: | :---: | :---: |
+| [🗃️ Device library](#-find-a-profile-or-build-your-own) | [📊 Dashboard](#-every-battery-on-one-dashboard) | [🏝️ Dynamic Island](#️-dynamic-island-brings-changes-into-view) | [🪫 Low battery](#-set-alert-levels-and-charge-targets) | [✅ Compatibility](#-how-do-i-check-compatibility) |
+| [➕ Custom rules](#-find-a-profile-or-build-your-own) | [🎧 Components](#-every-battery-on-one-dashboard) | [🎮 Game mode](#-keep-low-battery-warnings-at-the-edge-of-the-game) | [⚡ Full charge](#-set-alert-levels-and-charge-targets) | [🔬 Detection](#-diagnose-detection-problems) |
+| [🤝 Profile sharing](#-share-the-work-with-owners-of-the-same-device) | [💻 PC battery](#-include-your-windows-pcs-own-battery) | [🕹️ Game overlay](#-keep-low-battery-warnings-at-the-edge-of-the-game) | [🎯 Charge targets](#-set-alert-levels-and-charge-targets) | [🙋 Device request](#-request-support-for-a-device) |
+| [📥 Profile import](#-share-the-work-with-owners-of-the-same-device) | [🔍 Battery analysis](#-see-why-the-percentage-changed) | [⌨️ Quick view key](#️-hold-a-shortcut-to-check-every-battery) | [🔊 Alert sounds](#-recognize-a-device-by-its-sound) | [📦 Installation](#-getting-started) |
+| [📝 Rule editor](#-adjust-a-rule-without-rebuilding-it) | [🧠 Calibration](#-see-why-the-percentage-changed) | [🎨 Card designer](#-build-a-card-that-changes-with-the-battery) | [🔕 Mute a device](#-tune-a-single-device) | [🔄 Updates](#-update-the-app-and-library-separately) |
+| [🛠️ Advanced rules](#️-edit-queries-and-component-mappings) | [📈 Battery history](#-trace-a-charge-through-your-history) | [🖱️ Tray icons](#️-one-tray-icon-or-one-per-device) | [🎛️ Preferences](#-tune-a-single-device) | [📖 Offline help](#-find-answers-offline) |
+| [🤖 AI assistance](#-use-your-own-ai-client) | [⏳ Time left](#-trace-a-charge-through-your-history) | [🪟 Taskbar & screens](#️-arrange-devices-across-displays) | [⏱️ Polling](#️-choose-when-to-poll) | [⌨️ Command line](#-find-answers-offline) |
+| [🔌 USB capture](#-inspect-usb-requests-and-replies) | [🍃 Power use](#-reduce-polling-and-inspect-device-traffic) | [🌈 Theme & locale](#️-start-with-snow-and-choose-your-own-palette) | [💤 Idle disconnect](#️-choose-when-to-poll) | [📂 Diagnostics](#️-locate-local-data-and-diagnostic-reports) |
 
 ## 🌟 Highlights
 
