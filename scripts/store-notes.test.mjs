@@ -23,6 +23,7 @@ test('generate for the actual language set, including new languages, from the ex
     assert.ok(!JSON.stringify(payload).includes('example.com'))
     const [task,input]=payload.messages
     const keys=task.content.includes('Summarize')?['en-us']:task.content.split('keys: ').at(-1).split(', ')
+    assert.deepEqual(payload.response_format.json_schema.schema.required,keys)
     assert.equal(input.content,calls===2?'Game mode':approved['en-us'])
     const content=JSON.stringify(Object.fromEntries(keys.map(k=>[k,approved[k]??'Uusi pelitila'])))
     return {choices:[{finish_reason:'stop',message:{content}}]}
