@@ -173,8 +173,8 @@ const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 // Keep GitHub's attachment player in the README. Pages serves both encodes
 // from our media prefix, without depending on expiring GitHub video URLs.
 const intros = {
-  en: ["b1f9bba7-ade6-403c-add7-6e89bdbaa873", "en", "ba2deb871a8a", "eef6e320ca86"],
-  zh: ["0a3bcdb3-ae4b-461f-a519-3708b1135bbd", "zh-CN", "e21164c6d703", "a112f7c59897"],
+  en: ["208effe7-3f70-43ad-a39c-bbf205f6f6c8", "en", "ba2deb871a8a", "eef6e320ca86"],
+  zh: ["e32ddace-d324-4802-a5a6-3bf0122f728e", "zh-CN", "e21164c6d703", "a112f7c59897"],
 }
 function embedIntro(markdown, lang) {
   const [attachment, locale, hd, uhd] = intros[lang]

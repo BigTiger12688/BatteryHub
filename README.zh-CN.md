@@ -42,7 +42,7 @@
 <!-- intro:start -->
 <p align="center"><strong>▶ 72 秒了解 BatteryHub</strong> · <a href="https://bigtiger12688.github.io/BatteryHub/zh/?quality=4k#intro">观看 4K 60 帧原片</a></p>
 
-https://github.com/user-attachments/assets/0a3bcdb3-ae4b-461f-a519-3708b1135bbd
+https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 <!-- intro:end -->
 
 [📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 适配与修复进度](https://github.com/users/BigTiger12688/projects/3) · [🔎 查型号](docs/devices.md) · [💡 常见问题](docs/faq.md)
