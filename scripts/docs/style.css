@@ -34,6 +34,7 @@ pre code { padding:0; font-size:1em }
 .scroll { max-width:100%; overflow:auto; margin:1.35em 0; border:1px solid var(--line); border-radius:12px }
 table { width:100%; border-collapse:collapse; font-size:.94em }
 th,td { text-align:start; padding:.76em 1em; vertical-align:top; border-bottom:1px solid var(--line); min-width:6.6em }
+.home div[align="center"] > .scroll :is(th,td) { text-align:center }
 th { background:var(--soft) }
 tr:last-child td { border-bottom:0 }
 header { position:sticky; top:0; background:var(--bg); border-bottom:1px solid var(--line); z-index:2 }

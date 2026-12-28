@@ -53,6 +53,8 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 ![Device dashboard](docs/social-main.png)
 
+<div align="center">
+
 | 🧩 Devices & rules | 🔋 Battery | 🖥️ Desktop & games | 🔔 Alerts & setup | 🧰 Tools & help |
 | :---: | :---: | :---: | :---: | :---: |
 | [🗃️ Device library](#-find-a-profile-or-build-your-own) | [📊 Dashboard](#-every-battery-on-one-dashboard) | [🏝️ Dynamic Island](#️-dynamic-island-brings-changes-into-view) | [🪫 Low battery](#-set-alert-levels-and-charge-targets) | [✅ Compatibility](#-how-do-i-check-compatibility) |
@@ -63,6 +65,8 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 | [🛠️ Advanced rules](#️-edit-queries-and-component-mappings) | [📈 Battery history](#-trace-a-charge-through-your-history) | [🖱️ Tray icons](#️-one-tray-icon-or-one-per-device) | [🎛️ Preferences](#-tune-a-single-device) | [📖 Offline help](#-find-answers-offline) |
 | [🤖 AI assistance](#-use-your-own-ai-client) | [⏳ Time left](#-trace-a-charge-through-your-history) | [🪟 Taskbar & screens](#️-arrange-devices-across-displays) | [⏱️ Polling](#️-choose-when-to-poll) | [⌨️ Command line](#-find-answers-offline) |
 | [🔌 USB capture](#-inspect-usb-requests-and-replies) | [🍃 Power use](#-reduce-polling-and-inspect-device-traffic) | [🌈 Theme & locale](#️-start-with-snow-and-choose-your-own-palette) | [💤 Idle disconnect](#️-choose-when-to-poll) | [📂 Diagnostics](#️-locate-local-data-and-diagnostic-reports) |
+
+</div>
 
 ## 🌟 Highlights
 
