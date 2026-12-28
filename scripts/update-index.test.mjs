@@ -57,7 +57,24 @@ test('stable and opt-in channels advance independently', () => {
   assert.equal(put('v1.0.0',index),null)
 })
 
-for (const tag of ['v1.2.3','V1.2.3','device-library-v8']) {
+test('publishing a new protocol generation leaves legacy clients on their last compatible library', async () => {
+  const objects = new Map()
+  const store = {
+    read: path => objects.get(path),
+    upload: (path, bytes) => objects.set(path,bytes),
+    check: (path, bytes) => assert.deepEqual(objects.get(path),bytes)
+  }
+  for (const v of [8,9,10,8]) {
+    const {spec,files,entry} = fixture('device-library-v'+v)
+    assert.equal(spec.index, v === 8 ? 'standalone/latest.json' : 'standalone-v2/latest.json')
+    assert(await publishMirror(spec,files,entry,key,store))
+  }
+  const version = path => JSON.parse(JSON.parse(objects.get('device-library/'+path+'/latest.json')).manifest).version
+  assert.equal(version('standalone'),8)
+  assert.equal(version('standalone-v2'),10)
+})
+
+for (const tag of ['v1.2.3','V1.2.3','device-library-v8','device-library-v10']) {
   const {spec, files, entry} = fixture(tag)
   test(tag + ' rejects tampering, relabeling and same-version replacements', () => {
     for (const [name,bytes] of files) {
@@ -73,7 +90,7 @@ for (const tag of ['v1.2.3','V1.2.3','device-library-v8']) {
   })
   test(tag + ' publishes the pointer only after all public assets verify', async () => {
     const writes = new Map()
-    const pointer = spec.product === 'software' ? 'software/latest.json' : 'device-library/standalone/latest.json'
+    const pointer = spec.product === 'software' ? 'software/latest.json' : 'device-library/' + spec.index
     const store = {
       read:path=>writes.get(path),
       upload(path,bytes,latest) {
@@ -93,7 +110,7 @@ for (const tag of ['v1.2.3','V1.2.3','device-library-v8']) {
       assert.deepEqual(JSON.parse(writes.get(pointer)).releases,[{...entry,tag:tag.toLowerCase()}])
       assert(await publishMirror(spec,files,entry,key,store))
     }
-    const earlier = fixture(spec.product === 'software' ? 'v1.2.2' : 'device-library-v7')
+    const earlier = fixture(spec.product === 'software' ? 'v1.2.2' : 'device-library-v' + (spec.rank[0]-1))
     const before = new Map(writes)
     assert.equal(await publishMirror(earlier.spec,earlier.files,earlier.entry,key,store),false)
     assert.deepEqual(writes,before)

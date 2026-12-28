@@ -44,7 +44,7 @@ BatteryHub 分别更新软件和[设备库](../device-library/rules/)。设备�
 
 ## 设备库更新
 
-独立配置格式使用单独的更新目录，避免旧客户端收到不兼容的文件。R2 索引位于 `/device-library/standalone/latest.json`，GitHub 副本位于 `device-library` 分支的 `standalone/` 目录。客户端验证清单和签名后优先从 R2 下载，失败时使用 GitHub。
+设备库按读取引擎的兼容范围分发。R2 索引位于 `/device-library/standalone-v2/latest.json`，GitHub 副本位于 `device-library` 分支的 `standalone-v2/` 目录。旧客户端继续使用 `standalone/` 中的兼容配置。若设备库没有新版本，请先更新应用。客户端验证清单和签名后优先从 R2 下载，失败时使用 GitHub。
 
 | 文件 | 内容 |
 | --- | --- |

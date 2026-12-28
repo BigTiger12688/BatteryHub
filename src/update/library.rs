@@ -225,7 +225,7 @@ fn load_catalog(migrate: bool) -> Result<Status, String> {
 }
 
 fn library_path(file: &str) -> String {
-    format!("/{REPO}/device-library/standalone/{file}")
+    format!("/{REPO}/{}/{file}", sources::LIBRARY_CHANNEL)
 }
 
 #[derive(Deserialize)]

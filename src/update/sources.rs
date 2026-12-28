@@ -4,6 +4,8 @@ use super::{REPO, get};
 use std::{sync::mpsc, thread, time::Duration};
 
 pub(super) const MIRROR: &str = "update.tiger007.com";
+// Clients using the original standalone feed reject newer protocol fields.
+pub(super) const LIBRARY_CHANNEL: &str = "device-library/standalone-v2";
 pub(super) const RAW: &str = "raw.githubusercontent.com";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
@@ -32,7 +34,7 @@ impl Source {
 
     pub(super) fn index(self, library: bool) -> Result<Option<Vec<u8>>, String> {
         let product = if library {
-            "device-library/standalone"
+            LIBRARY_CHANNEL
         } else {
             "software"
         };
@@ -41,7 +43,7 @@ impl Source {
             Self::R2 => (MIRROR, format!("/{product}/latest.json")),
             Self::GitHub => {
                 let branch = if library {
-                    "device-library/standalone"
+                    LIBRARY_CHANNEL
                 } else {
                     "update-feed/software"
                 };

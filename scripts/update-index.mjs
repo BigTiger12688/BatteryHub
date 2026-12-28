@@ -11,7 +11,9 @@ export function describe(tag) {
   const lib = /^device-library-v([1-9]\d{0,9})$/.exec(tag)
   if (lib && Number(lib[1]) <= 0xffffffff) {
     return { tag, product: 'device-library', branch: 'device-library', rank: [+lib[1]],
-      index: 'standalone/latest.json', files: ['library.json', 'manifest.json', 'manifest.json.sig'] }
+      // V8 is the last catalog the original standalone parser can read.
+      index: +lib[1] >= 9 ? 'standalone-v2/latest.json' : 'standalone/latest.json',
+      files: ['library.json', 'manifest.json', 'manifest.json.sig'] }
   }
   const match = /^[vV](0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(beta|rc)\.(0|[1-9]\d{0,8}))?$/.exec(tag)
   assert(match, 'Unexpected release tag')

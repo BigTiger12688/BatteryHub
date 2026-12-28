@@ -44,7 +44,7 @@ Installer downloads start on R2 and fall back to GitHub Releases. Within a downl
 
 ## Device library updates
 
-Clients that support independent rules use `/device-library/standalone/latest.json` on R2 and the `standalone/` folder on the GitHub `device-library` branch. This keeps incompatible payloads away from older clients. BatteryHub verifies the signed manifest and downloads the matching rules from R2, falling back to GitHub.
+Current clients use `/device-library/standalone-v2/latest.json` on R2 and the `standalone-v2/` folder on the GitHub `device-library` branch. Older clients stay on the compatible `standalone/` feed. Update the app first if a newer library is unavailable. BatteryHub verifies the signed manifest and downloads the matching rules from R2, falling back to GitHub.
 
 | File | Contents |
 | --- | --- |
