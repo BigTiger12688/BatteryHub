@@ -78,11 +78,11 @@ export function parse(body) {
   const [vid,pid] = key.split(":").map(x => parseInt(x,16))
   const layouts = []
   let incomplete = /\+ \d+ more|\bif\S+\s+\w+:\w+\s+\?|^HID scope:\s*incomplete\b/im.test(info)
-  for (const [,index,p,u,a,b,c] of info.matchAll(/\bif(-1|\?|\d{1,3})\s+([a-f0-9]{4}):([a-f0-9]{4})\s+(\d{1,5})\/(\d{1,5})\/(\d{1,5})\b/gi)) {
+  for (const [,index,p,u,a,b,c,col] of info.matchAll(/\bif(-1|\?|\d{1,3})\s+([a-f0-9]{4}):([a-f0-9]{4})\s+(\d{1,5})\/(\d{1,5})\/(\d{1,5})\b(?:[ \t]+col([a-f0-9]{2})\b)?/gi)) {
     const sizes = [Number(a),Number(b),Number(c)]
     if (sizes.some(n => n>65535)) { incomplete=true; continue }
     if (index==="?" || Number(index)<0 || Number(index)>255) incomplete=true
-    layouts.push({iface:index==="?"?-1:Number(index),page:parseInt(p,16),usage:parseInt(u,16),sizes})
+    layouts.push({iface:index==="?"?-1:Number(index),page:parseInt(p,16),usage:parseInt(u,16),sizes,...(col && {col:col.toLowerCase()})})
   }
   if ((info.match(/\bif(?:-?\d+|\?)(?=\s)/gi)||[]).length!==layouts.length) incomplete=true
   const release = revisions.length === 1 && !ambiguous ? parseInt(revisions[0].slice(-4),16) : undefined
@@ -150,6 +150,27 @@ function modelConflict(data,kind,name) {
   return !(" "+clean(data.model)+" ").includes(" "+expected+" ")
 }
 
+// A channel with a Windows collection selector needs the public "colNN"
+// hint as well as the interface and usage. Never infer a collection from
+// its position in the report or treat a match as a verified battery level.
+function channelLayout({layouts}, binding) {
+  const cfg=binding?.config, radio=cfg?.radio
+  if (radio?.mode!=="channels" || radio.channels.length!==1 ||
+      cfg.flows?.length || cfg.endpoints?.length || cfg.wireless) return "id-only"
+  const [ch]=radio.channels
+  const col=/^&col([a-f0-9]{2})#$/i.exec(ch.collectionPath)?.[1].toLowerCase()
+  const usage=binding.templates?.[ch.template]?.collection
+  if (!col || !/^[a-f0-9]{4}:[a-f0-9]{4}$/i.test(usage)) return "id-only"
+  const [page,use]=usage.split(":").map(n=>parseInt(n,16))
+  const candidates=layouts.filter(row=>(ch.interface<0 || row.iface===ch.interface) &&
+    row.page>=radio.minPage && row.sizes[0]>=radio.minInput && row.sizes[1]>=radio.minOutput)
+  if (candidates.some(c=>!c.col)) return "id-only"
+  const matches=candidates.filter(c=>c.col===col)
+  if (matches.length>1) return "needs-review"
+  if (!matches.length) return "layout-mismatch"
+  return matches[0].page===page && matches[0].usage===use ? "layout-match" : "needs-review"
+}
+
 function nativeConflict(data,binding,kind) {
   if (!binding) return modelConflict(data,kind)
   const driver=binding.driver?.type
@@ -201,6 +222,11 @@ function protocol(body) {
   }
   if (profileStatus && result.status!=="needs-review") return {key,status:profileStatus,drivers:[]}
   if (incomplete && ["layout-match","layout-mismatch","id-only"].includes(result.status)) result.status="needs-info"
+  if (result.status==="id-only") result.status=channelLayout(data,binding)
+  // A vendor collection may belong to a completely unrelated peripheral.
+  // Do not reject vendor-only pads or assume they all use a particular ID.
+  if (result.status==="needs-capture" && data.type==="gamepad" && !incomplete &&
+      layouts.every(c=>c.page>=0xff00)) result.checkReceiver=true
   if (["layout-match","id-only"].includes(result.status) && excludedProduct(binding,data.product))
     return {key,status:"model-review",drivers:[],excluded:true}
   if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,binding,kind))
@@ -314,6 +340,10 @@ export function response(result, related=[]) {
   if (limited && !unavailable && ["auto-detect","vendor","pid-add"].includes(status)) guidance=[
     "如方便，只需补充电量来源和实际显示内容，无需试读或开启实验性探测。",
     "Observations are enough. Share the source and displayed value if available. No trial or experimental detection needed."
+  ]
+  if (result.checkReceiver && !limited) guidance=[
+    "这里只看到厂商接口。请先拔下手柄接收器并重新扫描，确认选中的设备会随接收器消失。若没有变化，请插回后选择新出现的设备，并注明手柄连接模式和厂商软件名称。找不到新设备时也可直接说明，无需抓包。",
+    "Only vendor interfaces appear here. Unplug the controller receiver and rescan to see which entry disappears. If this one stays, reconnect the receiver and select the entry that returns. Include the controller mode and vendor app name. If nothing appears, let us know. No capture needed."
   ]
   if (unavailable) guidance=[
     ...(["shared-id","layout-mismatch","model-review","id-only","needs-info"].includes(status) ? guidance : []),

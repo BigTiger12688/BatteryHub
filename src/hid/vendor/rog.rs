@@ -167,6 +167,21 @@ mod tests {
         }
     }
     #[test]
+    fn tx75_receiver_reports_charging_independently_of_the_level() {
+        // #41 and ferloom/Wireless-Device-Battery-Monitor#1369.
+        let id = "0B05:1D6A";
+        let mut reply = [2, 0x12, 1, 0, 0, 0, 0x5a, 2, 1, 1, 0x0a, 0];
+        let read = |bytes: &[u8]| parse(id, 2, bytes, None).map(|d| (d.percent, d.charging));
+        assert_eq!(read(&reply), Some((90, true)));
+        reply[6] = 0x61;
+        assert_eq!(read(&reply), Some((97, true)));
+        reply[6] = 0x64;
+        reply[9..11].fill(0);
+        assert_eq!(read(&reply), Some((100, false)));
+        reply[0] = 3;
+        assert!(read(&reply).is_none());
+    }
+    #[test]
     fn rog_uses_report_id_aware_offsets() {
         let mut r = [2, 0x12, 1, 0, 0, 0, 71, 0, 0, 1, 0, 0];
         let k = parse("0B05:1A85", 2, &r, None).unwrap();

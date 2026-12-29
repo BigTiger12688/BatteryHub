@@ -423,6 +423,10 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
   <a href="https://github.com/rampageX" title="rampageX · 🤔"><img src="https://avatars.githubusercontent.com/u/994081?v=4" width="56" height="56" alt="@rampageX" /></a>
   <a href="https://github.com/ogalntatsumi-wq" title="ogalntatsumi-wq · 🤔"><img src="https://avatars.githubusercontent.com/u/374833342?v=4" width="56" height="56" alt="@ogalntatsumi-wq" /></a>
   <a href="https://github.com/QiyuanZu1234" title="QiyuanZu1234 · 🤔"><img src="https://avatars.githubusercontent.com/u/54874163?v=4" width="56" height="56" alt="@QiyuanZu1234" /></a>
+  <a href="https://github.com/MaksimXue" title="MaksimXue · 💡"><img src="https://avatars.githubusercontent.com/u/108639874?v=4" width="56" height="56" alt="@MaksimXue" /></a>
+  <br />
+  <a href="https://github.com/Umbrakon" title="Umbrakon · 🤔"><img src="https://avatars.githubusercontent.com/u/31027336?v=4" width="56" height="56" alt="@Umbrakon" /></a>
+  <a href="https://github.com/Annnnh1010" title="Annnnh1010 · 🤔"><img src="https://avatars.githubusercontent.com/u/76246787?v=4" width="56" height="56" alt="@Annnnh1010" /></a>
 </p>
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
