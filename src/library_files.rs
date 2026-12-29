@@ -9,6 +9,31 @@ use std::{
 };
 const INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/library.index"));
 const HASHES: &str = include_str!(concat!(env!("OUT_DIR"), "/library.hashes"));
+
+// Use the same Windows names during admission and on-disk activation.
+pub(crate) fn rule_filename(id: &str) -> Result<String, String> {
+    let stem = id.replace(':', "-").replace('*', "any");
+    let first = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if stem.len() > 80
+        || first.is_empty()
+        || stem.ends_with('.')
+        || !stem
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        || matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (first.len() == 4
+            && (first.starts_with("COM") || first.starts_with("LPT"))
+            && first.as_bytes()[3].is_ascii_digit())
+    {
+        return Err("设备库规则文件名无效".into());
+    }
+    Ok(format!("{stem}.json"))
+}
+
 fn verified_part(dir: &Path, name: &str, hash: &str) -> io::Result<String> {
     let data = files::read_part(&dir.join(name))?;
     if files::digest(data.as_bytes()) != hash {

@@ -16,6 +16,8 @@ mod cache;
 #[cfg(test)]
 #[path = "flow_coverage_tests.rs"]
 mod coverage_tests;
+#[path = "flow_extensions.rs"]
+mod extensions;
 #[cfg(test)]
 #[path = "flow_headsets_tests.rs"]
 mod headsets_tests;
@@ -987,7 +989,7 @@ impl Field {
         ))
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Flow {
     #[serde(default, skip_serializing_if = "Option::is_none")]

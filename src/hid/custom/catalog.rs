@@ -228,6 +228,7 @@ fn decode<'a>(
     };
     let mut rules = Vec::new();
     let mut ids = BTreeSet::new();
+    let mut paths = std::collections::HashSet::new();
     let mut targets = BTreeSet::new();
     let mut snapshot = engine::Snapshot::default();
     let mut models = models::Index::new();
@@ -307,6 +308,18 @@ fn decode<'a>(
             Ok(())
         };
         let entry: Entry = serde_json::from_str(row.get()).map_err(|_| "设备库格式无效")?;
+        // The packed download must also be installable as separate files.
+        // Never add a directory scan on the normal, indexed startup path.
+        if !embedded {
+            let id = match &entry {
+                Entry::Adapter(a) => &a.id,
+                Entry::Binding(b) => &b.product,
+                Entry::Profile(p) => &p.id,
+            };
+            if !paths.insert(crate::library_files::rule_filename(id)?.to_ascii_lowercase()) {
+                return Err("设备库规则文件名冲突".into());
+            }
+        }
         let mut rule = match entry {
             Entry::Adapter(mut a) => {
                 index_labels(&a.id, &a.name)?;
@@ -1708,6 +1721,22 @@ mod tests {
             assert!(models.iter().any(|v| v.as_str().unwrap().starts_with(pair)));
         }
     }
+    #[test]
+    fn downloadable_rules_must_split_to_distinct_files_on_windows() {
+        for id in ["nul", "COM1", "lpt3.name", "trailing."] {
+            let mut profile = rule();
+            profile["id"] = json!(id);
+            assert!(validate_library(&doc(json!([profile]))).is_err(), "{id}");
+        }
+        // The incoming rows have different IDs, but installation would try
+        // to create two copies of the same filename on NTFS.
+        let mut profile = rule();
+        profile["id"] = json!("3547-0411");
+        let mut duplicate: Value = serde_json::from_slice(bundled()).unwrap();
+        duplicate["rules"].as_array_mut().unwrap().push(profile);
+        assert!(Prepared::parse(&serde_json::to_vec(&duplicate).unwrap()).is_err());
+    }
+
     #[test]
     fn empty_library_and_exact_targets() {
         validate_library(bundled()).unwrap();

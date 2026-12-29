@@ -504,7 +504,12 @@ impl Snapshot {
                 self.serial_index.entry(pid).or_insert_with(|| id.into());
             }
             if let Some(a) = f.source().and_then(|s| s.audio.as_ref()) {
-                self.audio_index.insert(a.rank, id.into());
+                let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.audio_index.entry(a.rank)
+                else {
+                    return Err(format!("设备库音频规则优先级重复 {id}"));
+                };
+                slot.insert(id.into());
             }
         }
         if !c.valid() || self.configs.contains_key(id) {
@@ -518,7 +523,7 @@ impl Snapshot {
         self.check_against(&BASE)
     }
     fn check_against(&self, base: &Self) -> bool {
-        self.adapters
+        self.audio_priorities_preserved(base) && self.adapters
             .keys()
             .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id))
             // An additional exact receiver may join a group, but cannot

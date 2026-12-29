@@ -375,9 +375,8 @@ impl Audio {
             })
     }
 }
-// Windows transports are sealed by Config::compatible and Snapshot::extension.
-// Only their ID mapping is immutable. Always read the active configuration,
-// including personal overrides and disabled state, when using a provider.
+// Singleton providers keep their original identity. Additional signed
+// audio routes are selected through the active audio index by model.
 pub(crate) fn windows_sources() -> &'static [(&'static str, &'static str)] {
     static SOURCES: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
         engine::BASE
@@ -393,6 +392,14 @@ pub(crate) fn windows_sources() -> &'static [(&'static str, &'static str)] {
             .collect()
     });
     &SOURCES
+}
+pub(crate) fn active_windows_ids() -> std::collections::BTreeSet<String> {
+    let active = engine::snapshot();
+    windows_sources()
+        .iter()
+        .map(|&(_, id)| id.to_owned())
+        .chain(active.audio_index.values().cloned())
+        .collect()
 }
 pub(crate) fn provider_id(transport: &str) -> Option<&'static str> {
     let mut ids = windows_sources()

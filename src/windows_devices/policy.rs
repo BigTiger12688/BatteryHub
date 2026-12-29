@@ -97,10 +97,16 @@ pub(crate) fn invoke(args: Value) -> Result<Value, String> {
     if diagnostics {
         result["diagnostics"] = crate::energy::all();
     }
-    let known=system::windows_sources().iter().filter_map(|&(_,id)|{
-        let src=system::source(id)?;
-        let listen=src.supports_listen();
-        Some((id,json!({"rule":id,"powerPolicy":custom::native::power_policy(id).unwrap_or_default().assistant_view(),"transport":src.transport,"listenSupported":listen,"enabled":!custom::native::deleted(id),"polling":src.polling?})))
+    let ids = system::active_windows_ids();
+    let known = ids.iter().map(String::as_str).filter_map(|id| {
+        let src = system::source(id)?;
+        let listen = src.supports_listen();
+        Some((id,json!({
+            "rule":id,
+            "powerPolicy":custom::native::power_policy(id).unwrap_or_default().assistant_view(),
+            "transport":src.transport, "listenSupported":listen,
+            "enabled":!custom::native::deleted(id), "polling":src.polling?
+        })))
     }).collect::<std::collections::BTreeMap<_,_>>();
     let Some(id) = rule else {
         if patch.is_some() || probe {

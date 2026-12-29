@@ -405,10 +405,37 @@ fn isolated_file_worker() {
         official["name"] = json!("Supplied sensor");
         let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
         doc["rules"].as_array_mut().unwrap().push(official);
+        // A subsequent signed catalog can add an audio model to the active
+        // editor and assistant index while a personal route stays in effect.
+        let mut audio: Value = serde_json::from_str(include_str!(
+            "../../../../../device-library/rules/beyerdynamic-miy.json"
+        ))
+        .unwrap();
+        let id = "community-studio";
+        let model = "example studio audio";
+        audio["id"] = json!(id);
+        let route = &mut audio["config"]["flows"][0];
+        route["key"] = json!(id);
+        route["system"]["names"] = json!([model]);
+        route["system"]["audio"]["rank"] = json!(240);
+        doc["rules"].as_array_mut().unwrap().push(audio);
         let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
         let count = next.count();
         assert_eq!(activate_library(next).unwrap(), count);
         assert!(command("ruleEdit", before).is_err());
+        use crate::hid::system;
+        assert!(system::active_windows_ids().contains(id));
+        assert!(
+            system::find_audio(|key, src| src
+                .names
+                .iter()
+                .any(|n| n == model)
+                .then(|| key.clone()))
+            .is_some_and(|key| key == id)
+        );
+        let added = installed(id);
+        assert_eq!(added["config"]["flows"][0]["system"]["names"][0], model);
+        assert_eq!(proposed(id, &added)["identical"], true);
         assert_eq!(overview(NEW)["alsoSupplied"], true);
         assert_eq!(installed(NEW)["name"], "Local sensor");
         // An external replacement with a preserved timestamp and length

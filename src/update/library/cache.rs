@@ -23,26 +23,7 @@ struct Identity<'a> {
 fn filename(raw: &str) -> Result<String, String> {
     let row: Identity = serde_json::from_str(raw).map_err(|_| "设备库规则无效")?;
     let id = row.product.or(row.id).ok_or("设备库缺少规则标识")?;
-    let stem = id.replace(':', "-").replace('*', "any");
-    let first = stem
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    if stem.len() > 80
-        || first.is_empty()
-        || stem.ends_with('.')
-        || !stem
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
-        || matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (first.len() == 4
-            && (first.starts_with("COM") || first.starts_with("LPT"))
-            && first.as_bytes()[3].is_ascii_digit())
-    {
-        return Err("设备库规则文件名无效".into());
-    }
-    Ok(format!("{stem}.json"))
+    crate::library_files::rule_filename(id)
 }
 
 fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {

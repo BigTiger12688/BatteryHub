@@ -20,9 +20,59 @@ impl Snapshot {
             })
     }
 
+    pub(super) fn audio_priorities_preserved(&self, base: &Self) -> bool {
+        // The first matching audio rule owns the session. A downloaded
+        // route may only follow every bundled one, with a new exact name.
+        let mut seen = BTreeSet::new();
+        for (&rank, id) in &self.audio_index {
+            let Some(src) = self
+                .configs
+                .get(id)
+                .and_then(|c| c.flows.first())
+                .and_then(|f| f.source())
+            else {
+                return false;
+            };
+            if base.audio_index.get(&rank) == Some(id) {
+                seen.extend(src.audio_names());
+            } else if base
+                .audio_index
+                .last_key_value()
+                .is_some_and(|(&last, _)| rank <= last)
+                || src.audio_names().any(|name| !seen.insert(name))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn audio_extension(&self, id: &str, c: &Config) -> bool {
+        let (Some(a), [flow]) = (self.adapters.get(id), c.flows.as_slice()) else {
+            return false;
+        };
+        (1..=80).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && id.starts_with(|c: char| c.is_ascii_lowercase())
+            && a.adapter == "Windows"
+            && valid_label(&a.name, 128)
+            && a.shared.is_none()
+            && a.poll.is_none()
+            && a.pair.is_none()
+            && c.wireless.is_none()
+            && c.radio.is_none()
+            && c.notification.is_none()
+            && c.reports.is_empty()
+            && c.endpoints.is_empty()
+            && c.transactions.is_empty()
+            && flow.audio_extension(id)
+    }
+
     pub(super) fn extension(&self, id: &str, c: &Config) -> bool {
         let Some(pair) = models::pair(id) else {
-            return false;
+            return self.audio_extension(id, c);
         };
         if matches!(pair.0, 0 | 65535)
             || matches!(pair.1, 0 | 65535)
@@ -186,6 +236,87 @@ mod tests {
         bad["id"] = json!("F9AD:0101");
         assert!(!admits(bad));
     }
+    fn audio_profile(id: &str, rank: u8, name: &str) -> Value {
+        json!({
+            "id":id,"adapter":"Windows","name":"Studio headset",
+            "config":{"icon":"headset","flows":[{
+                "key":id, "name":"Studio headset", "kind":"headset","fixedSteps":true,
+                "steps":[{"op":"send","request":[85,0,6,0,0,170],"timeout":1750}],
+                "fields":[{"from":[0,0]}],
+                "system":{"transport":"rfcomm",
+                    "services":["319819ea7f0749038c6a97f95451ff70"],
+                    "audio":{"rank":rank,"codec":"miyProperty","exact":true},
+                    "names":[name],
+                    "polling":{"interval":120,"retry":[60,120],"expiry":360,"clearOnFailure":false}}
+            }]}
+        })
+    }
+
+    #[test]
+    fn signed_bluetooth_additions_match_exact_models_with_fixed_reads_only() {
+        for id in [
+            "beyerdynamic",
+            "beyerdynamic-miy",
+            "beyerdynamic-bhp",
+            "beyerdynamic-gaia",
+            "beyerdynamic-verio",
+        ] {
+            assert!(admits(row(id)), "{id}");
+        }
+        let profile = audio_profile("studio-wireless", 25, "studio audio 2");
+        assert!(admits(profile.clone()));
+        for (field, value) in [
+            ("/id", json!("F9AB:7432")),
+            ("/id", json!("../studio-wireless")),
+            ("/config/flows/0/fixedSteps", json!(false)),
+            ("/config/flows/0/key", json!("another-route")),
+            ("/config/flows/0/steps/0/request/2", json!(9)),
+            ("/config/flows/0/system/names", json!(["*"])),
+            ("/config/flows/0/system/names", json!(["sample", "sample"])),
+            ("/config/flows/0/system/services/0", json!("0")),
+            ("/config/flows/0/system/transport", json!("gatt")),
+            ("/config/flows/0/system/audio/exact", json!(false)),
+            ("/config/flows/0/system/polling/interval", json!(6)),
+        ] {
+            let mut bad = profile.clone();
+            *bad.pointer_mut(field).unwrap() = value;
+            assert!(!admits(bad), "{field}");
+        }
+        let mut bad = profile.clone();
+        bad["config"]["flows"][0]["system"]["audio"]["allowAudio"] = json!(true);
+        assert!(!admits(bad));
+        let mut bad = profile.clone();
+        bad["config"]["flows"][0]["steps"][0]["sequence"] = json!([0, 0, 255]);
+        assert!(!admits(bad));
+        let mut bad = profile;
+        bad["config"]["flows"][0]["system"]["serial"] = json!([0, 1, 2, 3, 4]);
+        assert!(!admits(bad));
+        assert!(!admits(row("flydigi-station")));
+    }
+
+    #[test]
+    fn new_audio_profiles_do_not_preempt_other_routes_or_share_priority() {
+        let installed = audio_profile("first", 20, "studio audio");
+        let base = incoming(installed.clone()).unwrap();
+        let accepts = |rank, name| {
+            let mut proposed = incoming(installed.clone()).unwrap();
+            let mut next: Adapter =
+                serde_json::from_value(audio_profile("second", rank, name)).unwrap();
+            if proposed
+                .insert(&next.id, &mut next.config, None, |_| Ok(()))
+                .is_err()
+            {
+                return false;
+            }
+            proposed.adapters.insert(next.id.clone(), next);
+            proposed.check_against(&base)
+        };
+        assert!(accepts(21, "studio audio 2"));
+        assert!(!accepts(20, "studio audio 2"));
+        assert!(!accepts(19, "studio audio 2"));
+        assert!(!accepts(22, "studio audio"));
+    }
+
     #[test]
     fn extension_needs_a_targeted_report_and_a_private_sibling() {
         for id in ["F9AD:*", "f9ad:1234", "0000:1000", "F9AD:FFFF", "1915:AC0B"] {
