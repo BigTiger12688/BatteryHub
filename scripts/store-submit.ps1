@@ -44,10 +44,10 @@ if (!$readOnly) {
         if ($Widget) {
             $apps = @($xml.Package.Applications.Application)
             $executables = @($archive.Entries | Where-Object Name -like '*.exe')
+            Assert-WidgetLanguages -Manifest -Languages @($xml.Package.Resources.Resource.Language)
             if ($apps.Count -ne 1 -or $apps[0].Id -cne 'Widget' -or
                 $executables.Count -ne 1 -or $executables[0].FullName -cne 'BatteryHubWidget.exe' -or
                 !$archive.GetEntry('BatteryHubWidget.v2') -or !$archive.GetEntry('System.Runtime.dll') -or
-                @($xml.Package.Resources.Resource).Count -ne 26 -or
                 $xml.SelectSingleNode("//*[local-name()='StartupTask' or local-name()='Capability']") -or
                 !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Batteries' and @Name='microsoft.gameBarUIExtension']") -or
                 !$xml.SelectSingleNode("//*[local-name()='AppExtension' and @Id='Strip' and @Name='microsoft.gameBarUIExtension']")) {
@@ -123,6 +123,27 @@ if ($product.id -ne $productId) { throw 'Unexpected Store product' }
 $published = $product.lastPublishedApplicationSubmission.id
 if ($CheckOnly) {
     Write-Host "Read $productId successfully. Published: $([bool]$published). Pending submission: $([bool]$product.pendingApplicationSubmission)."
+    if ($Widget -and $product.pendingApplicationSubmission) {
+        $pending = $product.pendingApplicationSubmission.id
+        if ($pending -notmatch '^[0-9]+$') { throw 'Invalid pending widget submission ID' }
+        $review = Invoke-StoreApi GET "/submissions/$pending"
+        # Public CI logs must not include certification reports, reviewer notes or signed URLs.
+        $states = 'None','Canceled','PendingCommit','CommitStarted','CommitFailed','PendingPublication',
+            'Publishing','Published','PublishFailed','PreProcessing','PreProcessingFailed',
+            'Certification','CertificationFailed','Release','ReleaseFailed'
+        if ($review.id -ne $pending -or $review.status -notin $states) {
+            throw 'Invalid widget submission response'
+        }
+        Write-Host "Widget submission status: $($review.status)"
+        Test-StoreStatus $review
+        if ($review.targetPublishMode -ne 'Manual') { throw 'Widget publication is not on manual hold' }
+        Write-Host 'Widget publication mode: Manual'
+        if ($review.status -in 'Certification','PendingPublication') {
+            $snapshot = Get-StoreSnapshot $review
+            Assert-WidgetBaseline $snapshot
+            Write-Host "Widget listings verified: $($snapshot.listings.Count)"
+        }
+    }
     if ($env:STORE_CHECK_ARCHIVE -eq 'yes' -and $published -match '^\d+$') {
         $live = Invoke-StoreApi GET "/submissions/$published"
         $projection = Get-StoreSnapshot $live
@@ -141,16 +162,7 @@ $current = Get-CurrentVersion $live
 if ($version -le $current) { Write-Host "Store already has $current or later"; return }
 $baseline = Get-StoreSnapshot $live
 if ($Widget) {
-    if (!$baseline.listings -or !$baseline.pricing -or !$baseline.visibility -or !$baseline.targetPublishMode) {
-        throw 'Incomplete widget listing'
-    }
-    foreach ($listing in $baseline.listings.Values) {
-        $baseListing = $listing.baseListing
-        if (!$baseListing.title -or !$baseListing.description -or
-            !($baseListing.images | Where-Object { $_.imageType -eq 'Screenshot' -and $_.fileStatus -eq 'Uploaded' })) {
-            throw 'Incomplete widget content'
-        }
-    }
+    Assert-WidgetBaseline $baseline
 } else {
     Assert-StoreBaseline $baseline
     $tag = 'V'+$version.ToString(3)

@@ -14,6 +14,50 @@ function Get-StoreSnapshot($Submission) {
     return ($json | ConvertFrom-Json -AsHashtable -Depth 100)
 }
 
+# Widget store listings and package resources use the same locale set.
+function Get-WidgetLanguages {
+    $header = Get-Content "$PSScriptRoot/../src/lang/labels.tsv" -Encoding utf8 -First 1
+    $codes = @('en-US','zh-CN') + @(($header -split "`t") | Select-Object -Skip 1 | ForEach-Object {
+        ($_ -split '=',2)[0] -replace '^uz$', 'uz-Latn-UZ'
+    })
+    if ($codes.Count -lt 26 -or ($codes | Sort-Object -Unique).Count -ne $codes.Count) {
+        throw 'Unexpected widget language set'
+    }
+    return $codes
+}
+
+function Assert-WidgetLanguages([string[]]$Languages, [switch]$Manifest) {
+    $required = @(Get-WidgetLanguages)
+    # Only the Store API may return neutral uz. Windows registration requires uz-Latn-UZ.
+    if (!$Manifest) { $Languages = $Languages -replace '^uz$', 'uz-Latn-UZ' }
+    $missing = @($required | Where-Object { $_ -notin $Languages })
+    if ($missing.Count -or @($Languages | Sort-Object -Unique).Count -ne $Languages.Count -or
+        ($Manifest -and $Languages.Count -ne $required.Count)) {
+        throw "Invalid widget languages. Missing: $($missing -join ', '). Check duplicate or unexpected locales."
+    }
+}
+
+function Assert-WidgetBaseline($Snapshot) {
+    if (!$Snapshot.listings -or !$Snapshot.pricing -or !$Snapshot.visibility -or !$Snapshot.targetPublishMode) {
+        throw 'Incomplete widget listing'
+    }
+    Assert-WidgetLanguages -Languages @($Snapshot.listings.Keys)
+    foreach ($code in $Snapshot.listings.Keys) {
+        $listing = $Snapshot.listings[$code].baseListing
+        foreach ($key in 'title','description','shortDescription','keywords','features','images') {
+            if (!$listing[$key]) { throw "Incomplete widget content: $code.$key" }
+        }
+        $shots = @($listing.images | Where-Object imageType -eq 'Screenshot')
+        $ids = foreach ($shot in $shots) {
+            if ($shot.fileStatus -ne 'Uploaded' -or !($shot.id -or $shot.fileName)) {
+                throw "Invalid widget screenshot: $code"
+            }
+            if ($shot.id) { $shot.id } else { $shot.fileName }
+        }
+        if (@($ids | Sort-Object -Unique).Count -lt 2) { throw "Missing widget screenshot: $code" }
+    }
+}
+
 function Assert-StoreBaseline($Snapshot) {
     if (!$Snapshot.pricing -or !$Snapshot.visibility -or !$Snapshot.targetPublishMode -or
         !$Snapshot.listings -or !$Snapshot.trailers) { throw 'Published Store metadata is incomplete' }

@@ -24,11 +24,8 @@ $widget.Package.Applications.Application.VisualElements.DisplayName='BatteryHub 
 # The desktop client supplies translated pixels. Declare all supported locales.
 $resources=$widget.Package.Resources
 $resources.RemoveAll()
-$languages=@('en-US','zh-CN')+@(((Get-Content "$repo/src/lang/labels.tsv" -First 1 -Encoding utf8) -split "`t") | Select-Object -Skip 1 | ForEach-Object {($_ -split '=',2)[0]})
-# Windows registration rejects neutral uz even though MakeAppx accepts it.
-$languages = @($languages -replace '^uz$', 'uz-Latn-UZ')
-if (@($languages | Sort-Object -Unique).Count -ne 26) {throw 'Unexpected locale set'}
-foreach ($language in $languages) {
+. "$PSScriptRoot/store-guard.ps1"
+foreach ($language in Get-WidgetLanguages) {
     $entry=$widget.CreateElement('Resource',$resources.NamespaceURI)
     $entry.SetAttribute('Language',$language)
     [void]$resources.AppendChild($entry)
