@@ -590,20 +590,7 @@ impl Settings {
 /// Any live, discharging cell with an independent low flag. Cached readings
 /// must not turn an old flag into a warning on wake.
 pub fn hardware_warning(d: &Device) -> bool {
-    if !d.live() {
-        return false;
-    }
-    if d.batteries.is_empty() {
-        d.low_signal && !d.charging && !d.full
-    } else {
-        d.batteries.iter().any(|c| {
-            c.reporting()
-                && (0..=100).contains(&c.percent)
-                && c.low_signal
-                && !c.charging
-                && !c.full
-        })
-    }
+    d.warning_sources().any(|(_, _, signal)| signal)
 }
 
 pub fn data_dir() -> PathBuf {
@@ -1931,7 +1918,9 @@ impl Monitor {
                     && !d.charging
                     && !d.discharge_unconfirmed()
                     && d.percent > levels[0]
-                    && !hardware_warning(d)
+                    && !d.inferred_full
+                    && d.reported_full() != Some(true)
+                    && d.low_severity(levels) == Severity::Normal
                     && low_alerts
                     && self
                         .warned
@@ -2309,21 +2298,7 @@ impl Monitor {
     }
 
     pub fn low_reading(&self, d: &Device) -> bool {
-        let limits = self.settings.display_levels(&d.key);
-        let low = if d.batteries.is_empty() {
-            !d.charging
-                && !d.full
-                && Severity::measured(&d.level, d.percent, limits, d.low_signal) != Severity::Normal
-        } else {
-            d.batteries.iter().any(|part| {
-                part.reporting()
-                    && !part.charging
-                    && !part.full
-                    && Severity::measured(&part.level, part.percent, limits, part.low_signal)
-                        != Severity::Normal
-            })
-        };
-        d.live() && low
+        d.low_severity(self.settings.display_levels(&d.key)) != Severity::Normal
     }
     pub fn status(&self) -> serde_json::Value {
         let devices: Vec<_> = self

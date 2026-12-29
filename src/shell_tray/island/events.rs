@@ -42,7 +42,10 @@ impl State {
         if d.fresh_charge_only() {
             return Some(Self::Online(Power::Charging));
         }
-        if !d.live() {
+        // Some summaries exclude a real cell, e.g. the only reporting
+        // cell may be a case. Track its transitions without making its
+        // percentage the receiver's aggregate.
+        if !d.live() && !d.current_battery_report() {
             return None;
         }
         if !d.batteries.is_empty() {

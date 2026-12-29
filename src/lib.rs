@@ -436,14 +436,32 @@ impl Device {
             && self.batteries.is_empty()
     }
 
-    pub fn live(&self) -> bool {
+    fn live_source(&self) -> bool {
         self.connected
             && !self.radio_silent
             && !self.no_response
             && !self.cached_property
             && !self.asleep
             && self.cached_at.is_none()
-            && (0..=100).contains(&self.percent)
+    }
+
+    pub fn live(&self) -> bool {
+        self.live_source() && (0..=100).contains(&self.percent)
+    }
+
+    /// Evidence for an alert or a conditional surface can come from a
+    /// component even when the summary policy has no parent percentage.
+    /// A scheduling placeholder cannot supply that evidence.
+    pub fn current_battery_report(&self) -> bool {
+        self.live_source()
+            && !self.poll_deferred
+            && !self.inventory_incomplete
+            && !self.replayed
+            && if self.batteries.is_empty() {
+                (0..=100).contains(&self.percent)
+            } else {
+                self.batteries.iter().any(Component::reporting)
+            }
     }
 
     /// Reported full charge capacity relative to design, not an estimate from discharge speed.

@@ -11,7 +11,7 @@ use batteryhub::{
     Device, DeviceIcon,
     alerts::{Severity, part_reading},
     localize::{component_name, translate},
-    monitor::{BatteryIsland, Monitor, Settings, hardware_warning},
+    monitor::{BatteryIsland, Monitor, Settings},
 };
 pub(crate) use layout::{Geometry, Hit, Placement};
 pub(crate) use paint::Artwork;
@@ -136,20 +136,33 @@ impl Row {
     // charges. Use the actual matching part, not a parent percentage paired
     // with a charging flag from another battery.
     fn for_island(d: &Device, settings: &Settings, locale: &str, mode: &str) -> (Self, i32) {
-        if d.live() && matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
-            let mut cells = d
-                .batteries
-                .iter()
-                .filter(|part| part.reporting())
-                .collect::<Vec<_>>();
-            cells.sort_by_key(|part| part.percent);
-            for part in cells {
+        if matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
+            let levels = settings.display_levels(&d.key);
+            if d.current_battery_report()
+                && let Some(part) = d
+                    .batteries
+                    .iter()
+                    .filter(|part| {
+                        if mode == "charging" {
+                            part.reporting()
+                                && !part.full
+                                && !part.inferred_full
+                                && (part.charging || part.level == "Charging")
+                        } else {
+                            part.can_warn_low()
+                                && Severity::measured(
+                                    &part.level,
+                                    part.percent,
+                                    levels,
+                                    part.low_signal,
+                                ) != Severity::Normal
+                        }
+                    })
+                    .min_by_key(|part| part.percent)
+            {
                 let mut part_value = part_reading(d, part);
                 part_value.icon = d.icon;
-                let row = Self::capture(&part_value, settings, locale);
-                if row.matches_condition(mode) {
-                    return (row, part.percent);
-                }
+                return (Self::capture(&part_value, settings, locale), part.percent);
             }
             // No cell matches. Keep the aggregate visible in the expanded
             // list, but do not reapply a threshold to the receiver's minimum
@@ -168,8 +181,11 @@ impl Row {
     fn capture(d: &Device, settings: &Settings, locale: &str) -> Self {
         let live = d.live();
         let valid = (0..=100).contains(&d.percent);
-        let charging =
-            live && d.reported_full() != Some(true) && (d.charging || d.level == "Charging");
+        let charging = live
+            && d.current_battery_report()
+            && d.reported_full() != Some(true)
+            && !d.inferred_full
+            && (d.charging || d.level == "Charging");
         let value = if !valid {
             String::new()
         } else if !live && !d.level.is_empty() {
@@ -187,12 +203,7 @@ impl Row {
             value(locale, d)
         };
         let severity = if live && !charging && d.reported_full() != Some(true) {
-            Severity::measured(
-                &d.level,
-                d.percent,
-                settings.display_levels(&d.key),
-                hardware_warning(d),
-            )
+            d.low_severity(settings.display_levels(&d.key))
         } else {
             Severity::Normal
         };

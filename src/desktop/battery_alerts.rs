@@ -96,7 +96,7 @@ impl Notice {
     }
 
     fn still_applies(&self, settings: &Settings, device: &Device) -> bool {
-        if !device.live() || !settings.visible(device) {
+        if !device.live() || !device.current_battery_report() || !settings.visible(device) {
             return false;
         }
         let pref = settings.devices.get(&device.key);
@@ -113,18 +113,15 @@ impl Notice {
             }
             event => {
                 if device.charging
+                    || device.level == "Charging"
+                    || device.inferred_full
                     || fully_charged(device)
                     || !settings.low_alerts
                     || pref.is_some_and(|p| p.levels == Some([0; 3]))
                 {
                     return false;
                 }
-                let severity = Severity::measured(
-                    &device.level,
-                    device.percent,
-                    settings.display_levels(&device.key),
-                    device.low_signal,
-                );
+                let severity = device.low_severity(settings.display_levels(&device.key));
                 match event {
                     Alert::Today => {
                         settings.warn_today
@@ -940,6 +937,46 @@ mod tests {
         d.charging = false;
         s.edit(&d.key).hidden = true;
         assert!(!waiting[0].still_applies(&s, &d));
+    }
+
+    #[test]
+    fn queued_hardware_warning_does_not_outlive_a_charge_or_an_unavailable_sample() {
+        let s = Settings {
+            low_alerts: true,
+            ..Default::default()
+        };
+        let low = Device {
+            key: "sample".into(),
+            low_signal: true,
+            percent: 42,
+            ..Default::default()
+        };
+        let n = Notice::new("en", &s, &low, Alert::Low);
+        assert!(n.refreshed(&s, &low).is_some());
+        for d in [
+            Device {
+                level: "Charging".into(),
+                ..low.clone()
+            },
+            Device {
+                inferred_full: true,
+                ..low.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..low.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..low.clone()
+            },
+            Device {
+                replayed: true,
+                ..low.clone()
+            },
+        ] {
+            assert!(n.refreshed(&s, &d).is_none(), "{d:?}");
+        }
     }
 
     #[test]

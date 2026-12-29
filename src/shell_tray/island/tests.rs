@@ -81,6 +81,39 @@ fn conditional_islands_ignore_old_values_and_prefer_an_eligible_battery() {
 }
 
 #[test]
+fn conditional_island_uses_an_available_part_without_inventing_a_parent_level() {
+    let mut m = Monitor::default();
+    m.settings.island.visibility = "low".into();
+    m.devices = vec![Device {
+        batteries: vec![
+            Component {
+                name: "A".into(),
+                online: false,
+                percent: 0,
+                ..Default::default()
+            },
+            Component {
+                name: "B".into(),
+                percent: 12,
+                ..Default::default()
+            },
+        ],
+        ..sample("group", -1)
+    }];
+    let c = Content::capture(&m, "en");
+    assert!(!c.transient());
+    assert_eq!(c.rows[0].value, "12%");
+    assert_eq!(m.devices[0].percent, -1);
+    m.devices[0].batteries[1].charging = true;
+    assert!(Content::capture(&m, "en").transient());
+    m.settings.island.visibility = "charging".into();
+    assert!(!Content::capture(&m, "en").transient());
+    m.devices[0].poll_deferred = true;
+    m.devices[0].percent = 12;
+    assert!(Content::capture(&m, "en").transient());
+}
+
+#[test]
 fn conditional_island_never_combines_different_cell_values_and_charge_flags() {
     let mut m = Monitor::default();
     m.devices = vec![Device {
@@ -553,6 +586,45 @@ fn island_respects_selection_and_independent_switches() {
             .changes_from(&baseline)
             .is_empty()
     );
+}
+
+#[test]
+fn component_transitions_continue_when_the_summary_excludes_the_only_reporting_cell() {
+    let mut m = Monitor::default();
+    m.devices = vec![Device {
+        kind: "headset".into(),
+        battery_summary: batteryhub::BatterySummary::Buds,
+        batteries: vec![
+            Component {
+                name: "Left".into(),
+                online: false,
+                percent: -1,
+                ..Default::default()
+            },
+            Component {
+                name: "Case".into(),
+                percent: 48,
+                ..Default::default()
+            },
+        ],
+        ..sample("headset", -1)
+    }];
+    let old = Content::capture(&m, "en");
+    m.devices[0].batteries[1].charging = true;
+    let mut charging = Content::capture(&m, "en");
+    let changes = charging.changes_from(&old);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0.subtitle, "Charging");
+    assert_eq!(changes[0].0.value, "48%");
+    assert!(changes[0].0.name.contains("Case"));
+    assert_eq!(m.devices[0].percent, -1);
+    m.devices[0].cached_at = Some(55);
+    m.devices[0].batteries[1].charging = false;
+    let mut gap = Content::capture(&m, "en");
+    assert!(gap.changes_from(&charging).is_empty());
+    m.devices[0].cached_at = None;
+    let mut stopped = Content::capture(&m, "en");
+    assert_eq!(stopped.changes_from(&gap)[0].0.subtitle, "Charging stopped");
 }
 
 #[test]

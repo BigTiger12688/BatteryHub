@@ -75,6 +75,48 @@ pub enum Severity {
     Emergency,
 }
 
+impl Component {
+    /// A hardware low bit can stay asserted during charging or after a
+    /// full signal. Preserve it on the reading without raising an alert.
+    pub fn can_warn_low(&self) -> bool {
+        self.reporting()
+            && !self.charging
+            && self.level != "Charging"
+            && !self.full
+            && !self.inferred_full
+    }
+}
+
+impl Device {
+    /// Compare cells individually. A displayed minimum and a charging or
+    /// hardware-low flag need not belong to the same cell.
+    pub(crate) fn warning_sources(&self) -> impl Iterator<Item = (&str, i32, bool)> {
+        let current = self.current_battery_report();
+        let main = current
+            && self.batteries.is_empty()
+            && !self.charging
+            && self.level != "Charging"
+            && !self.full
+            && !self.inferred_full;
+        main.then_some((self.level.as_str(), self.percent, self.low_signal))
+            .into_iter()
+            .chain(
+                self.batteries
+                    .iter()
+                    .filter(move |c| current && c.can_warn_low())
+                    .map(|c| (c.level.as_str(), c.percent, c.low_signal)),
+            )
+    }
+
+    /// Current severity, independent of each output's mute and selection.
+    pub fn low_severity(&self, levels: [i32; 3]) -> Severity {
+        self.warning_sources()
+            .map(|(level, percent, signal)| Severity::measured(level, percent, levels, signal))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
 impl Severity {
     /// For a named state the device already made the low-battery decision.
     /// Its internal sorting weight must not override that decision.
@@ -151,6 +193,12 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         cached_at: device.cached_at,
         cached_property: device.cached_property,
         replayed: device.replayed,
+        radio_silent: device.radio_silent,
+        no_response: device.no_response,
+        poll_deferred: device.poll_deferred,
+        inventory_incomplete: device.inventory_incomplete,
+        full: cell.full,
+        full_signal: cell.full_signal,
         percent: cell.percent,
         level: cell.level.clone(),
         charging: cell.charging,
@@ -203,22 +251,18 @@ impl Alerts {
         charge_limit: i32,
         hidden: bool,
     ) -> Option<(Device, Alert)> {
-        if device.key.is_empty() || device.replayed {
+        if device.key.is_empty()
+            || device.replayed
+            || device.poll_deferred
+            || device.inventory_incomplete
+        {
             return None;
         }
         self.observe_power(device);
         if !self.states.contains_key(&device.key) {
             // Restored offline rows have no transitions to remember. They
             // must not evict an active device's once-per-discharge latch.
-            let has_reading = if device.batteries.is_empty() {
-                device.live()
-            } else {
-                device.connected
-                    && !device.asleep
-                    && device.cached_at.is_none()
-                    && !device.cached_property
-                    && device.batteries.iter().any(Component::reporting)
-            };
+            let has_reading = device.current_battery_report();
             if !has_reading {
                 return None;
             }
@@ -289,7 +333,7 @@ impl State {
         // Hidden readings still establish physical charge transitions.
         // Suppress their notices without replaying them when unhidden.
         let charged = fully_charged(device);
-        if device.charging || charged || device.inferred_full {
+        if device.charging || device.level == "Charging" || charged || device.inferred_full {
             self.severity = Severity::Normal;
             if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
@@ -331,7 +375,7 @@ impl State {
 
         self.completion = Completion::None;
         self.notified_limit = None;
-        let severity = Severity::measured(&device.level, level, levels, device.low_signal);
+        let severity = device.low_severity(levels);
         // Estimates oscillate at the same thresholds as measured percentages.
         // A named hardware state can instead report recovery directly.
         let estimate = device.level.starts_with('~') && device.level.ends_with('%');
@@ -676,6 +720,76 @@ mod tests {
                 .evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn origin_of_a_component_cannot_rearm_or_trigger_a_warning() {
+        let low = multi(1, 70);
+        for stale in [
+            Device {
+                radio_silent: true,
+                ..low.clone()
+            },
+            Device {
+                no_response: true,
+                ..low.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..low.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..low.clone()
+            },
+            Device {
+                replayed: true,
+                ..low.clone()
+            },
+            Device {
+                cached_property: true,
+                ..low.clone()
+            },
+            Device {
+                cached_at: Some(10),
+                ..low.clone()
+            },
+        ] {
+            let mut alerts = Alerts::default();
+            let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 0, false);
+            assert_eq!(poll(&stale), None, "{stale:?}");
+            assert_eq!(poll(&low), Some(Alert::Emergency));
+            let mut plugged = stale;
+            plugged.batteries[0].charging = true;
+            assert_eq!(poll(&plugged), None);
+            assert_eq!(poll(&low), None);
+        }
+    }
+
+    #[test]
+    fn named_charging_and_independent_low_do_not_fire_at_the_same_time() {
+        for parts in [false, true] {
+            let mut d = if parts {
+                multi(50, 72)
+            } else {
+                reading(50, false)
+            };
+            let mut alerts = Alerts::default();
+            let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 0, false);
+            if parts {
+                d.batteries[0].level = "Charging".into();
+                d.batteries[0].low_signal = true;
+            } else {
+                d.level = "Charging".into();
+                d.low_signal = true;
+            }
+            assert_eq!(poll(&d), None);
+            d.level.clear();
+            if parts {
+                d.batteries[0].level.clear();
+            }
+            assert_eq!(poll(&d), Some(Alert::Low));
+        }
     }
 
     #[test]

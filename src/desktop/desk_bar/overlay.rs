@@ -128,30 +128,12 @@ fn warnings(m: &Monitor) -> impl Iterator<Item = Severity> + '_ {
     m.visible()
         .filter(|d| {
             s.low_alerts
-                && d.live()
                 && s.game_overlay.edge_includes(&d.key)
                 && s.devices
                     .get(&d.key)
                     .is_none_or(|p| p.levels != Some([0; 3]))
         })
-        .map(|d| {
-            let limits = s.display_levels(&d.key);
-            if d.batteries.is_empty() {
-                return if d.charging || d.level == "Charging" || d.full {
-                    Severity::Normal
-                } else {
-                    Severity::measured(&d.level, d.percent, limits, d.low_signal)
-                };
-            }
-            // The displayed minimum can belong to a charging component.
-            // Score live, discharging components individually, as for notifications.
-            d.batteries
-                .iter()
-                .filter(|b| b.reporting() && !b.charging && !b.full && b.level != "Charging")
-                .map(|b| Severity::measured(&b.level, b.percent, limits, b.low_signal))
-                .max()
-                .unwrap_or_default()
-        })
+        .map(|d| d.low_severity(s.display_levels(&d.key)))
         .filter(|level| *level != Severity::Normal)
 }
 
@@ -1335,6 +1317,85 @@ mod tests {
         assert_eq!(warnings(&m).count(), 0);
         m.settings.game_overlay.devices = Some(vec![]);
         assert!(badges(&m).is_empty());
+    }
+
+    #[test]
+    fn game_warnings_and_status_agree_when_only_one_component_is_reporting() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        let pair = Device {
+            key: "pair".into(),
+            percent: -1,
+            batteries: vec![
+                Component {
+                    name: "A".into(),
+                    online: false,
+                    percent: 0,
+                    ..Default::default()
+                },
+                Component {
+                    name: "B".into(),
+                    percent: 7,
+                    ..Default::default()
+                },
+            ],
+            ..Device::default()
+        };
+        m.devices = vec![pair];
+        assert_eq!(warnings(&m).max(), Some(Severity::Critical));
+        assert!(m.low_reading(&m.devices[0]));
+        assert!(badges(&m).is_empty());
+        m.devices[0].batteries[1].low_signal = true;
+        m.devices[0].batteries[1].level = "Charging".into();
+        m.devices[0].percent = 7;
+        assert!(!m.low_reading(&m.devices[0]));
+        assert_eq!(warnings(&m).next(), None);
+    }
+
+    #[test]
+    fn game_warnings_and_status_exclude_non_measurements() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        let low = Device {
+            key: "group".into(),
+            percent: 2,
+            low_signal: true,
+            ..Default::default()
+        };
+        for d in [
+            Device {
+                level: "Charging".into(),
+                ..low.clone()
+            },
+            Device {
+                inferred_full: true,
+                ..low.clone()
+            },
+            Device {
+                replayed: true,
+                ..low.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..low.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..low.clone()
+            },
+            Device {
+                batteries: vec![Component {
+                    percent: 2,
+                    inferred_full: true,
+                    ..Default::default()
+                }],
+                ..low.clone()
+            },
+        ] {
+            m.devices = vec![d];
+            assert!(!m.low_reading(&m.devices[0]), "{:?}", m.devices[0]);
+            assert_eq!(warnings(&m).max(), None);
+        }
     }
 
     #[test]
