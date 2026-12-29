@@ -118,3 +118,98 @@ test("a concurrent close preempts all writes",async()=>{
   await f.run()
   assert.deepEqual(f.writes,[])
 })
+
+const missing = request.replace(/VID:PID[\s\S]*?Device type: mouse/,"BatteryHub 1.2.0 · Windows\nType: mouse\nManual entry · HID metadata unavailable")
+const detail = [
+  "Wireless Receiver", "USB HID", "BatteryHub 1.2.0 · Windows", "HID usages: keyboard / mouse",
+  "VID:PID 0738:A0AF", "HID release: 1001", "HID: interface usagePage:usage input/output/feature",
+  "if0 0001:0002 8/0/0", "if2 FF00:FF00 33/33/9", "Device type: other"
+].join("\r\n")
+
+function followup(body, author=1) {
+  const f=fixture(["status:needs-info"])
+  f.issue.body=missing
+  f.comments.push({id:1,user:{login:"github-actions[bot]"},body:"<!-- batteryhub-request-v1 --> request more info"})
+  f.comments.push({id:2,user:{id:author,login:"reporter"},body})
+  return f
+}
+
+test("a reporter can complete a manual request by email without triggering a trial",async()=>{
+  const f=followup(detail+"\r\n[image: img.png]\r\n> VID:PID DEAD:BEEF\r\n> if0 FF00:0002 1/1/1")
+  await f.run("issue_comment")
+  assert.deepEqual(f.labels(),["bug","device-request","device:0738-a0af","status:info-received"])
+  assert.equal(f.comments.length,2)
+  assert.match(f.comments[0].body,/0738:A0AF/)
+  assert.doesNotMatch(f.comments[0].body,/Wireless Receiver|DEAD|img\.png|request more info|experimental/i)
+  const written=f.writes.length
+  await f.run("issue_comment")
+  await f.run()
+  assert.equal(f.writes.length,written)
+  assert.equal(f.issue.body,missing)
+  f.comments[1].body=detail.replace("0738:A0AF","3100:1001")
+  await f.run("issue_comment")
+  assert.deepEqual(f.labels(),["bug","device-request","device:3100-1001","status:info-received"])
+  f.comments.pop()
+  await f.run("issue_comment")
+  assert.deepEqual(f.labels(),["bug","device-request","status:needs-info"])
+  assert.doesNotMatch(f.comments[0].body,/3100:1001/)
+})
+
+test("quotes, other authors, incomplete reports and Bluetooth never promote a manual request",async()=>{
+  for(const f of [
+    followup(detail,7),followup(detail.replace(/^/gm,"> ")),followup(detail.split("if0")[0]),
+    followup(detail+"\nVID:PID 2345:6666"),followup(detail+"\n+ 2 more"),
+    followup(detail.replace("if2 FF00:FF00","if? FF00:FF00")),followup("VID:PID 0738:A0AF"),
+    followup("BatteryHub 1.2.0 · Windows\nVID:PID 2222:AAAA\nif5 0001:0001 1/1/1\n> "+detail),
+  ]){
+    await f.run("issue_comment")
+    assert.deepEqual(f.writes,[])
+  }
+  const f=followup(detail)
+  f.issue.body=missing.replace("2.4 GHz","Bluetooth")
+  await f.run("issue_comment")
+  assert.deepEqual(f.writes,[])
+})
+
+test("a conflicting second device cannot silently replace an earlier identity",async()=>{
+  const f=followup(detail)
+  await f.run("issue_comment")
+  f.comments.push({id:3,user:{id:1},body:detail.replace("0738:A0AF","ABCD:1001")})
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:info-received"))
+  assert.ok(!f.labels().some(x=>x.startsWith("device:")))
+  f.comments.pop()
+  f.issue.labels.push({name:waiting})
+  await f.run()
+  assert.deepEqual(f.labels(),["bug","device-request","device:0738-a0af",waiting])
+  assert.match(f.comments[0].body,/Awaiting hardware/)
+  f.issue.body=request
+  await f.run()
+  assert.deepEqual(f.labels(),["bug","device-request",device,waiting])
+})
+
+test("a changed reply cannot leave a stale label and a trial hold still wins",async()=>{
+  const f=followup(detail)
+  let reads=0
+  const github={rest:{issues:f.api},paginate:async()=>structuredClone(++reads===1?f.comments:f.comments.slice(0,1))}
+  const context={repo:{owner:"owner",repo:"repo"},issue:{number:11},eventName:"issue_comment"}
+  await triage({github,context,light:true,trials:true})
+  assert.equal(reads,2)
+  assert.deepEqual(f.writes,[])
+  f.issue.labels.push({name:"trial:hold"})
+  await triage({github,context,light:true,trials:true})
+  assert.equal(reads,2)
+  assert.deepEqual(f.writes,[])
+})
+
+test("a pasted report is for review even when a known template and full automation are available",async()=>{
+  const f=followup(detail)
+  const result=await triage({
+    github:{rest:{issues:f.api},paginate:async()=>structuredClone(f.comments)},
+    context:{repo:{owner:"owner",repo:"repo"},issue:{number:11},eventName:"issue_comment"},
+    light:false,trials:true,templates:{"0738:A0AF":{}}
+  })
+  assert.equal(result.status,"info-received")
+  assert.deepEqual(f.labels(),["bug","device-request","device:0738-a0af","status:info-received"])
+  assert.ok(!f.comments[0].body.includes("profile.json"))
+})

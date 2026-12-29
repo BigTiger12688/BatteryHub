@@ -63,8 +63,12 @@ jobs:
          (github.event.action == 'reopened' || github.event.changes.body != null ||
           contains(fromJSON('["device-request","approve-trial","prepare-patch","status:awaiting-hardware-test","status:awaiting-merge"]'), github.event.label.name))) ||
         (github.event_name == 'issue_comment' &&
-         (contains(github.event.issue.labels.*.name, 'status:awaiting-hardware-test') || contains(github.event.issue.labels.*.name, 'trial:managed')) &&
-         (contains(github.event.comment.body, '"trial"') || contains(github.event.issue.labels.*.name, 'feedback-received')))))
+         (((contains(github.event.issue.labels.*.name, 'status:awaiting-hardware-test') || contains(github.event.issue.labels.*.name, 'trial:managed')) &&
+           (contains(github.event.comment.body, '"trial"') || contains(github.event.issue.labels.*.name, 'feedback-received'))) ||
+          (github.event.comment.user.id == github.event.issue.user.id &&
+           (contains(github.event.issue.labels.*.name, 'status:info-received') ||
+            (contains(github.event.issue.labels.*.name, 'status:needs-info') &&
+             contains(github.event.comment.body, 'HID: interface'))))))))
     concurrency:
       group: device-intake-${{ github.event.issue.number || inputs.issue || github.run_id }}-${{ github.event.label.name == 'prepare-patch' && 'patch' || 'review' }}
       cancel-in-progress: false
