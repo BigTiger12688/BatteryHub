@@ -154,3 +154,95 @@ fn equal_severity_for_two_cells_survives_coalescing_and_never_restarts_the_first
     island.advance(now + Duration::from_secs(8));
     assert!(!island.ui.pulsing());
 }
+
+fn stage_one(rt: &Runtime, bar: &super::super::Bar, now: Instant, i: usize, level: i32) {
+    use crate::desktop::battery_alerts::Notice;
+    use batteryhub::alerts::Alert;
+    let mut m = rt.guard();
+    m.devices[i].percent = level;
+    let alert = if level <= 5 {
+        Alert::Emergency
+    } else {
+        Alert::Low
+    };
+    let notice = Notice::new("en", &m.settings, &m.devices[i], alert);
+    assert!(super::super::stage_notices(
+        bar,
+        &m.settings,
+        &[notice],
+        now
+    ));
+}
+
+#[test]
+fn an_urgent_second_device_interrupts_but_does_not_erase_the_first() {
+    let (rt, bar, mut island, now) = alert_desktop();
+    stage_one(&rt, &bar, now, 0, 15);
+    island.refresh(&rt, &bar, now);
+    let first = island.pulse.clone().unwrap();
+    let urgent = now + Duration::from_secs(1);
+    stage_one(&rt, &bar, urgent, 1, 2);
+    island.refresh(&rt, &bar, urgent);
+    assert_eq!(island.alert.as_ref().map(|a| a.0), Some(0));
+    assert_eq!(island.changes.len(), 1);
+    island.advance(urgent + Duration::from_secs(4));
+    assert!(island.ui.pulsing());
+    assert_eq!(island.pulse.as_ref(), Some(&first));
+    // A resumed card uses its original remaining time.
+    island.advance(now + Duration::from_secs(8));
+    assert!(!island.ui.pulsing() && island.changes.is_empty());
+}
+
+#[test]
+fn changing_an_island_preference_does_not_swallow_simultaneous_live_notices() {
+    let (rt, bar, mut island, now) = alert_desktop();
+    rt.guard().settings.island.opacity = 73;
+    low_pair(&rt, &bar, now);
+    island.refresh(&rt, &bar, now);
+    assert!(island.ui.pulsing());
+    assert_eq!(island.changes.len(), 1);
+    rt.guard().settings.island.on_low = false;
+    island.refresh(&rt, &bar, now);
+    assert!(!island.ui.pulsing() && island.changes.is_empty());
+}
+
+#[test]
+fn an_interrupted_alert_cannot_outlive_recovery_or_a_new_severity() {
+    for same_device in [false, true] {
+        let (rt, bar, mut island, now) = alert_desktop();
+        rt.guard().settings.island.on_charge = false;
+        stage_one(&rt, &bar, now, 0, 15);
+        island.refresh(&rt, &bar, now);
+        let urgent = now + Duration::from_secs(1);
+        stage_one(&rt, &bar, urgent, usize::from(!same_device), 2);
+        island.refresh(&rt, &bar, urgent);
+        if !same_device {
+            assert_eq!(island.changes.len(), 1);
+            rt.guard().devices[0].charging = true;
+            island.refresh(&rt, &bar, urgent + Duration::from_secs(1));
+        }
+        assert_eq!(island.alert.as_ref().map(|a| a.0), Some(0));
+        assert!(island.changes.is_empty());
+        island.advance(urgent + Duration::from_secs(4));
+        assert!(!island.ui.pulsing());
+    }
+}
+
+#[test]
+fn a_style_edit_keeps_status_deadlines_but_discards_old_clicks() {
+    let (rt, bar, mut island, now) = alert_desktop();
+    island.ui.press(Some(Hit::Overview));
+    {
+        let mut m = rt.guard();
+        m.devices[0].asleep = true;
+        m.settings.island.opacity = 71;
+    }
+    island.refresh(&rt, &bar, now);
+    assert!(island.ui.pulsing());
+    assert_eq!(island.ui.release(Some(Hit::Overview)), None);
+    rt.guard().settings.island.inset = 27;
+    island.refresh(&rt, &bar, now + Duration::from_secs(2));
+    assert!(island.ui.pulsing() && island.changes.is_empty());
+    island.advance(now + Duration::from_secs(4));
+    assert!(!island.ui.pulsing());
+}

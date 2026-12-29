@@ -237,7 +237,15 @@ impl Pulse {
 
     pub fn refreshed(&self, next: &Content) -> Option<Self> {
         let (state, event) = self.2.as_ref()?;
-        if !next.full_alerts && matches!(event, Event::Full | Event::LikelyFull) {
+        let enabled = match event {
+            Event::Sleeping | Event::Wake => next.config.on_sleep,
+            Event::Full | Event::LikelyFull => next.config.on_charge && next.full_alerts,
+            Event::Charging | Event::Stopped => next.config.on_charge,
+            Event::Connected | Event::Disconnected | Event::SignalLost | Event::Error => {
+                next.config.on_connect
+            }
+        };
+        if !enabled {
             return None;
         }
         let source = &self.1;
@@ -254,7 +262,9 @@ impl Pulse {
 impl Content {
     pub fn changes_from(&mut self, old: &Self) -> Vec<Pulse> {
         let c = &self.config;
-        if c != &old.config {
+        // Selecting other devices establishes a new baseline. Appearance and
+        // placement changes must not hide a real transition in the same frame.
+        if c.devices != old.config.devices || c.enabled != old.config.enabled {
             return Vec::new();
         }
         self.observations.bridge_gaps(&old.observations);

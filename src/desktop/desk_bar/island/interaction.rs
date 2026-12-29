@@ -47,6 +47,13 @@ impl Interaction {
         pressed.filter(|p| target.as_ref() == Some(p))
     }
 
+    pub fn detach(&mut self) {
+        *self = Self {
+            pulse: self.pulse,
+            ..Default::default()
+        };
+    }
+
     pub fn cancel_press(&mut self) {
         self.pressed = None;
         self.hover = None;
@@ -67,6 +74,13 @@ impl Interaction {
 
     pub fn can_show(&self) -> bool {
         !self.open && self.pressed.is_none()
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        // Don't flash the tail of an almost-complete alert after an interruption.
+        self.pulse?
+            .checked_duration_since(now)
+            .filter(|d| *d >= DURATION)
     }
 
     pub fn active_at(&self, now: Instant) -> bool {

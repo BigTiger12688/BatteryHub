@@ -103,6 +103,11 @@ impl Island {
         self.changes.clear();
         self.alert = None;
         self.ui = Interaction::default();
+        self.reset_surface_interaction();
+    }
+
+    fn reset_surface_interaction(&mut self) {
+        self.ui.detach();
         self.pending = None;
         self.tracking = false;
         self.page = 0;
@@ -270,19 +275,22 @@ impl Island {
         let locale = super::super::language(&m.settings);
         let mut next = Content::capture(&m, &locale);
         self.initialized = true;
-        if self
+        let reconfigure = self
             .view
             .as_ref()
-            .is_some_and(|old| old.config != next.config)
-        {
-            drop(m);
-            self.close();
+            .is_some_and(|old| old.config != next.config);
+        if reconfigure {
+            // Pointer state belongs to the old window. Battery warnings and
+            // their original deadlines belong to the monitored devices.
+            self.reset_surface_interaction();
+        }
+        self.refresh_alerts(&mut next, now, pending, &m, &locale);
+        drop(m);
+        if reconfigure {
+            self.surface = None;
             self.screen = None;
             self.geometry = None;
             self.check = None;
-        } else {
-            self.refresh_alerts(&mut next, now, pending, &m, &locale);
-            drop(m);
         }
         if self.view.as_ref() == Some(&next) {
             return;

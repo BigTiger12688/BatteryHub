@@ -8,6 +8,7 @@ pub(super) type Alert = (u8, Notice);
 pub(super) struct Queued {
     pulse: Pulse,
     alert: Option<Alert>,
+    remaining: Option<Duration>,
 }
 
 impl Queued {
@@ -74,6 +75,15 @@ impl Island {
                 {
                     continue;
                 }
+                // A queued warning that still applies was just refreshed.
+                // Repeated reports must not reset its remaining time or order.
+                if self
+                    .changes
+                    .iter()
+                    .any(|item| item.alert.is_some() && item.pulse.same_source(&candidate))
+                {
+                    continue;
+                }
                 self.changes
                     .retain(|item| !item.pulse.same_source(&candidate));
                 // Keep FIFO order among peers. State changes never displace
@@ -86,6 +96,7 @@ impl Island {
                     Queued {
                         pulse: candidate,
                         alert: Some((priority, notice)),
+                        remaining: None,
                     },
                 );
             }
@@ -96,6 +107,7 @@ impl Island {
                     self.changes.push_back(Queued {
                         pulse: change,
                         alert: None,
+                        remaining: None,
                     });
                 }
             }
@@ -107,9 +119,27 @@ impl Island {
                     .is_some_and(|q| pulse.is_none() || q.priority() < priority)
                 && let Some(item) = self.changes.pop_front()
             {
+                // A higher priority warning can arrive before the previous
+                // device has even painted. Resume that device before peers
+                // of equal urgency, without granting it a second full slot.
+                if let Some(interrupted) = pulse.take()
+                    && !interrupted.same_source(&item.pulse)
+                    && let Some(remaining) = self.ui.remaining(now)
+                {
+                    let index = self.changes.partition_point(|q| q.priority() < priority);
+                    self.changes.insert(
+                        index,
+                        Queued {
+                            pulse: interrupted,
+                            alert: self.alert.take(),
+                            remaining: Some(remaining),
+                        },
+                    );
+                }
                 pulse = Some(item.pulse);
                 self.alert = item.alert;
-                self.ui.show(now, now + duration, self.animate);
+                self.ui
+                    .show(now, now + item.remaining.unwrap_or(duration), self.animate);
             }
         }
 
@@ -134,10 +164,12 @@ impl Island {
         if self.ui.open {
             self.changes.clear();
         } else if !self.ui.pulsing()
-            && !self.changes.is_empty()
+            && let Some(first) = self.changes.front()
             && let Some(view) = &self.view
         {
-            let duration = Duration::from_secs(u64::from(view.config.duration_sec));
+            let duration = first
+                .remaining
+                .unwrap_or_else(|| Duration::from_secs(u64::from(view.config.duration_sec)));
             self.ui.show(now, now + duration, self.animate);
             if self.ui.pulsing() {
                 let change = self.changes.pop_front().unwrap();
