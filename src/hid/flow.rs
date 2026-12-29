@@ -50,6 +50,9 @@ mod signature;
 #[path = "flow_windows.rs"]
 pub(crate) mod system;
 type AckThen = (Vec<Vec<Condition>>, u16, u8, u16, u8, u16);
+#[cfg(test)]
+#[path = "flow_fixture_tests.rs"]
+mod fixture_tests;
 #[path = "flow_packets.rs"]
 pub(super) mod packets;
 #[cfg(test)]

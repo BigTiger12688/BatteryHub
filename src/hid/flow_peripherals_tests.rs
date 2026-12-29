@@ -16,46 +16,6 @@ fn replay(f: &Flow, frame: &[u8]) -> Option<Device> {
 }
 
 #[test]
-fn jz_m5_uses_the_mouse_collection_and_checks_the_reply_before_decoding() {
-    // #38 and the Windows sample in MoFeng2223/BrimDeck#640.
-    let f = route("362D:D107");
-    assert!(f.matches_layout(1, 0xffc1, 1, [64, 64, 0]));
-    for (iface, page, usage, sizes) in [
-        (3, 0xff60, 0x61, [33, 33, 0]),
-        (1, 0x008c, 1, [33, 33, 0]),
-        (1, 0xffc1, 1, [64, 33, 0]),
-        (1, 0xffc1, 1, [33, 64, 0]),
-        (2, 0xffc1, 1, [64, 64, 0]),
-    ] {
-        assert!(!f.matches_layout(iface, page, usage, sizes));
-    }
-    assert_eq!(f.steps.len(), 1);
-    assert!(f.steps[0].pad_output);
-    let mut reply = [0u8; 64];
-    reply[..21].copy_from_slice(&[
-        0xb4, 6, 0, 0x11, 0x11, 1, 0x20, 3, 0x40, 6, 0x60, 9, 0x80, 12, 0xa0, 15, 21, 5, 4, 10,
-        0x62,
-    ]);
-    let mouse = f
-        .decode_echo(|request| {
-            assert_eq!(request, [0xb3, 6]);
-            reply.to_vec()
-        })
-        .unwrap();
-    assert_eq!(mouse.kind, "mouse");
-    assert_eq!((mouse.percent, mouse.charging), (98, false));
-    reply[20] |= 0x80;
-    let charging = replay(&f, &reply).unwrap();
-    assert_eq!((charging.percent, charging.charging), (98, true));
-    assert!(replay(&f, &reply[..20]).is_none());
-    for (offset, invalid) in [(0, 0xb3), (1, 7), (20, 0), (20, 0x80), (20, 101), (20, 255)] {
-        let mut bad = reply;
-        bad[offset] = invalid;
-        assert!(replay(&f, &bad).is_none());
-    }
-}
-
-#[test]
 fn reported_model_names_do_not_gate_verified_battery_layouts() {
     // Public captures, not a reading from the requester in #22.
     // https://github.com/Renly1994/xiaotang-daozai/issues/554

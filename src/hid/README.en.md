@@ -85,6 +85,20 @@ cargo run --locked --example library_compat -- ..\candidate\device-library --exp
 
 The check runs offline without touching hardware or publishing an update. Release signing, personal import and physical device readings need separate verification.
 
+## Replay a new rule with JSON
+
+When the existing HID operations cover a device, put its standalone rule in [device-library/rules](../../device-library/rules) and the offline cases in [tests/fixtures/hid-replays](../../tests/fixtures/hid-replays). Only the rule ships with the device library. Start with the [362D:D107 example](../../tests/fixtures/hid-replays/362D-D107.json) and run the following command without connecting a device.
+
+```powershell
+cargo test --locked --lib library_replays
+```
+
+- Set `layout` to the interface number, hexadecimal usage page and usage, and input, output and feature report lengths in bytes. List interfaces to skip in `rejectLayouts`. The zero-based `flow` index defaults to the first flow.
+- In `queries`, list operations and request bytes in execution order. If the rule uses `padOutput`, set it to true here too and give the bytes before padding. Each entry in `cases` supplies replies in order and expects a percentage and charging flag or `"reject"`.
+- Use `evidence` to document the origin of the descriptor and bytes, including any synthetic data. Include at least one valid reading and one rejection. Keep keystrokes, serial numbers and personal information out of the fixtures.
+
+The test runs the actual rule decoder and checks the layout, query and reply. Verify import on older clients, automatic updates and physical device behavior separately.
+
 ## Verification and retesting
 
 For the Keychron Q10 Max on 2.4 GHz, BatteryHub checks connectivity and battery level separately. Once the Link receiver’s `B2` response confirms the keyboard is online, BatteryHub waits up to 1.3 seconds for `A4`. If that fails, it waits once more for 1.5 seconds. Wired connections and other keyboards retain their original timeouts. As long as `B2` confirms connectivity, a battery timeout alone will not mark the keyboard as asleep. For D030 and D031 receivers, BatteryHub retries once if there is no `B2` response.

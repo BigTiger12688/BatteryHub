@@ -86,6 +86,20 @@ cargo run --locked --example library_compat -- ..\candidate\device-library --exp
 
 检查不访问硬件，也不发布更新。完整包还要按发布流程签名，个人导入和真实设备读数需要分别验证。
 
+## 用 JSON 回放新规则
+
+已有 HID 操作足够时，把独立规则放在 [device-library/rules](../../device-library/rules)，把离线用例放在 [tests/fixtures/hid-replays](../../tests/fixtures/hid-replays)。只有前者会随设备库下发。可以照着 [362D:D107 的用例](../../tests/fixtures/hid-replays/362D-D107.json) 编写，运行以下命令，无需插入设备。
+
+```powershell
+cargo test --locked --lib library_replays
+```
+
+- `layout` 填接口号、十六进制用途页和用途，以及输入、输出、特征报告的字节数。`rejectLayouts` 列出应跳过的接口。`flow` 从 0 开始，默认为第一条。
+- `queries` 按执行顺序列出操作和实际请求字节。若规则指定 `padOutput`，此处同样设为 true，填补零前的字节。`cases` 中每个用例按顺序提供回复，并指定电量、充电状态或 `"reject"`。
+- `evidence` 标明接口和字节的来源，注明哪些是模拟数据。至少提供一个有效读数和一个拒绝用例。不要提交含按键、序列号或其他个人信息的抓包。
+
+该测试调用实际规则解码器，检查匹配条件、查询和回包。旧版能否导入、能否自动更新、实物是否按该协议响应仍需分别核实。
+
 ## 验证与复测
 
 Keychron Q10 Max 的 2.4 GHz 连接和电量分开判断。Link 的 `B2` 确认键盘在线后，`A4` 最多等待 1.3 秒，失败再等一次 1.5 秒。有线和其他键盘保留原有的时间设置。只要 `B2` 确认在线，单独的电量超时就不会触发休眠。未收到 D030 或 D031 接收器的 `B2` 回复时会补查一次。
