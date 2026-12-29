@@ -16,12 +16,15 @@ namespace BatteryHubWidget
                 return;
 
             var window = Window.Current;
+            // A fresh launch can reuse this window. Retire only its old reader,
+            // never the other widget hosted in a separate window.
+            if (window.Content is Frame old && old.Content is Page page && page.Content is BatteryView previous)
+                previous.Dispose();
             var frame = new Frame();
             window.Content = frame;
             var widget = new XboxGameBarWidget(launch, window.CoreWindow, frame);
             var view = new BatteryView(widget, widget.AppExtensionId == "Strip");
             frame.Content = new Page { Content = view };
-            window.Closed += (s, e) => view.Dispose();
             window.Activate();
         }
 

@@ -227,13 +227,49 @@ impl Drop for View {
         }
     }
 }
-pub(super) fn preview_geometry(strip: bool) -> Option<(u32, Bounds)> {
+fn ticks() -> u32 {
     // SAFETY: both processes use the same wrapping system clock.
-    let now = unsafe { GetTickCount() };
-    readers(strip)
+    unsafe { GetTickCount() }
+}
+
+pub(super) fn preview(
+    config: &GameOverlay,
+    tiles: &[Badge],
+    dpi: u32,
+    fallback: Bounds,
+    signal: Option<Severity>,
+) -> Vec<u8> {
+    let (dpi, area) = readers(signal.is_some())
         .filter_map(View::open)
-        .find(|v| v.alive(now) && matches!(v.get(13), 0 | 2 | 3))
+        .find(|v| v.alive(ticks) && matches!(v.get(13), 0 | 2 | 3))
         .map(|v| v.geometry())
+        .unwrap_or((
+            dpi,
+            Bounds {
+                w: fallback.w.min(MAX_W),
+                h: fallback.h.min(MAX_H),
+                ..fallback
+            },
+        ));
+    preview_on(config, tiles, dpi, area, signal)
+}
+
+fn preview_on(
+    config: &GameOverlay,
+    tiles: &[Badge],
+    dpi: u32,
+    area: Bounds,
+    signal: Option<Severity>,
+) -> Vec<u8> {
+    // The settings card positions the strip itself. For badges, use the
+    // widget's fit-to-view layout so the preview never drops wrapped rows.
+    let frame = match signal {
+        Some(level) => Frame::signal(config, dpi, area, level),
+        None => Picture::hud(config, tiles, area, dpi, false).map(|p| p.frame),
+    };
+    frame.map_or_else(Vec::new, |f| {
+        Badge::preview_pixels(f.size.0, f.size.1, &f.draw())
+    })
 }
 
 impl View {
@@ -248,8 +284,11 @@ impl View {
         (dpi, area)
     }
 
-    fn alive(&self, now: u32) -> bool {
-        now.wrapping_sub(self.get(10)) <= 1800 && self.get(12) != 0
+    fn alive(&self, clock: impl FnOnce() -> u32) -> bool {
+        // Snapshot the reader *before* sampling our clock. A reader heartbeat
+        // arriving during OpenFileMapping must not underflow to 49 days old.
+        let seen = self.get(10);
+        clock().wrapping_sub(seen) <= 1800 && self.get(12) != 0
     }
 
     fn open(index: usize) -> Option<Self> {
@@ -303,8 +342,8 @@ fn display_id(id: &str) -> u32 {
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub(super) struct Route {
-    pub hud: Option<usize>,
-    pub edge: Option<usize>,
+    pub visible: bool,
+    pub display: Option<usize>,
     pub count: usize,
     pub pending: bool,
     pub connected: bool,
@@ -416,7 +455,6 @@ pub(super) struct Output<'a> {
     pub tiles: &'a [Badge],
     pub level: Severity,
     pub screens: &'a [Screen],
-    pub selected: usize,
 }
 impl Publisher {
     pub(super) fn clear(&mut self) {
@@ -442,13 +480,11 @@ impl Publisher {
             self.clear();
             return Route::default();
         }
-        // SAFETY: GetTickCount has no preconditions. Both processes use its wrapping clock.
-        let now = unsafe { GetTickCount() };
         for index in readers(output.strip) {
             let Some(view) = View::open(index) else {
                 continue;
             };
-            if !view.alive(now) {
+            if !view.alive(ticks) {
                 continue;
             }
             let flags = view.get(13);
@@ -461,19 +497,24 @@ impl Publisher {
             }
             let positioning = flags & 1 == 0;
             let tiles = positioning.then(preview);
-            return self.update(&view, now, output, tiles.as_deref());
+            return self.update(&view, ticks, output, tiles.as_deref());
         }
         self.clear();
         Route::default()
     }
-    fn update(&mut self, v: &View, now: u32, out: Output<'_>, preview: Option<&[Badge]>) -> Route {
+    fn update(
+        &mut self,
+        v: &View,
+        clock: impl FnOnce() -> u32,
+        out: Output<'_>,
+        preview: Option<&[Badge]>,
+    ) -> Route {
         let Output {
             config: c,
             strip,
             tiles,
             level,
             screens,
-            selected,
         } = out;
         let positioning = preview.is_some();
         let mut route = Route {
@@ -486,8 +527,6 @@ impl Publisher {
             positioning,
             ..Route::default()
         };
-        let actual = locate(screens, v.get(14));
-        let idx = actual.unwrap_or(selected);
         let (dpi, area) = v.geometry();
         // A placement guide only exists while the Game Bar editor is open.
         // A pinned strip with no real warning has no pixels or battery data.
@@ -524,16 +563,15 @@ impl Publisher {
             && matches!(v.get(15), 1 | 3 | 5)
             && v.get(13) == 3;
         if !positioning && same && acknowledged && !frame.preview {
-            if strip {
-                route.edge = Some(idx);
-            } else {
-                route.hud = Some(idx);
-                route.count = frame.frame.count();
-            }
+            // Game Bar chooses the monitor independently of the foreground
+            // window. A frame can be visible even with an ambiguous display.
+            route.visible = true;
+            route.display = locate(screens, v.get(14));
+            route.count = frame.frame.count();
         }
         route.pending = !positioning && !same;
         if same {
-            v.put(9, now);
+            v.put(9, clock());
             return route;
         }
         let bytes = frame.draw();
@@ -555,7 +593,7 @@ impl Publisher {
         v.put(6, h as u32);
         v.put(7, if frame.preview { 3 } else { 1 });
         v.put(8, u32::from(frame.alpha));
-        v.put(9, now);
+        v.put(9, clock());
         v.put(4, next);
         self.sequence = next;
         self.last = Some(frame);
@@ -618,7 +656,6 @@ mod tests {
             tiles,
             level: Severity::Normal,
             screens: &[],
-            selected: 0,
         }
     }
     fn screen(id: &str, x: i32, dpi: u32) -> Screen {
@@ -644,32 +681,32 @@ mod tests {
         let c = GameOverlay::default();
         let tiles = [sample()];
         let visible = || inputs(&c, &tiles);
-        let r = p.update(&v, 100, inputs(&c, &[]), Some(&tiles));
-        assert!(r.positioning && r.hud.is_none());
+        let r = p.update(&v, || 100, inputs(&c, &[]), Some(&tiles));
+        assert!(r.positioning && !r.visible);
         assert_eq!(v.get(7), 3);
         v.put(11, v.get(4));
         v.put(15, 1);
-        assert_eq!(p.update(&v, 101, visible(), None).hud, None);
+        assert!(!p.update(&v, || 101, visible(), None).visible);
         assert_eq!(v.get(7), 1);
-        assert_eq!(p.update(&v, 111, visible(), None).hud, None);
+        assert!(!p.update(&v, || 111, visible(), None).visible);
         v.put(11, v.get(4));
         let seq = v.get(4);
-        assert_eq!(p.update(&v, 112, visible(), None).hud, Some(0));
+        assert!(p.update(&v, || 112, visible(), None).visible);
         assert_eq!(v.get(4), seq);
         assert_eq!(v.get(9), 112);
         v.put(4, 0);
         v.put(11, 0);
-        assert_eq!(p.update(&v, 120, visible(), None).hud, None);
+        assert!(!p.update(&v, || 120, visible(), None).visible);
         assert_eq!(v.get(4), 2);
-        assert_eq!(p.update(&v, 130, inputs(&c, &[]), None).hud, None);
+        assert!(!p.update(&v, || 130, inputs(&c, &[]), None).visible);
         assert_eq!((v.get(5), v.get(6), v.get(7)), (0, 0, 2));
         // A pinned, blank widget can re-enter placement without a foreground
         // event. Keep its control channel live until the reader goes away.
-        let idle = p.update(&v, 131, inputs(&c, &[]), None);
-        assert!(idle.connected && !idle.positioning && idle.hud.is_none());
+        let idle = p.update(&v, || 131, inputs(&c, &[]), None);
+        assert!(idle.connected && !idle.positioning && !idle.visible);
         v.put(13, 2);
-        let reopened = p.update(&v, 132, inputs(&c, &[]), Some(&tiles));
-        assert!(reopened.positioning && reopened.hud.is_none());
+        let reopened = p.update(&v, || 132, inputs(&c, &[]), Some(&tiles));
+        assert!(reopened.positioning && !reopened.visible);
         assert_eq!(v.get(7), 3);
     }
     #[test]
@@ -686,13 +723,12 @@ mod tests {
         let tiles = [sample()];
         let output = || Output {
             screens: &screens,
-            selected: 0,
             ..inputs(&c, &tiles)
         };
         v.put(13, 2);
         assert!(
             publisher
-                .update(&v, 100, output(), Some(&tiles))
+                .update(&v, || 100, output(), Some(&tiles))
                 .positioning
         );
         assert_eq!(v.get(7), 1);
@@ -700,16 +736,19 @@ mod tests {
         v.put(11, seq);
         v.put(15, 1);
         v.put(13, 3);
-        assert_eq!(publisher.update(&v, 200, output(), None).hud, Some(1));
+        assert_eq!(
+            publisher.update(&v, || 200, output(), None).display,
+            Some(1)
+        );
         assert_eq!(v.get(4), seq);
         assert_eq!(v.get(9), 200);
         for (value, expected) in [(1, None), (5, Some(false)), (3, Some(true))] {
             v.put(15, value);
-            let route = publisher.update(&v, 250, output(), None);
-            assert_eq!(route.hud, Some(1));
+            let route = publisher.update(&v, || 250, output(), None);
+            assert_eq!(route.display, Some(1));
             assert_eq!(route.click_through, expected);
         }
-        publisher.update(&v, 300, inputs(&c, &[]), None);
+        publisher.update(&v, || 300, inputs(&c, &[]), None);
         assert_eq!(v.get(7), 2);
     }
 
@@ -734,7 +773,7 @@ mod tests {
             screens: &screens,
             ..inputs(&c, &tiles)
         };
-        hp.update(&hud, 100, hud_out(), None);
+        hp.update(&hud, || 100, hud_out(), None);
         let original = hud.get(4);
         hud.put(11, original);
         hud.put(15, 3);
@@ -749,18 +788,17 @@ mod tests {
                 tiles: &tiles,
                 level,
                 screens: &screens,
-                selected: 1,
             };
-            let first = p.update(&v, 100, send(Severity::Critical), None);
-            assert!(first.pending && first.edge.is_none());
+            let first = p.update(&v, || 100, send(Severity::Critical), None);
+            assert!(first.pending && !first.visible);
             v.put(11, v.get(4));
             v.put(15, 3);
-            let route = p.update(&v, 150, send(Severity::Critical), None);
-            assert_eq!((route.hud, route.edge), (None, Some(0)));
+            let route = p.update(&v, || 150, send(Severity::Critical), None);
+            assert_eq!((route.visible, route.display), (true, Some(0)));
             assert_eq!(v.get(8), 100);
-            assert_eq!(hp.update(&hud, 150, hud_out(), None).hud, Some(1));
+            assert_eq!(hp.update(&hud, || 150, hud_out(), None).display, Some(1));
             assert_eq!(original, hud.get(4));
-            p.update(&v, 160, send(Severity::Normal), None);
+            p.update(&v, || 160, send(Severity::Normal), None);
             assert_eq!(v.get(7), 2);
         }
         v.put(13, 0);
@@ -768,10 +806,10 @@ mod tests {
             strip: true,
             ..inputs(&c, &[])
         };
-        p.update(&v, 170, guide(), Some(&[]));
+        p.update(&v, || 170, guide(), Some(&[]));
         assert_eq!(v.get(7), 3);
         v.put(13, 3);
-        p.update(&v, 180, guide(), None);
+        p.update(&v, || 180, guide(), None);
         assert_eq!(v.get(7), 2);
         assert_eq!(locate(&screens, 0), None);
         assert_eq!(locate(&screens[..1], 0), Some(0));
@@ -811,20 +849,47 @@ mod tests {
         }
     }
     #[test]
+    fn widget_preview_uses_the_same_fit_as_the_pinned_view() {
+        let c = GameOverlay::default();
+        let tiles = vec![sample(); 5];
+        let area = Bounds {
+            x: 0,
+            y: 0,
+            w: 96,
+            h: 48,
+        };
+        let pic = Picture::hud(&c, &tiles, area, 144, false).unwrap();
+        assert_eq!(pic.frame.count(), tiles.len());
+        assert_eq!(
+            preview_on(&c, &tiles, 144, area, None),
+            Badge::preview_pixels(pic.size.0, pic.size.1, &pic.draw())
+        );
+    }
+    #[test]
     fn stale_reader_clock_wrap_and_corrupt_bounds() {
         let v = view();
-        assert!(v.alive(110));
-        assert!(!v.alive(3000));
+        assert!(v.alive(|| 110));
+        assert!(!v.alive(|| 3000));
+        v.put(10, 100);
+        assert!(v.alive(|| {
+            v.put(10, 101);
+            100
+        }));
         v.put(10, u32::MAX - 4);
-        assert!(v.alive(50));
+        assert!(v.alive(|| 50));
         v.put(12, 0);
-        assert!(!v.alive(50));
+        assert!(!v.alive(|| 50));
         v.put(1, u32::MAX);
         v.put(2, 0);
         v.put(3, u32::MAX);
         v.put(4, u32::MAX);
         let mut p = Publisher::default();
-        p.update(&v, 10, inputs(&GameOverlay::default(), &[sample()]), None);
+        p.update(
+            &v,
+            || 10,
+            inputs(&GameOverlay::default(), &[sample()]),
+            None,
+        );
         assert_eq!(v.get(4), 2);
         assert!(v.get(5) <= 1536 && v.get(6) <= 768);
     }

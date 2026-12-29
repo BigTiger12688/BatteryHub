@@ -114,6 +114,7 @@ export function ShortcutControl({ value, set }: { value: string; set: (s:string)
 
 type WidgetState = { strip: boolean; xbox: boolean; ready: boolean; version: string | null; removable: boolean }
 type WidgetAction = "open" | "open-strip" | "check" | "xbox" | "install" | "update" | `remove:${string}`
+type WidgetWatch = { action: "xbox" | "install" | "update"; version: string | null; until: number }
 type OutputProps = {status: Snapshot["gameOverlay"]; controls: ReturnType<typeof useWidgetManagement>}
 function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & OutputProps & {strip?: boolean}) {
   const label = t(strip ? "指示条显示方式" : "浮窗显示方式")
@@ -140,12 +141,25 @@ function useWidgetManagement(enabled: boolean) {
   const request = useRef(0)
   const working = useRef(false)
   const timer = useRef<number | undefined>(undefined)
-  async function run(action: WidgetAction, remaining = 0, previous?: string | null) {
+  const watch = useRef<WidgetWatch | undefined>(undefined)
+  function stopWatching() {
+    window.clearTimeout(timer.current)
+    watch.current = undefined
+  }
+  function confirmRemoval(version: string) {
+    if (working.current) return
+    // A late background reply must not replace the package being confirmed.
+    request.current++
+    stopWatching()
+    setConfirm(version)
+  }
+  async function run(action: WidgetAction, background = false) {
     if (working.current) return
     const id = ++request.current
-    working.current = true
-    if (!remaining) {
-      window.clearTimeout(timer.current)
+    window.clearTimeout(timer.current)
+    if (action !== "check") stopWatching()
+    if (!background) {
+      working.current = true
       setConfirm(undefined)
       setBusy(true)
       setError("")
@@ -154,11 +168,16 @@ function useWidgetManagement(enabled: boolean) {
       const next = await call<WidgetState>("game_bar_widget", { action })
       if (id !== request.current) return
       setWidget(next)
-      // Store purchase/update is asynchronous and can be cancelled. Only
-      // Windows package registration establishes the installed version.
-      const watch = action === "install" || action === "update" || action === "xbox"
-      if (watch || (remaining > 1 && next.version === previous && next.xbox)) {
-        timer.current = window.setTimeout(() => void run("check", watch ? 30 : remaining - 1, next.version), 2000)
+      setError("")
+      // The Store can return focus before Windows registers the package.
+      // Refreshes keep the original deadline and inspect the requested package.
+      if (action === "xbox" || action === "install" || action === "update") {
+        watch.current = {action, version: next.version, until: performance.now() + 60000}
+      } else if (watch.current) {
+        const {action: target, version} = watch.current
+        if (target === "xbox" ? next.xbox : next.removable && (target === "install" || next.version !== version)) {
+          stopWatching()
+        }
       }
     } catch (e) {
       if (id === request.current) setError(String(e) === "playing" ? "全屏结束后再试。" : "操作未完成，请重试。")
@@ -166,6 +185,9 @@ function useWidgetManagement(enabled: boolean) {
       if (id === request.current) {
         working.current = false
         setBusy(false)
+        if (watch.current && performance.now() < watch.current.until) {
+          timer.current = window.setTimeout(() => void run("check", true), 2000)
+        } else stopWatching()
       }
     }
   }
@@ -176,20 +198,25 @@ function useWidgetManagement(enabled: boolean) {
     window.addEventListener("focus",check)
     return () => {
       window.removeEventListener("focus",check)
-      window.clearTimeout(timer.current)
+      stopWatching()
       working.current = false
       request.current++
     }
   }, [enabled])
-  return { widget, run, error, busy, timer, confirm, setConfirm }
+  return { widget, run, error, busy, confirm, setConfirm, confirmRemoval }
 }
 
 function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boolean; shared:boolean}) {
-  const {widget,run,error,busy,timer,confirm,setConfirm}=controls
+  const {widget,run,error,busy,confirm,setConfirm,confirmRemoval}=controls
   const ready=widget?.ready && (!strip || widget.strip)
+  const needsStrip=strip && widget?.ready && !widget.strip
   if (shared) return <div className="game-inline">
     {ready && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
       <Move size={15} aria-hidden />{t("定位指示条")}
+    </Button>}
+    {needsStrip && <Button size="sm" variant="secondary" isDisabled={busy}
+      onPress={()=>void run(widget.removable ? "update" : "install")}>
+      <Download size={15} aria-hidden />{t(widget.removable ? "更新小组件" : "安装小组件")}
     </Button>}
     {error && <p role="alert" className="text-danger">{t(error)}</p>}
   </div>
@@ -204,7 +231,7 @@ function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boo
         {error && <p role="alert" className="text-danger">{t(error)}</p>}
       </div>}
       <div className="game-actions">
-        {widget && (!widget.xbox || !widget.version || ready) &&
+        {widget && (!widget.xbox || !widget.version || ready || !widget.removable) &&
           <Button size="sm" variant="secondary" isDisabled={busy}
             onPress={() => void run(ready ? (strip ? "open-strip" : "open") : widget.xbox ? "install" : "xbox")}>
             {ready ? <Move size={15} aria-hidden /> : <Download size={15} aria-hidden />}
@@ -212,10 +239,8 @@ function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boo
           </Button>}
         {widget?.removable && widget.version && <>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run("update")}>{t("更新小组件")}</Button>
-          <Button size="sm" variant="ghost" isDisabled={busy || !!confirm} onPress={() => {
-            window.clearTimeout(timer.current)
-            setConfirm(widget.version!)
-          }}>{t("卸载小组件")}</Button>
+          <Button size="sm" variant="ghost" isDisabled={busy || !!confirm}
+            onPress={() => confirmRemoval(widget.version!)}>{t("卸载小组件")}</Button>
         </>}
         <Button size="sm" isIconOnly variant="ghost" isDisabled={busy} aria-label={t("刷新")} onPress={() => void run("check")}>
           <RefreshCw size={15} aria-hidden />
@@ -479,14 +504,14 @@ function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
   const widget = c.backend === "gamebar"
   if (s?.failed) return t("无法创建浮窗，请重试。")
-  const outputs = s?.edge_displays?.join(", ") || s?.display
+  const outputs = s?.edge_displays?.join(", ") || (!s?.game_bar_edge && s?.display?.toString())
   const strip = t(s?.strip_preview || s?.preview ? "正在试显低电指示条" : "低电指示条已亮起")
   if (s?.edge && s.visible && !s.shown) return strip + (outputs ? " · " + t("显示器") + " " + outputs : "")
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
   if (!widget && s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
   if (s?.visible && (!widget || s.game_bar)) {
     const totals = s.shown < s.total ? " · " + s.shown + " / " + s.total : ""
-    const edge = s.edge ? " · " + strip + ((!s.game_bar_edge || outputs !== s.display) && outputs ? " · " + t("显示器") + " " + outputs : "") : ""
+    const edge = s.edge ? " · " + strip + (outputs && outputs !== s.display?.toString() ? " · " + t("显示器") + " " + outputs : "") : ""
     return t(s.preview && !s.edge ? "正在试显" : "正在显示") + (s.display ? " · " + t("显示器") + " " + s.display : "") + totals + edge
   }
   if (!c.enabled) return t(widget ? "已关闭" : "浮窗已关闭，仍可试显和定位。")
@@ -530,6 +555,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
     setError("")
     const switched = (game_overlay.backend && game_overlay.backend !== c.backend)
       || (game_overlay.edge_backend && game_overlay.edge_backend !== c.edge_backend)
+    if (switched) controls.setConfirm(undefined)
     if (switched && (status?.preview || previewRequested.current)) {
       action("cancel")
     }
@@ -631,7 +657,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts, cont
       </Switch>
     </div>
     <OverlayOutput c={c} patch={patch} status={status} controls={controls} strip />
-    <p className="text-muted">{t(desktop ? "游戏中独立提醒，可单独选择触发设备。" : "按 Win+G，将独立指示条拖到屏幕边缘并固定。")}</p>
+    <p className="text-muted">{t(!desktop && controls.widget?.strip ? "按 Win+G，将独立指示条拖到屏幕边缘并固定。" : "游戏中独立提醒，可单独选择触发设备。")}</p>
     <div className="game-stage game-edge-stage" data-side={c.edge_side} dir="ltr"
       style={{ minHeight: Math.max(96, length + 34) }}
       aria-label={t("低电指示条") + " · " + t(stages[stage])} role="img">

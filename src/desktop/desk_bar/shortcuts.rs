@@ -51,13 +51,20 @@ fn held((mods, key): (u32, u32), down: impl Fn(u32) -> bool) -> bool {
 // Never sample the keyboard on mouse movement, on a timer or on conflict.
 #[derive(Default)]
 pub(in crate::desktop) struct GameKeyEdge {
-    down: bool,
+    held_key: Option<u32>,
 }
 
 impl GameKeyEdge {
     fn pressed(&mut self, chord: u32, down: impl Fn(u32) -> bool) -> bool {
-        let primary = chord != 0 && down(chord >> 16);
-        if std::mem::replace(&mut self.down, primary) || !primary {
+        let primary = chord >> 16;
+        if primary == 0 || !down(primary) {
+            self.held_key = None;
+            return false;
+        }
+        // A settings change may replace the shortcut between key events.
+        // Repeating the same physical key is not a new press, even if the
+        // modifiers changed. A different primary must work on its first press.
+        if self.held_key.replace(primary) == Some(primary) {
             return false;
         }
         [
@@ -725,6 +732,20 @@ mod tests {
         assert!(!edge.pressed(combo, exact));
         assert!(!edge.pressed(combo, |_| false));
         assert!(edge.pressed(combo, exact));
+    }
+
+    #[test]
+    fn game_chord_rebinding_while_held_tracks_the_primary_key() {
+        let mut edge = GameKeyEdge::default();
+        let b = (0x42 << 16) | MOD_CONTROL;
+        let f = (0x46 << 16) | MOD_CONTROL;
+        let held = |k| [0x42, 0x46, u32::from(VK_CONTROL)].contains(&k);
+        assert!(edge.pressed(b, held));
+        assert!(!edge.pressed(b | MOD_SHIFT, |k| held(k) || k == u32::from(VK_SHIFT)));
+        assert!(edge.pressed(f, held));
+        assert!(!edge.pressed(f, held));
+        assert!(!edge.pressed(0, |_| panic!("disabled shortcut")));
+        assert!(edge.pressed(f, held));
     }
 
     #[test]

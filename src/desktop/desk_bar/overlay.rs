@@ -166,8 +166,7 @@ pub(super) fn preview(
         &config.backend
     };
     if backend == "gamebar" {
-        let (dpi, area) = game_bar::preview_geometry(signal.is_some()).unwrap_or((dpi, fallback));
-        return preview_on(&config, &badges, dpi, area, signal);
+        return game_bar::preview(&config, &badges, dpi, fallback, signal);
     }
     // The settings window and the foreground game can have different DPIs.
     // Use one output for both the pixel scale and wrapping boundary.
@@ -414,6 +413,21 @@ impl Overlay {
         self.changed = true;
     }
 
+    fn sync_preview(&mut self, next: &GameOverlay, command: Option<Action>, now: Instant) {
+        // On cold start the stored output may differ from GameOverlay::default().
+        // There was no previous backend to cancel a first explicit trial on.
+        let old = if self.initialized { &self.config } else { next };
+        let disabled = if self.policy.testing_strip() {
+            old.edge && !next.edge
+        } else {
+            old.enabled && !next.enabled
+        };
+        if disabled && matches!(command, None | Some(Action::Retry)) {
+            self.policy.request(Action::Cancel, now);
+        }
+        self.policy.switch_output(old, next);
+    }
+
     fn abandon_preview(&mut self, active: bool) {
         // A placement or sample can fail during a display-mode change.
         // The periodic paint path reuses these values without consulting
@@ -505,7 +519,26 @@ impl Overlay {
         false
     }
 
-    fn share(&mut self, app: &AppHandle, now: Instant, show: bool) {
+    fn needs_widget_displays(&self) -> bool {
+        // An idle or shortcut-only pin needs a heartbeat, not a display scan.
+        // First frames are acknowledged on a later tick, after attachment.
+        (self.config.backend == "gamebar" && self.route.connected && !self.tiles.is_empty())
+            || (self.config.edge_backend == "gamebar"
+                && self.strip_route.connected
+                && self.signal != Severity::Normal)
+    }
+
+    fn click_through(&self) -> Option<bool> {
+        // The two readers sample one global switch asynchronously. Never
+        // promise that clicks pass through while either reports otherwise.
+        match (self.route.click_through, self.strip_route.click_through) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (hud, strip) => hud.or(strip),
+        }
+    }
+
+    fn share(&mut self, app: &AppHandle, now: Instant) {
+        let need_displays = self.needs_widget_displays();
         self.route = game_bar::Route::default();
         self.strip_route = game_bar::Route::default();
         if self.config.backend == "desktop" && self.config.edge_backend == "desktop" {
@@ -513,7 +546,7 @@ impl Overlay {
             self.strip.clear();
             return;
         }
-        if show
+        if need_displays
             && self
                 .scanned
                 .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
@@ -521,11 +554,6 @@ impl Overlay {
             self.screens = screens::list(false);
             self.scanned = Some(now);
         }
-        let selected = if show {
-            target(&self.screens, "", foreground()).0
-        } else {
-            0
-        };
         self.strip_route = self.strip.send(
             game_bar::Output {
                 config: &self.config,
@@ -533,7 +561,6 @@ impl Overlay {
                 tiles: &[],
                 level: self.signal,
                 screens: &self.screens,
-                selected,
             },
             Vec::new,
         );
@@ -543,7 +570,6 @@ impl Overlay {
             tiles: &self.tiles,
             level: Severity::Normal,
             screens: &self.screens,
-            selected,
         };
         self.route = self.game_bar.send(out, || {
             // A Game Bar edit session can preview live readings on the desktop.
@@ -558,20 +584,25 @@ impl Overlay {
         let pinned_strip = self.config.edge_backend == "gamebar";
         if pinned_hud {
             self.window = None;
-            if let Some(i) = self.route.hud {
+            if self.route.visible {
                 status.game_bar = true;
-                status.display = self.screens.get(i).map(|s| s.number(i));
+                status.display = self
+                    .route
+                    .display
+                    .and_then(|i| self.screens.get(i).map(|s| s.number(i)));
                 status.shown = self.route.count;
                 status.visible = true;
             }
         }
         if pinned_strip {
             self.edge_windows.clear();
-            if let Some(i) = self.strip_route.edge {
+            if self.strip_route.visible {
                 status.game_bar_edge = true;
                 status.edge = true;
                 status.visible = true;
-                if let Some(screen) = self.screens.get(i) {
+                if let Some(i) = self.strip_route.display
+                    && let Some(screen) = self.screens.get(i)
+                {
                     status.edge_displays.push(screen.number(i));
                 }
             }
@@ -751,7 +782,6 @@ impl Overlay {
             // device readings. Only monitor events or an explicit action do.
             if refresh {
                 self.changed = false;
-                self.initialized = true;
                 let rt = app.state::<Runtime>();
                 let m = rt.guard();
                 let c = &m.settings.game_overlay;
@@ -767,10 +797,8 @@ impl Overlay {
                 {
                     self.policy.reset_key();
                 }
-                if self.config.enabled && !c.enabled && command.is_none() {
-                    self.policy.request(Action::Cancel, now);
-                }
-                self.policy.switch_output(&self.config, c);
+                self.sync_preview(c, command, now);
+                self.initialized = true;
                 let changed_display =
                     self.config.backend != c.backend || self.config.monitor != c.monitor;
                 let changed_edges = self.config.edge_backend != c.edge_backend
@@ -814,13 +842,7 @@ impl Overlay {
             let desktop = self.active || self.policy.testing();
             let show = desktop && (!self.tiles.is_empty() || self.signal != Severity::Normal);
             let watch_pin = self.config.watches_game_bar();
-            // Resolve physical screens only while a reader is present. On
-            // initial attach, wait one tick before reporting a monitor.
-            self.share(
-                app,
-                now,
-                show || (watch_pin && (self.route.connected || self.strip_route.connected)),
-            );
+            self.share(app, now);
             let connected = self.route.connected || self.strip_route.connected;
             if self.route.positioning
                 || self.strip_route.positioning
@@ -831,7 +853,7 @@ impl Overlay {
             let mut status = Status {
                 positioning: self.route.positioning,
                 strip_pinned: self.strip_route.connected && !self.strip_route.positioning,
-                click_through: self.route.click_through.or(self.strip_route.click_through),
+                click_through: self.click_through(),
                 hotkey: self.hotkey.bound(),
                 conflict: self.hotkey.conflict(),
                 suppressed: self.policy.suppressed,
@@ -985,10 +1007,12 @@ pub(super) fn verify_game_window(m: &Monitor, screen: Screen) {
     hud.config.edge_monitors = Some(vec![]);
     assert!(hud.paint(&mut status, Instant::now()));
     assert!(!status.visible && hud.edge_windows.is_empty());
-    hud.strip_route.edge = Some(0);
+    hud.strip_route.visible = true;
+    hud.strip_route.display = Some(0);
     assert!(hud.paint(&mut status, Instant::now()));
     assert!(status.game_bar_edge && status.visible && hud.edge_windows.is_empty());
-    hud.route.hud = Some(0);
+    hud.route.visible = true;
+    hud.route.display = Some(0);
     hud.route.count = hud.tiles.len();
     assert!(hud.paint(&mut status, Instant::now()));
     assert!(status.visible && status.game_bar && hud.window.is_none());
@@ -1019,6 +1043,88 @@ pub(super) fn verify_game_window(m: &Monitor, screen: Screen) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trials_follow_their_own_enable_switch_and_survive_a_cold_start() {
+        let now = Instant::now();
+        for trial in [
+            Action::Preview,
+            Action::Place,
+            Action::TestEdge(Severity::Low),
+        ] {
+            let strip = matches!(trial, Action::TestEdge(_));
+            let mut overlay = Overlay::default();
+            let mut config = GameOverlay {
+                enabled: true,
+                edge: true,
+                edge_backend: "gamebar".into(),
+                ..Default::default()
+            };
+            overlay.policy.request(trial, now);
+            overlay.sync_preview(&config, Some(trial), now);
+            assert!(overlay.policy.testing());
+            overlay.initialized = true;
+            overlay.config = config.clone();
+            // Turning off the other output must not end this trial.
+            config.enabled = !strip;
+            config.edge = strip;
+            overlay.sync_preview(&config, None, now);
+            assert!(overlay.policy.testing());
+            overlay.config = config.clone();
+            config.enabled = false;
+            config.edge = false;
+            overlay.sync_preview(&config, None, now);
+            assert!(!overlay.policy.testing());
+            // Explicit trials remain possible with automatic display off.
+            overlay.policy.request(trial, now);
+            overlay.sync_preview(&config, Some(trial), now);
+            assert!(overlay.policy.testing());
+        }
+    }
+
+    #[test]
+    fn only_connected_widgets_with_visible_content_need_display_scans() {
+        let mut overlay = Overlay::default();
+        overlay.config.backend = "gamebar".into();
+        overlay.config.edge_backend = "gamebar".into();
+        overlay.route.connected = true;
+        overlay.strip_route.connected = true;
+        assert!(!overlay.needs_widget_displays());
+        overlay.signal = Severity::Low;
+        assert!(overlay.needs_widget_displays());
+        overlay.strip_route.connected = false;
+        assert!(!overlay.needs_widget_displays());
+        overlay.tiles = badges(&Monitor::open(true));
+        assert!(overlay.needs_widget_displays());
+        overlay.config.backend = "desktop".into();
+        assert!(!overlay.needs_widget_displays());
+    }
+
+    #[test]
+    fn unknown_pin_locations_and_disagreeing_click_states_are_not_guessed() {
+        let mut overlay = Overlay::default();
+        overlay.config.backend = "gamebar".into();
+        overlay.config.edge_backend = "gamebar".into();
+        overlay.route.visible = true;
+        overlay.route.count = 3;
+        overlay.strip_route.visible = true;
+        let mut status = Status::default();
+        assert!(overlay.paint(&mut status, Instant::now()));
+        assert!(status.visible && status.game_bar && status.game_bar_edge && status.edge);
+        assert_eq!(status.shown, 3);
+        assert!(status.display.is_none() && status.edge_displays.is_empty());
+        for (hud, strip, expected) in [
+            (None, None, None),
+            (None, Some(true), Some(true)),
+            (Some(true), Some(false), Some(false)),
+            (Some(false), Some(true), Some(false)),
+            (Some(true), Some(true), Some(true)),
+        ] {
+            overlay.route.click_through = hud;
+            overlay.strip_route.click_through = strip;
+            assert_eq!(overlay.click_through(), expected);
+        }
+    }
 
     #[test]
     fn hotkey_delivery_merges_only_the_other_copy_of_each_press() {

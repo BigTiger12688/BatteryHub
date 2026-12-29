@@ -163,10 +163,13 @@ function installMock() {
       }
       if (cmd==="game_bar_widget") {
         if (args.action!=="check") window.widgetAction=args.action
+        else window.widgetChecks=(window.widgetChecks??0)+1
         if (args.action.startsWith("remove:")) window.widgetState = "install"
         const state = window.widgetState ?? "ready"
-        const ready = state === "ready" || state === "local"
-        return { xbox:state !== "missing", ready, strip:ready, version:ready ? "1.1.1.0" : null, removable:state === "ready" }
+        const legacy = state === "legacy" || state === "legacy-local"
+        const ready = state === "ready" || state === "local" || legacy
+        return { xbox:state !== "missing", ready, strip:ready && !legacy,
+          version:legacy ? "1.1.1.0" : ready ? "1.2.0.0" : null, removable:state === "ready" || state === "legacy" }
       }
       if (cmd==="game_overlay_action") {
         const edge=args.action.startsWith("signal")
@@ -3068,32 +3071,59 @@ async function personalization(page) {
   assert.equal(await game.locator(".game-placement").count(),1)
   await output.locator(".select__trigger").click()
   await page.getByRole("option",{name:"Xbox Game Bar",exact:true}).click()
+  const hint = game.locator(".game-hint")
+  for (const [monitors,expected] of [[[2],"显示器 2 · 低电指示条已亮起"],[[1],"显示器 2 · 低电指示条已亮起 · 显示器 1"],[[],"显示器 2 · 低电指示条已亮起"]]) {
+    await page.evaluate(edge_displays=>{
+      window.hud={game_bar:true,game_bar_edge:true,edge:true,visible:true,display:2,shown:1,total:1,edge_displays}
+      window.fire("changed")
+    },monitors)
+    await hint.filter({hasText:new RegExp("^正在显示 · "+expected+"$")}).waitFor()
+  }
   await page.evaluate(()=>{window.hud={game_bar_pinned:true,strip_pinned:false};window.fire("changed")})
   assert.equal(await edge.getByRole("button",{name:"试显指示条"}).count(),0)
   await page.evaluate(()=>{window.hud={strip_pinned:true};window.fire("changed")})
   await edge.getByRole("button",{name:"试显指示条"}).click()
   await edge.getByRole("button",{name:"结束试显"}).click()
   await page.waitForFunction(()=>window.hud?.preview===false)
-  await output.getByRole("button",{name:"更新小组件"}).click()
+  // Older builds register only the battery view. Keep the upgrade path
+  // available in the strip panel without opening the wrong view.
+  await page.evaluate(()=>window.widgetState="legacy-local")
+  await output.getByRole("button",{name:"刷新"}).click()
+  await stripOutput.getByRole("button",{name:"安装小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"install")
+  await page.evaluate(()=>window.widgetState="legacy")
+  await output.getByRole("button",{name:"刷新"}).click()
+  await stripOutput.getByRole("button",{name:"更新小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"update")
+  await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.widgetState="ready"})
+  await stripOutput.getByRole("button",{name:"定位指示条"}).waitFor()
+  await output.getByRole("button",{name:"卸载小组件"}).click()
+  await output.getByRole("alert").waitFor()
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+  await output.getByRole("alert").waitFor({state:"detached"})
   assert.equal(await page.evaluate(()=>window.widgetAction),"update")
   await output.getByRole("button",{name:"卸载小组件"}).click()
   await output.getByRole("alert").getByRole("button",{name:"取消"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"update")
   await output.getByRole("button",{name:"卸载小组件"}).click()
   await output.getByRole("alert").getByRole("button",{name:"卸载小组件"}).click()
-  assert.equal(await page.evaluate(()=>window.widgetAction),"remove:1.1.1.0")
+  assert.equal(await page.evaluate(()=>window.widgetAction),"remove:1.2.0.0")
   await page.evaluate(()=>window.widgetState="local")
   await output.getByRole("button",{name:"刷新"}).click()
   await output.getByRole("button",{name:"打开并定位"}).waitFor()
   assert.equal(await output.getByRole("button",{name:"卸载小组件"}).count(),0)
-  for (const [state, name] of [["missing","安装或更新 · Xbox Game Bar"],["install","安装小组件"]]) {
-    await page.evaluate(state=>window.widgetState=state,state)
-    await output.getByRole("button",{name:"刷新"}).click()
-    await output.getByRole("button",{name}).click()
-    assert.equal(await page.evaluate(()=>window.widgetAction),state==="missing"?"xbox":"install")
-  }
-  await page.evaluate(()=>window.widgetState="ready")
+  await page.evaluate(()=>window.widgetState="missing")
   await output.getByRole("button",{name:"刷新"}).click()
+  await output.getByRole("button",{name:"安装或更新 · Xbox Game Bar"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
+  // Registration takes longer than one poll and can finish after focus returns.
+  const checks=await page.evaluate(()=>window.widgetChecks)
+  await page.waitForFunction(n=>window.widgetChecks>n,checks)
+  await page.evaluate(()=>window.widgetState="install")
+  await output.getByRole("button",{name:"安装小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"install")
+  await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.widgetState="ready"})
+  await output.getByRole("button",{name:"打开并定位"}).waitFor()
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const panel of [game,edge]) {

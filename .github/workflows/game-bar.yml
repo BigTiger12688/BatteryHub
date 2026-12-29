@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Test widget frame handling offline
+        shell: pwsh
+        run: ./game-bar/test-reader.ps1
       - id: widget
         shell: pwsh
         run: ./scripts/store-widget.ps1

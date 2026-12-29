@@ -35,9 +35,12 @@ namespace BatteryHubWidget
             FontSize = 16, Text = "⠿   BatteryHub   —",
             Foreground = new SolidColorBrush(Colors.White),
         };
-        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        readonly Window window = Window.Current;
+        readonly DispatcherTimer timer = new DispatcherTimer();
         IntPtr section, data;
         int last, displayTick;
+        int? expiredHeartbeat;
+        bool positioning;
         int clickThrough;
         void ReadClickThrough()
         {
@@ -47,7 +50,7 @@ namespace BatteryHubWidget
             catch (Exception) { clickThrough = 0; }
         }
         double lastScale;
-        bool disposed;
+        volatile bool disposed;
         WriteableBitmap bitmap;
         byte[] pixels;
 
@@ -60,10 +63,13 @@ namespace BatteryHubWidget
             hint.Padding = new Thickness(14, 7, 14, 7);
             Children.Add(image);
             Children.Add(hint);
-            timer.Tick += Read;
+            window.Closed += Closed;
+            timer.Tick += Tick;
             widget.VisibleChanged += VisibilityChanged;
             Loaded += (s, e) => Sync();
         }
+
+        void Closed(object sender, Windows.UI.Core.CoreWindowEventArgs args) => Dispose();
 
         async void VisibilityChanged(XboxGameBarWidget sender, object args)
         {
@@ -72,19 +78,37 @@ namespace BatteryHubWidget
             catch (Exception) when (disposed) { }
         }
 
+        void Tick(object sender, object args)
+        {
+            if (disposed) return;
+            if (data == IntPtr.Zero) Sync();
+            else Read();
+        }
+
         void Sync()
         {
             if (disposed) return;
             if (!widget.Visible) { Stop(); return; }
             if (data != IntPtr.Zero) return;
+            timer.Stop();
             section = CreateFileMappingFromApp(new IntPtr(-1), IntPtr.Zero, 4, Capacity, channel);
             if (section != IntPtr.Zero)
                 data = MapViewOfFileFromApp(section, 6, 0, new UIntPtr(Capacity));
-            if (data == IntPtr.Zero) { Stop(); return; }
+            if (data == IntPtr.Zero)
+            {
+                // A transient mapping failure must not require unpinning or
+                // relaunching the widget. Retry only while the host is visible.
+                Stop();
+                timer.Interval = TimeSpan.FromSeconds(2);
+                timer.Start();
+                return;
+            }
+            Marshal.WriteInt32(data, 44, 0);
             Marshal.WriteInt32(data, 0, Magic);
             displayTick = unchecked(Environment.TickCount - 2000);
+            timer.Interval = TimeSpan.FromMilliseconds(150);
             timer.Start();
-            Read(null, null);
+            Read();
         }
 
         internal static double NormalizeOpacity(double value)
@@ -114,17 +138,17 @@ namespace BatteryHubWidget
         void Clear(bool hidden)
         {
             if (data != IntPtr.Zero && last != 0) Marshal.WriteInt32(data, 44, 0);
-            if (last == 0 && hint.Visibility == (hidden ? Visibility.Collapsed : Visibility.Visible)) return;
+            if (last == 0 && pixels == null && hint.Visibility == (hidden ? Visibility.Collapsed : Visibility.Visible)) return;
             image.Source = null;
             bitmap = null;
             pixels = null;
             last = 0;
+            positioning = false;
             hint.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        void Read(object sender, object args)
+        void Read()
         {
-            if (data == IntPtr.Zero) return;
             var scale = DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel;
             Marshal.WriteInt32(data, 4, (int)Math.Max(96, Math.Min(1536, ActualWidth * scale)));
             Marshal.WriteInt32(data, 8, (int)Math.Max(48, Math.Min(768, ActualHeight * scale)));
@@ -135,8 +159,8 @@ namespace BatteryHubWidget
                 Marshal.WriteInt32(data, 56, MonitorKey());
                 ReadClickThrough();
                 displayTick = now;
+                if (scale != lastScale && bitmap != null) SetBudget(scale);
                 lastScale = scale;
-                if (bitmap != null) SetBudget(scale);
             }
             var pinnedOnly = widget.GameBarDisplayMode == XboxGameBarDisplayMode.PinnedOnly;
             var opacity = widget.RequestedOpacity;
@@ -147,24 +171,31 @@ namespace BatteryHubWidget
             Marshal.WriteInt32(data, 52, (pinnedOnly ? 1 : 0) | (widget.Pinned ? 2 : 0));
             Marshal.WriteInt32(data, 60, image.ActualWidth > 0 && image.ActualHeight > 0 ? (1 | clickThrough) : 0);
             Thread.MemoryBarrier();
-            Marshal.WriteInt32(data, 40, now);
+            Marshal.WriteInt32(data, 40, Environment.TickCount);
             int seq = Marshal.ReadInt32(data, 16);
             Thread.MemoryBarrier();
             int tick = Marshal.ReadInt32(data, 36);
-            if (seq == 0 || unchecked((uint)(now - tick)) > 3000)
+            // Sample the clock *after* the producer heartbeat. It may have
+            // advanced during the display/SDK calls above. An expired frame
+            // cannot become fresh again when the 32-bit system clock wraps.
+            if (seq == 0 || expiredHeartbeat == tick || unchecked((uint)(Environment.TickCount - tick)) > 3000)
             {
+                if (seq != 0) expiredHeartbeat = tick;
                 Clear(pinnedOnly);
                 return;
             }
+            expiredHeartbeat = null;
+            // Even an interrupted writer (odd sequence) must not leave a
+            // positioning guide or a placeholder visible in a pinned game.
+            if (pinnedOnly && (positioning || last == 0)) Clear(true);
             if ((seq & 1) != 0) return;
-            // A positioning frame must never leak into gameplay or onto an idle desktop.
-            if (pinnedOnly && Marshal.ReadInt32(data, 28) == 3) { Clear(true); return; }
             if (seq == last) return;
             int width = Marshal.ReadInt32(data, 20), height = Marshal.ReadInt32(data, 24);
             int state = Marshal.ReadInt32(data, 28);
-            if ((state != 1 && state != 3) || width < 1 || width > 1536 || height < 1 || height > 768)
+            if ((state != 1 && (state != 3 || pinnedOnly)) || width < 1 || width > 1536 || height < 1 || height > 768)
             {
-                Clear(pinnedOnly);
+                Thread.MemoryBarrier();
+                if (seq == Marshal.ReadInt32(data, 16)) Clear(pinnedOnly);
                 return;
             }
             int size = width * height * 4;
@@ -181,6 +212,7 @@ namespace BatteryHubWidget
             bitmap.Invalidate();
             image.Opacity = Math.Max(0, Math.Min(1, alpha / 100.0));
             hint.Visibility = Visibility.Collapsed;
+            positioning = state == 3;
             last = seq;
             Marshal.WriteInt32(data, 44, seq);
         }
@@ -195,7 +227,8 @@ namespace BatteryHubWidget
         void Stop()
         {
             timer.Stop();
-            Clear(false);
+            Clear(true);
+            expiredHeartbeat = null;
             if (data != IntPtr.Zero) UnmapViewOfFile(data);
             if (section != IntPtr.Zero) CloseHandle(section);
             data = section = IntPtr.Zero;
@@ -203,7 +236,10 @@ namespace BatteryHubWidget
 
         public void Dispose()
         {
+            if (disposed) return;
             disposed = true;
+            window.Closed -= Closed;
+            timer.Tick -= Tick;
             widget.VisibleChanged -= VisibilityChanged;
             Stop();
         }
