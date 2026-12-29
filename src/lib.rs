@@ -132,6 +132,11 @@ pub struct Device {
     /// an observation time. Never infer freshness from the enumeration time.
     #[serde(skip)]
     pub cached_property: bool,
+    /// The latest report confirmed charging independently of a level
+    /// reattached from history. Never infer this from a cached row or
+    /// persist it across a restart.
+    #[serde(skip)]
+    pub charge_with_retained_level: bool,
     /// The scheduler returned an earlier poll, not another device response.
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
@@ -217,6 +222,7 @@ impl Default for Device {
             bluetooth_sources: None,
             cached_at: None,
             cached_property: false,
+            charge_with_retained_level: false,
             replayed: false,
             recheck_at: None,
             poll_deferred: false,
@@ -423,8 +429,9 @@ impl Device {
     /// A current charging signal with no numeric gauge. This is sufficient
     /// for status UI, never for a percentage, threshold or full-charge claim.
     pub fn fresh_charge_only(&self) -> bool {
-        self.percent == -1
-            && self.charging
+        self.charging
+            && !self.full
+            && !self.inferred_full
             && self.connected
             && !self.asleep
             && !self.radio_silent
@@ -432,8 +439,12 @@ impl Device {
             && !self.replayed
             && !self.poll_deferred
             && !self.cached_property
-            && self.cached_at.is_none()
+            && !self.inventory_incomplete
             && self.batteries.is_empty()
+            && match self.cached_at {
+                None => self.percent == -1,
+                Some(_) => self.charge_with_retained_level && (0..=100).contains(&self.percent),
+            }
     }
 
     fn live_source(&self) -> bool {

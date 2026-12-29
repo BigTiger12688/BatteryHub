@@ -1024,7 +1024,8 @@ impl Cache {
                     && !d.asleep
                     && !d.replayed
                     && d.percent >= 0;
-                let charging = reported && d.charging || d.fresh_charge_only();
+                let charge_only = d.fresh_charge_only();
+                let charging = reported && d.charging || charge_only;
                 if !reported {
                     d.percent = old.percent;
                     d.level.clone_from(&old.level);
@@ -1032,6 +1033,7 @@ impl Cache {
                 }
                 clear_telemetry(d);
                 d.charging = charging;
+                d.charge_with_retained_level = charge_only;
             }
         }
         let present: HashSet<_> = out.iter().map(|d| d.key.as_str()).collect();
@@ -1090,6 +1092,7 @@ fn clear_deferred_telemetry(d: &mut Device) {
 }
 
 fn clear_telemetry(d: &mut Device) {
+    d.charge_with_retained_level = false;
     if !d.connected
         && let Some(r) = &mut d.reception
     {
@@ -1156,6 +1159,7 @@ impl LastReading {
     }
 
     fn restore(&self, d: &mut Device) {
+        d.charge_with_retained_level = self.time.is_some() && d.fresh_charge_only();
         d.percent = self.percent;
         d.level.clone_from(&self.level);
         d.cached_at = self.time;
@@ -1348,7 +1352,9 @@ impl Monitor {
     pub fn receive_power(&mut self, mut rows: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
         let known = Positions::new(&self.devices);
         rows.retain(|row| {
-            if !row.current_battery_report() || Feed::of(&row.key) != Feed::Standard {
+            if (!row.current_battery_report() && !row.fresh_charge_only())
+                || Feed::of(&row.key) != Feed::Standard
+            {
                 return false;
             }
             if let Some(cutoff) = self.retired_at.get(&row.key)
@@ -1362,13 +1368,19 @@ impl Monitor {
                 .find(&self.devices, &row.key)
                 .map(|i| &self.devices[i])
             else {
-                return row.input_id.is_none()
+                return !row.fresh_charge_only()
+                    && row.input_id.is_none()
                     && row.library_id.is_some()
                     && row
                         .reception
                         .as_ref()
                         .is_some_and(|r| !r.samples.is_empty());
             };
+            // A charge flag alone can update an established active route.
+            // Reconnection and pairing still require an actual gauge or scan.
+            if row.fresh_charge_only() && !old.live() && !old.fresh_charge_only() {
+                return false;
+            }
             if !old.current_battery_report()
                 && let Some(new) = &row.reception
                 && !initial::confirms_low(row, self.initial_zeros.get(&row.key))

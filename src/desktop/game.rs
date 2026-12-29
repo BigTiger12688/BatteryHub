@@ -77,7 +77,7 @@ impl Session {
         }
         for d in m.visible() {
             if !d.current_battery_report() {
-                if !d.inventory_incomplete && d.fresh_charge_only() {
+                if d.fresh_charge_only() {
                     self.sample(&d.key, None, None, true);
                 }
                 continue;
@@ -554,6 +554,35 @@ mod tests {
                 {"start":33,"last":33,"charged":true}
             ])
         );
+    }
+
+    #[test]
+    fn independent_charge_report_survives_grace_but_never_refreshes_a_gauge() {
+        use batteryhub::Device;
+        let t = Instant::now();
+        for ttl in [0, 240] {
+            let read = |percent, charging| Device {
+                key: "route".into(),
+                percent,
+                charging,
+                grace_sec: ttl,
+                ..Device::default()
+            };
+            let mut m = Monitor::default();
+            let mut session = Session::default();
+            m.accept(vec![read(32, false)], 100);
+            session.update(&m, true, t);
+            m.accept(vec![read(-1, true)], 103);
+            assert!(m.devices[0].fresh_charge_only());
+            assert!(!m.devices[0].current_battery_report());
+            session.update(&m, true, t + Duration::from_secs(3));
+            m.accept(vec![read(32, false)], 106);
+            session.update(&m, false, t + Duration::from_secs(6));
+            assert_eq!(
+                session.view(t)["readings"]["route"],
+                serde_json::json!([{"start":32,"last":32,"charged":true}])
+            );
+        }
     }
 
     #[test]

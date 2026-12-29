@@ -128,6 +128,16 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
 }
 
 impl Row {
+    // Single-line layouts don't have a separate status field. A cable
+    // signal can be shown here without exposing a retained percentage.
+    fn compact_value(&self) -> &str {
+        if self.charging && self.value.is_empty() {
+            &self.subtitle
+        } else {
+            &self.value
+        }
+    }
+
     fn matches_condition(&self, mode: &str) -> bool {
         self.live
             && match mode {
@@ -184,17 +194,19 @@ impl Row {
     }
 
     fn capture(d: &Device, settings: &Settings, locale: &str) -> Self {
-        let live = d.live();
-        let valid = (0..=100).contains(&d.percent);
+        let charge_only = d.fresh_charge_only();
+        let live = d.live() || charge_only;
+        let valid = !charge_only && (0..=100).contains(&d.percent);
         let reported = d.current_battery_report();
         // The aggregate policy may omit the only active component. Show
         // it by name in details without inventing a primary gauge.
         let parts = (live || reported) && !d.batteries.is_empty();
-        let charging = live
-            && reported
-            && d.reported_full() != Some(true)
-            && !d.inferred_full
-            && (d.charging || d.level == "Charging");
+        let charging = charge_only
+            || (live
+                && reported
+                && d.reported_full() != Some(true)
+                && !d.inferred_full
+                && (d.charging || d.level == "Charging"));
         let value = if !valid {
             String::new()
         } else if !live && !d.level.is_empty() {
@@ -231,7 +243,7 @@ impl Row {
             live,
             connected: d.connected,
             charging,
-            gauge: (live && d.level.is_empty()).then_some(d.percent as u8),
+            gauge: (live && valid && d.level.is_empty()).then_some(d.percent as u8),
             severity,
             muted: settings
                 .devices
@@ -286,7 +298,12 @@ impl Content {
                 let score = (
                     !row.matches_condition(&config.visibility),
                     config.focus.as_ref() != Some(&d.key),
-                    percent,
+                    // A charging status alone has no rank as a percentage.
+                    if row.value.is_empty() {
+                        i32::MAX
+                    } else {
+                        percent
+                    },
                     Reverse(row.severity),
                 );
                 if best.is_none_or(|old| score < old) {

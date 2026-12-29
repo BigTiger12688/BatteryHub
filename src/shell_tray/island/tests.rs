@@ -820,6 +820,115 @@ fn disabling_full_notifications_drops_active_and_queued_full_pulses() {
 }
 
 #[test]
+fn independent_charge_can_reveal_a_charging_island_without_a_fabricated_gauge() {
+    for ttl in [0, 180] {
+        let mut m = Monitor::default();
+        m.settings.island.visibility = "charging".into();
+        let state = |percent, charging| Device {
+            charging,
+            grace_sec: ttl,
+            ..sample("link", percent)
+        };
+        m.accept(vec![state(47, false)], 100);
+        let old = Content::capture(&m, "en");
+        m.accept(vec![state(-1, true)], 105);
+        for &(locale, _) in batteryhub::localize::builtin_languages() {
+            let now = Content::capture(&m, locale);
+            assert!(!now.transient(), "{locale}, ttl={ttl}");
+            let charged = &now.rows[now.featured.unwrap()];
+            assert!(charged.charging && charged.gauge.is_none());
+            assert!(charged.value.is_empty());
+            assert_eq!(charged.compact_value(), charged.subtitle);
+            assert_eq!(charged.subtitle, translate(locale, "充电中", "Charging"));
+            assert_eq!(charged.severity, Severity::Normal);
+        }
+        let mut now = Content::capture(&m, "en");
+        let changes = now.changes_from(&old);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].0.value.is_empty() && changes[0].0.gauge.is_none());
+        assert!(changes[0].0.charging);
+        m.accept(vec![state(48, true)], 110);
+        let mut measured = Content::capture(&m, "en");
+        assert!(measured.changes_from(&now).is_empty());
+        assert_eq!(measured.rows[0].value, "48%");
+    }
+}
+
+#[test]
+fn independent_charge_does_not_win_lowest_or_survive_a_deferral() {
+    let mut m = Monitor::default();
+    let signal = Device {
+        charging: true,
+        ..sample("charge", -1)
+    };
+    let power = sample("meter", 67);
+    m.accept(vec![signal.clone(), power.clone()], 200);
+    let current = Content::capture(&m, "en");
+    assert_eq!(current.rows[current.featured.unwrap()].key, power.key);
+    m.settings.island.visibility = "charging".into();
+    let on = Content::capture(&m, "en");
+    assert_eq!(on.rows[on.featured.unwrap()].key, signal.key);
+    m.accept(
+        vec![
+            Device {
+                replayed: true,
+                poll_deferred: true,
+                ..signal.clone()
+            },
+            power.clone(),
+        ],
+        202,
+    );
+    assert!(Content::capture(&m, "en").transient());
+    for stale in [
+        Device {
+            cached_at: Some(45),
+            percent: 50,
+            ..signal.clone()
+        },
+        Device {
+            replayed: true,
+            ..signal.clone()
+        },
+        Device {
+            cached_property: true,
+            ..signal.clone()
+        },
+        Device {
+            inventory_incomplete: true,
+            ..signal.clone()
+        },
+        Device {
+            full: true,
+            ..signal.clone()
+        },
+        Device {
+            inferred_full: true,
+            ..signal.clone()
+        },
+        Device {
+            no_response: true,
+            ..signal.clone()
+        },
+        Device {
+            radio_silent: true,
+            ..signal.clone()
+        },
+        Device {
+            connected: false,
+            ..signal.clone()
+        },
+        Device {
+            asleep: true,
+            ..signal
+        },
+    ] {
+        m.devices = vec![stale];
+        assert!(Content::capture(&m, "en").transient());
+    }
+}
+
+#[test]
 fn island_charge_without_gauge_and_unconfirmed_samples() {
     let mut m = Monitor::default();
     m.devices = vec![sample("a", 48)];
