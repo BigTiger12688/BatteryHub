@@ -475,9 +475,19 @@ impl Device {
             }
     }
 
+    // Windows.Gaming.Input defines a ratio, not a physical pack size.
+    // Older snapshots may contain both capacity fields for these readings.
+    fn relative_capacity(&self) -> bool {
+        let id = self
+            .library_id
+            .as_deref()
+            .or_else(|| self.key.split_once(':').map(|(id, _)| id));
+        id.is_some() && id == hid::system::provider_id("gamingInput")
+    }
+
     /// Reported full charge capacity relative to design, not an estimate from discharge speed.
     pub fn health(&self) -> Option<u32> {
-        (self.design_mwh > 0 && self.full_mwh > 0).then(|| {
+        (self.design_mwh > 0 && self.full_mwh > 0 && !self.relative_capacity()).then(|| {
             let design = u64::from(self.design_mwh);
             ((u64::from(self.full_mwh) * 100) / design).min(150) as u32
         })

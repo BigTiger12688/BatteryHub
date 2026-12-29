@@ -739,12 +739,14 @@ impl History {
         }
         summary.count = points.len();
         summary.points = points;
-        summary.capacity = series
-            .capacity
-            .iter()
-            .copied()
-            .filter(|c| retained.contains(&c.time))
-            .collect();
+        if !series.capacity.is_empty() && !d.relative_capacity() {
+            summary.capacity = series
+                .capacity
+                .iter()
+                .copied()
+                .filter(|c| retained.contains(&c.time))
+                .collect();
+        }
         summary.sessions = series
             .sessions
             .iter()
@@ -822,6 +824,34 @@ mod tests {
             percent,
             charging,
             ..Device::default()
+        }
+    }
+
+    #[test]
+    fn controller_ratios_cannot_claim_mwh_or_battery_health() {
+        let mut h = History::default();
+        let mut d = device(52, false);
+        let provider = crate::hid::system::provider_id("gamingInput").unwrap();
+        d.key = format!("{provider}:1234:5678:old");
+        d.full_mwh = 1000;
+        d.design_mwh = 1000;
+        d.library_id = Some(provider.into());
+        assert_eq!(d.health(), None);
+        h.record(&d, NOW);
+        // Earlier builds could persist these placeholders. Do not discard
+        // the real percentage history when suppressing bogus capacity.
+        let s = h.series.get_mut(&d.key).unwrap();
+        s.capacity.push_back(Capacity {
+            time: NOW,
+            design: 1000,
+            full: 1000,
+            health: 100,
+        });
+        for id in [Some(provider.into()), None] {
+            d.library_id = id;
+            let summary = h.summary(&d, NOW, 7);
+            assert_eq!(summary.latest, Some(52));
+            assert!(summary.capacity.is_empty());
         }
     }
 
