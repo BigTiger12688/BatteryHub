@@ -191,14 +191,16 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
         return;
     };
     let slots = provider("xInput").filter(Provider::enabled);
-    if slots.is_none() && (!winrt || !measurement.enabled()) {
+    let service = super::requested(targets, "controllerService");
+    let winrt = winrt && measurement.enabled() && super::requested(targets, "gamingInput");
+    if slots.is_none() && !winrt && !service {
         return;
     }
     let users: Vec<_> = (0..XUSER_MAX_COUNT)
         .filter(|user| unsafe { XInputGetState(*user, &mut XINPUT_STATE::default()) == 0 })
         .collect();
     let bt_count = dedup.bluetooth_count(devices);
-    let measured = if winrt && measurement.enabled() {
+    let measured = if winrt {
         precise(&measurement, !users.is_empty(), targets)
     } else {
         Vec::new()
@@ -221,7 +223,15 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
         devices.push(device);
         accounted_for += 1;
     }
+    // A service-only refresh uses the existing XInput presence check, without
+    // touching batteries on unrelated slots or querying any headset.
+    let mut unreported = users.len();
     let Some(slots) = slots else {
+        super::controller_service::append(
+            devices,
+            targets,
+            unreported.saturating_sub(accounted_for),
+        );
         return;
     };
     for user in users {
@@ -235,6 +245,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
         }
         let pad = query(user, BATTERY_DEVTYPE_GAMEPAD);
         if let Some((_, level)) = pad {
+            unreported -= 1;
             if accounted_for > 0 {
                 accounted_for -= 1;
             } else {
@@ -252,6 +263,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
             devices.extend(coarse(&slots, user, BATTERY_DEVTYPE_HEADSET, headset.1));
         }
     }
+    super::controller_service::append(devices, targets, unreported.saturating_sub(accounted_for));
 }
 
 #[cfg(test)]

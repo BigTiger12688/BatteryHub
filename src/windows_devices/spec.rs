@@ -309,6 +309,44 @@ impl Dedup {
                 .all(|(k, n, _, _)| !k.is_empty() || !n.is_empty())
     }
 }
+// Local, read-only status table. The application chooses the transport.
+// Installed rules supply the length-framed protobuf schema and field mapping.
+spec!(ControllerFeed {
+    pipe: String, marker: String, request: Vec<u8>, timeout_ms: u16,
+    response: [u32; 2], success: [u32; 2], table: [u32; 2],
+    require: Vec<[u32; 2]>, name: u32, identity: u32, level: u32,
+});
+impl ControllerFeed {
+    pub fn valid(&self) -> bool {
+        let valid_field = |n: u32| (1..=536_870_911).contains(&n);
+        let keys = [self.name, self.identity, self.level];
+        (1..=64).contains(&self.pipe.len())
+            && self.pipe.as_bytes()[0].is_ascii_alphanumeric()
+            && self
+                .pipe
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            && (1..=32).contains(&self.marker.len())
+            && self.marker.is_ascii()
+            && (1..=64).contains(&self.request.len())
+            && (20..=500).contains(&self.timeout_ms)
+            && self.table.into_iter().all(valid_field)
+            && [self.response[0], self.success[0], self.table[0]]
+                .into_iter()
+                .all(valid_field)
+            && self.response[0] != self.success[0]
+            && self.table[0] != self.response[0]
+            && self.table[0] != self.success[0]
+            && (1..=16).contains(&self.require.len())
+            && keys.into_iter().all(valid_field)
+            && keys[0] != keys[1]
+            && keys[1] != keys[2]
+            && keys[0] != keys[2]
+            && self.require.iter().enumerate().all(|(i, &[n, _])| {
+                valid_field(n) && !keys.contains(&n) && self.require[..i].iter().all(|v| v[0] != n)
+            })
+    }
+}
 spec!(Polling {
     interval:u16, retry:Vec<u16>, expiry:u16, clear_on_failure:bool, trend:Option<[u8;4]>,
     #[serde(default,skip_serializing_if="std::ops::Not::not")] listen:bool,

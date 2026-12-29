@@ -13,6 +13,41 @@ function body(id,layout,link="2.4 GHz") {
     "BatteryHub · Windows","VID:PID "+id,keyboard,layout,"```",
     "### Readings and symptoms / 对照读数与实际表现","VID:PID 9999:1234\n@someone"].join("\r\n")
 }
+test("a short feature report cannot borrow a longer query and a vendor-only controller needs identification",()=>{
+  const mouse=body("25A7:FA61","if1 FF01:0000 8/0/0\nif1 FF02:0002 0/0/8\nHID release: 0624\nDevice type: mouse")
+  assert.equal(classify(mouse).status,"needs-capture")
+  assert.equal(response(classify(mouse+"\n### Where can you see the battery level?\nNo reading found / 暂未找到")).labels[1],"status:needs-reference")
+  const pad=body("0B05:19AF","if2 FF72:00A1 65/65/0\nDevice type: gamepad").replace(keyboard,"")
+  assert.equal(classify(pad).checkReceiver,true)
+  assert.match(response(classify(pad)).body,/Unplug the controller receiver/)
+  assert.ok(!classify(pad.replace("if2","if0 0001:0005 8/0/0\nif2")).checkReceiver)
+  assert.ok(!classify(pad.replace("gamepad","mouse")).checkReceiver)
+})
+
+test("composite receivers select the requested collection independently of row order",()=>{
+  const mouse=body("362D:D107",[
+    "HID release: 0107","if1 008C:0001 33/33/0 col01","if1 FFC1:0001 64/64/0 col02",
+    "if3 FF60:0061 33/33/0","Device type: mouse"
+  ].join("\n")).replace("Test device","JZ M5")
+  assert.equal(classify(mouse).status,"layout-match")
+  assert.equal(classify(mouse.replace("64/64/0","64/33/0")).status,"layout-mismatch")
+  assert.equal(classify(mouse.replace("type: mouse","type: keyboard")).status,"model-review")
+  const vendor="if2 FF00:0001 64/65/0 col02"
+  const siblings=["if2 FF01:0001 64/64/0 col03","if2 FF02:0001 64/64/0 col01",
+    "if4 FF00:00FF 64/65/0","HID release: 1011","Device type: keyboard"]
+  const keyboard=first=>body("0B05:1D6A",[...siblings,first].join("\n"),"USB HID")
+    .replace("Test device","ASUS TX75 ANALOG GAMING KEYBOARD")
+  assert.equal(classify(keyboard(vendor)).status,"layout-match")
+  assert.equal(classify(keyboard(vendor.replace(" col02",""))).status,"id-only")
+  assert.equal(classify(keyboard(vendor.replace("col02","col04"))).status,"layout-mismatch")
+  assert.equal(classify(keyboard(vendor.replace("if2","if3"))).status,"layout-mismatch")
+  assert.equal(classify(keyboard(vendor.replace("64/65","64/0"))).status,"layout-mismatch")
+  assert.equal(classify(keyboard(vendor.replace("FF00","FF01"))).status,"needs-review")
+  assert.equal(classify(keyboard(vendor+"\n"+vendor)).status,"needs-review")
+  assert.equal(classify(keyboard(vendor+"\n+ 2 more")).status,"needs-info")
+  assert.equal(classify(keyboard(vendor).replace("type: keyboard","type: gamepad")).status,"model-review")
+})
+
 test("every bundled model can pass its own reply selector and open selectors have a neutral name",()=>{
   const {rules}=JSON.parse(deviceLibrary())
   let checked=0

@@ -106,6 +106,10 @@
         {
           "type": "ideas",
           "url": "https://github.com/BigTiger12688/BatteryHub/issues/7"
+        },
+        {
+          "type": "ideas",
+          "url": "https://github.com/BigTiger12688/BatteryHub/issues/39"
         }
       ]
     },
@@ -202,6 +206,42 @@
         {
           "type": "ideas",
           "url": "https://github.com/BigTiger12688/BatteryHub/issues/36"
+        }
+      ]
+    },
+    {
+      "login": "MaksimXue",
+      "name": "MaksimXue",
+      "avatar_url": "https://avatars.githubusercontent.com/u/108639874?v=4",
+      "profile": "https://github.com/MaksimXue",
+      "contributions": [
+        {
+          "type": "example",
+          "url": "https://github.com/BigTiger12688/BatteryHub/issues/38"
+        }
+      ]
+    },
+    {
+      "login": "Umbrakon",
+      "name": "Umbrakon",
+      "avatar_url": "https://avatars.githubusercontent.com/u/31027336?v=4",
+      "profile": "https://github.com/Umbrakon",
+      "contributions": [
+        {
+          "type": "ideas",
+          "url": "https://github.com/BigTiger12688/BatteryHub/issues/40"
+        }
+      ]
+    },
+    {
+      "login": "Annnnh1010",
+      "name": "Annnnh1010",
+      "avatar_url": "https://avatars.githubusercontent.com/u/76246787?v=4",
+      "profile": "https://github.com/Annnnh1010",
+      "contributions": [
+        {
+          "type": "ideas",
+          "url": "https://github.com/BigTiger12688/BatteryHub/issues/41"
         }
       ]
     }

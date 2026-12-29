@@ -1,132 +1,46 @@
 {
-  "driver": {
-    "interface": -1,
-    "type": "Sonix"
-  },
-  "name": "SONiX",
-  "product": "362D:D107",
+  "adapter": "Receiver",
+  "id": "362D:D107",
+  "name": "JZ M5",
   "config": {
-    "reports": [
-      "Sonix"
-    ],
-    "icon": "keyboard",
-    "endpoints": [
+    "icon": "mouse",
+    "flows": [
       {
-        "collection": [
-          65376,
-          97
-        ],
+        "key": "hid:362D:D107",
+        "name": "JZ M5",
+        "kind": "mouse",
+        "interface": 1,
+        "page": 65473,
+        "usages": [1],
         "sizes": [
-          [
-            0,
-            33,
-            33
-          ],
-          [
-            1,
-            33,
-            33
-          ]
+          [0,64,64],
+          [1,64,64]
         ],
-        "kind": "keyboard",
-        "key": "keyboard:{id}",
-        "name": "Wireless keyboard",
-        "wired": false,
-        "interface": -1,
-        "exclude": [
-          "F99 MAX Dongle"
-        ],
-        "reads": [
+        "steps": [
           {
-            "template": "Sonix",
-            "waits": [
-              500,
-              500
+            "op": "output",
+            "request": [179,6],
+            "min": 21,
+            "timeout": 600,
+            "accept": [
+              [0,0,180,180,255],
+              [0,1,6,6,255],
+              [0,20,1,100,127]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "mask": 127,
+            "charging": [
+              [0,20,128,128,128]
             ]
           }
         ],
-        "prefix": [
-          32,
-          1,
-          0
-        ],
-        "offlineOnInvalid": true,
-        "productName": true
+        "wired": false
       }
     ]
-  },
-  "templates": {
-    "Sonix": {
-      "collection": "FF60:0061",
-      "request": [
-        0,
-        32,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        33
-      ],
-      "frames": [
-        {
-          "length": 4,
-          "percent": 3,
-          "when": [
-            [
-              0,
-              32
-            ],
-            [
-              1,
-              1
-            ],
-            [
-              2,
-              0
-            ],
-            [
-              3,
-              1,
-              100
-            ]
-          ],
-          "charging": [],
-          "mask": 255
-        }
-      ],
-      "transport": {
-        "type": "input",
-        "id": 0,
-        "length": 33,
-        "shift": 1,
-        "output": 33
-      }
-    }
   }
 }
