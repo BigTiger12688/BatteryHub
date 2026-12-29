@@ -431,12 +431,7 @@ pub fn paired_notify(
             .ok()?
             .IsPaired()
             .ok()?
-            || !dev
-                .Name()
-                .ok()?
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .starts_with(&cfg.prefix)
+            || !cfg.matches_controller(&dev.Name().ok()?.to_string_lossy().to_ascii_lowercase())
         {
             return None;
         }

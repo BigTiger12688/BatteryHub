@@ -655,13 +655,8 @@ fn bluetooth_targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Jo
         {
             jobs.insert(Key::Classic(id.clone(), addr), Job::Audio(model));
         }
-        if let Some((addr, name)) = group.controller()
-            && let Some(r) = receivers.paired(name)
-        {
-            jobs.insert(
-                Key::Paired(id.clone(), addr),
-                Job::Paired(r.id.clone(), r.present),
-            );
+        if let Some((addr, rule, present)) = receivers.paired(group) {
+            jobs.insert(Key::Paired(id.clone(), addr), Job::Paired(rule, present));
         }
     }
     if let Some(r) = receivers.devices.iter().find(|r| r.id == "gamesir-g8")

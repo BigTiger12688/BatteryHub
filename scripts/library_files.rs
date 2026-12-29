@@ -89,6 +89,10 @@ pub fn search_names(config: &serde_json::Value, name: &str, id: &str) -> Vec<Str
         push(&f["name"]);
         if f["system"]["audio"].is_object() {
             audio_names(f, &mut push);
+        } else if f["system"]["transport"] == "gatt" {
+            for name in entries(&f["system"]["names"]) {
+                push(name);
+            }
         }
         push(&f["requireName"]);
         push(&f["nameIf"][1]);

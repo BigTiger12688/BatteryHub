@@ -360,6 +360,10 @@ pub(super) struct Snapshot {
     pub discovery: Vec<String>,
     pub serial_index: BTreeMap<u16, String>,
     pub audio_index: BTreeMap<u8, String>,
+    // New exact BLE routes are looked up by name. Only the small set of
+    // existing prefix routes needs to be considered for every controller.
+    pub controller_names: BTreeMap<String, String>,
+    controller_prefixes: BTreeMap<String, String>,
     pub shared: BTreeMap<String, String>,
     // Fallback for discovery probes without a known hardware ID.
     pub protocols: BTreeMap<String, WireSource>,
@@ -503,6 +507,25 @@ impl Snapshot {
             if let Some([_, pid]) = f.serial_product() {
                 self.serial_index.entry(pid).or_insert_with(|| id.into());
             }
+            if let Some(src) = f.source()
+                && src.transport == "gatt"
+                && src.audio.is_none()
+            {
+                if src.named_controller() {
+                    for name in &src.names {
+                        if self
+                            .controller_names
+                            .insert(name.clone(), id.to_owned())
+                            .is_some()
+                        {
+                            return Err(format!("设备库蓝牙名称重复 {id}"));
+                        }
+                    }
+                } else if !src.prefix.trim().is_empty() {
+                    self.controller_prefixes
+                        .insert(id.to_owned(), src.prefix.clone());
+                }
+            }
             if let Some(a) = f.source().and_then(|s| s.audio.as_ref()) {
                 let std::collections::btree_map::Entry::Vacant(slot) =
                     self.audio_index.entry(a.rank)
@@ -523,7 +546,7 @@ impl Snapshot {
         self.check_against(&BASE)
     }
     fn check_against(&self, base: &Self) -> bool {
-        self.audio_priorities_preserved(base) && self.adapters
+        self.bluetooth_routes_preserved(base) && self.adapters
             .keys()
             .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id))
             // An additional exact receiver may join a group, but cannot
@@ -552,7 +575,7 @@ impl Snapshot {
                     && base.configs.load(k).map_or_else(
                         // An unreadable bundled rule still owns its ID. Do
                         // not validate a replacement as a brand new route.
-                        || !base.configs.contains_key(k) && self.extension(k, &c),
+                        || !base.configs.contains_key(k) && self.extension(k, &c, base),
                         |b| {
                             c.compatible(&b)
                                 && c.reports.iter().all(|t| {

@@ -71,6 +71,8 @@ The [keyboard and mouse driver index](../../docs/driver-input.tsv) lists the Rus
 
 Check the actual interface, messages and battery units. An independent rule can add a model that uses capabilities the app already has. Check compatibility before replacing a route or introducing another system transport. Multiple devices can share a hardware ID.
 
+For example, a client with paired GATT profile support can pick up another controller that uses an existing battery query from the signed library. Give the rule a unique `id`, set `key` to the same value and set `fixedSteps` to `true`. List the exact Bluetooth names in `system.names` with lowercase ASCII letters and remove `prefix` and `product`. Keep the request, service, characteristic and polling policy intact. Set `fields` from recorded replies. The app skips known keyboards and mice, unpaired endpoints and ambiguous addresses. Adding names does not start a nearby device scan.
+
 Run the [compatibility check](../../examples/library_compat.rs) from a clean checkout of the **receiving client**. Point it at the candidate library in a separate directory. For an earlier checkout, copy just this example into its `examples` directory. Keep its original code and bundled rules, and use a separate Cargo target directory. Checking a new build against its own data only tests that build.
 
 ```powershell

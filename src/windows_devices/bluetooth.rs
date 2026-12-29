@@ -502,13 +502,43 @@ pub(super) struct Receiver {
     pub present: bool,
 }
 impl Receivers {
-    pub fn paired(&self, name: &str) -> Option<&Receiver> {
-        let name = name.to_ascii_lowercase();
-        let mut matches = self.devices.iter().filter(|r| {
-            r.src.transport == "gatt"
-                && !r.src.prefix.trim().is_empty()
-                && name.starts_with(&r.src.prefix)
-        });
+    pub fn paired(&self, group: &Group) -> Option<(u64, String, bool)> {
+        self.resolve(group, crate::hid::system::named_controller)
+    }
+    fn resolve(
+        &self,
+        group: &Group,
+        named: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<(u64, String, bool)> {
+        let (addr, name) = group.controller()?;
+        let lower = name.to_ascii_lowercase();
+        if let Some(id) = named(&lower) {
+            // A matching friendly name cannot take over a known audio
+            // service or a keyboard/mouse sharing the same container.
+            if group.kind.is_some_and(|kind| kind != "gamepad")
+                || group.broadcast_model.is_some()
+                || group.classic_addr().is_some() && super::rfcomm::identify(group).is_some()
+            {
+                return None;
+            }
+            return Some((addr, id, false));
+        }
+        self.prefix_controller(&lower)
+            .map(|r| (addr, r.id.clone(), r.present))
+    }
+    pub fn controller_rule(&self, group: &Group) -> Option<String> {
+        // Keep the old display fallback for legacy prefixes. Never infer
+        // an exact LE route from a classic-only or disconnected sibling.
+        self.paired(group).map(|(_, id, _)| id).or_else(|| {
+            self.prefix_controller(&group.name.to_ascii_lowercase())
+                .map(|r| r.id.clone())
+        })
+    }
+    fn prefix_controller(&self, name: &str) -> Option<&Receiver> {
+        let mut matches = self
+            .devices
+            .iter()
+            .filter(|r| r.src.matches_controller(name));
         // An exact name beats a prefix, independent of registry order.
         // A tie at the best rank cannot identify the protocol.
         let mut exact = matches.clone().filter(|r| r.src.prefix == name);
@@ -719,6 +749,27 @@ mod tests {
     }
 
     #[test]
+    fn radio_targets_recheck_the_winrt_name_for_exact_le_routes() {
+        let mut rule = crate::hid::system::Source {
+            transport: "gatt".into(),
+            names: vec!["test pad".into(), "test pad mini".into()],
+            ..Default::default()
+        };
+        for name in ["test pad", "test pad mini"] {
+            assert!(rule.matches_controller(name));
+        }
+        for name in ["", "pad", "test", "test pad 2", "test pad mini pro"] {
+            assert!(!rule.matches_controller(name));
+        }
+        rule.names.clear();
+        assert!(!rule.matches_controller("test pad"));
+        rule.prefix = "test".into();
+        assert!(rule.matches_controller("test pad"));
+        rule.transport = "batteryService".into();
+        assert!(!rule.matches_controller("test pad"));
+    }
+
+    #[test]
     fn radio_targets_need_one_unambiguous_controller_prefix() {
         fn receiver(id: &str, prefix: &str) -> Receiver {
             Receiver {
@@ -732,18 +783,48 @@ mod tests {
             }
         }
         let mut r = Receivers::default();
+        let pad = radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(true))]);
+        let plus = radio_group(&[(Transport::Ble, 8, "Pad Pro Plus", Some(true))]);
         r.devices.push(receiver("unrelated", ""));
-        assert!(r.paired("Pad Pro").is_none());
+        assert!(r.paired(&pad).is_none());
         r.devices.push(receiver("main", "pad"));
-        assert_eq!(r.paired("PAD Pro").map(|x| x.id.as_str()), Some("main"));
+        assert_eq!(r.paired(&pad), Some((7, "main".into(), false)));
         r.devices.push(receiver("conflict", "pad"));
-        assert!(r.paired("Pad Pro").is_none());
+        assert!(r.paired(&pad).is_none());
         r.devices.pop();
         r.devices.push(receiver("exact", "pad pro"));
         for _ in 0..2 {
-            assert_eq!(r.paired("PAD Pro").map(|x| x.id.as_str()), Some("exact"));
-            assert!(r.paired("Pad Pro Plus").is_none());
+            assert_eq!(r.paired(&pad), Some((7, "exact".into(), false)));
+            assert!(r.paired(&plus).is_none());
             r.devices.reverse();
+        }
+    }
+
+    #[test]
+    fn radio_targets_only_bind_an_exact_rule_to_the_right_class_and_live_peer() {
+        let receivers = Receivers::default();
+        let resolve = |g: &Group| {
+            receivers.resolve(g, |name| (name == "pad pro").then(|| "custom".to_string()))
+        };
+        let mut group = radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(true))]);
+        for k in [None, Some("gamepad")] {
+            group.kind = k;
+            assert_eq!(resolve(&group), Some((7, "custom".into(), false)));
+        }
+        for k in ["phone", "mouse", "keyboard", "headset"] {
+            group.kind = Some(k);
+            assert!(resolve(&group).is_none());
+        }
+        for other in [
+            radio_group(&[(Transport::Classic, 13, "PAD Pro", Some(true))]),
+            radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(false))]),
+            radio_group(&[(Transport::Ble, 7, "PAD Pro Plus", Some(true))]),
+            radio_group(&[
+                (Transport::Ble, 7, "PAD Pro", Some(true)),
+                (Transport::Ble, 9, "PAD Pro", Some(true)),
+            ]),
+        ] {
+            assert!(resolve(&other).is_none());
         }
     }
 

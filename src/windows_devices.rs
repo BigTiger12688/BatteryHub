@@ -229,7 +229,7 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInvento
         }
     }
     devices.extend(bluetooth.into_iter().filter_map(|(id, group)| {
-        let pad = receivers.paired(&group.name);
+        let pad = receivers.controller_rule(&group);
         let model = if pad.is_some() {
             None
         } else {
@@ -237,7 +237,7 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInvento
         };
         if let Some(pad) = pad {
             let mut d = group.device(id)?;
-            d.library_id = Some(pad.id.clone());
+            d.library_id = Some(pad);
             return Some(d);
         }
         audio_device(id, group, model.as_ref().map(|m| m.rule()))

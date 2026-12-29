@@ -20,7 +20,7 @@ impl Snapshot {
             })
     }
 
-    pub(super) fn audio_priorities_preserved(&self, base: &Self) -> bool {
+    pub(super) fn bluetooth_routes_preserved(&self, base: &Self) -> bool {
         // The first matching audio rule owns the session. A downloaded
         // route may only follow every bundled one, with a new exact name.
         let mut seen = BTreeSet::new();
@@ -44,10 +44,18 @@ impl Snapshot {
                 return false;
             }
         }
-        true
+        // A new paired route cannot capture an audio model or narrow a
+        // bundled prefix by taking precedence over the incumbent route.
+        self.controller_names.keys().all(|name| {
+            !seen.contains(name.as_str())
+                && !self
+                    .controller_prefixes
+                    .values()
+                    .any(|p| name.starts_with(p))
+        })
     }
 
-    fn audio_extension(&self, id: &str, c: &Config) -> bool {
+    fn windows_extension(&self, id: &str, c: &Config, base: &Self) -> bool {
         let (Some(a), [flow]) = (self.adapters.get(id), c.flows.as_slice()) else {
             return false;
         };
@@ -67,12 +75,21 @@ impl Snapshot {
             && c.reports.is_empty()
             && c.endpoints.is_empty()
             && c.transactions.is_empty()
-            && flow.audio_extension(id)
+            && (flow.audio_extension(id)
+                || (c.interval_sec.is_none()
+                    && c.timeout_ms.is_none()
+                    && c.grace_sec.is_none()
+                    && base.controller_prefixes.keys().any(|key| {
+                        base.configs
+                            .get(key)
+                            .and_then(|config| config.flows.first())
+                            .is_some_and(|known| flow.paired_extension(id, known))
+                    })))
     }
 
-    pub(super) fn extension(&self, id: &str, c: &Config) -> bool {
+    pub(super) fn extension(&self, id: &str, c: &Config, base: &Self) -> bool {
         let Some(pair) = models::pair(id) else {
-            return self.audio_extension(id, c);
+            return self.windows_extension(id, c, base);
         };
         if matches!(pair.0, 0 | 65535)
             || matches!(pair.1, 0 | 65535)
@@ -292,6 +309,84 @@ mod tests {
         bad["config"]["flows"][0]["system"]["serial"] = json!([0, 1, 2, 3, 4]);
         assert!(!admits(bad));
         assert!(!admits(row("flydigi-station")));
+    }
+
+    fn controller_profile(id: &str, names: &[&str]) -> Value {
+        let mut profile = row("gamesir");
+        profile["id"] = json!(id);
+        let flow = &mut profile["config"]["flows"][0];
+        flow["key"] = json!(id);
+        flow["fixedSteps"] = json!(true);
+        let src = flow["system"].as_object_mut().unwrap();
+        src.remove("product");
+        src.remove("prefix");
+        src.insert("names".into(), json!(names));
+        profile
+    }
+
+    #[test]
+    fn signed_paired_controllers_reuse_a_known_read_and_only_claim_new_names() {
+        let installed = row("gamesir");
+        let base = incoming(installed.clone()).unwrap();
+        let accepts = |rows: &[Value]| {
+            let mut proposed = incoming(installed.clone()).unwrap();
+            for row in rows {
+                let Ok(mut a) = serde_json::from_value::<Adapter>(row.clone()) else {
+                    return false;
+                };
+                if proposed
+                    .insert(&a.id, &mut a.config, None, |_| Ok(()))
+                    .is_err()
+                {
+                    return false;
+                }
+                proposed.adapters.insert(a.id.clone(), a);
+            }
+            proposed.check_against(&base)
+        };
+        let good = controller_profile("studio-pad", &["studio controller", "studio mini"]);
+        assert!(accepts(std::slice::from_ref(&good)));
+        assert!(!admits(good.clone())); // No matching read in the receiving build.
+        let conflict = controller_profile("other-pad", &["studio mini"]);
+        assert!(!accepts(&[good.clone(), conflict]));
+        let different = controller_profile("other-pad", &["studio mini pro"]);
+        assert!(accepts(&[good.clone(), different]));
+        assert!(!accepts(&[
+            good.clone(),
+            audio_profile("studio-headset", 20, "studio mini")
+        ]));
+        for (path, value) in [
+            ("/key", json!("other-pad")),
+            ("/kind", json!("keyboard")),
+            ("/fixedSteps", json!(false)),
+            ("/via", json!("USB cable")),
+            ("/system/prefix", json!("studio")),
+            ("/system/product", json!([1, 2])),
+            ("/system/names", json!(["gamesir-cyclone replica"])),
+            ("/system/names", json!(["studio*"])),
+            ("/system/names", json!([""])),
+            ("/system/names", json!([])),
+            ("/system/names", json!(["mini", "mini"])),
+            ("/system/names", json!(["STUDIO MINI"])),
+            ("/system/names", json!([" studio"])),
+            ("/system/values/0", json!(6144)),
+            ("/system/values/1", json!(6145)),
+            ("/system/polling/interval", json!(1)),
+            ("/steps/0/op", json!("send")),
+            ("/steps/0/request/1", json!(2)),
+            ("/steps/0/timeout", json!(1234)),
+            ("/steps/0/sequence", json!([0, 0, 255])),
+        ] {
+            let mut bad = good.clone();
+            let (prefix, prop) = path.rsplit_once('/').unwrap();
+            let root = bad["config"]["flows"][0].pointer_mut(prefix).unwrap();
+            if let Ok(idx) = prop.parse::<usize>() {
+                root[idx] = value;
+            } else {
+                root[prop] = value;
+            }
+            assert!(!accepts(&[bad]), "{path}");
+        }
     }
 
     #[test]

@@ -399,6 +399,7 @@ pub(crate) fn active_windows_ids() -> std::collections::BTreeSet<String> {
         .iter()
         .map(|&(_, id)| id.to_owned())
         .chain(active.audio_index.values().cloned())
+        .chain(active.controller_names.values().cloned())
         .collect()
 }
 pub(crate) fn provider_id(transport: &str) -> Option<&'static str> {
@@ -453,6 +454,11 @@ pub(crate) fn manufacturer_broadcast() -> Option<(String, Broadcast)> {
 pub(crate) fn revision() -> u64 {
     super::super::custom::native::revision()
 }
+pub(crate) fn named_controller(lower_name: &str) -> Option<String> {
+    let active = engine::snapshot();
+    let id = active.controller_names.get(lower_name)?;
+    (!super::super::custom::native::deleted(id)).then(|| id.clone())
+}
 pub(crate) fn controllers() -> Vec<(String, Source)> {
     windows_sources()
         .iter()
@@ -461,7 +467,7 @@ pub(crate) fn controllers() -> Vec<(String, Source)> {
                 return None;
             }
             let src = source(id)?;
-            src.audio.is_none().then(|| (id.to_owned(), src))
+            (src.audio.is_none() && !src.named_controller()).then(|| (id.to_owned(), src))
         })
         .collect()
 }
@@ -508,6 +514,24 @@ pub(crate) fn source(id: &str) -> Option<Source> {
     with_source(id, |src| Some(src.clone()))
 }
 impl Source {
+    pub(crate) fn named_controller(&self) -> bool {
+        self.transport == "gatt"
+            && self.audio.is_none()
+            && self.product.is_none()
+            && self.prefix.is_empty()
+            && !self.names.is_empty()
+    }
+    /// Recheck the WinRT endpoint after discovery. An empty prefix can
+    /// never authorize access to an arbitrary paired device.
+    pub(crate) fn matches_controller(&self, name: &str) -> bool {
+        self.transport == "gatt"
+            && self.audio.is_none()
+            && if self.named_controller() {
+                self.names.iter().any(|n| n == name)
+            } else {
+                !self.prefix.trim().is_empty() && name.starts_with(&self.prefix)
+            }
+    }
     pub(crate) fn hardware(&self) -> Option<String> {
         let [vid, pid] = self.product?;
         Some(format!("VID_{vid:04X}&PID_{pid:04X}"))

@@ -474,6 +474,20 @@ fn isolated_file_worker() {
         route["system"]["names"] = json!([model]);
         route["system"]["audio"]["rank"] = json!(240);
         doc["rules"].as_array_mut().unwrap().push(audio);
+        let mut pad: Value = serde_json::from_str(include_str!(
+            "../../../../../device-library/rules/gamesir.json"
+        ))
+        .unwrap();
+        let pad_id = "studio-pad";
+        pad["id"] = json!(pad_id);
+        let flow = &mut pad["config"]["flows"][0];
+        flow["key"] = json!(pad_id);
+        flow["fixedSteps"] = json!(true);
+        let src = flow["system"].as_object_mut().unwrap();
+        src.remove("product");
+        src.remove("prefix");
+        src.insert("names".into(), json!(["studio pad", "studio pad mini"]));
+        doc["rules"].as_array_mut().unwrap().push(pad);
         let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
         let count = next.count();
         // A storage error after validation must leave all published
@@ -487,6 +501,7 @@ fn isolated_file_worker() {
         assert!(Arc::ptr_eq(&old, &engine::snapshot()));
         assert_eq!(native::revision(), rev);
         assert!(!crate::hid::system::active_windows_ids().contains(id));
+        assert!(crate::hid::system::named_controller("studio pad").is_none());
         assert_eq!(before, writeable(NEW));
         assert_eq!(activate_library(&next, || Ok(())).unwrap(), count);
         assert!(command("ruleEdit", before).is_err());
@@ -503,6 +518,25 @@ fn isolated_file_worker() {
         let added = installed(id);
         assert_eq!(added["config"]["flows"][0]["system"]["names"][0], model);
         assert_eq!(proposed(id, &added)["identical"], true);
+        assert!(system::active_windows_ids().contains(pad_id));
+        for name in ["studio pad", "studio pad mini"] {
+            assert_eq!(system::named_controller(name).as_deref(), Some(pad_id));
+        }
+        assert!(system::named_controller("studio pad xl").is_none());
+        let pad = installed(pad_id);
+        assert_eq!(proposed(pad_id, &pad)["identical"], true);
+        assert_eq!(system::query(pad_id, 0).unwrap().0, [1, 1]);
+        let mut frame = [0; 20];
+        frame[0] = 0xc9;
+        frame[19] = 67;
+        assert_eq!(system::decode(pad_id, &frame).unwrap().percent, 67);
+        command("ruleDelete", writeable(pad_id)).unwrap();
+        assert!(system::named_controller("studio pad").is_none());
+        command("ruleRestore", writeable(pad_id)).unwrap();
+        assert_eq!(
+            system::named_controller("studio pad").as_deref(),
+            Some(pad_id)
+        );
         assert_eq!(overview(NEW)["alsoSupplied"], true);
         assert_eq!(installed(NEW)["name"], "Local sensor");
         // An external replacement with a preserved timestamp and length

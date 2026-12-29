@@ -1,4 +1,4 @@
-//! Admission of exact, read-only Bluetooth audio routes in signed updates.
+//! Admission of exact, read-only Bluetooth routes in signed updates.
 //! These checks run at activation, never during discovery or polling.
 use super::{
     Flow, Step,
@@ -6,7 +6,58 @@ use super::{
 };
 use crate::hid::custom::valid_label;
 
+fn exact_name(s: &str) -> bool {
+    valid_label(s, 128)
+        && s.trim() == s
+        && !s.contains(['*', '?'])
+        && !s.bytes().any(|b| b.is_ascii_uppercase())
+}
+
 impl Flow {
+    /// New paired controllers can use the same battery read on another exact
+    /// model. Match the whole command and polling contract to the receiving
+    /// build. Only the returned fields, description and device identity vary.
+    pub(in crate::hid) fn paired_extension(&self, id: &str, template: &Self) -> bool {
+        let (Some(src), Some(known)) = (self.source(), template.source()) else {
+            return false;
+        };
+        if !src.named_controller()
+            || !(1..=64).contains(&src.names.len())
+            || !src.names.iter().all(|s| exact_name(s))
+            || known.transport != "gatt"
+            || known.audio.is_some()
+            || known.values.len() != 2
+            || template.steps.len() != 1
+            || template.steps[0].op != super::Op::Notify
+            || template.kind != "gamepad"
+            || self.key != id
+            || !valid_label(&self.name, 128)
+            || !self.valid()
+        {
+            return false;
+        }
+        let allowed = Source {
+            transport: known.transport.clone(),
+            values: known.values.clone(),
+            names: src.names.clone(),
+            polling: known.polling.clone(),
+            ..Source::default()
+        };
+        *self
+            == Self {
+                key: self.key.clone(),
+                name: self.name.clone(),
+                kind: template.kind.clone(),
+                via: template.via.clone(),
+                grace: template.grace,
+                system: Some(Box::new(allowed)),
+                steps: template.steps.clone(),
+                fields: self.fields.clone(),
+                fixed_steps: true,
+                ..Self::default()
+            }
+    }
+
     pub(in crate::hid) fn audio_extension(&self, id: &str) -> bool {
         // The codec validates the raw requests, while the Windows reader
         // actually sends Step::build(). Require a literal read so sequence
@@ -65,12 +116,7 @@ impl Source {
             _ => return false,
         }
         if !(1..=64).contains(&(self.names.len() + audio.model_ids.len()))
-            || !self.audio_names().all(|s| {
-                valid_label(s, 128)
-                    && s.trim() == s
-                    && !s.contains(['*', '?'])
-                    && !s.bytes().any(|b| b.is_ascii_uppercase())
-            })
+            || !self.audio_names().all(exact_name)
         {
             return false;
         }
