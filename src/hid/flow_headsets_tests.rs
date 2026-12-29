@@ -5,22 +5,8 @@ fn route(id: &str) -> Flow {
     engine::BASE.configs.load(id).unwrap().flows[0].clone()
 }
 
-// Keep the exact files linked from issue #33 testable without enabling
-// experimental readers for everyone in the bundled device library.
-fn trial_route(id: &str) -> Flow {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/device-trials/33")
-        .join(format!("{}.json", id.replace(':', "-")));
-    let rule: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(rule["id"], id);
-    let cfg: engine::Config = serde_json::from_value(rule["config"].clone()).unwrap();
-    assert!(cfg.valid(), "{id}");
-    assert_eq!(cfg.flows.len(), 1);
-    cfg.flows.into_iter().next().unwrap()
-}
-
 #[test]
-fn bluetooth_trials_keep_exact_models_and_read_only_plans() {
+fn bundled_bluetooth_readers_keep_exact_models_and_read_only_plans() {
     for (id, codec) in [
         ("beyerdynamic", "gaiaBattery"),
         ("beyerdynamic-gaia", "gaiaBattery"),
@@ -28,7 +14,7 @@ fn bluetooth_trials_keep_exact_models_and_read_only_plans() {
         ("beyerdynamic-bhp", "bhpBattery"),
         ("beyerdynamic-miy", "miyProperty"),
     ] {
-        let mut f = trial_route(id);
+        let mut f = route(id);
         let source = f.source().unwrap();
         assert_eq!(source.transport, "rfcomm");
         let audio = source.audio.as_ref().unwrap();
@@ -44,7 +30,7 @@ fn bluetooth_trials_keep_exact_models_and_read_only_plans() {
 // A receiver that never forwards this event must stay silent.
 #[test]
 fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
-    let f = trial_route("2E50:0035");
+    let f = route("2E50:0035");
     // Only GET_REPORT(Input, 0x27) on opening the listener. An unsupported
     // snapshot must still allow subsequent interrupts to be decoded.
     assert!(f.listen && f.initial_input == Some(0x27) && f.fixed_steps);

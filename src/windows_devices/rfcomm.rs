@@ -531,6 +531,74 @@ mod tests {
         assert_eq!(run(&plan, 8).0, [(0, None), (2, Some(0))]);
     }
     #[test]
+    fn bundled_headsets_select_their_own_reader_across_generations() {
+        let mut g = Group::default();
+        for (rule, names) in [
+            (
+                "beyerdynamic",
+                &[
+                    "AMIRON 100",
+                    "AMIRON 200",
+                    "AMIRON 300",
+                    "AMIRON ZERO",
+                    "AVENTHO Y",
+                    "MMX 100 wireless",
+                    "MMX 130 wireless",
+                    "MMX 150 wireless",
+                ][..],
+            ),
+            (
+                "beyerdynamic-gaia",
+                &[
+                    "AVENTHO 100",
+                    "AVENTHO 200",
+                    "AVENTHO 300",
+                    "MMX 230 wireless",
+                ][..],
+            ),
+            ("beyerdynamic-verio", &["VERIO 200"][..]),
+            (
+                "beyerdynamic-bhp",
+                &[
+                    "Blue BYRD (2nd gen.)",
+                    "Blue BYRD ANC (2nd gen.)",
+                    "Xelento wireless (2nd gen.)",
+                    "Free BYRD",
+                ][..],
+            ),
+            (
+                "beyerdynamic-miy",
+                &[
+                    "Amiron wireless",
+                    "Aventho wireless",
+                    "Blue BYRD",
+                    "Lagoon ANC",
+                    "Xelento wireless",
+                ][..],
+            ),
+        ] {
+            for name in names {
+                for brand in ["", "beyerdynamic "] {
+                    g.name = format!("{brand}{name}");
+                    let model = identify(&g).unwrap_or_else(|| panic!("missing {}", g.name));
+                    assert_eq!(model.rule(), rule, "{}", g.name);
+                    assert_eq!(model.transport, "rfcomm");
+                }
+            }
+        }
+        for name in [
+            "MMX 150 USB",
+            "MMX 1500",
+            "beyerdynamic",
+            "My Blue BYRD",
+            "VERIO 200 case",
+        ] {
+            g.name = name.into();
+            assert!(identify(&g).is_none(), "{name}");
+        }
+    }
+
+    #[test]
     fn configured_selection_and_channels() {
         let mut g = Group::default();
         for (name, rule) in [
