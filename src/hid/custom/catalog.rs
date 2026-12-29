@@ -629,16 +629,23 @@ fn locked<T>(f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
 }
 
 /// Called only by the authenticated update path, never by a profile import.
-pub(crate) fn activate_library(prepared: Prepared) -> Result<usize> {
+pub(crate) fn activate_library(
+    prepared: &Prepared,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<usize> {
     let count = prepared.count();
     let Prepared((parsed, details)) = prepared;
     with_state(|state| {
         locked(|lib| {
             let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
-            let details = community::merge(details, lib.details.locals());
+            let details = community::merge(details.clone(), lib.details.locals());
             let records = rebind_records(state, &details)?;
+            // The caller has staged and verified all files. Atomically switch
+            // the version pointer only after the last personal rule check.
+            // No fallible operations may follow it inside this transaction.
+            commit()?;
             lib.publish(state, records, details);
-            lib.rules = parsed;
+            lib.rules.clone_from(parsed);
             lib.sessions.clear();
             lib.cache.clear();
             lib.attempted.clear();

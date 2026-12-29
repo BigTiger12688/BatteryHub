@@ -1,4 +1,5 @@
 //! One signed transfer, one file per rule on disk. Only small proofs are duplicated.
+use super::super::{busy, rename_delays, stage_replacement};
 use super::*;
 use crate::library_files::files;
 use serde_json::value::RawValue;
@@ -118,12 +119,17 @@ pub(super) struct Cache {
     pub(super) floor: Option<Manifest>,
     proof: Vec<u8>,
     legacy: Option<Vec<u8>>,
+    verifier: Option<VerifyingKey>,
+    pointers: [Option<Manifest>; 2],
 }
 
 impl Cache {
     pub(super) fn read(dir: &Path, key: &VerifyingKey) -> Result<Self, String> {
         let mut seen = false;
-        let mut cache = Self::default();
+        let mut cache = Self {
+            verifier: Some(*key),
+            ..Self::default()
+        };
         for file in [FLOOR, BACKUP, LEGACY[0], LEGACY[1]] {
             let f = match File::open(dir.join(file)) {
                 Ok(f) => f,
@@ -140,6 +146,10 @@ impl Cache {
             let Some((manifest, bytes)) = unpack(&raw, key) else {
                 continue;
             };
+            if !legacy {
+                cache.pointers[usize::from(file == BACKUP)] =
+                    bytes.is_empty().then(|| manifest.clone());
+            }
             if let Some(m) = &cache.floor {
                 if m.version > manifest.version {
                     continue;
@@ -161,6 +171,40 @@ impl Cache {
         Ok(cache)
     }
 
+    // More than one client can share a profile. Do not let an older
+    // download overwrite a newer commit made during its transfer.
+    fn claim(&self, dir: &Path) -> Result<File, String> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+        fs::create_dir_all(dir).map_err(io_error)?;
+        let file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(dir.join("library.write.lock"))
+            .map_err(io_error)?;
+        if let Some(key) = &self.verifier {
+            let active = Self::read(dir, key)?;
+            if active.floor != self.floor {
+                return Err("设备库版本已变化，请重新检查更新。".into());
+            }
+        }
+        Ok(file)
+    }
+
+    fn repair_pointers(&self, dir: &Path) {
+        if self.pointers.iter().all(|m| m == &self.floor) {
+            return;
+        }
+        let Ok(_writer) = self.claim(dir) else { return };
+        for (file, target) in [FLOOR, BACKUP].into_iter().zip(&self.pointers) {
+            if target != &self.floor {
+                let _ = replace(&dir.join(file), &self.proof);
+            }
+        }
+    }
+
     pub(super) fn document(&self, dir: &Path) -> Option<Vec<u8>> {
         self.read_document(dir, true)
     }
@@ -168,6 +212,9 @@ impl Cache {
     pub(super) fn read_document(&self, dir: &Path, migrate: bool) -> Option<Vec<u8>> {
         let m = self.floor.as_ref()?;
         if let Ok(bytes) = m.reassemble(&m.folder(dir)) {
+            if migrate {
+                self.repair_pointers(dir);
+            }
             return Some(bytes);
         }
         let bytes = self.legacy.as_deref()?;
@@ -185,11 +232,26 @@ impl Cache {
         proof: &[u8],
         bytes: &[u8],
     ) -> Result<(), String> {
+        self.store_with(dir, m, proof, bytes, |commit| commit())
+    }
+
+    pub(super) fn store_with<T>(
+        &self,
+        dir: &Path,
+        m: &Manifest,
+        proof: &[u8],
+        bytes: &[u8],
+        mut install: impl FnMut(&mut dyn FnMut() -> Result<(), String>) -> Result<T, String>,
+    ) -> Result<T, String> {
         m.ensure_current(self.floor.as_ref(), 0)?;
-        stage_files(dir, &m.folder(dir), m, bytes)?;
+        let _writer = self.claim(dir)?;
+        let folder = m.folder(dir);
+        let new_folder = !folder.try_exists().map_err(io_error)? && self.floor.as_ref() != Some(m);
+        stage_files(dir, &folder, m, bytes)?;
         // Keep one known good predecessor, but never lower the signed
         // version floor when running temporarily from that generation.
         let mut retire = None;
+        let mut remember = false;
         if let Some(old) = &self.floor
             && old.version < m.version
             // A direct upgrade can precede migration of a valid legacy
@@ -199,21 +261,56 @@ impl Cache {
                     stage_files(dir, &old.folder(dir), old, bytes).is_ok()
                 }))
         {
-            if let Some(key) = key() {
-                retire = previous(dir, &key).filter(|prev| prev.version < old.version);
+            if let Some(key) = &self.verifier {
+                retire = previous(dir, key).filter(|prev| prev.version < old.version);
             }
-            replace(&dir.join(PREVIOUS), &self.proof)?;
+            remember = true;
         }
-        // Version pointers change only after the complete generation is readable.
-        replace(&dir.join(FLOOR), proof)?;
-        replace(&dir.join(BACKUP), proof)?;
+        // Only the rename is inside the catalog transaction. Flush the
+        // temporary file once. A retry rechecks any edits made during backoff.
+        let floor = dir.join(FLOOR);
+        let rollback = || {
+            if new_folder {
+                discard(&folder);
+            }
+        };
+        let temp = stage_replacement(&floor, proof).inspect_err(|_| rollback())?;
+        let mut delays = rename_delays();
+        let installed = loop {
+            let mut retry = false;
+            let result = install(&mut || {
+                fs::rename(&temp, &floor).map_err(|e| {
+                    retry = busy(&e);
+                    io_error(e)
+                })
+            });
+            match result {
+                Ok(value) => break value,
+                Err(error) => {
+                    if retry && let Some(delay) = delays.next() {
+                        std::thread::sleep(delay);
+                        continue;
+                    }
+                    let _ = fs::remove_file(&temp);
+                    rollback();
+                    return Err(error);
+                }
+            }
+        };
+        // FLOOR is authoritative now. A busy mirror must not undo a
+        // successful switch or report failure while the next restart
+        // would load this version. Keep recovery files until it is safe.
+        let kept = !remember || replace(&dir.join(PREVIOUS), &self.proof).is_ok();
+        if replace(&dir.join(BACKUP), proof).is_err() || !kept {
+            return Ok(installed);
+        }
         if let Some(old) = retire {
             discard(&old.folder(dir));
         }
         for file in LEGACY {
             let _ = fs::remove_file(dir.join(file));
         }
-        Ok(())
+        Ok(installed)
     }
 }
 
@@ -267,6 +364,9 @@ pub(super) fn stage_files(
     bytes: &[u8],
 ) -> Result<(), String> {
     m.check_digest(bytes)?;
+    if dest.try_exists().map_err(io_error)? && m.reassemble(dest).is_ok() {
+        return Ok(());
+    }
     fs::create_dir_all(dir).map_err(io_error)?;
     let stage = dir.join(format!(
         "stage-{:032x}",

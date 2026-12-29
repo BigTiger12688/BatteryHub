@@ -229,6 +229,7 @@ fn offline_install_reopen_edit_revert_and_adopt() {
         std::env::temp_dir().canonicalize().unwrap()
     );
     for stage in [
+        "publish",
         "install",
         "refresh",
         "restart",
@@ -292,6 +293,60 @@ fn isolated_file_worker() {
         .unwrap();
     }
     refresh_local().unwrap();
+    if phase == "publish" {
+        // Add a signed binding to an existing personal reader, then offer
+        // a catalog that would remove that binding while it is still used.
+        let profile: Profile = serde_json::from_str(include_str!(
+            "../../../../../docs/custom-device.example.json"
+        ))
+        .unwrap();
+        let id = engine::key(profile.ids());
+        let mut file = sample();
+        file["id"] = json!(id);
+        file["config"]["flows"][0]["key"] = json!(format!("hid:{id}"));
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+        doc["rules"].as_array_mut().unwrap().push(file);
+        let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let base = Prepared::parse(bundled()).unwrap();
+        with_state(|state| {
+            state.records.push(Record {
+                id: "ae".into(),
+                enabled: true,
+                profile,
+            });
+            Ok(())
+        })
+        .unwrap();
+        activate_library(&next, || Ok(())).unwrap();
+        let active = engine::snapshot();
+        assert!(active.configs.contains_key(&id));
+        let mut committed = false;
+        assert!(
+            activate_library(&base, || {
+                committed = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!committed);
+        assert!(Arc::ptr_eq(&active, &engine::snapshot()));
+        with_state(|state| {
+            let record = &state.records[0];
+            assert!(record.enabled);
+            assert_eq!(record.profile.layout().library_rule.as_ref(), Some(&id));
+            assert_eq!(
+                record
+                    .profile
+                    .decode("ae", &[1, 170, 63, 0])
+                    .unwrap()
+                    .percent,
+                63
+            );
+            Ok(())
+        })
+        .unwrap();
+        return;
+    }
     if phase == "install" {
         let first = proposed(NEW, &sample());
         let old_model = proposed(OTHER, &model());
@@ -421,7 +476,19 @@ fn isolated_file_worker() {
         doc["rules"].as_array_mut().unwrap().push(audio);
         let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
         let count = next.count();
-        assert_eq!(activate_library(next).unwrap(), count);
+        // A storage error after validation must leave all published
+        // indexes, local bindings and previously issued edits untouched.
+        let old = engine::snapshot();
+        let rev = native::revision();
+        assert_eq!(
+            activate_library(&next, || Err("storage".to_owned())).unwrap_err(),
+            "storage"
+        );
+        assert!(Arc::ptr_eq(&old, &engine::snapshot()));
+        assert_eq!(native::revision(), rev);
+        assert!(!crate::hid::system::active_windows_ids().contains(id));
+        assert_eq!(before, writeable(NEW));
+        assert_eq!(activate_library(&next, || Ok(())).unwrap(), count);
         assert!(command("ruleEdit", before).is_err());
         use crate::hid::system;
         assert!(system::active_windows_ids().contains(id));

@@ -85,6 +85,13 @@ pub fn status() -> Status {
 }
 
 fn activate(verified: Verified) -> Result<Status, String> {
+    activate_with(&verified, || Ok(()))
+}
+
+fn activate_with(
+    verified: &Verified,
+    commit: impl FnOnce() -> Result<(), String>,
+) -> Result<Status, String> {
     let mut next = Status {
         version: verified.version,
         count: verified.count,
@@ -92,7 +99,7 @@ fn activate(verified: Verified) -> Result<Status, String> {
         configured: key().is_some(),
     };
     // Conflict checks against personal rules still run under the state lock.
-    activate_library(verified.snapshot)?;
+    activate_library(&verified.snapshot, commit)?;
     let mut active = current().lock().unwrap_or_else(|p| p.into_inner());
     let changed = active.version != next.version;
     *active = next;
@@ -210,18 +217,41 @@ fn load_catalog(migrate: bool) -> Result<Status, String> {
         return Ok(status());
     }
     m.ensure_current(None, status().version)?;
-    let Some(bytes) = cache.read_document(&dir, migrate) else {
-        if let Some(data) =
-            cache::previous_data(&dir, &key, base.version.max(status().version), m.version)
-        {
-            activate(data)?;
-        }
-        // Surface the failure so the updater can repair this same generation.
-        return Err("设备库缓存已损坏，请重新下载已签名的设备库。".into());
-    };
-    let next = m.verify(&bytes)?;
-    activate(next)?;
+    restore(
+        &cache,
+        &dir,
+        &key,
+        m,
+        migrate,
+        base.version.max(status().version),
+        |data| activate(data).map(|_| ()),
+    )?;
     Ok(status())
+}
+
+fn restore(
+    cache: &Cache,
+    dir: &Path,
+    key: &VerifyingKey,
+    manifest: &Manifest,
+    migrate: bool,
+    active: u32,
+    mut apply: impl FnMut(Verified) -> Result<(), String>,
+) -> Result<(), String> {
+    let loaded = cache
+        .read_document(dir, migrate)
+        .ok_or_else(|| "设备库缓存已损坏，请重新下载已签名的设备库。".to_owned())
+        .and_then(|bytes| manifest.verify(&bytes))
+        .and_then(&mut apply);
+    if loaded.is_err()
+        && let Some(previous) = cache::previous_data(dir, key, active, manifest.version)
+    {
+        // A different installed client may know transports we cannot read.
+        // Recover only an independently verified, compatible predecessor.
+        // Preserve the signed floor and surface the original update error.
+        let _ = apply(previous);
+    }
+    loaded
 }
 
 fn library_path(file: &str) -> String {
@@ -392,8 +422,10 @@ pub fn check_with(install: bool, guard: &TransferGuard<'_>) -> Result<Status, St
     // Never split a verified generation between persistent storage and live
     // activation. Once the commit begins, let both parts finish.
     guard.checkpoint()?;
-    cache.store(&dir, &manifest, &proof, &bytes)?;
-    activate(next)
+    cache.store_with(&dir, &manifest, &proof, &bytes, |commit| {
+        guard.checkpoint()?;
+        activate_with(&next, commit)
+    })
 }
 
 // A bootstrap copy must match the executable exactly. This path runs
@@ -701,6 +733,135 @@ mod tests {
         assert!(m.verify(&bytes).is_err());
     }
 
+    fn small_cache(version: u32) -> (VerifyingKey, Manifest, Vec<u8>, Vec<u8>) {
+        let bytes = format!("{{\"version\":{version},\"rules\":[{{\"id\":\"1234:5678\"}}]}}\n")
+            .into_bytes();
+        let (key, proof) = fixture(version, &bytes);
+        let m = unpack(&proof, &key).unwrap().0;
+        (key, m, proof, bytes)
+    }
+
+    #[test]
+    fn busy_proof_does_not_make_an_installed_library_look_like_a_failed_update() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for (file, committed) in [("library.version", false), ("library.proof", true)] {
+            let dir = std::env::temp_dir()
+                .join(format!("batteryhub-publish-{}", getrandom::u64().unwrap()));
+            let (key, m, proof, bytes) = small_cache(7);
+            Cache::default().store(&dir, &m, &proof, &bytes).unwrap();
+            let cache = Cache::read(&dir, &key).unwrap();
+            let (_, next, proof, bytes) = small_cache(8);
+            let hold = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(dir.join(file))
+                .unwrap();
+            let result = cache.store(&dir, &next, &proof, &bytes);
+            drop(hold);
+            let saved = Cache::read(&dir, &key).unwrap();
+            let version = saved.floor.as_ref().unwrap().version;
+            let previous_proof = fs::read(dir.join("library.proof")).unwrap();
+            assert!(saved.read_document(&dir, false).is_some());
+            assert_eq!(previous_proof, fs::read(dir.join("library.proof")).unwrap());
+            let usable = saved.document(&dir).is_some();
+            assert_eq!(
+                fs::read(dir.join("library.proof")).unwrap(),
+                fs::read(dir.join("library.version")).unwrap()
+            );
+            assert_eq!(next.folder(&dir).exists(), committed);
+            fs::remove_dir_all(&dir).unwrap();
+            assert!(usable);
+            assert_eq!(version, if committed { 8 } else { 7 });
+            assert_eq!(
+                result.is_ok(),
+                committed,
+                "{file} left version {version}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_publication_preserves_live_and_recovery_libraries() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("batteryhub-cancel-{}", getrandom::u64().unwrap()));
+        let (key, m, proof, bytes) = small_cache(6);
+        Cache::default().store(&dir, &m, &proof, &bytes).unwrap();
+        let (_, current, data, base) = small_cache(7);
+        Cache::read(&dir, &key)
+            .unwrap()
+            .store(&dir, &current, &data, &base)
+            .unwrap();
+        let (_, next, proof8, bytes8) = small_cache(8);
+        let cache = Cache::read(&dir, &key).unwrap();
+        // The first rename is blocked. Before the retry starts a personal
+        // edit conflicts with the new generation, or a game pauses updates.
+        let mut handle = Some(
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(dir.join("library.version"))
+                .unwrap(),
+        );
+        let mut attempts = 0;
+        let outcome = cache.store_with(&dir, &next, &proof8, &bytes8, |commit| {
+            attempts += 1;
+            if attempts == 1 {
+                let result = commit();
+                drop(handle.take());
+                result
+            } else {
+                Err("cancel".into())
+            }
+        });
+        let after = Cache::read(&dir, &key).unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(outcome.unwrap_err(), "cancel");
+        assert_eq!(after.document(&dir), Some(base));
+        assert_eq!(cache::previous(&dir, &key).unwrap().version, 6);
+        assert!(!next.folder(&dir).exists());
+        assert!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .all(|item| !item.file_name().to_string_lossy().ends_with(".tmp"))
+        );
+        cache.store(&dir, &next, &proof8, &bytes8).unwrap();
+        assert_eq!(cache::previous(&dir, &key).unwrap().version, 7);
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir),
+            Some(bytes8)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stale_download_cannot_overwrite_a_newer_generation_or_its_mirror() {
+        let dir =
+            std::env::temp_dir().join(format!("batteryhub-stale-{}", getrandom::u64().unwrap()));
+        let (key, m, proof, bytes) = small_cache(7);
+        Cache::default().store(&dir, &m, &proof, &bytes).unwrap();
+        replace(&dir.join("library.proof"), b"broken").unwrap();
+        let old = Cache::read(&dir, &key).unwrap();
+        let (_, next, proof8, bytes8) = small_cache(8);
+        let (_, newer, proof9, bytes9) = small_cache(9);
+        old.store(&dir, &newer, &proof9, &bytes9).unwrap();
+        let result = old.store(&dir, &next, &proof8, &bytes8);
+        // A reader that had already selected 7 before the other client
+        // updated to 9 can still use 7, but must not "repair" the new proof.
+        assert_eq!(old.document(&dir), Some(bytes));
+        assert!(result.is_err());
+        assert!(!next.folder(&dir).exists());
+        for name in ["library.version", "library.proof"] {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), proof9);
+        }
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir),
+            Some(bytes9)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn single_transfer_installs_only_independent_files_and_survives_restart() {
         let (key, proof) = fixture(7, TEST_DOC.as_slice());
@@ -757,6 +918,22 @@ mod tests {
         let m8 = unpack(&proof8, &key).unwrap().0;
         c.store(&dir, &m8, &proof8, &newer).unwrap();
         assert!(root.exists());
+        // A second client can read a complete signed generation but be
+        // unable to bind an existing personal rule to it. Recover the last
+        // compatible one without changing the version floor or the error.
+        let fresh = Cache::read(&dir, &key).unwrap();
+        let mut attempts = vec![];
+        let result = restore(&fresh, &dir, &key, &m8, false, 6, |data| {
+            attempts.push(data.version);
+            if data.version == 8 {
+                Err("binding conflict".to_string())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "binding conflict");
+        assert_eq!(attempts, [8, 7]);
+        assert_eq!(Cache::read(&dir, &key).unwrap().floor, Some(m8.clone()));
         let recovered = cache::previous_data(&dir, &key, 6, 8).unwrap();
         assert_eq!(recovered.version, 7);
         assert_eq!(recovered.count, m.count);
