@@ -51,6 +51,7 @@
 | Cooler Master / NZXT / Akko / AJAZZ / MCHOSE | MM712、MM731、Lift Elite、V9 Dash Pro、Dash V9 Ultra、AK992、G3 V2 | [flow.rs](flow.rs) 按 VID、PID 和接口匹配。Lift Elite 同时解析毫伏值，G3 V2 的接收器和线缆共用历史。 |
 | PlayStation | DualShock 4、DualSense、DualSense Edge | [蓝牙读取](playstation.rs)默认只监听输入报告。精简报告不含电量，可由游戏启用完整报告，或在设备识别设置中主动允许读取校准报告来切换。 |
 | Switch Pro / Steam / 8BitDo | Switch 模式的 057E:2009、部分 Valve Steam Controller、8BitDo Ultimate、Pro、SN30、SF30、Retro 87 键盘 | [flow.rs](flow.rs) Switch 和 Steam 只被动读取。8BitDo 分别处理游戏手柄状态和接收器查询。 |
+| 飞智 Direwolf 4 | 2.4 GHz 接收器，XInput 模式，需要已运行的飞智空间站 4.x 服务 | [本机服务](../windows_devices/controller_service.rs)按[设备库规则](../../device-library/rules/flydigi-station.json)读取已连接手柄的档位。只收到充电标志时仅显示充电中。服务不可用时不向模拟 Xbox 接口或主板灯效控制器发送命令。 |
 | GameSir、飞智、北通、墨将 | Nova、Cyclone、G7、SAPJOY、Vader 5 Pro、Apex 5 / 6 及 KP 系列 | [flow.rs](flow.rs) 检查型号、接口和应答格式。只返回充电标志时保留未知电量。 |
 | Logitech G435 | 046D:0ACB、046D:0ADF、4C4A:4155 | [flow.rs](flow.rs) 前两种使用电压估算，后者根据蓝牙校准和音频时长估算。0ACB 必须开启实验性查询，检查到音频活动时暂缓读取。查询本身可能短暂中断音频和麦克风。 |
 | Sony PULSE、ASTRO | PULSE Explore、3D、Gold、Platinum，A20、A50 各代 | [flow.rs](flow.rs) 监听状态，PULSE Explore 分开显示两耳电量。[flow.rs](flow.rs) 支持多种底座。 |

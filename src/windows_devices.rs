@@ -3,6 +3,7 @@
 mod aap;
 mod atk_serial;
 mod bluetooth;
+mod controller_service;
 mod controllers;
 mod earbuds;
 mod gatt;
@@ -242,7 +243,10 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInvento
         audio_device(id, group, model.as_ref().map(|m| m.rule()))
     }));
     let n = devices.len();
-    if requested(targets, "gamingInput") || requested(targets, "xInput") {
+    if requested(targets, "gamingInput")
+        || requested(targets, "xInput")
+        || requested(targets, "controllerService")
+    {
         controllers::append(&mut devices, runtime.is_some(), targets);
     }
     if diagnostic {

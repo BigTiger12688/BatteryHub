@@ -23,7 +23,7 @@ const aliases: Record<string, string[]> = {
   havit: ["海威特"], baseus: ["倍思"],
   gamesir: ["盖世小鸡", "蓋世小雞", "小鸡", "小雞"], beitong: ["北通"], "8bitdo": ["八位堂"],
   flydigi: ["飞智", "飛智"], gravastar: ["重力星球"], jamesdonkey: ["贱驴", "賤驢"],
-  dragonfly: ["蜻蜓"], deathadder: ["炼狱蝰蛇", "煉獄蝰蛇"], viper: ["毒蝰"],
+  direwolf: ["冰原狼"], dragonfly: ["蜻蜓"], deathadder: ["炼狱蝰蛇", "煉獄蝰蛇"], viper: ["毒蝰"],
   blackwidow: ["黑寡妇", "黑寡婦"], basilisk: ["巴塞利斯蛇"],
 }
 

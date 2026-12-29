@@ -5,6 +5,8 @@ use crate::windows_devices::spec::*;
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Source {
     pub transport: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controller_feed: Option<Box<ControllerFeed>>,
     pub audio: Option<Audio>,
     pub product: Option<[u16; 2]>,
     pub serial: Option<[u32; 5]>,
@@ -211,6 +213,16 @@ impl Source {
             || matches!(self.transport.as_str(), "gatt" | "batteryService"))
             || self.polling.is_some())
             && (self.transport != "gamingInput" || self.dedup.is_some())
+            && match (&self.controller_feed, self.transport.as_str()) {
+                (Some(feed), "controllerService") => {
+                    feed.valid()
+                        && steps.len() == 1
+                        && steps[0].op == Op::Input
+                        && steps[0].request.is_empty()
+                }
+                (None, "controllerService") | (Some(_), _) => false,
+                (None, _) => true,
+            }
             && (self.transport != "bluetooth"
                 || !self.kind_names.is_empty()
                     && matches!(self.broadcast, Some(Broadcast::Service { .. })))
@@ -611,6 +623,7 @@ mod tests {
         for (transport, id) in [
             ("gamingInput", "xbox"),
             ("xInput", "xinput"),
+            ("controllerService", "flydigi-station"),
             ("bluetooth", "bt"),
             ("hidUsage", "hid"),
             ("batteryClass", "hidbatt"),
@@ -634,6 +647,23 @@ mod tests {
 
     #[test]
     fn personal_rules_cannot_redirect_system_apis() {
+        let base = routes("flydigi-station").remove(0);
+        for key in ["pipe", "request"] {
+            let mut edited = base.clone();
+            let feed = edited
+                .system
+                .as_deref_mut()
+                .unwrap()
+                .controller_feed
+                .as_mut()
+                .unwrap();
+            if key == "pipe" {
+                feed.pipe = "different-local-service".into();
+            } else {
+                feed.request[0] ^= 1;
+            }
+            assert!(!edited.compatible(&base));
+        }
         let original = routes("hidbatt").remove(0);
         let mut changed = original.clone();
         changed.system.as_deref_mut().unwrap().transport = "accessory".into();

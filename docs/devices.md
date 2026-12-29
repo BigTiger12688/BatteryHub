@@ -12,7 +12,7 @@
 
 [项目首页](../README.zh-CN.md) · [连接条件与限制](../src/hid/README.md) · [自定义设备教程](custom-devices.md) · [常见问题](faq.md)
 
-这里列出 BatteryHub 设备库规则中 **547 个有明确名称的型号与版本**。按 `Ctrl + F` 搜索型号，例如 `Q10 Max`、`H9 II` 或 `LARK A2`。
+这里列出 BatteryHub 设备库规则中 **550 个有明确名称的型号与版本**。按 `Ctrl + F` 搜索型号，例如 `Q10 Max`、`H9 II` 或 `LARK A2`。
 
 **连接方式也会影响结果。** 请先切换到对应的蓝牙或接收器模式，唤醒设备后按 `F5`。点击表格最后一列可查看该品牌的匹配条件。硬件批次、固件和接收器都可能影响读数，清单中的型号并未全部经过实机测试。
 
@@ -35,7 +35,7 @@
 | **Arbiter Studio** | 3 | Akitsu、Akitsu 3950、Akitsu Medium | [mice](../src/hid/mice.rs) |
 | **ARDOR GAMING** | 1 | Fury V2 | [shared](../src/hid/shared.rs) |
 | **ASTRO** | 6 | A20 Wireless、A20 X、A50 Gen 3、A50 Gen 4、A50 Gen 5、A50 X | [headsets](../src/hid/headsets.rs) · [flow](../src/hid/flow.rs) |
-| **ASUS** | 36 | ROG Azoth、ROG Azoth 96 HE、ROG Azoth Extreme、ROG Azoth Extreme SE、ROG Azoth X、ROG Cetra Open Wireless、ROG Chakram、ROG Chakram X、ROG Delta II、ROG Falchion、ROG Falchion RX Low Profile、ROG Gladius II Wireless、ROG Gladius III Aimpoint、ROG Gladius III Aimpoint EVA-02、ROG Gladius III Wireless、ROG Harpe Ace Aim Lab Edition、ROG Harpe Ace Extreme、ROG Harpe Ace Mini、ROG Harpe II Ace、ROG Keris II Ace、ROG Keris II Origin、ROG Keris II Origin KJP、ROG Keris Wireless、ROG Keris Wireless Aimpoint、ROG Keris Wireless EVA Edition、ROG Pelta、ROG Pugio II、ROG Spatha X、ROG Strix Carry、ROG Strix Impact II Wireless、ROG Strix Impact III Wireless、ROG Strix Scope II 96、ROG Strix Scope II 96 RX、ROG Strix Scope RX TKL、TUF Gaming M4 Wireless、TUF Gaming Mini Miku Edition | [rog](../src/hid/vendor/rog.rs) |
+| **ASUS** | 37 | ROG Azoth、ROG Azoth 96 HE、ROG Azoth Extreme、ROG Azoth Extreme SE、ROG Azoth X、ROG Cetra Open Wireless、ROG Chakram、ROG Chakram X、ROG Delta II、ROG Falchion、ROG Falchion RX Low Profile、ROG Gladius II Wireless、ROG Gladius III Aimpoint、ROG Gladius III Aimpoint EVA-02、ROG Gladius III Wireless、ROG Harpe Ace Aim Lab Edition、ROG Harpe Ace Extreme、ROG Harpe Ace Mini、ROG Harpe II Ace、ROG Keris II Ace、ROG Keris II Origin、ROG Keris II Origin KJP、ROG Keris Wireless、ROG Keris Wireless Aimpoint、ROG Keris Wireless EVA Edition、ROG Pelta、ROG Pugio II、ROG Spatha X、ROG Strix Carry、ROG Strix Impact II Wireless、ROG Strix Impact III Wireless、ROG Strix Scope II 96、ROG Strix Scope II 96 RX、ROG Strix Scope RX TKL、TUF Gaming M4 Wireless、TUF Gaming Mini Miku Edition、TX75 Analog | [rog](../src/hid/vendor/rog.rs) · [0B05:1D6A](../device-library/rules/0B05-1D6A.json) |
 | **ATK** | 7 | Mercury I / M1、N9 V2 PRO、N9 V2 Ultimate、N9 V2 Ultra、V100、V75X、Z87 | [flow](../src/hid/flow.rs) |
 | **Attack Shark** | 13 | R11 Ultra、R3、V3 Pro、V6、X11、X11 Pro、X11 SE、X3 Max、X6 / R1、X8 Plus、X8 Pro、X8 SE、X98 | [boards](../src/hid/boards.rs) · [mice](../src/hid/mice.rs) · [shared](../src/hid/shared.rs) |
 | **Audeze** | 2 | Maxwell、Maxwell 2 | [flow](../src/hid/flow.rs) |
@@ -57,7 +57,7 @@
 | **EWEADN** | 5 | S9 Max、S9 Pro、S9 Ultra、S9 Ultra+、X23 Pro | [gaming](../src/hid/gaming.rs) · [shared](../src/hid/shared.rs) |
 | **Fantech** | 1 | Helios Go XD5 | [shared](../src/hid/shared.rs) |
 | **Finalmouse** | 2 | Starlight X、UltralightX | [special](../src/hid/special.rs) |
-| **Flydigi** | 3 | Apex 5、Apex 6、Vader 5 Pro | [flow](../src/hid/flow.rs) |
+| **Flydigi** | 4 | Apex 5、Apex 6、Vader 5 Pro、冰原狼 4 / Direwolf 4（2.4 GHz XInput，需飞智空间站服务） | [flow](../src/hid/flow.rs) · [Space Station](../device-library/rules/flydigi-station.json) |
 | **FNATIC** | 1 | BOLT | [special](../src/hid/special.rs) |
 | **Fractal** | 1 | Scape | [flow](../src/hid/flow.rs) |
 | **G-Wolves** | 29 | Fenrir、Fenrir Asym、Fenrir Max、Fenrir Max Asym、Fenrir Pro、HSK Lite、HSK Plus、HSK Plus ACE、HSK Pro、HSK Pro 2.0、HSK Pro ACE、HT-S2、HT-S2 Pro、HTM Plus、HTR、HTR Pro、HTS Plus、HTS Plus ACE、HTS Plus Pro、HTS Ultra、HTX、HTX ACE、HTX Mini、HTX Mini Asym、HTXU、Lycan、VUK、VUK Mini、WARG | [mice](../src/hid/mice.rs) |
@@ -71,6 +71,7 @@
 | **Inphic** | 2 | IN10 MAX、IN10R MAX | [shared](../src/hid/shared.rs) |
 | **IO** | 1 | Nova SE | [shared](../src/hid/shared.rs) |
 | **JBL** | 14 | Quantum 350、Quantum 360、Quantum 520、Quantum 520X、Quantum 600、Quantum 610、Quantum 650、Quantum 650X、Quantum 800、Quantum 810、Quantum 850、Quantum 910、Quantum 950、Quantum 950X | [flow](../src/hid/flow.rs) |
+| **JZ** | 1 | M5 (2.4 GHz) | [362D:D107](../device-library/rules/362D-D107.json) |
 | **Keychron** | 19 | BM25、G6 HE 8K、K5 Max、K8 Max、M1、M2、M2 mini、M3、M3 4K、M3 mini、M3 mini 4K、M4 4K、M5、M6、M6 4K、M7、Nape Pro、Q10 Max、Q6 Ultra 8K | [keychron](../src/hid/endpoints.rs) |
 | **LAMZU** | 13 | Atlantis Mini、Atlantis OG Champion、Inca、Maya、Maya M、Maya X、Maya X V2、Orcus、Paro、Tachi、Tachi Lite、Thorn、Thorn V2 | [mice](../src/hid/mice.rs) |
 | **Logitech** | 6 | G PRO X 2 LIGHTSPEED、G321 LIGHTSPEED、G325 LIGHTSPEED、G435、G522 LIGHTSPEED、G735 | [headsets](../src/hid/headsets.rs) · [flow](../src/hid/flow.rs) |
