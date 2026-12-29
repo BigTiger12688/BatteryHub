@@ -103,19 +103,24 @@ try {
                 !$testState.saved.listings.uz) { throw 'unsafe submission' }
             return
         }
-        if ($endpointPath -eq '/submissions/13/status') { return @{status='CommitStarted'} }
+        if ($endpointPath -eq '/submissions/13/status') {
+            if ($case -eq 'readDisagree') { return @{status='CertificationFailed'} }
+            if ($case -like 'read*') { return @{status=$status} }
+            return @{status='CommitStarted'}
+        }
         throw 'unexpected request'
     }
     $checks = @{
+        readProcessing='PreProcessing';readDisagree='PreProcessing'
         readReview='Certification';readHold='PendingPublication';readFailed='CertificationFailed'
         readImmediate='Certification';readInvalidId='Certification';readUnknown='private-report'
     }
     foreach ($case in $checks.Keys) {
         $status = $checks[$case]
         $failure = $result = ''
-        try { $result = (& "$PSScriptRoot/store-submit.ps1" -Widget -CheckOnly 6>&1 | Out-String) }
+        try { $result = (& "$PSScriptRoot/store-submit.ps1" -Widget -CheckOnly 6>&1 3>&1 | Out-String) }
         catch { $failure = $_.Exception.Message }
-        $expected = @{readFailed='CertificationFailed';readImmediate='not on manual hold'
+        $expected = @{readFailed='CertificationFailed';readDisagree='CertificationFailed';readImmediate='not on manual hold'
             readInvalidId='Invalid pending';readUnknown='Invalid widget submission response'}
         if ($expected.ContainsKey($case)) {
             if ($failure -notmatch $expected[$case]) { throw "Unexpected result for ${case}: $failure" }

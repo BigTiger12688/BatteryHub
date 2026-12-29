@@ -127,18 +127,23 @@ if ($CheckOnly) {
         $pending = $product.pendingApplicationSubmission.id
         if ($pending -notmatch '^[0-9]+$') { throw 'Invalid pending widget submission ID' }
         $review = Invoke-StoreApi GET "/submissions/$pending"
+        $progress = Invoke-StoreApi GET "/submissions/$pending/status"
         # Public CI logs must not include certification reports, reviewer notes or signed URLs.
         $states = 'None','Canceled','PendingCommit','CommitStarted','CommitFailed','PendingPublication',
             'Publishing','Published','PublishFailed','PreProcessing','PreProcessingFailed',
             'Certification','CertificationFailed','Release','ReleaseFailed'
-        if ($review.id -ne $pending -or $review.status -notin $states) {
+        if ($review.id -ne $pending -or $review.status -notin $states -or $progress.status -notin $states) {
             throw 'Invalid widget submission response'
         }
-        Write-Host "Widget submission status: $($review.status)"
+        Write-Host "Widget submission status: $($progress.status)"
+        if ($progress.status -ne $review.status) {
+            Write-Warning "Submission details report $($review.status). Check Partner Center before acting."
+        }
+        Test-StoreStatus $progress
         Test-StoreStatus $review
         if ($review.targetPublishMode -ne 'Manual') { throw 'Widget publication is not on manual hold' }
         Write-Host 'Widget publication mode: Manual'
-        if ($review.status -in 'Certification','PendingPublication') {
+        if ($progress.status -in 'PreProcessing','Certification','PendingPublication') {
             $snapshot = Get-StoreSnapshot $review
             Assert-WidgetBaseline $snapshot
             Write-Host "Widget listings verified: $($snapshot.listings.Count)"
