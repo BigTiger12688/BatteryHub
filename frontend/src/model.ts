@@ -285,6 +285,7 @@ export type Energy = {
   }
 }
 export type Device = {
+  previousPairings?: string[]
   historyAt?: number
   taskbar?: {
     display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]>

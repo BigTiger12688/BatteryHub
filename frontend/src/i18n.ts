@@ -15,6 +15,10 @@ import { call } from "./model"
 import { palettes } from "./palettes"
 
 const labels: Record<string, string> = {
+  "接续旧配对": "Restore previous pairing",
+  "这是同一台设备吗？": "Is this the same device?",
+  "接续后会合并电量历史，沿用旧配对的设置，并移除重复记录。同型号的另一台设备请取消。": "This merges battery history, restores the previous settings and removes the duplicate entry. Cancel if these are two devices of the same model.",
+  "配对状态已变化，请重新打开设备详情。": "The pairing has changed. Reopen device details.",
   "选择要重置的设置": "Choose settings to reset",
   "仅重置所选设置。保留设备、历史和设计，并自动备份上一次设置。": "Only selected settings change. Devices, history and designs stay intact. One backup is kept.",
   "恢复上次备份": "Restore last backup",

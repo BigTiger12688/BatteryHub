@@ -12,6 +12,36 @@ fn sample(key: &str, percent: i32) -> Device {
 }
 
 #[test]
+fn identical_bluetooth_names_can_be_selected_and_focused_independently() {
+    let mut m = Monitor::default();
+    let a = "bt:{60000001-2222-3333-4444-555555555555}";
+    let b = "bt:{60000002-2222-3333-4444-555555555555}";
+    let keyboard = |k, pct| Device {
+        name: "Wireless keyboard".into(),
+        kind: "keyboard".into(),
+        via: "Bluetooth".into(),
+        connected: true,
+        ..sample(k, pct)
+    };
+    m.devices = vec![keyboard(a, 21), keyboard(b, 84)];
+    m.settings.island.focus = Some(b.into());
+    for _ in 0..2 {
+        m.settings.island.devices = Some(vec![a.into(), b.into()]);
+        let c = Content::capture(&m, "en");
+        assert_eq!(c.rows.len(), 2);
+        assert_eq!(c.rows[c.featured.unwrap()].key, b);
+        for (key, value) in [(a, 21), (b, 84)] {
+            m.settings.island.devices = Some(vec![key.into()]);
+            let c = Content::capture(&m, "en");
+            assert_eq!(c.rows.len(), 1);
+            assert_eq!(c.rows[0].key, key);
+            assert_eq!(c.rows[0].gauge, Some(value));
+        }
+        m.devices.reverse();
+    }
+}
+
+#[test]
 fn conditional_islands_ignore_old_values_and_prefer_an_eligible_battery() {
     let mut m = Monitor::default();
     m.settings.island.visibility = "low".into();

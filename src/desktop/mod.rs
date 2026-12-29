@@ -691,6 +691,12 @@ fn snapshot_data(
                 (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
             row["pref"] = view_preference(&m.settings, &d.key, hover);
+            if !hover && d.connected && d.key.starts_with("bt:") {
+                let previous = m.previous_pairings(d);
+                if !previous.is_empty() {
+                    row["previousPairings"] = json!(previous);
+                }
+            }
             if let Some(status) = locations.get(&d.key) {
                 row["taskbar"] = json!(status);
             }
@@ -1535,7 +1541,7 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
-    if name == "startupSwitch" && window.label() != "main" {
+    if matches!(name.as_str(), "startupSwitch" | "reconnectPairing") && window.label() != "main" {
         return Err("请在主窗口操作".into());
     }
     if name == "donate" {
@@ -1682,6 +1688,19 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         }
         "clear" => {
             rt.guard().clear(key);
+            present(&app);
+        }
+        "reconnectPairing" => {
+            let previous = data["previous"].as_str().ok_or("请选择设备")?;
+            let mut m = rt.guard();
+            if !m.reconnect_pairing(previous, key.ok_or("请选择设备")?) {
+                return Err(m
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "配对状态已变化，请重新打开设备详情。".into()));
+            }
+            update_idle(&rt, &m);
+            drop(m);
             present(&app);
         }
         "forget" => {

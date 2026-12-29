@@ -16,6 +16,7 @@ pub use icon_layout::{
 };
 mod initial;
 mod island;
+mod pairing;
 pub use island::BatteryIsland;
 mod shortcuts;
 pub use shortcuts::{QuickView, Shortcuts};
@@ -1164,6 +1165,7 @@ impl LastReading {
 
 #[derive(Default)]
 pub struct Monitor {
+    pairings: pairing::Links,
     last: BTreeMap<String, LastReading>,
     initial_zeros: BTreeMap<String, initial::Pending>,
     // Only retain a comparison marker across interruptions, never copy the
@@ -1274,7 +1276,7 @@ impl Monitor {
         if !settings.record {
             dirty |= history.pause_all();
         }
-        let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
+        let (saved, pairings) = pairing::Links::read(&dir);
         let mut last = BTreeMap::new();
         let mut charge = crate::battery::Tracker::default();
         if settings.record {
@@ -1317,7 +1319,8 @@ impl Monitor {
                 devices.push(d);
             }
         }
-        Ok(Self {
+        let mut monitor = Self {
+            pairings,
             last,
             purge_learning: !settings.record,
             settings_dirty,
@@ -1328,7 +1331,9 @@ impl Monitor {
             charge,
             dirty,
             ..Default::default()
-        })
+        };
+        monitor.resume_pairing();
+        Ok(monitor)
     }
 
     /// Compare before and after receive while holding the monitor lock.
@@ -1449,6 +1454,7 @@ impl Monitor {
             return vec![];
         }
         if feed == Feed::Standard {
+            self.observe_pairings(&mut input);
             self.include_detached(&mut input, crate::hid::absence);
         }
         let before = self.devices.clone();
@@ -2227,6 +2233,7 @@ impl Monitor {
             .or(row.cached_at)
             .or_else(|| self.last.get(key).and_then(|last| last.time));
         self.interrupted.remove(key);
+        self.pairings.forget(key);
         let feed = Feed::of(key) as usize;
         self.checking[feed].remove(key);
         self.cache[feed].0.remove(key);
@@ -2504,7 +2511,7 @@ impl Monitor {
                         last.restore(d);
                     }
                 }
-                save(&dir.join("known.json"), &saved)?
+                self.pairings.save(dir, saved)?
             }
             if self.dirty {
                 let (chart, model) = self.history.snapshots();
@@ -2528,6 +2535,9 @@ impl Monitor {
                 .and(metrics)
                 .err()
                 .map(|err| err.to_string())
+        }
+        if self.error.is_none() {
+            self.pairings.finish(dir);
         }
     }
 

@@ -16,6 +16,7 @@ import { deviceLevels, LevelEditor } from "./Levels"
 import type { Levels } from "./model"
 
 import { lastReadingTime, status, SymbolIcon } from "./Devices"
+import { designNames } from "./designNames"
 
 
 export function Details({
@@ -53,6 +54,10 @@ export function Details({
     leave(next)
   })
   const deviceStatus = status(d, deviceLevels(d, snap.settings))
+  const previous = d.previousPairings?.length
+    ? snap.devices.filter(row => !row.connected && d.previousPairings!.includes(row.key))
+    : []
+  const pairingNames = previous.length ? designNames(snap.devices) : undefined
   const subtitle = d.via + " · " + deviceStatus
   if(showStudy) return <Analysis d={d} back={()=>study(false)} close={() => { study(false); leave(close) }}
     record={snap.settings.record} subtitle={subtitle}/>
@@ -123,6 +128,24 @@ export function Details({
             </Modal.Header>
             <Modal.Body onKeyDown={shortcut}>
               <div className="flex flex-col gap-4 text-sm py-1" inert={busy}>
+                {previous.map(old => {
+                  const label = [pairingNames?.get(old.key) ?? old.title, lastReadingTime(old) ?? t("未连接")].join(" · ")
+                  return <div key={old.key} className="flex flex-wrap items-center gap-2 rounded-xl bg-default p-3">
+                    <span className="min-w-0 flex-1 basis-44 text-xs wrap-anywhere">{label}</span>
+                    <ConfirmAction title={t("这是同一台设备吗？")}
+                      description={label + " — " + t("接续后会合并电量历史，沿用旧配对的设置，并移除重复记录。同型号的另一台设备请取消。")}
+                      accept={t("接续旧配对")} disabled={busy || dirty}
+                      onConfirm={() => void run(async () => {
+                        await action("reconnectPairing", { key: d.key, previous: old.key })
+                        close()
+                      })}>
+                      <Button size="sm" variant="tertiary" className="h-auto max-w-full py-2 whitespace-normal"
+                        aria-label={t("接续旧配对") + " · " + label} isDisabled={busy || dirty}>
+                        {t("接续旧配对")}
+                      </Button>
+                    </ConfirmAction>
+                  </div>
+                })}
                 <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
                 {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={() => leave(capture)}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}

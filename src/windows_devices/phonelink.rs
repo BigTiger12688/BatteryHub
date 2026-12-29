@@ -183,6 +183,7 @@ mod tests {
                         },
                     )),
                 }),
+                None,
             ))
         };
         let (release, hold) = mpsc::channel();

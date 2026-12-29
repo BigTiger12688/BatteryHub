@@ -8,6 +8,7 @@ mod earbuds;
 mod gatt;
 mod generic;
 pub mod host;
+pub(crate) mod pairings;
 mod parts;
 mod phonelink;
 pub(crate) mod pnp;
@@ -72,7 +73,11 @@ pub fn dump() -> String {
 // Some HID class drivers never finish a synchronous feature read. Bound the
 // time spent waiting and prevent a stuck driver from accumulating threads.
 type Inventory = (Vec<Device>, String);
-type PendingInventory = (Inventory, Option<phonelink::Pending>);
+type PendingInventory = (
+    Inventory,
+    Option<phonelink::Pending>,
+    Option<pairings::Inventory>,
+);
 fn poll(diagnostic: bool, targets: Option<Targets>) -> Result<Inventory, &'static str> {
     static BUSY: AtomicBool = AtomicBool::new(false);
     run_inventory(&BUSY, Duration::from_secs(6), move || {
@@ -107,7 +112,13 @@ fn run_inventory(
     let (inventory, _guard) = rx
         .recv_timeout(timeout)
         .map_err(|_| "Windows battery reader timed out or stopped\n")?;
-    let ((mut devices, output), phone) = inventory.ok_or("Windows PnP enumeration failed\n")?;
+    let ((mut devices, output), phone, peers) =
+        inventory.ok_or("Windows PnP enumeration failed\n")?;
+    // A worker that exceeded its deadline must not replace live identity
+    // evidence, even if it eventually returns a complete list.
+    if let Some(snapshot) = peers {
+        pairings::publish(snapshot);
+    }
     if let Some(device) = phone.and_then(phonelink::Pending::deliver) {
         devices.push(device);
     }
@@ -181,6 +192,9 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInvento
     let mut receivers = bluetooth::Receivers::default();
     // An unavailable PnP list must not retire active sessions or their watcher.
     let mut bluetooth = bluetooth::enumerate(&mut receivers)?;
+    // Targets filter readings below. The PnP enumeration above always
+    // includes every container, even paired peripherals with no level.
+    let peers = (!diagnostic).then(|| pairings::collect(&bluetooth));
     let mut devices = generic::scan(&mut bluetooth, !diagnostic, targets);
     let mut out = String::new();
     let mut phone = None;
@@ -237,7 +251,7 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInvento
     if let Some(keys) = targets {
         devices.retain(|d| keys.contains_key(&d.key));
     }
-    Some(((devices, out), phone))
+    Some(((devices, out), phone, peers))
 }
 
 fn audio_device(id: String, group: bluetooth::Group, model: Option<&str>) -> Option<Device> {
@@ -294,7 +308,7 @@ mod tests {
         static BUSY: AtomicBool = AtomicBool::new(false);
         for _ in 0..2 {
             let (rows, msg) = run_inventory(&BUSY, Duration::from_secs(3), || {
-                Some(((vec![], "completed".into()), None))
+                Some(((vec![], "completed".into()), None, None))
             })
             .unwrap();
             assert!(rows.is_empty());
@@ -319,7 +333,7 @@ mod tests {
         let (release, wait) = mpsc::channel();
         let timeout = run_inventory(&BUSY, Duration::ZERO, move || {
             wait.recv().unwrap();
-            Some(((vec![Device::default()], "stale".into()), None))
+            Some(((vec![Device::default()], "stale".into()), None, None))
         });
         assert_eq!(
             timeout.unwrap_err(),

@@ -590,6 +590,37 @@ pub fn start(record: bool) {
     b.started = true;
     b.recording = record;
 }
+impl Book {
+    fn reconnect(&mut self, old: &str, new: &str) {
+        let Some(previous) = self.meters.remove(old) else {
+            return;
+        };
+        let current = self.meters.entry(new.to_owned()).or_default();
+        // Only persisted counts are additive. A live transport, deferral,
+        // input state or idle streak belongs to its current Windows handle.
+        fn add<const N: usize>(a: &mut [u32; N], b: [u32; N]) {
+            for (v, delta) in a.iter_mut().zip(b) {
+                *v = v.saturating_add(delta);
+            }
+        }
+        for (time, counts) in previous.bins {
+            add(current.bins.entry(time).or_default(), counts);
+        }
+        for (date, day) in previous.days {
+            let now = current.days.entry(date).or_default();
+            add(&mut now.seconds, day.seconds);
+            add(&mut now.loss, day.loss);
+        }
+        current.query = current.query.max(previous.query);
+        self.dirty = true;
+        self.saved = 0;
+    }
+}
+
+pub(crate) fn reconnect(old: &str, new: &str) {
+    book().reconnect(old, new);
+}
+
 pub(crate) fn forget(key: Option<&str>) {
     let mut b = book();
     if let Some(k) = key {

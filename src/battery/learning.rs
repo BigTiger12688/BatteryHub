@@ -526,6 +526,16 @@ impl Stats {
 #[serde(transparent)]
 pub(crate) struct Study(BTreeMap<String, BTreeMap<String, Stats>>);
 impl Study {
+    pub(crate) fn reconnect(&mut self, old: &str, new: &str) {
+        if let Some(parts) = self.0.remove(old) {
+            let target = self.0.entry(new.to_owned()).or_default();
+            for (part, mut stats) in parts {
+                // Do not measure a discharge or a step across pairing time.
+                stats.reset(true);
+                target.insert(part, stats);
+            }
+        }
+    }
     // A product ID or firmware revision alone cannot identify a physical
     // unit across processes. Never expose the local identity in CLI output.
     fn scan_sample(stats: &Stats, d: &crate::Device, now: i64) -> Option<Sample> {

@@ -238,6 +238,68 @@ impl Series {
 }
 
 impl History {
+    pub(crate) fn distinct_lifetimes(&self, old: &str, new: &str) -> bool {
+        let last = self
+            .series
+            .iter()
+            .filter(|(k, _)| forecast::owner(k) == old)
+            .filter_map(|(_, s)| s.samples.back().map(|p| p.time))
+            .max();
+        let first = self
+            .series
+            .iter()
+            .filter(|(k, _)| forecast::owner(k) == new)
+            .filter_map(|(_, s)| s.samples.front().map(|p| p.time))
+            .min();
+        last.zip(first).is_none_or(|(a, b)| a < b)
+    }
+
+    /// A re-pair is an observation gap, not a discharge, charge or cell
+    /// replacement. Keep the longitudinal model and the chart of every part.
+    pub(crate) fn reconnect(&mut self, old: &str, new: &str) -> bool {
+        let keys: Vec<_> = self
+            .series
+            .keys()
+            .filter(|k| forecast::owner(k) == old)
+            .cloned()
+            .collect();
+        if keys.is_empty() || old == new {
+            return false;
+        }
+        self.pause_device(old);
+        self.pause_device(new);
+        for key in keys {
+            let Some(mut past) = self.series.remove(&key) else {
+                continue;
+            };
+            let target = format!("{new}{}", &key[old.len()..]);
+            if let Some(mut recent) = self.series.remove(&target) {
+                if let Some(first) = recent.samples.front_mut() {
+                    first.gap = true;
+                }
+                // Device changes and restarts must not invent samples.
+                past.samples.append(&mut recent.samples);
+                past.samples.make_contiguous().sort_by_key(|p| p.time);
+                past.sessions.append(&mut recent.sessions);
+                past.sessions.make_contiguous().sort_by_key(|p| p.start);
+                past.capacity.append(&mut recent.capacity);
+                past.capacity.make_contiguous().sort_by_key(|p| p.time);
+                if past.model_start == 0
+                    && past.trend.is_none()
+                    && past.cycles.empty()
+                    && past.habits.is_none()
+                {
+                    past.model_start = recent.model_start;
+                    past.cycles = recent.cycles;
+                    past.trend = recent.trend;
+                    past.habits = recent.habits;
+                    past.unresolved_curve = recent.unresolved_curve;
+                }
+            }
+            self.series.insert(target, past);
+        }
+        true
+    }
     // The chart and the longitudinal model have separate retention policies.
     // Use borrowed snapshots to avoid copying a month's samples at each save.
     pub(crate) fn snapshots(&self) -> (impl Serialize + '_, impl Serialize + '_) {

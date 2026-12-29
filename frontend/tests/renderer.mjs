@@ -428,6 +428,36 @@ async function checkAggregateFull(page) {
   await reading.getByText("已充满",{exact:true}).waitFor()
 }
 
+async function checkRePair(page) {
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(() => {
+    const same={name:"Twin",title:"Twin",via:"Bluetooth",kind:"keyboard"}
+    window.setDeviceState(1, {...same,key:"bt:current"})
+    window.setDeviceState(2, {...same,key:"bt:previous"})
+  })
+  const tile=page.locator('.tile-inner[data-device-key="bt:current"]')
+  await tile.click()
+  const panel=page.locator(".device-dialog")
+  await panel.getByText("Twin",{exact:true}).waitFor()
+  const link=panel.getByRole("button",{name:/接续旧配对/})
+  assert.equal(await link.count(),0)
+  await page.evaluate(() => {
+    window.setDeviceState(1,{previousPairings:["bt:previous"]})
+    window.setDeviceState(2,{connected:false,live:false,cachedAt:1700000000})
+  })
+  await link.click()
+  const confirm=page.getByRole("alertdialog")
+  await confirm.getByText("这是同一台设备吗？").waitFor()
+  await confirm.getByRole("button",{name:"取消"}).click()
+  assert.equal(await page.evaluate(()=>window.actions.some(a=>a.name==="reconnectPairing")),false)
+  await link.click()
+  await confirm.getByRole("button",{name:"接续旧配对"}).click()
+  await panel.waitFor({state:"detached"})
+  assert.deepEqual(await page.evaluate(()=>window.actions.filter(a=>a.name==="reconnectPairing").map(a=>a.data)),
+    [{key:"bt:current",previous:"bt:previous"}])
+}
+
 async function checkHostBattery(page) {
   await page.goto("http://127.0.0.1/index.html")
   await page.locator(".tile-inner").first().waitFor()
@@ -3949,6 +3979,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await checkDirectCards(page)
       await checkCellLayers(page)
       await checkAggregateFull(page)
+      await checkRePair(page)
       await checkHostBattery(page)
       await checkFirstRun(page)
       await checkEditorEntry(page,"profiles")
