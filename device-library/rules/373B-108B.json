@@ -1,0 +1,48 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:108B",
+  "name": "ATK X1 Ultimate NearLink",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:108C",
+        "name": "ATK X1 Ultimate NearLink",
+        "kind": "mouse",
+        "page": 65458,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,8,1,100,255]
+            ],
+            "sequence": [1,0,65535],
+            "nonzero": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

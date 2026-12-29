@@ -294,6 +294,42 @@ mod tests {
         }
     }
     #[test]
+    fn receiver_directory_and_dedicated_devices_preserve_the_selected_type() {
+        for (key, kind, iface, len) in [
+            ("1B1C:2B07", "keyboard", 1, 65),
+            ("1B1C:2B11", "keyboard", 1, 65),
+            ("1B1C:1B65", "mouse", 1, 65),
+            ("1B1C:2B2B", "gamepad", 3, 65),
+            ("1B1C:0A42", "headset", 3, 64),
+            ("1B1C:0A73", "headset", 3, 64),
+        ] {
+            let cfg = engine::config(key);
+            let f = &cfg.flows[0];
+            assert!(f.valid() && f.matches_layout(iface, 0xff42, 1, [len, len, 0]));
+            assert!(!f.matches_layout(iface, 0xff42, 2, [len, 0, 0]));
+            let bus = f.bus.as_ref().unwrap();
+            assert_eq!(bus.targets(None).collect::<Vec<_>>(), [9]);
+            assert_eq!(bus.targets(Some(6)).collect::<Vec<_>>(), [9, 10]);
+            let packet = [2, 1, 2, 0, 72, 3, 0, 0];
+            let level = bus.parse(&packet, 9, true).unwrap();
+            assert!(bus.parse(&packet, 10, true).is_none());
+            let decode = |v| f.decode_samples(&[vec![2, 0, 0, 0], v, vec![0; 4]]);
+            let mut d = decode(level).unwrap();
+            assert_eq!((d.percent, d.charging, d.full_signal), (84, false, false));
+            let pid = u16::from_str_radix(&key[5..], 16).unwrap();
+            for child in [0, u32::from(pid)] {
+                bus.identity(&mut d, child, pid, "Corsair receiver".into());
+                assert_eq!(d.kind, kind);
+                assert_eq!(d.name, f.name);
+            }
+            bus.identity(&mut d, 0x1b7e, pid, "Corsair receiver".into());
+            assert_eq!(d.kind, "mouse");
+            for invalid in [0u32, 1001, 0x10047] {
+                assert!(decode(invalid.to_le_bytes().to_vec()).is_none());
+            }
+        }
+    }
+    #[test]
     fn slot_filter_framing_and_multi_byte_fields() {
         let cfg = engine::config("1B1C:0A3D");
         let f = &cfg.flows[0];

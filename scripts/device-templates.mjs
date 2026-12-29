@@ -8,35 +8,25 @@ export function researchInput({key,release,type,layouts}) {
   return {schema:1,key,release,type,layouts}
 }
 
-const fixture = name => JSON.parse(readFileSync("tests/fixtures/device-trials/"+name,"utf8"))
 const hex = bytes => bytes.map(b=>b.toString(16).padStart(2,"0")).join(" ").toUpperCase()
 const modes = {
   "2.4g":/^2\.4\s*g(?:hz)?(?: receiver| 接收器)?$/i
 }
 const normalize = text => text.trim().toLowerCase().replace(/\s+/g," ")
 const signature = ({iface,page,usage,sizes}) => [iface,page,usage,...sizes].join("/")
-const exact = {
-  // VK HUB CommonRyDongle F7. Mouse-only slot, no charging inference. See #10.
-  "374A:A337": {
-    revision:0x800, names:["VK M5 Super","Valkyrie VK M5 Super"],
-    file:"BatteryHub-10-550fd1c30d09c105.json", mode:"2.4g",
-    layout:[[0,1,2,8,0,0],[1,1,6,8,0,0],[1,1,128,2,0,0],[1,12,1,3,0,0],
-      [1,65535,1,4,0,0],[2,65535,2,0,0,65]],
-    frames:[[0,0,0,72,1,0,1,2],[0,0,0,48,1,0,1,2],[0,0,0,61,1,1,1,2],
-      [0,0,0,255,1,0,1,2]], expected:[72,48,-1,-1]
-  }
-}
 
-export function selectTemplate(data, result) {
+export function selectTemplate(data, result, exact = {}) {
   const {key,release,layouts,model,connection,type}=data
   if (data.ambiguous || data.incomplete || data.bluetooth || !model || !release || release>=65535 ||
       !layouts.length || !data.singleForm) return
   const rule=exact[key]
-  if (rule && type==="mouse" && release===rule.revision && modes[rule.mode].test(connection) &&
+  if (rule && rule.profile.kind===type &&
+      rule.profile.source.vid+":"+rule.profile.source.pid===key &&
+      release===rule.revision && modes[rule.mode].test(connection) &&
       rule.names.some(n=>normalize(n)===normalize(model)) &&
       rule.layout.map(x=>x.join("/")).sort().join(";")===layouts.map(signature).sort().join(";") &&
       ["needs-capture","vendor","auto-detect"].includes(result.status)) {
-    return {...rule,profile:fixture(rule.file),automatic:true}
+    return {...rule,automatic:true}
   }
   // A new PID needs an explicit maintainer decision on this exact issue body.
   // Never generalize mouse protocols or simplify multi-step BY flows.
@@ -60,8 +50,8 @@ export function checkTrial(template, number, retry=false, report) {
   if (template.file && !template.file.startsWith("BatteryHub-"+number+"-"))
     profile.name=profile.name.replace(/ \(Issue \d+ trial\)$/,"")
   if (retry) {
-    if (profile.source.query.timeoutMs!==500 || profile.source.vid!=="374A") throw Error("No retry template")
-    profile.source.query.timeoutMs=1000
+    if (profile.source.query.timeoutMs!==500 || template.retryTimeoutMs!==1000) throw Error("No retry template")
+    profile.source.query.timeoutMs=template.retryTimeoutMs
   }
   const packets=template.frames.map(row=>hex(row.concat(Array(profile.source.length-row.length).fill(0))))
   const input=JSON.stringify({profile,packets,expected:template.expected,report})

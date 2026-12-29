@@ -12,6 +12,8 @@ pub(super) struct Pipe {
     flush: u8,
     #[serde(default)]
     fresh: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipient: Option<[u8; 2]>,
     #[serde(default)]
     output: bool,
     #[serde(default)]
@@ -47,6 +49,7 @@ impl Pipe {
             && self.size <= 1024
             && self.reads <= 64
             && self.flush <= 32
+            && self.recipient.is_none_or(|[i, _]| u16::from(i) < self.size)
             && self
                 .sequence_pair
                 .is_none_or(|[a, b]| a > 0 && a < b && u16::from(b) < self.size)
@@ -61,6 +64,29 @@ impl Pipe {
                 .as_ref()
                 .is_none_or(|a| a.iter().all(|s| !s.is_empty()))
     }
+
+    // Compare only the declared portion. Padding (sometimes unused memory)
+    // may vary between GET_REPORT calls without a new message arriving.
+    fn message<'a>(&self, raw: &'a [u8]) -> Option<&'a [u8]> {
+        if raw.len() > usize::from(self.size) || raw.first() != Some(&self.id) {
+            return None;
+        }
+        if let Some([start, n]) = self.chunk {
+            let end = usize::from(start) + usize::from(*raw.get(usize::from(n))?);
+            return raw.get(..end);
+        }
+        Some(raw)
+    }
+
+    fn fresh_snapshot(&self, before: Option<&[u8]>, raw: &[u8]) -> bool {
+        if !self.fresh {
+            return true;
+        }
+        matches!(
+            (before.and_then(|v| self.message(v)), self.message(raw)),
+            (Some(old), Some(new)) if old != new
+        )
+    }
 }
 #[derive(Default)]
 struct Stream {
@@ -69,6 +95,11 @@ struct Stream {
 }
 impl Stream {
     fn feed(&mut self, p: &Pipe, raw: &[u8], accept: &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+        if p.recipient.is_some_and(|[i, v]| {
+            p.message(raw).and_then(|frame| frame.get(usize::from(i))) != Some(&v)
+        }) {
+            return None;
+        }
         if !p.marker.is_empty() {
             return raw.windows(p.marker.len()).enumerate().find_map(|(i, b)| {
                 let row = &raw[i..];
@@ -182,6 +213,24 @@ impl Health {
 }
 
 pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> {
+    if f.steps
+        .iter()
+        .any(|s| s.pipe.as_ref().is_some_and(|p| p.fresh))
+    {
+        // An interrupt received after a write is a live observation even
+        // when the battery hasn't changed. Keep it separate from snapshots.
+        return crate::hid::session::transaction(info, api, true, |input| {
+            read_with_input(api, info, f, Some(input))
+        });
+    }
+    read_with_input(api, info, f, None)
+}
+fn read_with_input(
+    api: &HidApi,
+    info: &DeviceInfo,
+    f: &Flow,
+    interrupt: Option<&HidDevice>,
+) -> Option<Device> {
     let p = f.steps.last()?.pipe.as_ref()?;
     if p.exclude_suffix.as_ref().is_some_and(|v| {
         super::super::product(info, "")
@@ -222,6 +271,9 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
             packet[usize::from(a)] = id;
             packet[usize::from(b)] = id;
         }
+        if pipe.fresh && !crate::hid::session::ready(interrupt?) {
+            return None;
+        }
         if pipe.output {
             dev.output(&packet)?;
             if let Some(r) = read_until(input.as_ref()?, step.timeout.into(), |r| {
@@ -239,19 +291,48 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
             return Some(vec![]);
         }
         let mut stream = Stream::default();
+        let mut delivered = Stream::default();
+        let began = Instant::now();
+        let mut previous = None;
         let mut result = None;
         for i in 0..pipe.reads {
             if pipe.settle > 0 && i >= pipe.settle && (result.is_some() || frames == 0) {
                 break;
             }
-            wait();
+            if pipe.fresh {
+                let left =
+                    Duration::from_millis(step.timeout.into()).checked_sub(began.elapsed())?;
+                let ms = left.as_millis().min(u128::from(step.delay.max(1))) as u64;
+                if let Some(row) = crate::hid::listen_until(
+                    interrupt?,
+                    ms.max(1),
+                    |r| delivered.feed(pipe, r, accept),
+                    false,
+                ) {
+                    return Some(row);
+                }
+                // A query without a baseline can still get a live interrupt.
+                // Do not keep asking for snapshots that cannot prove delivery.
+                if before.as_deref().and_then(|r| pipe.message(r)).is_none() {
+                    continue;
+                }
+            } else {
+                wait();
+            }
             let Some(raw) = get() else { continue };
             frames += 1;
             if raw.get(1) == Some(&0) {
                 empty += 1
             }
-            if pipe.fresh && before.as_ref() == Some(&raw) && i + 1 < pipe.reads {
-                continue;
+            if pipe.fresh {
+                if !pipe.fresh_snapshot(before.as_deref(), &raw)
+                    || previous
+                        .as_deref()
+                        .is_some_and(|prev| pipe.message(prev) == pipe.message(&raw))
+                {
+                    continue;
+                }
+                previous = Some(raw.clone());
             }
             if let Some(v) = stream.feed(pipe, &raw, accept) {
                 // Stealth 600 sends charging in a later fragment. Keep
@@ -386,6 +467,57 @@ mod tests {
         let charged = cfg.flows[0].simulate(&[57, 1]).unwrap().1;
         assert_eq!((charged.percent, charged.charging), (57, true));
     }
+    #[test]
+    fn unchanged_interrupt_can_be_live_but_identical_snapshots_never_advance_time() {
+        for key in [
+            "34F0:5310",
+            "34F0:3210",
+            "3738:0072",
+            "3738:00EE",
+            "3738:00F0",
+            "auto:race",
+        ] {
+            let cfg = engine::config(key);
+            let f = &cfg.flows[0];
+            let s = &f.steps[0];
+            let pipe = s.pipe.as_ref().unwrap();
+            let mut r = [0u8; 62];
+            r[..12].copy_from_slice(&[7, 9, 128, 5, 93, 5, 0, 214, 12, 0, 0, 53]);
+            assert!(!pipe.fresh_snapshot(None, &r));
+            assert!(!pipe.fresh_snapshot(Some(&r), &r));
+            let mut padding = r;
+            padding[61] = 77;
+            assert!(!pipe.fresh_snapshot(Some(&r), &padding));
+            let mut changed = r;
+            changed[11] = 52;
+            assert!(pipe.fresh_snapshot(Some(&r), &changed));
+            let delivered = |v: &[u8]| {
+                let row = Stream::default().feed(pipe, v, &|r| s.accepts(r))?;
+                f.simulate(&row).map(|(_, d)| d.percent)
+            };
+            assert_eq!(delivered(&r), Some(53));
+            assert_eq!(delivered(&r), Some(53));
+            if key.starts_with("34F0:") {
+                assert!(f.matches_layout(5, 0xff13, 1, [62, 62, 0]));
+                assert!(!f.matches_layout(5, 0xff13, 1, [64, 64, 0]));
+                for (i, v) in [
+                    (0, 6),
+                    (1, 8),
+                    (1, 60),
+                    (2, 0),
+                    (7, 215),
+                    (9, 1),
+                    (10, 1),
+                    (11, 101),
+                ] {
+                    let mut other = r;
+                    other[i] = v;
+                    assert_eq!(delivered(&other), None, "{key}, byte {i}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn stream_reassembles_ack_filters_stale_data_and_extracts_text() {
         let feed = |id: &str, frames: &[&[u8]]| {

@@ -149,6 +149,7 @@ mod tests {
         let mut sent = 0;
         let device = flow.execute_in(
             Some(endpoint),
+            0,
             || now,
             |_, q, _, accept| {
                 sent += 1;

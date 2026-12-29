@@ -1,0 +1,51 @@
+{
+  "adapter": "Vendor",
+  "id": "03F0:0AB8",
+  "name": "HyperX Pulsefire Haste 2 S",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:03F0:0BB8",
+        "name": "HyperX Pulsefire Haste 2 S",
+        "kind": "mouse",
+        "page": 65424,
+        "usages": [65280],
+        "interface": 2,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [80,2],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,2,2,255],
+              [0,2,0,100,255],
+              [0,3,0,3,255]
+            ],
+            "nonzeroFrom": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,3,1,2,255]
+            ],
+            "voltage": [0,7,6],
+            "voltageRange": [2500,4700]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

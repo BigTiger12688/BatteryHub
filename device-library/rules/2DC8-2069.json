@@ -1,0 +1,55 @@
+{
+  "adapter": "SoundPad",
+  "id": "2DC8:2069",
+  "name": "8BitDo Ultimate 3C+ Wireless Controller",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "hid:2DC8:2069",
+        "name": "8BitDo Ultimate 3C+ Wireless Controller",
+        "kind": "gamepad",
+        "page": 65440,
+        "usages": [1],
+        "interface": 1,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [129,133,192],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,5,255],
+              [0,4,192,192,255],
+              [0,6,6,46,255],
+              [0,21,1,100,255]
+            ],
+            "replyCrc16": {
+              "start": 18,
+              "end": 18,
+              "offset": 8,
+              "polynomial": 40961,
+              "initial": 65535,
+              "littleEndian": true,
+              "lengthAt": 6
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,21]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

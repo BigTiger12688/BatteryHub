@@ -360,6 +360,31 @@ mod tests {
         assert_eq!(cfg.existing(&[sample("a"), sample("b")]), [[2, 3], [2, 3]]);
     }
     #[test]
+    fn exact_hid_readings_account_for_a_single_matching_controller_slot() {
+        let cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        for (key, via, pair) in [
+            ("hid:2DC8:2069", "2.4 GHz", [0x2dc8, 0x2069]),
+            ("hid:4131:3519", "2.4 GHz", [0x4131, 0x3519]),
+            ("beitong:5174", "2.4 GHz", [0x20bc, 0x5174]),
+            ("gamesir:100b", "USB cable", [0x3537, 0x1053]),
+        ] {
+            let mut row = Device {
+                key: key.into(),
+                kind: "gamepad".into(),
+                via: via.into(),
+                percent: 61,
+                ..Default::default()
+            };
+            let mut matches = cfg.existing(std::slice::from_ref(&row));
+            assert_eq!(matches, [pair]);
+            assert!(!consume_alias(&mut matches, [0x045e, 0x0b13]));
+            assert!(consume_alias(&mut matches, pair));
+            assert!(matches.is_empty());
+            row.replayed = true;
+            assert!(cfg.existing(&[row]).is_empty());
+        }
+    }
+    #[test]
     fn configured_alias_suppresses_only_the_matching_product() {
         let mut cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
         let devices = [Device {

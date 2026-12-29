@@ -31,6 +31,9 @@ mod peer;
 mod presence;
 #[path = "flow_probe.rs"]
 mod probe;
+#[cfg(test)]
+#[path = "flow_request_tests.rs"]
+mod request_tests;
 #[path = "flow_sample.rs"]
 mod sample;
 #[path = "flow_scuf.rs"]
@@ -139,6 +142,8 @@ pub(super) struct Step {
     cycle: Option<u16>,
     #[serde(default)]
     crc16: Option<[u16; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_crc16: Option<Box<packets::ReplyCrc16>>,
     #[serde(default)]
     tlv: Option<[u16; 5]>,
     #[serde(default)]
@@ -362,6 +367,10 @@ impl Step {
             && self.cycle != Some(0)
             && self.size <= 1024
             && self.min <= 1024
+            && self
+                .reply_crc16
+                .as_ref()
+                .is_none_or(|c| c.valid(self.min) && self.stop.is_empty())
             && self.confirm.as_ref().is_none_or(|(tests, delays, ms, _)| {
                 valid(tests, 1)
                     && delays.len() <= 5
@@ -492,6 +501,18 @@ impl Step {
         out[start] = value?;
         Some(out)
     }
+    fn matches_echo(&self, sent: &[u8], reply: &[u8]) -> bool {
+        self.masked_echo.is_none_or(|[src, dest, mask]| {
+            sent.get(usize::from(src))
+                .zip(reply.get(usize::from(dest)))
+                .is_some_and(|(q, a)| q & mask == a & mask)
+        }) && self.echo.iter().all(|&[src, dest, len]| {
+            sent.get(src as usize..src as usize + len as usize)
+                .is_some_and(|bytes| {
+                    reply.get(dest as usize..dest as usize + len as usize) == Some(bytes)
+                })
+        })
+    }
     fn accepts(&self, r: &[u8]) -> bool {
         if let Some((pos, name)) = &self.ascii
             && r.get(*pos as usize..).is_none_or(|bytes| {
@@ -569,6 +590,7 @@ impl Step {
             && !self.reject_any.iter().any(|v| test(v))
             && test(&self.accept)
             && (self.reject.is_empty() || !test(&self.reject))
+            && self.reply_crc16.as_ref().is_none_or(|c| c.matches(r))
             && self.sum.is_none_or(|[a, b, to]| {
                 if !self.sum_bypass.is_empty() && test(&self.sum_bypass) {
                     return true;
@@ -1212,10 +1234,10 @@ impl Flow {
             && self.source().is_none_or(|s| s.valid(&self.steps))
             && self.directory.as_ref().is_none_or(|d| d.valid(&self.steps))
             && self.address.as_ref().is_none_or(|a| a.valid(&self.steps))
-            && self
-                .slot_table
-                .as_ref()
-                .is_none_or(|t| t.valid(&self.steps))
+            && self.slot_table.as_ref().map_or_else(
+                || self.steps.iter().all(|s| s.op != Op::Slots),
+                |t| t.valid(&self.steps),
+            )
             && self.bus.as_ref().map_or_else(
                 || self.steps.iter().all(|s| s.op != Op::Property),
                 |b| b.valid(&self.steps),
@@ -1488,12 +1510,15 @@ impl Flow {
 
     /// The request form contains only numeric collection data. A match cannot
     /// establish a product string, sibling report, or bidirectional report ID.
-    pub(super) fn request_layout(&self, c: &super::RequestInterface) -> Option<bool> {
+    pub(super) fn request_layout(
+        &self,
+        c: &super::RequestInterface,
+        release: Option<u16>,
+    ) -> Option<bool> {
         let page = self.page?;
         if (page < 0xff00 && page != 0x008c)
             || self.usages.is_empty()
             || !self.sizes.iter().any(|&[_, lo, _]| lo > 0)
-            || self.sizes.iter().any(|[_, lo, hi]| lo != hi)
             || self.used_for_discovery()
             || self.external()
         {
@@ -1503,8 +1528,16 @@ impl Flow {
         if !self.matches_layout(c.iface, c.page, c.usage, [input, output, feature]) {
             return Some(false);
         }
-        (!self.needs_product_identity()
-            && self.release.is_none()
+        if let Some(required) = self.release
+            && required != release?
+        {
+            return Some(false);
+        }
+        // A variable-size flow cannot prove a match. It can still rule out
+        // unrelated collections on a composite receiver before an exact
+        // alternative is evaluated, regardless of interface order.
+        (self.sizes.iter().all(|[_, lo, hi]| lo == hi)
+            && !self.needs_product_identity()
             && self.path_contains.is_none()
             && self.bluetooth.is_none()
             && self.descriptor.is_none()
@@ -1637,6 +1670,13 @@ impl Flow {
         &'a self,
         exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
+        self.execute_at(0, exchange)
+    }
+    fn execute_at<'a>(
+        &'a self,
+        receiver_slot: u8,
+        exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
+    ) -> Option<Device> {
         let endpoint = self
             .steps
             .iter()
@@ -1645,6 +1685,7 @@ impl Flow {
             .flatten();
         self.execute_in(
             endpoint.as_ref().map(|(path, slot)| (path.as_str(), *slot)),
+            receiver_slot,
             std::time::Instant::now,
             exchange,
         )
@@ -1652,6 +1693,7 @@ impl Flow {
     fn execute_in<'a>(
         &'a self,
         endpoint: Option<(&str, u8)>,
+        receiver_slot: u8,
         clock: impl Fn() -> std::time::Instant,
         mut exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
@@ -1700,20 +1742,7 @@ impl Flow {
                 } else {
                     raw
                 };
-                if let Some([src, dest, mask]) = step.masked_echo
-                    && !sent
-                        .get(usize::from(src))
-                        .zip(r.get(usize::from(dest)))
-                        .is_some_and(|(q, a)| q & mask == a & mask)
-                {
-                    return false;
-                }
-                if !step.echo.iter().all(|&[src, dest, len]| {
-                    sent.get(src as usize..src as usize + len as usize)
-                        .is_some_and(|bytes| {
-                            r.get(dest as usize..dest as usize + len as usize) == Some(bytes)
-                        })
-                }) {
+                if !step.matches_echo(sent, r) {
                     return false;
                 }
                 (!step.stop.is_empty() && matches(&[r.to_vec()], &step.stop))
@@ -1738,6 +1767,15 @@ impl Flow {
                         revised.as_slice()
                     } else {
                         packet
+                    };
+                    // Check echoes against exactly what is sent, including the
+                    // child address. A cached directory always belongs to slot 0.
+                    let addressed;
+                    let sent = if let Some(table) = &self.slot_table {
+                        addressed = table.addressed(i, receiver_slot, sent)?;
+                        &addressed[..]
+                    } else {
+                        sent
                     };
                     match super::traffic::attempt(a > 0, || {
                         exchange(step, sent, a, &|r| retry(r) || accept(sent, r))
@@ -2007,6 +2045,13 @@ fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, feature: u16) -> Option
         result
     })
 }
+// A fallback may itself be the first matching collection. Its step attempts
+// already cover retries, so only distinct routes can follow it.
+fn alternatives<'a>(flows: &'a [Flow], selected: &'a Flow) -> impl Iterator<Item = &'a Flow> {
+    flows
+        .iter()
+        .filter(move |other| other.fallback && !std::ptr::eq(*other, selected))
+}
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<Device> {
     let (i, o, f) = lengths(info)?;
     let mut adjusted;
@@ -2086,9 +2131,8 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
         }
         let read = || {
             run(api, info, flow, o, f).or_else(|| {
-                flows
-                    .iter()
-                    .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
+                alternatives(flows, flow)
+                    .filter(|other| other.accepts(api, info, [i, o, f]))
                     .find_map(|other| run(api, info, other, o, f))
             })
         };

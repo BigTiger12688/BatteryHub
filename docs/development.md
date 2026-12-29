@@ -142,14 +142,14 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 ### 设备读取依赖
 
-[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 2,033 份规则，包含 22 份 Windows 规则、28 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。这里记录代码依赖，具体硬件批次仍需实测。
+[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 2,161 份规则，包含 27 份 Windows 规则、33 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。读取依赖见下表，新增规则的型号、协议来源和回放结果见[设备申请对照](audits/wdbm-issues-20261229/README.md)。
 
 | 读取方式 | 前提与检查方法 |
 | --- | --- |
-| [常规 HID 与接收器](../src/hid/README.md) | 其余 2,011 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
+| [常规 HID 与接收器](../src/hid/README.md) | 其余 2,134 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
 | [`hidUsage`、`batteryClass`](../src/windows_devices/generic.rs) | 使用系统 HID 电量字段或电池类接口。电池类规则只匹配 QCY H3 Pro（3654:4A55）。 |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows 蓝牙设备属性和[可匹配的广播](../src/windows_devices/earbuds.rs)。先配对并检查系统是否有百分比。 |
-| [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore 和 Marshall 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |
+| [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore、Marshall 和 beyerdynamic 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |
 | [`gatt`、`batteryService`](../src/windows_devices/gatt.rs) | Windows BLE 服务。GameSir Cyclone Pro 需配对。G8+ 可使用已配对服务，或在唯一匹配的经典蓝牙主机在线且广播目标唯一时访问未配对服务。JBL Flip 7 和 Charge 6 需型号及地址匹配。Armor X Pro 需 045E:0B12 接收器和唯一广播目标。 |
 | [`gamingInput`、`xInput`](../src/windows_devices/controllers.rs) | Windows 手柄接口。系统只给出高低档位时无法获得逐百分比读数。 |
 | [`serial`](../src/windows_devices/atk_serial.rs) | 需要未被占用的虚拟 COM 口。ATK N9 Pro（373B:11CA、11CB）、N9 Ultra（373B:1203、1204）、Fuxi-H6 等（3206:0861、0871、0881）、Sony INZONE H7/H9（054C:0E53）、Razer Kraken V3 Pro（1532:052C）。Razer 另需 HID，Synapse 运行时跳过。符合条件的 USB CDC 设备可用 [Windows 串口驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)，其他设备依厂商要求。 |

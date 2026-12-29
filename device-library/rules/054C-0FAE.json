@@ -1,0 +1,87 @@
+{
+  "adapter": "Receiver",
+  "id": "054C:0FAE",
+  "name": "Sony INZONE Mouse-A",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:054C:0FAF",
+        "name": "Sony INZONE Mouse-A",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "interface": 2,
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,160,4],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,3,1,60,255],
+              [0,4,0,3,255]
+            ],
+            "stripId": 0,
+            "acceptAny": [
+              [
+                [0,0,160,160,255],
+                [0,1,4,4,255]
+              ],
+              [
+                [0,0,153,153,255],
+                [0,1,3,3,255]
+              ]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [0,160,9],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,3,1,60,255],
+              [0,4,0,1,255]
+            ],
+            "stripId": 0,
+            "acceptAny": [
+              [
+                [0,0,160,160,255],
+                [0,1,9,9,255]
+              ],
+              [
+                [0,0,153,153,255],
+                [0,1,2,2,255]
+              ]
+            ],
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "levels": [15,40,65,90],
+            "labels": [
+              "Low",
+              "Medium",
+              "Good",
+              "High"
+            ],
+            "charging": [
+              [1,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

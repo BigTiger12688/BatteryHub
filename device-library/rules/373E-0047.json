@@ -1,0 +1,63 @@
+{
+  "adapter": "Receiver",
+  "id": "373E:0047",
+  "name": "Attack Shark R5 Ultra",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373E:0047",
+        "name": "Attack Shark R5 Ultra",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [0],
+        "interface": 2,
+        "sizes": [
+          [0,0,0],
+          [1,0,0],
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,2,2,0,131],
+            "fillFeature": 0,
+            "size": 65,
+            "delay": 50,
+            "stripId": 0,
+            "min": 9,
+            "timeout": 450,
+            "accept": [
+              [0,0,161,161,255],
+              [0,3,2,2,255],
+              [0,5,131,131,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,6,0,1,255],
+              [0,7,1,100,255]
+            ],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "when": [
+              [0,6,2,100,255],
+              [0,7,0,1,255]
+            ],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

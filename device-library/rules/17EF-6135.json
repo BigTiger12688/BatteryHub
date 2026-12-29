@@ -1,0 +1,49 @@
+{
+  "adapter": "Receiver",
+  "id": "17EF:6135",
+  "name": "Lenovo Legion M600s Wireless Gaming Mouse",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:17EF:6135",
+        "name": "Lenovo Legion M600s Wireless Gaming Mouse",
+        "kind": "mouse",
+        "page": 1,
+        "usages": [0],
+        "interface": 2,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,11],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,11,11,255],
+              [0,1,1,1,255],
+              [0,3,11,17,255],
+              [0,4,1,100,255]
+            ],
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "voltage": [0,3,2],
+            "voltageRange": [2900,4500],
+            "requireMv": true
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

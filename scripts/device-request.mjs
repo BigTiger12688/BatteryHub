@@ -187,7 +187,7 @@ function protocol(body) {
   const paired=replyIdentifiesProduct(binding)
   const profileStatus = libraryStatus(data,rules)
   const {kind,...result} = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
-    input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
+    input:JSON.stringify({vid,pid,layouts,release:data.release}),encoding:"utf8",timeout:10000
   }))
   if (result.status==="shared-id" || paired || profileStatus==="shared-id" ||
       (profileStatus && ["layout-match","layout-mismatch","id-only"].includes(result.status))) {
@@ -389,7 +389,10 @@ export function trialFeedback(issue, comments, owner) {
   })
 }
 
-export async function triage({github,context,light=false,trials=false,store}) {
+// Keep the exact trial list separate from issue data. Remove an entry once
+// its query is bundled so subsequent requests use the regular library path.
+const automaticTrials=Object.freeze({})
+export async function triage({github,context,light=false,trials=false,store,templates=automaticTrials}) {
   const {owner,repo}=context.repo
   const issue_number=context.eventName==="workflow_dispatch" ? Number(context.payload.inputs.issue) : context.issue.number
   if (!Number.isSafeInteger(issue_number) || issue_number<1) throw Error("Invalid issue number")
@@ -405,7 +408,7 @@ export async function triage({github,context,light=false,trials=false,store}) {
   const automatic=has(issue,"trial:managed")
   if (has(issue,"trial:hold") || has(issue,"status:awaiting-release")) return
   if (feedback && !automatic && stage!=="awaiting-hardware-test") return
-  if (light && trials && (automatic || (feedback && key==="374A:A337"))) return {native:true}
+  if (light && trials && (automatic || (feedback && templates[key]))) return {native:true}
   let result, links=[]
   if (stage || automatic) {
     // A maintainer has taken over. Never restore experimental or capture advice.
@@ -448,7 +451,7 @@ export async function triage({github,context,light=false,trials=false,store}) {
         owner,repo,username:context.payload.sender.login})).data.permission)
     const {automate}=await import("./device-trials.mjs")
     proposal=await automate({github,context,issue,data,result:stage||automatic?classify(source):result,
-      old,comments,offered,fresh,approved,store})
+      old,comments,offered,fresh,approved,store,templates})
   }
   if (automatic && !proposal) return
   const {labels,body}=proposal??response(result,links)

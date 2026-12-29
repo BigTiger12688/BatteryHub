@@ -1,0 +1,55 @@
+{
+  "adapter": "Special",
+  "id": "0DB0:1FC6",
+  "name": "MSI VERSA PRO WIRELESS",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:0DB0:1FC6",
+        "name": "MSI VERSA PRO WIRELESS",
+        "kind": "mouse",
+        "page": 255,
+        "usages": [1],
+        "interface": 1,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,13,176,1,0,0,0,5],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,13,13,255],
+              [0,1,176,176,255],
+              [0,2,1,1,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,0,0,255],
+              [0,6,5,5,255],
+              [0,7,2,2,255],
+              [0,8,1,100,255],
+              [0,9,1,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,1,255],
+              [0,8,1,99,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

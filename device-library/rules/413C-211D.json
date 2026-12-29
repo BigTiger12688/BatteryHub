@@ -1,0 +1,56 @@
+{
+  "adapter": "Keyboard",
+  "id": "413C:211D",
+  "name": "Alienware Pro Wireless Gaming Keyboard",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:413C:211D",
+        "name": "Alienware Pro Wireless Gaming Keyboard",
+        "kind": "keyboard",
+        "page": 65280,
+        "usages": [1],
+        "interface": 1,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,14,161],
+            "fillFeature": 0,
+            "stripId": 0,
+            "min": 64,
+            "exact": true,
+            "timeout": 600,
+            "accept": [
+              [0,0,14,14,255],
+              [0,1,161,161,255],
+              [0,2,1,100,255]
+            ],
+            "acceptAny": [
+              [
+                [0,3,0,0,255]
+              ],
+              [
+                [0,3,4,4,255]
+              ]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,3,4,4,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

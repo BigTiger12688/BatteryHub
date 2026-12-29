@@ -1,0 +1,54 @@
+{
+  "adapter": "Board",
+  "id": "0C45:80A1",
+  "name": "AULA MINI60HE MAX",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:0C45:80A1",
+        "name": "AULA MINI60HE MAX",
+        "kind": "keyboard",
+        "page": 65384,
+        "usages": [97],
+        "interface": 2,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16,56,0,0,0,1,0],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,56,56,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,0,0,255],
+              [0,6,1,1,255],
+              [0,7,0,0,255],
+              [0,25,1,100,255]
+            ],
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,25],
+            "charging": [
+              [0,26,1,255,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

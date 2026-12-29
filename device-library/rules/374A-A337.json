@@ -1,0 +1,52 @@
+{
+  "adapter": "Receiver",
+  "id": "374A:A337",
+  "name": "VK M5 Super",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:374A:A337",
+        "name": "VK M5 Super",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [2],
+        "interface": 2,
+        "sizes": [
+          [0,0,0],
+          [1,0,0],
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,247],
+            "fillFeature": 0,
+            "size": 65,
+            "delay": 60,
+            "min": 65,
+            "exact": true,
+            "timeout": 500,
+            "accept": [
+              [0,0,0,0,255],
+              [0,1,0,0,255],
+              [0,2,0,0,255],
+              [0,3,0,100,255],
+              [0,5,0,0,255],
+              [0,4,1,1,255]
+            ],
+            "nonzeroFrom": 3
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          }
+        ],
+        "wired": false,
+        "release": 2048,
+        "interval": 600
+      }
+    ]
+  }
+}

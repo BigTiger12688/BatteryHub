@@ -1,6 +1,74 @@
-//! Negotiated output channel with optional acknowledgements and length-prefixed frames.
+//! Reply integrity checks and negotiated output with length-prefixed frames.
 use super::super::sound_pad::Control;
 use super::*;
+
+/// LSB-first CRC over [start, end) in a normalized reply. A declared payload
+/// length, if present, extends the end without including the report padding.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ReplyCrc16 {
+    start: u16,
+    end: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    length_at: Option<u16>,
+    offset: u16,
+    polynomial: u16,
+    initial: u16,
+    little_endian: bool,
+}
+
+impl ReplyCrc16 {
+    pub(super) fn valid(&self, min: u16) -> bool {
+        self.polynomial != 0
+            && self.start <= self.end
+            && self.end <= min
+            && self.offset.checked_add(2).is_some_and(|after| {
+                after <= min && (after <= self.start || self.offset >= self.end)
+            })
+            && match self.length_at {
+                Some(at) => at < min && self.end < 1024,
+                None => self.start < self.end,
+            }
+    }
+
+    pub(super) fn matches(&self, data: &[u8]) -> bool {
+        let start = usize::from(self.start);
+        let mut end = usize::from(self.end);
+        let offset = usize::from(self.offset);
+        if let Some(at) = self.length_at {
+            let Some(&length) = data.get(usize::from(at)) else {
+                return false;
+            };
+            end += usize::from(length);
+        }
+        // Never clip a damaged length to the report, include the checksum
+        // itself, or treat a missing payload as a valid empty message.
+        if start >= end || end > 1024 || (start < offset + 2 && end > offset) {
+            return false;
+        }
+        let Some(payload) = data.get(start..end) else {
+            return false;
+        };
+        let mut crc = self.initial;
+        for &byte in payload {
+            crc ^= u16::from(byte);
+            for _ in 0..8 {
+                let bit = crc & 1;
+                crc >>= 1;
+                if bit != 0 {
+                    crc ^= self.polynomial;
+                }
+            }
+        }
+        let expected = if self.little_endian {
+            crc.to_le_bytes()
+        } else {
+            crc.to_be_bytes()
+        };
+        data.get(offset..offset + 2) == Some(&expected[..])
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Packets {

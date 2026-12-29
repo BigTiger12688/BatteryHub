@@ -1,6 +1,7 @@
 // Real Windows classifier, importer, decoder and library validation. GitHub writes are simulated.
 import {test} from "node:test"
 import {createHash} from "node:crypto"
+import {readFileSync} from "node:fs"
 import assert from "node:assert/strict"
 import {classify,parse,triage} from "./device-request.mjs"
 import {checkTrial,selectTemplate,researchInput} from "./device-templates.mjs"
@@ -10,6 +11,25 @@ import {assess} from "./device-trials.mjs"
 const keyboard=["SONiX key","342D:BEEF","2.4 GHz","0101","keyboard",["if1 0001:0006 8/0/0","if2 FF60:0061 33/33/0"]]
 const vk=["VK M5 Super","374A:A337","2.4 GHz","0800","mouse",["if0 0001:0002 8/0/0","if1 0001:0006 8/0/0",
   "if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FFFF:0001 4/0/0","if2 FFFF:0002 0/0/65"]]
+// Retain the original public receipt. Run the pre-inclusion workflow on
+// a fictional ID with the same packet layout, entirely outside the library.
+const file="BatteryHub-10-550fd1c30d09c105.json"
+const archived=JSON.parse(readFileSync("tests/fixtures/device-trials/"+file,"utf8"))
+const mouse=structuredClone(vk)
+mouse[0]="Example M5 Super"
+mouse[1]="1234:A337"
+const profile=structuredClone(archived)
+profile.source.vid="1234"
+profile.name=profile.name.replace("VK","Example")
+const templates={
+  [mouse[1]]:{
+    revision:0x800,names:[mouse[0]],file,mode:"2.4g",profile,retryTimeoutMs:1000,
+    layout:[[0,1,2,8,0,0],[1,1,6,8,0,0],[1,1,128,2,0,0],[1,12,1,3,0,0],
+      [1,65535,1,4,0,0],[2,65535,2,0,0,65]],
+    frames:[[0,0,0,72,1,0,1,2],[0,0,0,48,1,0,1,2],[0,0,0,61,1,1,1,2],
+      [0,0,0,255,1,0,1,2]],expected:[72,48,-1,-1]
+  }
+}
 const m220=["Lenovo Legion M220 Wireless RGB Gaming Mouse","17EF:627F","USB HID","0110","mouse",
   ["if0 0001:0002 8/0/65","if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FF1C:0092 64/64/0","if1 FFEF:0000 64/64/0","if1 FFFE:0091 64/64/0"]]
 function form([model,key,connection,release,type,interfaces]){
@@ -20,7 +40,7 @@ function form([model,key,connection,release,type,interfaces]){
 }
 const sample=(level,status="normal",release=0x800)=>({verdict:"match",reference:level?level+"%":"Offline",release,
   cells:[{value:level?level+"%":null,online:!!level,charging:status==="charging",full:false,muted:false,status}]})
-function fixture(device=vk){
+function fixture(device=mouse){
   const labels=["device-request","bug"]
   const issue={number:123,title:"[Device] test",state:"open",body:form(device),user:{id:1,login:"op"},
     labels:labels.map(name=>({name}))}
@@ -37,7 +57,7 @@ function fixture(device=vk){
     draft:async(n,trial,evidence)=>{drafts.push({trial,evidence});return 999}}
   const context={issue:{number:123},repo:{owner:"me",repo:"project"},payload:{}}
   const github={rest:{issues:api,repos:{getCollaboratorPermissionLevel:async()=>({data:{permission:"write"}})}},paginate:async()=>structuredClone(comments)}
-  const run=(eventName="issues",light=false)=>triage({trials:true,store,context:{...context,eventName},github,light})
+  const run=(eventName="issues",light=false)=>triage({trials:true,templates,store,context:{...context,eventName},github,light})
   function feedback(samples,overrides={}){
     const report={trial:1,issue:123,device:device[1],version:"1.2.0",fingerprint:profiles.at(-1).fingerprint,samples,...overrides}
     comments.push({id:comments.length+1,user:{type:"User",id:1},body:"```json\n"+JSON.stringify(report)+"\n```"})
@@ -45,18 +65,33 @@ function fixture(device=vk){
   return {api,github,context,issue,comments,profiles,drafts,store,run,feedback,labels:()=>issue.labels.map(l=>l.name).sort()}
 }
 
+test("bundled revisions keep the old receipt and do not reissue a trial",async()=>{
+  const f=fixture(vk)
+  const raw=f.issue.body
+  assert.equal(classify(raw).status,"layout-match")
+  assert.equal(classify(raw.replace("0800","0801")).status,"layout-mismatch")
+  assert.equal(classify(raw.replace("HID release: 0800","")).status,"id-only")
+  assert.equal(selectTemplate(parse(raw),{status:"vendor"}),undefined)
+  await f.run()
+  assert.equal(f.profiles.length,0)
+  const checked=checkTrial({...templates[mouse[1]],profile:archived},10)
+  assert.equal(checked.filename,file)
+})
+
 test("only exact reviewed hardware can auto-issue a known query",()=>{
-  const raw=form(vk), result=classify(raw)
-  for(const [before,after] of [["0800","0801"],["VK M5","VK M6"],["2.4 GHz","USB"],["mouse","keyboard"],
+  const raw=form(mouse), result=classify(raw)
+  for(const [before,after] of [["0800","0801"],["Example M5","Example M6"],["2.4 GHz","USB"],["mouse","keyboard"],
     ["if2","if1"],["65","64"],["if0","if? "],["A337","A338"],["if1 000C:0001 3/0/0",""],["if2","if2 FFFF:0002 0/0/65\nif2"],
     ["### Connection","### Connection\nBluetooth\n### Connection"]]){
-    assert.equal(selectTemplate(parse(raw.replace(before,after)),result),undefined)
+    assert.equal(selectTemplate(parse(raw.replace(before,after)),result,templates),undefined)
   }
-  assert.equal(selectTemplate(parse(raw),{status:"layout-match"}),undefined)
-  assert.doesNotMatch(JSON.stringify(researchInput(parse(raw))),/VK|untrusted/)
-  const template=selectTemplate(parse(raw),result)
+  assert.equal(selectTemplate(parse(raw),{status:"layout-match"},templates),undefined)
+  assert.equal(selectTemplate(parse(raw),result),undefined)
+  assert.doesNotMatch(JSON.stringify(researchInput(parse(raw))),/Example|untrusted/)
+  const template=selectTemplate(parse(raw),result,templates)
   const checked=checkTrial(template,10)
-  assert.equal(checked.filename,"BatteryHub-10-550fd1c30d09c105.json")
+  assert.notEqual(checked.filename,file)
+  assert.equal(JSON.parse(checked.json).source.vid,"1234")
   assert.throws(()=>checkTrial({...template,expected:[1,2,-1]},10))
 })
 
@@ -86,7 +121,7 @@ test("native M220 never issues a new trial and retires a matching managed receip
 test("feedback is scoped, accumulated and checked by Rust before staging",async()=>{
   const f=fixture()
   await f.run()
-  assert.deepEqual(f.labels(),["bug","device-request","device:374a-a337","status:awaiting-hardware-test","trial:managed"])
+  assert.deepEqual(f.labels(),["bug","device-request","device:1234-a337","status:awaiting-hardware-test","trial:managed"])
   assert.doesNotMatch(f.comments[0].body,/@untrusted/)
   assert.ok(f.comments[0].body.includes(f.profiles[0].filename))
   assert.match(f.comments[0].body,/come back to this issue, whether it worked or not/)
@@ -106,7 +141,7 @@ test("feedback is scoped, accumulated and checked by Rust before staging",async(
   await f.run("issue_comment")
   assert.ok(f.labels().includes("status:awaiting-merge"))
   assert.equal(f.drafts[0].trial.rule.review.samples,3)
-  assert.equal(f.drafts[0].trial.rule.id,"issue-123-374a-a337-0800")
+  assert.equal(f.drafts[0].trial.rule.id,"issue-123-1234-a337-0800")
   assert.equal(f.drafts[0].trial.metadata.rules,undefined)
   assert.match(f.comments[0].body,/PR #999/)
   assert.equal(f.comments.filter(c=>c.user.login==="github-actions[bot]").length,1)
@@ -159,7 +194,7 @@ test("no trial for missing consent, stale input or a contradictory reading",asyn
   stale.store.current=async()=>false
   await assert.rejects(stale.run(),/Stale/)
   assert.equal(stale.profiles.length,0)
-  const f=fixture(vk)
+  const f=fixture(mouse)
   await f.run()
   f.feedback([sample(55),{...sample(60),reference:"67%"},sample(null,"offline")])
   await f.run("issue_comment")
@@ -224,18 +259,19 @@ test("owner trials accept matching volunteers without reposting on unrelated act
   const f=fixture()
   f.issue.number=f.context.issue.number=10
   f.issue.body=f.issue.body.replace(/Yes,.*/,"Not available / 暂时无法协助")
-  f.issue.labels.push({name:"status:awaiting-hardware-test"},{name:"device:374a-a337"})
+  f.issue.labels.push({name:"status:awaiting-hardware-test"},{name:"device:1234-a337"})
+  const candidate=selectTemplate(parse(f.issue.body),classify(f.issue.body),templates)
+  const offered=checkTrial(candidate,10)
   f.comments.push({id:1,user:{login:"github-actions[bot]"},body:"<!-- batteryhub-request-v1 --> existing"},
-    {id:2,user:{login:"me"},body:"BatteryHub-10-550fd1c30d09c105.json"})
+    {id:2,user:{login:"me"},body:offered.filename})
   await f.run("issue_comment")
   assert.equal(f.profiles.length,0)
-  const candidate=selectTemplate(parse(f.issue.body),classify(f.issue.body))
-  f.profiles.push(checkTrial(candidate,10))
+  f.profiles.push(offered)
   f.feedback([sample(65),sample(66),sample(null,"offline")],{issue:10})
   f.comments.at(-1).user.id=2
   await f.run("issue_comment")
   assert.equal(f.drafts.length,1)
-  assert.equal(f.comments[1].body,"BatteryHub-10-550fd1c30d09c105.json")
+  assert.equal(f.comments[1].body,offered.filename)
   f.issue.labels.push({name:"trial:hold"})
   await f.run("issue_comment")
   assert.equal(f.drafts.length,1)
@@ -292,7 +328,7 @@ test("an offline-checked trial reaches the sharing center with the exact file an
   await f.run()
   assert.equal(f.writes.length,1)
   const [topic]=f.topics
-  assert.match(topic.title,/待实测.+VK M5 Super · 2\.4 GHz · 374A:A337/)
+  assert.match(topic.title,/Example M5 Super · 2\.4 GHz · 1234:A337/)
   assert.match(topic.body,/0800.+FFFF:0002/)
   assert.match(topic.body,/Hardware verification pending/)
   assert.ok(topic.body.includes("https://github.com/BigTiger12688/BatteryHub/raw/"+"b".repeat(40)+"/123/"+f.profiles[0].filename))

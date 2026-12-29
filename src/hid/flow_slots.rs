@@ -154,8 +154,10 @@ impl Table {
         }
         Some(cmd)
     }
-    fn read(&self, h: &Features, s: &Step, slot: u8, q: &[u8]) -> Option<Vec<u8>> {
-        let cmd = self.command(slot, q)?;
+    pub(super) fn addressed(&self, step: usize, slot: u8, q: &[u8]) -> Option<Report> {
+        self.command(if step == self.scan_step { 0 } else { slot }, q)
+    }
+    fn read(h: &Features, s: &Step, cmd: Report) -> Option<Vec<u8>> {
         crate::hid::traffic::check_deadline()?;
         h.send(cmd)?;
         for n in 0..s.reads.unwrap_or(s.attempts) {
@@ -171,13 +173,7 @@ impl Table {
                 }
                 return None;
             };
-            if n >= s.discard
-                && s.accepts(&r)
-                && s.echo.iter().all(|&[a, b, n]| {
-                    cmd.get(a as usize..a as usize + n as usize)
-                        .is_some_and(|v| Some(v) == r.get(b as usize..b as usize + n as usize))
-                })
-            {
+            if n >= s.discard && s.accepts(&r) && s.matches_echo(&cmd, &r) {
                 return Some(r.to_vec());
             }
         }
@@ -240,7 +236,9 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 continue;
             };
             let Some(h) = open() else { continue };
-            reply = t.read(h, first, 0, &first.request);
+            reply = t
+                .command(0, &first.request)
+                .and_then(|cmd| Table::read(h, first, cmd));
             let Some(slots) = reply.as_ref().and_then(|r| t.children(r)) else {
                 continue;
             };
@@ -257,14 +255,14 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 continue;
             }
             let Some(h) = open() else { break };
-            let result = f.execute(|s, q, a, accept| {
+            let result = f.execute_at(slot, |s, q, a, accept| {
                 if a != 0 {
                     return None;
                 }
                 let r = if std::ptr::eq(s, first) && t.scan.is_some() {
                     reply.clone()?
                 } else {
-                    t.read(h, s, slot, q)?
+                    Table::read(h, s, q.try_into().ok()?)?
                 };
                 accept(&r).then_some(r)
             });
@@ -291,6 +289,50 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn addressed_feature_replies_cannot_cross_children_or_accept_the_directory_again() {
+        let cfg = engine::BASE.configs.load("260D:0037").unwrap();
+        let flow = &cfg.flows[0];
+        assert!(flow.matches_layout(3, 12, 1, [0, 0, 65]));
+        assert!(!flow.matches_layout(2, 12, 1, [24, 0, 0]));
+        let table = flow.slot_table.as_ref().unwrap();
+        let mut directory = [0; 65];
+        directory[..11].copy_from_slice(&[10, 2, 4, 0, 160, 0, 0, 1, 1, 0, 96]);
+        assert_eq!(table.children(&directory).unwrap(), [(1, 96)]);
+        for (power, pct) in [(1, 72), (0, 76)] {
+            let mut reply = [0; 65];
+            reply[..10].copy_from_slice(&[10, 0x12, 4, 7, 128, 0, 0, power, pct, 100]);
+            let decode = |slot, frame: &[u8]| {
+                flow.execute_at(slot, |step, sent, _, accept| {
+                    assert_eq!(sent.len(), 65);
+                    let data = if sent[4] == 160 {
+                        assert_eq!(&sent[..5], &[10, 0, 6, 0, 160]);
+                        &directory[..]
+                    } else {
+                        assert_eq!(&sent[..5], &[10, slot << 4, 4, 7, 128]);
+                        frame
+                    };
+                    let accepted = accept(data);
+                    if accepted {
+                        assert!(step.accepts(data) && step.matches_echo(sent, data));
+                    }
+                    accepted.then(|| data.to_vec())
+                })
+            };
+            let d = decode(1, &reply).unwrap();
+            assert_eq!((d.percent, d.charging), (i32::from(pct), power == 1));
+            assert_eq!(table.identify(d.clone(), 96).name, "DAREU EK87 Pro");
+            assert_ne!(table.identify(d, 97).name, "DAREU EK87 Pro");
+            assert!(decode(2, &reply).is_none());
+            assert!(decode(1, &directory).is_none());
+            assert!(decode(1, &reply[..9]).is_none());
+            reply[1] = 0x22;
+            assert!(decode(1, &reply).is_none());
+            assert!(decode(2, &reply).is_some());
+            reply[3] = 1;
+            assert!(decode(2, &reply).is_none());
+        }
+    }
     #[test]
     fn slot_addresses_fit_on_the_wire_without_wrapping_to_another_device() {
         let cfg = engine::config("260D:1131");

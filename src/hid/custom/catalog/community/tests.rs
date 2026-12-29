@@ -44,12 +44,14 @@ fn proposed(id: &str, v: &Value) -> Value {
 }
 
 #[test]
-fn nearlink_trial_previews_as_a_new_local_rule_without_auto_install() {
-    let id = "373B:10C9";
-    let input: Value = serde_json::from_str(include_str!(
+fn a_new_receiver_variant_previews_as_a_local_rule_without_auto_install() {
+    let id = "DA3C:E109";
+    let mut input: Value = serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/device-trials/373B-10C9.json"
     ))
     .unwrap();
+    input["id"] = json!(id);
+    input["config"]["flows"][0]["key"] = json!(format!("hid:{id}"));
     let preview = proposed(id, &input);
     assert_eq!(preview["adding"], true);
     let repeat = proposed(id, &preview["imported"]);
@@ -61,7 +63,7 @@ fn nearlink_trial_previews_as_a_new_local_rule_without_auto_install() {
     let layer = merge(base().unwrap().1.clone(), entries);
     let config = layer.snapshot.configs.load(id).unwrap();
     assert_eq!(config.flows.len(), 1);
-    assert_eq!(config.flows[0].key, "hid:373B:10C9");
+    assert_eq!(config.flows[0].key, format!("hid:{id}"));
     assert!(!engine::snapshot().configs.contains_key(id));
 }
 fn save(v: &Value) -> Value {

@@ -369,6 +369,7 @@ fn known_layout(
     c: &RequestInterface,
     all: &[RequestInterface],
     cfg: &engine::Config,
+    release: Option<u16>,
 ) -> Option<bool> {
     let usage = (c.page, c.usage);
     let (i, o, _) = c.sizes;
@@ -391,7 +392,7 @@ fn known_layout(
     // HID flow. The numeric checks are shared with the runtime selector.
     let mut result = Some(false);
     for flow in &cfg.flows {
-        match flow.request_layout(c) {
+        match flow.request_layout(c, release) {
             Some(true) => return Some(true),
             Some(false) => {}
             None => result = None,
@@ -433,6 +434,7 @@ fn known_request(
     vid: u16,
     pid: u16,
     layouts: &[RequestInterface],
+    release: Option<u16>,
 ) -> (&'static str, Vec<&'static str>) {
     let cfg = engine::config(&engine::key((vid, pid)));
     if shared(vid, pid, &cfg) {
@@ -452,7 +454,7 @@ fn known_request(
     }
     let mut matched = false;
     for c in layouts {
-        match known_layout(vid, pid, c, layouts, &cfg) {
+        match known_layout(vid, pid, c, layouts, &cfg, release) {
             None => return ("id-only", vec![]),
             Some(true) if matched => return ("needs-review", vec![]),
             Some(true) => matched = true,
@@ -582,6 +584,16 @@ pub fn request_match(
     pid: u16,
     layouts: &[RequestInterface],
 ) -> (&'static str, Vec<&'static str>) {
+    request_match_with_release(vid, pid, layouts, None)
+}
+
+/// Consider a single HID revision only when the request supplied one.
+pub fn request_match_with_release(
+    vid: u16,
+    pid: u16,
+    layouts: &[RequestInterface],
+    release: Option<u16>,
+) -> (&'static str, Vec<&'static str>) {
     let plain = |status| (status, vec![]);
     if matches!(vid, 0 | 0xffff) || matches!(pid, 0 | 0xffff) || layouts.is_empty() {
         return plain("needs-info");
@@ -591,7 +603,7 @@ pub fn request_match(
     }
     let reserved = super::matched(vid, pid);
     if reserved && !super::custom::native::binding((vid, pid)).ends_with(":*") {
-        return known_request(vid, pid, layouts);
+        return known_request(vid, pid, layouts, release);
     }
     // A standard power collection does not justify a vendor query. Metadata
     // alone cannot establish that it actually contains a battery percentage.
@@ -971,19 +983,19 @@ mod tests {
         let receiver = |i, o, f| iface(2, 0xff01, 1, (i, o, f));
         let audio = |usage, i, o| iface(3, 0xff00, usage, (i, o, 0));
         for (v, p, layouts, status) in [
-            (0x5253, 0x1020, vec![receiver(65, 65, 65)], "vendor"),
+            (0x5253, 0x1019, vec![receiver(65, 65, 65)], "vendor"),
             (0x5253, 0x1019, vec![receiver(0, 0, 1024)], "vendor"),
-            (0x5253, 0x1020, vec![receiver(65, 65, 64)], "needs-capture"),
+            (0x5253, 0x1019, vec![receiver(65, 65, 64)], "needs-capture"),
             (
                 0x5253,
-                0x1020,
+                0x1019,
                 vec![receiver(65, 65, 1025)],
                 "needs-capture",
             ),
-            (0x5253, 0x1020, vec![audio(1, 65, 65)], "needs-capture"),
+            (0x5253, 0x1019, vec![audio(1, 65, 65)], "needs-capture"),
             (
                 0x5253,
-                0x1020,
+                0x1019,
                 vec![receiver(65, 65, 65), receiver(65, 65, 65)],
                 "needs-review",
             ),
@@ -998,6 +1010,34 @@ mod tests {
             (0x0b0e, 0x1000, vec![audio(5, 64, 64)], "needs-capture"),
         ] {
             assert_eq!(request_match(v, p, &layouts).0, status, "{v:04X}:{p:04X}");
+        }
+    }
+
+    #[test]
+    fn revision_locked_flow_checks_the_provided_revision_before_retiring_a_trial() {
+        let layouts = [iface(0, 1, 2, (8, 0, 0)), iface(2, 0xffff, 2, (0, 0, 65))];
+        let status = |rev| request_match_with_release(0x374a, 0xa337, &layouts, rev).0;
+        assert_eq!(status(None), "id-only");
+        assert_eq!(status(Some(0x0800)), "layout-match");
+        assert_eq!(status(Some(0x0801)), "layout-mismatch");
+    }
+
+    #[test]
+    fn exact_and_ranged_feature_routes_ignore_unrelated_collections_in_either_order() {
+        let receiver = |len| iface(2, 0xff01, 1, (65, 65, len));
+        let pointer = || iface(0, 1, 2, (8, 0, 0));
+        for pid in [0x1020, 0x1021] {
+            for (layouts, expected) in [
+                (vec![pointer(), receiver(65)], "layout-match"),
+                (vec![receiver(65), pointer()], "layout-match"),
+                (vec![receiver(65), receiver(65)], "needs-review"),
+                (vec![pointer(), receiver(1024)], "id-only"),
+                (vec![pointer(), receiver(64)], "layout-mismatch"),
+                (vec![receiver(1025)], "layout-mismatch"),
+                (vec![pointer()], "layout-mismatch"),
+            ] {
+                assert_eq!(request_match(0x5253, pid, &layouts).0, expected);
+            }
         }
     }
 

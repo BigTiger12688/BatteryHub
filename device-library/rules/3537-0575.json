@@ -1,0 +1,47 @@
+{
+  "adapter": "SoundPad",
+  "id": "3537:0575",
+  "name": "GameSir Cyclone 2",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "gamesir:100b",
+        "name": "GameSir Cyclone 2",
+        "kind": "gamepad",
+        "page": 65520,
+        "usages": [64],
+        "steps": [
+          {
+            "op": "output",
+            "request": [15,3],
+            "min": 64,
+            "timeout": 700,
+            "accept": [
+              [0,0,18,18,255],
+              [0,36,0,100,255]
+            ],
+            "nonzeroFrom": 1,
+            "padOutput": true,
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,36],
+            "charging": [
+              [0,35,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 0,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ]
+      }
+    ]
+  }
+}

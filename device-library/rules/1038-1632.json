@@ -1,0 +1,52 @@
+{
+  "adapter": "Keyboard",
+  "id": "1038:1632",
+  "name": "SteelSeries Apex Pro TKL Wireless",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:1038:1630",
+        "name": "SteelSeries Apex Pro TKL Wireless",
+        "kind": "keyboard",
+        "page": 65473,
+        "usages": [1],
+        "interface": 4,
+        "sizes": [
+          [0,65,65],
+          [1,0,0],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 64,
+            "stripId": 0,
+            "timeout": 800,
+            "exact": true,
+            "accept": [
+              [0,0,18,18,255],
+              [0,1,1,21,127]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "mask": 127,
+            "scale": 5,
+            "add": -5,
+            "charging": [
+              [0,1,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "listen": true,
+        "initialInput": 0,
+        "listenMs": 800
+      }
+    ]
+  }
+}

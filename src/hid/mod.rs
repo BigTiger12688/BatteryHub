@@ -40,7 +40,9 @@ mod receivers;
 mod requests;
 mod safety;
 mod session;
-pub use requests::{RequestInterface, request_kind, request_match, support_candidates};
+pub use requests::{
+    RequestInterface, request_kind, request_match, request_match_with_release, support_candidates,
+};
 mod shared;
 mod sound_pad;
 mod special;

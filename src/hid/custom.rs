@@ -1908,7 +1908,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             })
         }
         "preview" => {
-            let p = parse_profile(&data)?;
+            let p = parse_personal(&data, true)?;
             let frames = packets(&data["packet"])?;
             Ok(json!(p.decode_set("preview", &frames)?))
         }

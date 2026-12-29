@@ -1,0 +1,113 @@
+{
+  "adapter": "Vendor",
+  "id": "1B1C:0A73",
+  "name": "Corsair HS80 RGB Wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "corsair:0a73:",
+        "name": "Corsair HS80 RGB Wireless",
+        "kind": "headset",
+        "page": 65346,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "property",
+            "request": [0,2,8,2,54],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,15],
+            "min": 4,
+            "timeout": 300,
+            "accept": [
+              [0,2,0,0,255],
+              [0,3,0,0,255]
+            ],
+            "optional": false,
+            "attempts": 1,
+            "acceptAny": [
+              [
+                [0,1,0,0,255],
+                [0,0,5,255,255]
+              ],
+              [
+                [0,1,1,2,255]
+              ],
+              [
+                [0,1,3,3,255],
+                [0,0,0,232,255]
+              ]
+            ]
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,18],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          }
+        ],
+        "fields": [
+          {
+            "word": true,
+            "add": 5,
+            "divide": 10,
+            "from": [1,0]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ],
+        "grace": 0,
+        "bus": {
+          "base": 8,
+          "slotMask": 254,
+          "fallback": 2,
+          "address": 2,
+          "header": [2,0],
+          "numberedSize": 64,
+          "identityStep": 2,
+          "levelStep": 1,
+          "range": [1,1000],
+          "rootVia": "USB / Bluetooth",
+          "models": [
+            [
+              0,
+              "Corsair HS80 RGB Wireless",
+              "headset"
+            ],
+            [
+              2675,
+              "Corsair HS80 RGB Wireless",
+              "headset"
+            ],
+            [
+              7038,
+              "Corsair Dark Core RGB Pro SE",
+              "mouse"
+            ]
+          ],
+          "category": [
+            10,
+            "headset",
+            "Corsair HS80 RGB Wireless"
+          ],
+          "scanStep": 0,
+          "maskAt": 0
+        },
+        "interface": 3
+      }
+    ]
+  }
+}

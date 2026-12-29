@@ -1,0 +1,124 @@
+vid_pid,profile,first_step,model_issue,same_id_issues,reference
+03F0:0AB8,HyperX Pulsefire Haste 2 S,output,,,Halo L702
+03F0:0BB8,HyperX Pulsefire Haste 2 S,output,,2728,Halo L702
+046D:0B45,Logitech PRO X 3 LIGHTSPEED,output,,718,Halo L273 · HeadsetControl
+047D:80D6,Kensington SlimBlade Pro,feature,,1798,WDBM #1798
+054C:0FAE,Sony INZONE Mouse-A,output,,4237,Halo L3680 · inzone-mac
+054C:0FAF,Sony INZONE Mouse-A,output,,684,Halo L3680 · inzone-mac
+0B05:1A24,ASUS MD200,output,,1223,Halo L5478
+0C45:8009,AJAZZ AK820 Pro,feature,,765 1232 1695 3005,AK820 Studio · ak820-rs
+0C45:800A,AJAZZ AK820 Pro,feature,,1176 1300 1983 2736,AK820 Studio · ak820-rs
+0C45:80A1,AULA MINI60HE MAX,output,,3331 3337,Halo L5346
+0DB0:1620,MSI STRIKE PRO WIRELESS,output,5319,2293 5319,WDBM #5319 USB capture
+0DB0:1FC6,MSI VERSA PRO WIRELESS,output,4970,2174 4970,WDBM #4970 USB capture
+1038:1630,SteelSeries Apex Pro TKL Wireless,input,,587 2714 4778 4989,Halo L1564
+1038:1632,SteelSeries Apex Pro TKL Wireless,input,,,Halo L1564
+14A5:C009,iRocks M31R,feature,,2054,WDBM #2054
+17EF:6135,Lenovo Legion M600s Wireless Gaming Mouse,output,4548,4548,WDBM #4548 USB capture
+19F5:2620,NuPhy Kick75 IO / NuPhy IO receiver,output,,1757 2497 2987 2988 3216 3480 3627 3688 3897 4018 4433 4434 4555 4591 4685 4744 4781 4863 4911 4912 4921 4952 5042 5137 5158 5220 5221 5289 5328 5399,Halo L5042
+19F5:8F10,VSPO! GEAR Gaming Keyboard Ver.2,output,4790,1146 1702 1969 2042 2902 2919 3188 3313 3927 4790,WDBM #4790 USB capture
+1B1C:0A42,Corsair VIRTUOSO / Slipstream receiver,property,,2457 3765,"Halo L5224,5906"
+1B1C:0A73,Corsair HS80 RGB Wireless,property,,904,"Halo L5224,5906"
+1B1C:1B65,Corsair HARPOON RGB Wireless,property,,1692,"Halo L5224,5906"
+1B1C:2B07,Corsair K65 PLUS Wireless,property,,668 3265 5043,"Halo L5224,5906"
+1B1C:2B11,Corsair K65 PLUS Wireless,property,,3920,"Halo L5224,5906"
+1B1C:2B1B,Corsair SLIPSTREAM v2,output,,3369 4053 4828,Halo L2219
+1B1C:2B2B,Corsair NOVABLADE,property,,2804,"Halo L5224,5906"
+1B1C:2B40,Corsair SABRE v3 Pro MG Ergo,output,,,Halo L2219
+1B1C:2B42,Corsair SABRE v3 Pro Wireless,output,,564 4498 5015 5275,Halo L2219
+1B1C:2B43,Corsair SABRE v3 Pro Ultralight,output,,,Halo L2219
+20BC:5158,BEITONG KP20D,output,,,WDBM #5431 · KP20D
+20BC:5159,BEITONG KP20D,output,5431,5431,WDBM #5431 packet examples
+20BC:5174,BEITONG KP70C,output,4439,3947 4439 4532 4533 5161,WDBM #4439 USB capture
+214E:0032,Swiftpoint Z3,output,5401,5401,WDBM #5401 USB capture
+248A:8373,SMX Bonobo V2 RGB 94 grey,input,,188 5446,WDBM #5446 · niceboy.cpp · Halo L4128
+248A:FF10,Darmoshark N3,control,,3739,Halo L1034
+248A:FF12,Darmoshark M3,control,,1840,Halo L1034
+248A:FF18,Darmoshark M3S,control,,3847,Halo L1034
+249A:5C2F,Wireless mouse · 249A:5C2F,output,,966 1012 3368 3822 3903 5430,WDBM #5430
+260D:0037,DAREU EK87 Pro,slots,4519,1488 2685 4519,WDBM #4519 slot replies
+260D:1062,DAREU EM901,feature,,2953,WDBM #2953
+260D:1079,Lioncast LM45,feature,,1644,WDBM #1644
+260D:1125,Sharkoon SKILLER SGM50W,feature,,1377,WDBM #1377
+260D:2017,DAREU A710X,feature,,3229,WDBM #3229
+2DC8:2069,8BitDo Ultimate 3C+ Wireless Controller,output,,3065 4647,Halo L2172
+2E50:0035,beyerdynamic MMX 150 wireless (2.4 GHz),input,,2488,BatteryHub #33 · WDBM #2488
+3299:006A,Endorfy LIX Plus,feature,,2415 4480,WDBM dareu.cpp
+3299:006C,Endorfy LIX Plus Onyx White,feature,,3632,WDBM dareu.cpp
+3299:006E,Endorfy 2.4 GHz receiver,feature,,4342 4400,WDBM dareu.cpp
+33E4:3854,G-Wolves 8K Receiver RS,output,,1184,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3434:D027,Keychron Receiver / B6 Pro,Keychron,,815 1777 2808 3985 4553,Halo L4043
+34F0:3210,Skullcandy PLYR,pipe,,,Halo L19
+34F0:5310,Skullcandy Crusher PLYR 720,pipe,,1192,Halo L19
+3537:0575,GameSir Cyclone 2,output,,563 1153 1973 1974,Halo L2547
+3554:F501,Kanata S Wireless WG9s,output,,2348,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F507,Pulsar X2 V2,output,,,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F508,Pulsar X2 V2 / X2H Mini,output,,3726,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F50D,LAMZU Pro 1K Receiver,output,,2105,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F50F,LAMZU THORN / Atlantis,output,,3456,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F517,CompX 8K receiver,output,,429 3882 3942 3943,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F523,Teevolution Rapid Sync 8K dongle,output,,830,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F524,Zaopin Z1 Pro,output,,1713,BatteryHub #30 · WDBM #1713 · OpenMouse
+3554:F526,Zaopin Z1 Pro,output,,,BatteryHub #30 · WDBM #1713 · OpenMouse
+3554:F535,Fantech Helios II,output,,2579,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F53C,IRIS / ARDOR GAMING Impact PRO receiver,output,,2127,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F57C,NOVA / KYSONA M600 receiver,output,,2977,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F57D,KYSONA M600,output,,658,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F5F6,SCYROX V6 / V8,output,,1930,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:F5F7,SCYROX 8K / VARO V1 receiver,output,,1148 2929,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:FB1A,SHIGURE 8K Wireless,output,,1630,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:FB45,EWEADN S9 Ultimate,output,,2564,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3554:FC00,CompX 2.4 GHz receiver · 3554:FC00,get,,3024 3150 4537 4769 4789 4953 5436,Halo L4072 · WDBM zebronics.cpp
+3554:FC03,CompX 2.4 GHz receiver · 3554:FC03,get,,589 4175 4322 4456 4528 4599 4648 4665 4917 5435 5448,Halo L4072 · WDBM zebronics.cpp
+3554:FC04,CompX 2.4 GHz receiver · 3554:FC04,get,,4459 4626,Halo L4072 · WDBM zebronics.cpp
+35BB:A00B,HECATE G5 Max Wireless,output,,498 958,WDBM hecate_mojhon.cpp
+35BB:A211,HECATE G5 Max Wireless,output,,,WDBM hecate_mojhon.cpp
+36EB:1087,Akko Verge S9 Ultra,output,,499 2551 2706,Halo L1672
+3710:3414,Pulsar CrazyLight,output,,1517,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:3507,Pulsar X3 CrazyLight,output,,3875,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:3524,Pulsar X2 CrazyLight Medium,output,,604,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:5502,Pulsar LED 8K Dongle Gen.2,output,,1982,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:5504,Pulsar LINK 2 / TenZ 2.0 receiver,output,,1482 1769 1826 2111,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:5602,Pulsar eS LINK (Xlite / X2),feature,,999 1481 1813 5353,Halo L1585
+3710:7503,Pulsar Pro Series Susanto-X,output,,2442,"CompX FF02:0002 · Halo L653,896,1271,1327"
+3710:9604,Pulsar eS Xlite,feature,,,Halo L1585
+3710:9605,Pulsar eS X2,feature,,,Halo L1585
+372E:103E,AULA HERO 68 HE / XS,output,,2847,Halo L5131
+373B:101A,ATK X1 Pro 1K Dongle,output,,,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:101B,ATK Mouse 8K Dongle,output,,2656,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:1040,ATK MAD 8K Dongle,output,,841,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:104B,ATK MAD R+,output,,874,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:108B,ATK X1 Ultimate NearLink,output,,,Halo L1771
+373B:108C,ATK X1 Ultimate NearLink,output,,2956 3090 4489,Halo L1771
+373B:10C9,NearLink Mouse Dongle,output,,1958 3810,BatteryHub #29 · WDBM #3810
+373B:111A,ATK A9 Ultra 8K Dongle,output,,3178 3900,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:11D8,ATK ZERO EX,output,,3357,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:11D9,ATK 8K Dongle-L,output,,2156 3183 3475,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:11FE,ATK 8K NANO Dongle-L,output,,4686,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:1244,ATK A98 Ultra,output,,1247,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:1278,ATK F1 V3 / A9 Air+ 8K receiver,setOutput,,492 672 1619 1875 2588 4283,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:129D,ATK F1 V3 LEVIATAN+,output,,,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:12A7,ATK A9 Air+,output,,,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373B:12CC,ATK 8K Dongle-H,output,,2589,"CompX FF02:0002 · Halo L653,896,1271,1327"
+373E:0021,Attack Shark R6,feature,,,Halo L1402
+373E:0022,Attack Shark R6,feature,,887 2972,Halo L1402
+373E:0032,LunaFury LUNA33,feature,,,Halo L1402
+373E:0033,LunaFury LUNA33,feature,,,Halo L1402
+373E:003A,Attack Shark R8,feature,,,Halo L1402
+373E:003B,Attack Shark R8,feature,,,Halo L1402
+373E:0046,Attack Shark R5 Ultra,feature,,,Halo L1402
+373E:0047,Attack Shark R5 Ultra,feature,,683 1964 4183,Halo L1402
+373E:0050,M5 Ultra,feature,,3367,Halo L1402
+373E:0054,LunaFury TYPE33,feature,,,Halo L1402
+373E:006A,CRDRAKO KO-ONE,feature,,,Halo L1402
+373E:006B,CRDRAKO KO-ONE,feature,,1268,Halo L1402
+373E:0084,LunaFury TYPE33,feature,,1296 2751,Halo L1402
+374A:A337,VK M5 Super,feature,,,BatteryHub #10
+3770:0100,Hitscan Hyperlight,output,,3433,"CompX FF02:0002 · Halo L653,896,1271,1327"
+379A:0300,HATOR Rockfall 3 Wireless,Sonix,5155,85 4958 5155,WDBM #5155 interface + Sonix 379A:0303
+3854:0201,MelGeek Horus AF,output,,3500,MelGeek · WDBM #5281
+3854:0302,MelGeek Horus EVA01 (PYRAMID_DONGLE),output,5281,1502 5281,WDBM #5281 USB capture
+4131:3519,LeadJoy Saber Plus,output,,3158,Halo L2619
+413C:211D,Alienware Pro Wireless Gaming Keyboard,feature,,2220,Halo L3019
+5253:1020,MCHOSE wireless mouse · 5253:1020,feature,,402 439 444 832 1915 2065 4062 4359,WDBM #1915
+5253:1021,MCHOSE wireless mouse · 5253:1021,feature,,1897 3407,WDBM #1915

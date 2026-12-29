@@ -98,13 +98,19 @@ test("a vendor match requires the actual collection, direction and report size",
     ["046D:C542","if1 FF00:0001 7/7/0\nif2 FF00:0001 7/7/0","needs-review"],
     ["046D:C534","if1 FF00:0002 20/0/0","layout-mismatch"],
     ["046D:C534","if1 FF00:0002 20/20/0","shared-id"],
-    ["5253:1020","if1 FF01:0001 65/65/65","vendor"],
-    ["5253:1020","if1 FF01:0001 65/65/64","needs-capture"],
+    ["5253:1019","if1 FF01:0001 65/65/65","vendor"],
+    ["5253:1019","if1 FF01:0001 65/65/64","needs-capture"],
+    ["5253:1019","if1 FF01:0001 65/65/65\nif2 FF01:0001 65/65/65","needs-review"],
+    ["5253:1020","if1 FF01:0001 65/65/65","layout-match"],
+    ["5253:1021","if1 FF01:0001 65/65/65","layout-match"],
+    ["5253:1020","if1 FF01:0001 65/65/64","layout-mismatch"],
     ["5253:1020","if1 FF01:0001 65/65/65\nif2 FF01:0001 65/65/65","needs-review"],
     ["0B0E:2E51","if2 FF00:0001 64/64/0\nif2 FF00:0005 64/64/0","vendor"],
     ["0B0E:1000","if1 FF00:0005 64/64/0","needs-capture"],
-    ["3434:D027",sonix,"vendor"],
-    ["3434:D027",sonix+"\n"+sonix,"needs-review"]
+    ["3434:BEEF",sonix,"vendor"],
+    ["3434:BEEF",sonix+"\n"+sonix,"needs-review"],
+    ["3434:D027",sonix,"layout-mismatch"],
+    ["3434:D027",sonix.replace("if2","if1"),"model-review"]
   ]) {
     const request=body(id,layout), result=classify(request)
     assert.equal(result.status,status,id+" "+layout)

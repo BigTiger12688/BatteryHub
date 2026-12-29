@@ -102,10 +102,10 @@ function render({data,status,step,trial,binding,url,retry,pr,received,zh}) {
 }
 const tick=String.fromCharCode(96)
 
-export async function automate({github,context,issue,data,result,old,comments,offered,fresh,approved,store}) {
+export async function automate({github,context,issue,data,result,old,comments,offered,fresh,approved,store,templates}) {
   const previous=old?.body.match(statePattern)
   const managed=issue.labels.some(l=>l.name==="trial:managed")
-  const template=selectTemplate(data,result)
+  const template=selectTemplate(data,result,templates)
   const binding=digest([issue.number,data.key,data.release,data.layouts,data.type,data.model,data.product,data.connection])
   const zh=/[\u3400-\u9fff]/.test([data.model,data.connection,issue.body.split(/^### Readings and symptoms.*$/mi)[1]?.split(/^### /m)[0]].join(" "))
   const reply=(status,step,extra={})=>render({status,step,zh,data,binding,...extra})
@@ -146,7 +146,7 @@ export async function automate({github,context,issue,data,result,old,comments,of
         step="review"
       }
     }
-    if(step==="timeout" && !retry && template.profile.source.query.timeoutMs===500 &&
+    if(step==="timeout" && !retry && template.retryTimeoutMs===1000 && template.profile.source.query.timeoutMs===500 &&
         rows.every(x=>x.user===issue.user.id && x.r.samples.every(s=>s.verdict==="failed"))) {
       retry=true
       trial=checkTrial(template,number,true)

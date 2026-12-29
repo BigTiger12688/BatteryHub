@@ -1,0 +1,53 @@
+{
+  "adapter": "Receiver",
+  "id": "373E:0032",
+  "name": "LunaFury LUNA33",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373E:0033",
+        "name": "LunaFury LUNA33",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [0],
+        "sizes": [
+          [0,0,0],
+          [1,0,0],
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,0,2,0,131],
+            "fillFeature": 0,
+            "size": 65,
+            "delay": 100,
+            "stripId": 0,
+            "min": 8,
+            "timeout": 450,
+            "accept": [
+              [0,0,161,161,255],
+              [0,3,2,2,255],
+              [0,4,0,0,255],
+              [0,5,131,131,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,6,0,2,255],
+              [0,7,1,100,255]
+            ],
+            "charging": [
+              [0,6,1,2,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

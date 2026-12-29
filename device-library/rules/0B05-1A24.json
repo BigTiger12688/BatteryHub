@@ -1,0 +1,45 @@
+{
+  "adapter": "Receiver",
+  "id": "0B05:1A24",
+  "name": "ASUS MD200",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:0B05:1A24",
+        "name": "ASUS MD200",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "interface": 2,
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,0,0]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,18,7],
+            "padOutput": true,
+            "min": 64,
+            "exact": true,
+            "timeout": 450,
+            "accept": [
+              [0,0,18,18,255],
+              [0,1,7,7,255],
+              [0,4,1,100,255]
+            ],
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

@@ -183,12 +183,15 @@ fn every_reviewed_receiver_is_bound_to_its_protocol_and_layout() {
 }
 
 #[test]
-fn nearlink_trial_excludes_the_second_collection_and_invalid_battery_reports() {
+fn nearlink_excludes_the_second_collection_and_invalid_battery_reports() {
     let file: serde_json::Value = serde_json::from_str(include_str!(
         "../../tests/fixtures/device-trials/373B-10C9.json"
     ))
     .unwrap();
-    let f: Flow = serde_json::from_value(file["config"]["flows"][0].clone()).unwrap();
+    let f = route("373B:10C9", 0);
+    let previously_shared: Flow =
+        serde_json::from_value(file["config"]["flows"][0].clone()).unwrap();
+    assert_eq!(f, previously_shared);
     assert!(f.valid());
     assert_eq!(f.release, Some(0x0120));
     assert_eq!(f.descriptor, Some([8, 17, 17]));

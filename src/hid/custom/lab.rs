@@ -201,15 +201,13 @@ pub(super) fn run(data: Value) -> Result<Value> {
         .ok_or("请输入 1 至 32 组十六进制报告")?;
     let mut state = State::default();
     let mut store = Vec::new();
-    // Save through the same transaction and reopen the exact serialized profile.
-    state.apply(
-        "save",
-        &json!({"json":input["json"],"profile":input["profile"]}),
-        |r| {
-            store = serialize(r)?;
-            Ok(())
-        },
-    )?;
+    // Resolve old shared files just like importProfile before exercising
+    // the normal save, reopen and local verification path.
+    let imported = super::parse_personal(&input, true)?;
+    state.apply("save", &json!({"profile":imported}), |r| {
+        store = serialize(r)?;
+        Ok(())
+    })?;
     let mut state = decode_store(&store)?;
     let record = state.records.first().ok_or("未能恢复测试设备")?.clone();
     let toggle = json!({"id":record.id,"confirm":true,"enabled":true,"confirmQuery":true,"profile":record.profile});
