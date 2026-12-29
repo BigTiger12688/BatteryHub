@@ -54,9 +54,9 @@ date_utc,version,github_installer,github_zip,r2_installer,r2_zip,observed_total,
 2026-12-28,v0.6.4,0,0,0,0,0,observed
 2026-12-28,v0.6.3,0,0,0,0,0,observed
 2026-12-28,v0.6.1,0,0,0,0,0,observed
-2026-12-29,V1.3.0,58,71,15,0,144,ongoing
+2026-12-29,V1.3.0,143,149,22,0,314,ongoing
 2026-12-29,V1.2.0,1,1,0,0,2,ongoing
-2026-12-29,v1.0.0,0,4,0,0,4,ongoing
+2026-12-29,v1.0.0,0,8,0,0,8,ongoing
 2026-12-29,v0.6.7,2,2,0,0,4,ongoing
 2026-12-29,v0.6.6,2,2,0,0,4,ongoing
 2026-12-29,v0.6.5,2,2,0,0,4,ongoing

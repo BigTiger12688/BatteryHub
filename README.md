@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**1,991 downloads / 次下载**　 · 　9 releases / 个正式版　 · 　2026-12-29 UTC
+**2,165 downloads / 次下载**　 · 　9 releases / 个正式版　 · 　2026-12-29 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,16 +8,16 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 368 | 54 | 260 | 162 | 422 |
+| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 531 | 61 | 352 | 240 | 592 |
 | [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 803 | 32 | 433 | 402 | 835 |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 420 | 3 | 165 | 258 | 423 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 424 | 3 | 165 | 262 | 427 |
 | [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 59 | 2 | 48 | 13 | 61 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 149 | 1 | 75 | 75 | 150 |
 | [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 70 | 0 | 24 | 46 | 70 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 12 | 0 | 7 | 5 | 12 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 9 | 0 | 5 | 4 | 9 |
-| **Total / 合计** | **1899** | **92** | **1023** | **968** | **1991** |
+| **Total / 合计** | **2066** | **99** | **1115** | **1050** | **2165** |
 
 ## Daily activity / 每日下载量
 
@@ -25,7 +25,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-29 | 151 | 15 | 82 | 84 | 166 |
+| 2026-12-29 | 318 | 22 | 174 | 166 | 340 |
 | 2026-12-28 | 334 | 40 | 234 | 140 | 374 |
 | 2026-12-27 | 181 | 2 | 95 | 88 | 183 |
 | 2026-12-26 | 245 | 3 | 124 | 124 | 248 |
