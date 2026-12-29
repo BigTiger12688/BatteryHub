@@ -1,0 +1,112 @@
+{
+  "id": "0738:A0AF",
+  "kind": "mouse",
+  "evidence": "BatteryHub #19 provided the receiver descriptor. Synthetic status frames follow kun-codes/unctrl-mouse-software@9220685 src/mouse/protocol.rs. No battery capture from the applicant.",
+  "layout": {
+    "interface": 2,
+    "usage": "FF00:FF00",
+    "sizes": [33, 33, 9]
+  },
+  "rejectLayouts": [
+    {
+      "interface": 0,
+      "usage": "0001:0002",
+      "sizes": [8, 0, 0]
+    },
+    {
+      "interface": 1,
+      "usage": "0001:0006",
+      "sizes": [8, 0, 0]
+    },
+    {
+      "interface": 1,
+      "usage": "FF00:FF00",
+      "sizes": [33, 33, 9]
+    },
+    {
+      "interface": 2,
+      "usage": "FF00:FF00",
+      "sizes": [33, 33, 0]
+    },
+    {
+      "interface": 2,
+      "usage": "FF00:0001",
+      "sizes": [33, 33, 9]
+    }
+  ],
+  "product": "Wireless Receiver",
+  "release": "1001",
+  "queries": [
+    {
+      "op": "output",
+      "bytes": "00 0A AA FF DD 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6F"
+    }
+  ],
+  "cases": [
+    {
+      "name": "payload",
+      "replies": ["0A AA FF DD 43 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": { "reading": { "percent": 67, "charging": false } }
+    },
+    {
+      "name": "unnumbered Windows report",
+      "replies": ["00 0A AA FF DD 1F 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": { "reading": { "percent": 31, "charging": false } }
+    },
+    {
+      "name": "full scale is a reading, no inferred charge",
+      "replies": ["0A AA FF DD 64 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": { "reading": { "percent": 100, "charging": false } }
+    },
+    {
+      "name": "echo",
+      "replies": ["00 0A AA FF DD 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6F"],
+      "expect": "reject"
+    },
+    {
+      "name": "wrong report ID",
+      "replies": ["01 0A AA FF DD 43 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "truncated",
+      "replies": ["0A AA FF DD 43 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "wrong opcode",
+      "replies": ["0B AA FF DD 43 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "unknown percent",
+      "replies": ["0A AA FF DD FF 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "out of range",
+      "replies": ["0A AA FF DD 65 01 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "no link",
+      "replies": ["0A AA FF DD 43 00 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "other transport",
+      "replies": ["0A AA FF DD 43 44 02 01 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "empty divisor",
+      "replies": ["0A AA FF DD 43 01 02 00 06 03 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "wrong status marker",
+      "replies": ["0A AA FF DD 43 01 02 01 06 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    }
+  ]
+}
