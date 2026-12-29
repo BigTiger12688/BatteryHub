@@ -2837,6 +2837,71 @@ mod tests {
         flow.execute(|_, _, _, accept| it.by_ref().find(|r| accept(r)).map(|r| r.to_vec()))
     }
     #[test]
+    fn audio_bridge_retries_only_a_confirmed_invalid_voltage() {
+        // #35. Both collections are on the same interface. Windows counts
+        // the report ID in its sizes. No physical device is opened here.
+        let f = route("046D:0ACB", 0);
+        assert!(f.valid() && f.audio_gate.is_some());
+        assert!(f.matches_layout(3, 0xffc0, 1, [8, 515, 64]));
+        for (page, sizes) in [(0xb, [5, 0, 0]), (0xc, [5, 0, 0]), (0xffc3, [21, 3, 0])] {
+            assert!(!f.matches_layout(3, page, 1, sizes));
+        }
+        let mut legacy = f.clone();
+        for s in &mut legacy.steps[3..] {
+            s.only_if_any.clear();
+            s.skip_if = vec![[2, 0, 7, 7, 255]];
+        }
+        assert!(f.compatible(&legacy) && legacy.compatible(&f));
+        // All two-byte encodings, including 2500 and 4600 mV exactly.
+        let mut slots = vec![vec![], vec![2, 0, 0xe3, 1], vec![7, 0, 6, 0x82, 0, 0, 0]];
+        for mv in 0..=u16::MAX {
+            slots[2][5..].copy_from_slice(&mv.to_le_bytes());
+            for s in &f.steps[3..] {
+                assert_eq!(
+                    s.only_if_any.iter().any(|tests| matches(&slots, tests)),
+                    !(2500..=4600).contains(&mv)
+                );
+            }
+        }
+        let run = |flow: &Flow, online: u8, initial: Option<u16>, retry: u16| {
+            let mut sent = Vec::new();
+            let result = flow.execute(|_, q, _, accept| {
+                let step = sent.len();
+                sent.push(q.to_vec());
+                let packet = match step {
+                    0 => vec![6, 0x5a],
+                    1 => vec![6, 2, 0, 0xe3, online],
+                    2 | 4 => {
+                        let [lo, hi] = if step == 2 { initial? } else { retry }.to_le_bytes();
+                        vec![6, 7, 0, 6, 0x80 | step as u8, 0, lo, hi]
+                    }
+                    3 => vec![6, 3, 0, 14, 0x83, 0],
+                    _ => panic!("unbounded retry"),
+                };
+                accept(&packet).then_some(packet)
+            });
+            assert!(sent.iter().zip(&flow.steps).all(|(q, s)| *q == s.request));
+            assert_eq!(flow.steps[0].leave, [6, 8, 3]);
+            (sent.len(), result)
+        };
+        assert!(run(&legacy, 1, Some(105), 4000).1.is_none());
+        for mv in [0, 105, 210, 2499, 4601, 65535] {
+            let (n, d) = run(&f, 1, Some(mv), 4000);
+            let d = d.unwrap();
+            assert_eq!((n, d.millivolts, d.percent), (5, 4000, 80));
+        }
+        for mv in [2500, 3800, 4600] {
+            let (n, d) = run(&f, 1, Some(mv), 4000);
+            assert_eq!((n, d.unwrap().millivolts), (3, i32::from(mv)));
+        }
+        let (n, missing) = run(&f, 1, None, 4000);
+        assert!(n == 3 && missing.is_none());
+        let (n, offline) = run(&f, 0, Some(105), 4000);
+        assert!(n == 2 && !offline.unwrap().connected);
+        let (n, bad) = run(&f, 1, Some(105), 210);
+        assert!(n == 5 && bad.is_none());
+    }
+    #[test]
     fn passive_status_and_paired_nibbles() {
         let f = route("054C:0D5E", 0);
         let v = f.simulate(&[176, 0, 0, 128, 8, 0, 0, 0]).unwrap().1;

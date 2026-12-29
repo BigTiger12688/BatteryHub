@@ -1,5 +1,6 @@
 //! Metered audio reads and Bluetooth usage estimates.
 use super::*;
+use crate::hid::discovery::Attachment;
 use std::time::Instant;
 use std::{collections::BTreeMap, sync::Mutex};
 use windows::Win32::{
@@ -95,6 +96,8 @@ fn audio_active(token: &str) -> Option<bool> {
 
 #[derive(Default)]
 struct Gate {
+    flow: Option<Box<Flow>>,
+    attachment: Attachment,
     due: Option<Instant>,
     last: Option<(Instant, u16)>,
     peak: u16,
@@ -111,11 +114,25 @@ pub(super) fn sync_receivers(api: &HidApi) {
             .filter(|c| !super::super::blocked(c))
             .map(super::super::identity::cache_key)
             .collect();
-        gates.retain(|path, _| present.contains(path));
+        gates.retain(|path, gate| present.contains(path) && gate.attachment.current());
     }
 }
 
 impl Gate {
+    // A path may survive a receiver swap, and a rule can change its decoder
+    // without changing the device key. Keep unrelated edits off this clock.
+    fn bind(&mut self, pair: (u16, u16), flow: &Flow, startup: u16, now: Instant) {
+        if self.flow.as_deref() == Some(flow) && self.attachment.current() {
+            return;
+        }
+        *self = Self {
+            flow: Some(Box::new(flow.clone())),
+            attachment: Attachment::capture(pair),
+            due: Some(now + Duration::from_secs(startup.into())),
+            ..Default::default()
+        };
+    }
+
     fn waiting(&mut self, now: Instant) -> bool {
         if self.due.is_some_and(|t| t > now) {
             return true;
@@ -154,12 +171,11 @@ pub(super) fn gate(
     }
     let now = Instant::now();
     let mut gates = GATES.lock().ok()?;
+    let pair = (info.vendor_id(), info.product_id());
     let g = gates
         .entry(super::super::identity::cache_key(info))
-        .or_insert_with(|| Gate {
-            due: Some(now + Duration::from_secs((*startup).into())),
-            ..Default::default()
-        });
+        .or_default();
+    g.bind(pair, flow, *startup, now);
     if g.waiting(now) {
         return g.cached.clone();
     }
@@ -170,11 +186,14 @@ pub(super) fn gate(
         s.asleep = true;
         return Some(s);
     }
-    let probe = crate::hid::access::Probe::start(
-        info,
-        &engine::key((info.vendor_id(), info.product_id())),
-    )?;
+    if !g.attachment.current() {
+        return None;
+    }
+    let probe = crate::hid::access::Probe::start(info, &engine::key(pair))?;
     let value = read();
+    if !g.attachment.current() {
+        return None;
+    }
     if value.is_some() {
         probe.success();
     }
@@ -357,6 +376,68 @@ pub(super) fn estimate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_flow() -> Flow {
+        serde_json::from_value(serde_json::json!({
+            "key": "test:audio", "kind": "headset", "name": "Test headset",
+            "audioGate": ["Test", [15, 30, 900, 300, 7200, 30, 15]],
+            "steps": [{"op": "output", "request": [6, 1], "min": 2}],
+            "fields": [{"from": [0, 1]}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn replacing_the_decoder_under_the_same_key_restarts_only_the_startup_delay() {
+        let now = Instant::now();
+        let pair = (1, 2);
+        let mut flow = test_flow();
+        let mut gate = Gate::default();
+        gate.bind(pair, &flow, 15, now);
+        let received = now + Duration::from_secs(15);
+        assert!(!gate.waiting(received));
+        gate.cached = Some(Device {
+            percent: 54,
+            replayed: true,
+            ..Default::default()
+        });
+        gate.due = Some(received + Duration::from_secs(900));
+        gate.observe(3800, received, [7200, 30, 15]);
+        gate.observe(3840, received, [7200, 30, 15]);
+        assert_eq!(gate.peak, 3840);
+
+        flow.fields[0].mask = 127;
+        gate.bind(pair, &flow, 15, received);
+        assert!(gate.cached.is_none() && gate.last.is_none());
+        assert_eq!(gate.peak, 0);
+        assert!(gate.waiting(received + Duration::from_secs(14)));
+        assert!(!gate.waiting(received + Duration::from_secs(15)));
+        assert!(!gate.observe(3900, received + Duration::from_secs(15), [7200, 30, 15]));
+    }
+
+    #[test]
+    fn reloading_an_unchanged_audio_flow_preserves_all_deadlines() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let flow = test_flow();
+        gate.bind((1, 2), &flow, 15, now);
+        for seconds in [15, 30, 300, 900] {
+            let due = now + Duration::from_secs(seconds);
+            gate.due = Some(due);
+            if seconds == 900 {
+                gate.cached = Some(Device {
+                    percent: 54,
+                    replayed: true,
+                    ..Default::default()
+                });
+            }
+            // The library may have been recreated by an unrelated edit.
+            gate.bind((1, 2), &test_flow(), 15, due - Duration::from_secs(1));
+            assert_eq!(gate.due, Some(due));
+            assert_eq!(gate.cached.is_some(), seconds == 900);
+            assert!(!gate.waiting(due));
+        }
+    }
+
     #[test]
     fn audio_deferral_cannot_renew_a_previous_reading() {
         let now = Instant::now();
