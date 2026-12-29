@@ -576,6 +576,20 @@ fn same_drop_target(old: &Screen, current: &Screen) -> bool {
             == current.host.as_ref().map(|h| (h.hwnd, h.area))
 }
 
+// The GUI thread can tick at animation speed even without taskbar
+// badges. Avoid querying a game's window at every cursor position.
+// WindowFromPoint is only useful inside a badge's physical rectangle.
+fn pointed_badge<T>(
+    entries: impl Iterator<Item = (Bounds, T)>,
+    cursor: impl FnOnce() -> Option<POINT>,
+    hit: impl Fn(POINT, &T) -> bool,
+) -> Option<T> {
+    let mut entries = entries.peekable();
+    entries.peek()?;
+    let point = cursor()?;
+    entries.find_map(|(rect, value)| (rect.contains(point) && hit(point, &value)).then_some(value))
+}
+
 #[derive(Default)]
 struct Desktop {
     entries: BTreeMap<String, Entry>,
@@ -586,6 +600,7 @@ struct Desktop {
     hover: Option<String>,
     hover_rect: Option<Bounds>,
     suppressed: Option<String>,
+    context_press: Option<(String, isize)>,
     drag: Option<Drag>,
 }
 
@@ -640,11 +655,11 @@ impl Desktop {
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
         let fullscreen = game::fullscreen_bounds().map(Bounds::from);
-        let hide_covered = fullscreen.is_some() && {
+        let hidden_region = fullscreen.filter(|_| {
             let rt = app.state::<Runtime>();
             let m = rt.guard();
             m.settings.game_hide && m.settings.game_mode == "auto"
-        };
+        });
         for (order, item) in desired.into_iter().enumerate() {
             let Some(primary) = self.screens.first() else {
                 break;
@@ -655,15 +670,15 @@ impl Desktop {
             let screen = anchor
                 .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
                 .unwrap_or(primary);
-            if hide_covered && fullscreen.is_some_and(|area| area.overlaps(screen.area)) {
-                continue;
-            }
             let target = Target {
                 screen,
                 buttons: &self.buttons,
                 taken: &taken,
             };
             let mut place = target.place(&item, anchor, None, item.floating);
+            if place.covered_by(hidden_region) {
+                continue;
+            }
             let mut win = match old {
                 Some(e)
                     if e.win.parent == place.parent
@@ -691,6 +706,9 @@ impl Desktop {
                     taken: &taken,
                 }
                 .place(&item, anchor, None, false);
+                if place.covered_by(hidden_region) {
+                    continue;
+                }
                 win = Window::create(0, &item.title, false);
                 if !win.sync_input(place.rect, fullscreen)
                     || !win.show(place.rect, &item.badge, self.light, hover)
@@ -724,6 +742,7 @@ impl Desktop {
         hwnd: windows_sys::Win32::Foundation::HWND,
         point: Option<POINT>,
     ) {
+        self.context_press = None;
         let Some((key, entry)) = self.entries.iter().find(|(_, e)| e.win.hwnd == hwnd) else {
             return;
         };
@@ -734,7 +753,10 @@ impl Desktop {
         // reopen it over the drop position until the user leaves the badge.
         self.suppressed = Some(key.clone());
         on_badge(app, BadgeHover::Press);
-        let Some(p) = point else { return };
+        let Some(p) = point else {
+            self.context_press = Some((key.clone(), hwnd as isize));
+            return;
+        };
         self.drag = Some(Drag {
             locked: app.state::<Runtime>().guard().settings.dock_locked,
             key: key.clone(),
@@ -782,7 +804,16 @@ impl Desktop {
         }
         if !drag.moved(pt) {
             if !down {
-                reveal(app, &format!("device:{}", drag.key));
+                // A button-up can be inferred after a focus switch or
+                // outside a small badge, while still within click slop.
+                if let Some(e) = self.entries.get(&drag.key)
+                    && e.win.rect.contains(pt)
+                    && e.win.accepts_input()
+                    // SAFETY: only compare handles, never post input.
+                    && unsafe { WindowFromPoint(pt) } == e.win.hwnd
+                {
+                    reveal(app, &format!("device:{}", drag.key));
+                }
                 return true;
             }
             self.drag = Some(drag);
@@ -855,17 +886,21 @@ impl Desktop {
     }
 
     fn check_hover(&mut self, app: &AppHandle) {
-        let mut p = POINT::default();
-        // SAFETY: only compare the returned handle with our own live windows.
-        let key = unsafe {
-            if GetCursorPos(&mut p) == 0 {
-                return;
-            }
-            let h = WindowFromPoint(p);
+        let key = pointed_badge(
             self.entries
                 .iter()
-                .find_map(|(key, e)| (e.win.hwnd == h).then(|| key.clone()))
-        };
+                .map(|(key, e)| (e.win.rect, (key, &e.win))),
+            || {
+                let mut p = POINT::default();
+                // SAFETY: Windows writes to this stack point.
+                (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
+            },
+            |point, (_, win)| {
+                // SAFETY: only compare with an existing window on this thread.
+                win.hwnd == unsafe { WindowFromPoint(point) } && win.accepts_input()
+            },
+        )
+        .map(|(key, _)| key.clone());
         if key != self.suppressed {
             self.suppressed = None;
         }
@@ -968,12 +1003,25 @@ fn run(app: AppHandle) {
                 }
                 WM_RBUTTONDOWN if desktop.drag.is_none() => desktop.press(&app, msg.hwnd, None),
                 WM_RBUTTONUP => {
-                    if let Some((key, _)) = desktop
-                        .entries
-                        .iter()
-                        .find(|(_, e)| e.win.hwnd == msg.hwnd && e.win.accepts_input())
+                    if let Some((key, origin)) = desktop.context_press.take()
+                        && !switched
+                        && !topology
+                        && !metrics
+                        && origin == msg.hwnd as isize
+                        && let Some(entry) = desktop.entries.get(&key)
+                        && entry.win.hwnd == msg.hwnd
+                        && entry.win.rect.contains(msg.pt)
+                        && entry.win.accepts_input()
                     {
                         reveal(&app, &format!("taskbar:{key}"));
+                    }
+                }
+                WM_CANCELMODE | WM_CAPTURECHANGED => {
+                    desktop.context_press = None;
+                    dirty |= desktop.drag.take().is_some();
+                    // SAFETY: dispatch to the owning window as usual.
+                    unsafe {
+                        DispatchMessageW(&msg);
                     }
                 }
                 _ => unsafe {
@@ -1016,6 +1064,7 @@ fn run(app: AppHandle) {
             }
         }
         if switched || topology || metrics {
+            desktop.context_press = None;
             quick.display_changed();
         }
         // A deferred refresh stays dirty while dragging. Check settings only
@@ -1397,6 +1446,63 @@ mod tests {
         let loaded: batteryhub::monitor::Settings =
             serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
         assert!(loaded.hover_locked && !loaded.dock_locked);
+    }
+
+    #[test]
+    fn hovering_only_queries_a_window_inside_a_visible_badge() {
+        assert_eq!(
+            pointed_badge(
+                std::iter::empty::<(Bounds, u8)>(),
+                || panic!("no cursor"),
+                |_, _| panic!()
+            ),
+            None
+        );
+        let game = Bounds {
+            x: -1,
+            y: 0,
+            w: 3841,
+            h: 2160,
+        };
+        for dpi in [96, 120, 144, 192, 288, 384] {
+            let left = Bounds {
+                x: -2560,
+                y: -120,
+                w: 2560,
+                h: 1440,
+            };
+            let badge = Bounds {
+                x: -1300,
+                y: 880,
+                w: dpi / 2,
+                h: dpi / 4,
+            };
+            assert!(left.overlaps(game));
+            assert!(!badge.overlaps(game));
+            assert!(Bounds { x: -1, ..badge }.overlaps(game));
+            let entries = [(badge, 3)];
+            assert_eq!(
+                pointed_badge(
+                    entries.into_iter(),
+                    || Some(POINT { x: 10, y: 880 }),
+                    |_, _| panic!("outside")
+                ),
+                None
+            );
+            let cursor = || Some(POINT { x: -1290, y: 895 });
+            assert_eq!(
+                pointed_badge(entries.into_iter(), cursor, |_, _| false),
+                None
+            );
+            assert_eq!(
+                pointed_badge(entries.into_iter(), cursor, |_, _| true),
+                Some(3)
+            );
+            assert_eq!(
+                pointed_badge(entries.into_iter(), || None, |_, _| panic!()),
+                None
+            );
+        }
     }
 
     #[test]

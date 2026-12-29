@@ -265,8 +265,25 @@ fn edge_targets(screens: &[Screen], ids: Option<&[String]>, hud: usize) -> (Vec<
 
 struct Drag {
     grab: (f64, f64),
-    origin: usize,
+    origin: String,
     release: Option<POINT>,
+}
+
+impl Drag {
+    // Always re-read Windows on release. DPI changes on the same monitor
+    // are fine. A different output under the pointer must not silently
+    // become the user's saved display, even if it reused the same index.
+    fn same_target(&self, before: &[Screen], after: &[Screen], point: POINT) -> bool {
+        if !after.iter().any(|s| s.id == self.origin) {
+            return false;
+        }
+        let under = |screens: &[Screen]| screens.iter().position(|s| s.area.contains(point));
+        match (under(before), under(after)) {
+            (Some(old), Some(new)) => before[old].id == after[new].id,
+            (None, None) => true, // A drag can cross gaps in the virtual desktop.
+            _ => false,
+        }
+    }
 }
 
 // WM_HOTKEY can be delivered ahead of more than one posted copy. Retain
@@ -390,13 +407,16 @@ impl Overlay {
         }
         match msg.message {
             WM_LBUTTONDOWN if self.drag.is_none() => {
+                let Some(origin) = self.screens.get(self.display) else {
+                    return true;
+                };
                 let r = w.rect;
                 self.drag = Some(Drag {
                     grab: (
                         f64::from(msg.pt.x - r.x) / f64::from(r.w.max(1)),
                         f64::from(msg.pt.y - r.y) / f64::from(r.h.max(1)),
                     ),
-                    origin: self.display,
+                    origin: origin.id.clone(),
                     release: None,
                 });
             }
@@ -472,10 +492,15 @@ impl Overlay {
                 GetAsyncKeyState(key as i32) < 0
             }
         };
-        let refresh = self.scanned.is_none();
+        let refresh = self.scanned.is_none() || !down;
         if refresh {
-            self.screens = screens::list(false);
+            let next = screens::list(false);
+            let valid = drag.same_target(&self.screens, &next, point);
+            self.screens = next;
             self.scanned = Some(Instant::now());
+            if !valid {
+                return false;
+            }
         }
         let Some(index) = self.screens.iter().position(|s| s.area.contains(point)) else {
             return down;
@@ -515,7 +540,7 @@ impl Overlay {
         if *c == self.config {
             c.x = x;
             c.y = y;
-            if index != drag.origin || (!c.monitor.is_empty() && !s.matches(&c.monitor)) {
+            if s.id != drag.origin || (!c.monitor.is_empty() && !s.matches(&c.monitor)) {
                 c.monitor = s.id.clone();
             }
             m.persist(true);
@@ -556,16 +581,41 @@ impl Overlay {
         )
     }
 
+    // During an exclusive-mode switch Windows may briefly return no
+    // monitors. Retry on an ordinary tick without running a tight scan loop.
+    fn refresh_screens(&mut self, now: Instant, read: impl FnOnce() -> Vec<Screen>) {
+        let interval = if self.screens.is_empty() {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_secs(10)
+        };
+        if self
+            .scanned
+            .is_some_and(|last| now.saturating_duration_since(last) < interval)
+        {
+            return;
+        }
+        let next = read();
+        // A widget and a desktop window can share the same scan. An output
+        // number can change before the queued display notification arrives.
+        self.display = self
+            .screens
+            .get(self.display)
+            .and_then(|old| next.iter().position(|s| s.id == old.id))
+            .unwrap_or(0);
+        self.scanned = Some(now);
+        self.screens = next;
+        if self.screens.is_empty() {
+            self.window = None;
+            self.edge_windows.clear();
+        }
+    }
+
     fn share(&mut self, app: &AppHandle, now: Instant, refresh: bool) {
         let (hud, strip) = self.active_widgets(now);
         let need_displays = (hud || strip) && self.needs_widget_displays();
-        if need_displays
-            && self
-                .scanned
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
-        {
-            self.screens = screens::list(false);
-            self.scanned = Some(now);
+        if need_displays {
+            self.refresh_screens(now, || screens::list(false));
         }
         // A settings refresh can still discover an inactive pin so users
         // can try the strip before enabling it. Never let the other output's
@@ -649,13 +699,7 @@ impl Overlay {
         let pinned = pin
             .then(|| self.screens.get(self.display).map(|s| s.id.clone()))
             .flatten();
-        if self
-            .scanned
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
-        {
-            self.screens = screens::list(false);
-            self.scanned = Some(now);
-        }
+        self.refresh_screens(now, || screens::list(false));
         let selected = if pinned_hud {
             ""
         } else {
@@ -1586,12 +1630,65 @@ mod tests {
     }
 
     #[test]
+    fn a_mode_switch_recovers_on_the_next_tick_without_scanning_every_frame() {
+        let mut hud = Overlay::default();
+        let now = Instant::now();
+        let monitor = |id: &str, x, dpi| Screen {
+            id: id.into(),
+            name: id.into(),
+            primary: x == 0,
+            area: Bounds {
+                x,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            work: Bounds::default(),
+            dpi,
+            host: None,
+        };
+        let left = monitor("DP", -1920, 144);
+        let main = monitor("HDMI", 0, 96);
+        hud.refresh_screens(now, || vec![left.clone(), main.clone()]);
+        hud.refresh_screens(now + Duration::from_secs(9), || panic!("healthy cache"));
+        hud.metrics_changed();
+        hud.refresh_screens(now + Duration::from_secs(9), || {
+            vec![main.clone(), left.clone()]
+        });
+        assert_eq!(hud.screens[hud.display].id, "DP");
+        hud.display_changed();
+        let switch = now + Duration::from_secs(10);
+        hud.refresh_screens(switch, Vec::new);
+        for ms in 0..500 {
+            hud.refresh_screens(switch + Duration::from_millis(ms), || {
+                panic!("repeated scan")
+            });
+        }
+        hud.refresh_screens(switch + Duration::from_secs(1), || {
+            vec![main.clone(), left.clone()]
+        });
+        assert_eq!(hud.screens[1].dpi, 144);
+        let drag = Drag {
+            grab: (0.3, 0.7),
+            origin: main.id.clone(),
+            release: None,
+        };
+        let pt = POINT { x: -820, y: 205 };
+        let updated = monitor("DP", -1920, 192);
+        assert!(drag.same_target(&hud.screens, &[updated, main.clone()], pt));
+        assert!(!drag.same_target(&hud.screens, std::slice::from_ref(&left), pt));
+        let moved = monitor("other", -1920, 144);
+        assert!(!drag.same_target(&hud.screens, &[main, moved], pt));
+        assert!(!drag.same_target(&hud.screens, &[], pt));
+    }
+
+    #[test]
     fn moving_between_scales_does_not_abort_placement_but_detaching_does() {
         let mut overlay = Overlay {
             scanned: Some(Instant::now()),
             drag: Some(Drag {
                 grab: (0.2, 0.7),
-                origin: 1,
+                origin: "secondary".into(),
                 release: None,
             }),
             ..Default::default()
