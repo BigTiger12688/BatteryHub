@@ -246,3 +246,47 @@ fn a_style_edit_keeps_status_deadlines_but_discards_old_clicks() {
     island.advance(now + Duration::from_secs(4));
     assert!(!island.ui.pulsing());
 }
+
+#[test]
+fn rebuilding_the_island_surface_preserves_active_and_queued_notices_only_while_live() {
+    let (rt, bar, mut island, now) = alert_desktop();
+    low_pair(&rt, &bar, now);
+    island.refresh(&rt, &bar, now);
+    let first = island.pulse.clone().unwrap();
+    island.ui.enter(now, Some(40));
+    island.ui.press(Some(Hit::Toggle));
+    island.pending = Some(Hit::Settings);
+    island.display_changed();
+    assert!(island.ui.pulsing() && island.ui.release(Some(Hit::Toggle)).is_none());
+    assert!(!island.ui.inside && island.pending.is_none());
+    assert_eq!(island.pulse.as_ref(), Some(&first));
+    assert_eq!(island.changes.len(), 1);
+    island.refresh(&rt, &bar, now + Duration::from_secs(3));
+    island.advance(now + Duration::from_secs(4));
+    assert!(!island.pulse.as_ref().unwrap().same_source(&first));
+    assert!(island.changes.is_empty());
+    // Reconnecting the display must never renew an alert's original deadline.
+    island.display_changed();
+    island.refresh(&rt, &bar, now + Duration::from_secs(7));
+    island.advance(now + Duration::from_secs(8));
+    assert!(!island.ui.pulsing());
+}
+
+#[test]
+fn topology_retry_cannot_revive_a_resolved_or_suspended_notification() {
+    for sleep in [false, true] {
+        let (rt, bar, mut island, now) = alert_desktop();
+        low_pair(&rt, &bar, now);
+        island.refresh(&rt, &bar, now);
+        island.display_changed();
+        if !sleep {
+            for d in &mut rt.guard().devices {
+                d.percent = 90;
+            }
+        }
+        let at = now + Duration::from_secs(if sleep { 30 } else { 1 });
+        island.refresh(&rt, &bar, at);
+        island.advance(at);
+        assert!(!island.ui.pulsing() && island.changes.is_empty());
+    }
+}

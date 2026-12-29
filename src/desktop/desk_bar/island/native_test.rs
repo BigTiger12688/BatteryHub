@@ -93,10 +93,75 @@ fn exercise() {
             controller.advance(now + Duration::from_secs(10));
             assert!(controller.ui.pulsing());
             assert!(controller.paint(0.5));
+            let last = controller.pulse.clone().unwrap();
+            let previous = controller.surface.as_ref().unwrap().handle;
+            controller.display_changed();
+            assert_eq!(IsWindow(previous), 0);
+            assert!(controller.ui.pulsing() && controller.surface.is_none());
+            controller.screen = Some(Screen {
+                dpi: 168,
+                ..monitor.clone()
+            });
+            controller.refresh(&rt, &bar, now + Duration::from_secs(11));
+            assert_eq!(controller.pulse.as_ref(), Some(&last));
+            assert!(controller.position() && controller.paint(0.5));
             let hwnd = controller.surface.as_ref().unwrap().handle;
             assert_ne!(IsWindowVisible(hwnd), 0);
             assert_eq!(GetForegroundWindow(), before);
             controller.close();
+        }
+        // Pass synthetic wheel messages straight to the controller on this
+        // private desktop, never to the user's keyboard or active window.
+        {
+            let mut catalog = Monitor::default();
+            catalog.settings.island.enabled = true;
+            catalog.settings.island.interaction = "hover".into();
+            let mut device = batteryhub::demo().remove(0);
+            device.connected = true;
+            device.asleep = false;
+            for i in 0..16 {
+                device.key = format!("test-device-{i}");
+                catalog.devices.push(device.clone());
+            }
+            let mut island = Island {
+                view: Some(Content::capture(&catalog, "en")),
+                screen: Some(monitor.clone()),
+                ..Default::default()
+            };
+            island.ui.set_open(Instant::now(), true, false);
+            assert!(island.position() && island.paint(1.));
+            assert_eq!(island.geometry.unwrap().pages, 4);
+            let window = island.surface.as_ref().unwrap();
+            let rect = window.rect;
+            let hwnd = window.handle;
+            let event = |delta: i16, x: i32| MSG {
+                hwnd,
+                message: WM_MOUSEWHEEL,
+                wParam: (delta as u16 as usize) << 16,
+                pt: POINT {
+                    x,
+                    y: rect.y + rect.h / 2,
+                },
+                ..Default::default()
+            };
+            let x = rect.x + rect.w / 2;
+            assert!(island.handle(&event(-240, rect.x - 1)));
+            for _ in 0..3 {
+                assert!(island.handle(&event(-30, x)));
+                island.apply_scroll();
+                assert_eq!(island.page, 0);
+            }
+            for delta in [-30, -240, 120] {
+                assert!(island.handle(&event(delta, x)));
+            }
+            island.apply_scroll();
+            assert_eq!(island.page, 2);
+            assert!(island.paint(1.));
+            assert!(island.handle(&event(120, x)));
+            island.foreground_changed();
+            island.apply_scroll();
+            assert_eq!(island.page, 2);
+            assert_eq!(GetForegroundWindow(), before);
         }
         for (i, edge) in ["top", "bottom", "left", "right"].into_iter().enumerate() {
             for visibility in ["always", "edge", "events"] {

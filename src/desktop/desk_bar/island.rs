@@ -119,7 +119,16 @@ impl Island {
         self.screen = None;
         self.geometry = None;
         self.check = None;
-        self.close();
+        // Windows can briefly enumerate zero displays when a cable, dock or
+        // output mode changes. Lose the old HWND and every gesture, but keep
+        // real device notices against their original clock. Fullscreen
+        // suppression still calls close() and never defers a stale alert.
+        if self.ui.pulsing() && self.pulse.is_some() {
+            self.surface = None;
+            self.reset_surface_interaction();
+        } else {
+            self.close();
+        }
     }
 
     pub fn foreground_changed(&mut self) {
@@ -131,6 +140,7 @@ impl Island {
         // A press or queued activation belongs to the previous foreground
         // window. In particular it must not open BatteryHub over a new game.
         self.pending = None;
+        self.ui.reset_scroll();
         self.tracking = false;
         if self.ui.inside {
             self.hover(None);
@@ -207,14 +217,21 @@ impl Island {
                 }
             }
             WM_CANCELMODE | WM_CAPTURECHANGED | WM_MOUSELEAVE => {
+                if msg.message != WM_MOUSELEAVE {
+                    self.pending = None;
+                    self.ui.reset_scroll();
+                }
                 self.tracking = false;
                 self.hover(None);
                 self.ui.leave(now);
             }
             WM_MOUSEWHEEL if self.ui.open && self.phase == Some(1.) => {
-                let delta = (msg.wParam >> 16) as i16;
-                if delta != 0 {
-                    self.pending = Some(if delta > 0 { Hit::Previous } else { Hit::Next });
+                if self.pending.is_none()
+                    && s.rect.contains(msg.pt)
+                    && let Some(g) = self.geometry
+                {
+                    self.ui
+                        .scroll((msg.wParam >> 16) as i16, self.page, g.pages);
                 }
             }
             _ => return false,
@@ -227,7 +244,19 @@ impl Island {
         self.art = None;
     }
 
+    fn apply_scroll(&mut self) {
+        if let Some(page) = self.ui.wheel_page.take()
+            && self.ui.open
+            && self.geometry.is_some_and(|g| page < g.pages)
+            && self.page != page
+        {
+            self.page = page;
+            self.invalidate_page();
+        }
+    }
+
     fn activate(&mut self, app: &AppHandle, now: Instant) {
+        self.apply_scroll();
         let (Some(hit), Some(g), Some(view)) = (self.pending.take(), self.geometry, &self.view)
         else {
             return;
@@ -341,6 +370,7 @@ impl Island {
         if self.geometry != Some(g) {
             self.check = None;
             self.geometry = Some(g);
+            self.ui.reset_scroll();
             self.page = self.page.min(g.pages - 1);
             self.invalidate_page();
         }
@@ -418,15 +448,16 @@ impl Island {
         if self.geometry.is_none() || self.screen.is_none() || notified {
             self.animate = motion(&view.motion);
             if !self.position() {
-                self.close();
-                self.screen = None;
-                self.geometry = None;
-                self.check = None;
+                self.display_changed();
                 return 1000;
             }
         }
         let due = self.check.is_none_or(|at| now >= at);
-        if due || self.pending.is_some() || toggle || (self.surface.is_none() && self.ui.pulsing())
+        if due
+            || self.pending.is_some()
+            || self.ui.wheel_page.is_some()
+            || toggle
+            || (self.surface.is_none() && self.ui.pulsing())
         {
             self.fullscreen = self.covered_by_game(
                 game::fullscreen_bounds().map(Bounds::from),

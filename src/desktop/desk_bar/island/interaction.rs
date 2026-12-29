@@ -16,6 +16,8 @@ pub(super) struct Interaction {
     transition: Option<(Instant, f32)>,
     pulse: Option<Instant>,
     keyboard: Option<Instant>,
+    pub wheel_page: Option<usize>,
+    wheel_remainder: i32,
 }
 
 impl Interaction {
@@ -31,15 +33,46 @@ impl Interaction {
 
     pub fn leave(&mut self, now: Instant) {
         self.inside = false;
+        self.wheel_remainder = 0;
         self.suppressed = false;
         self.pressed = None;
         self.hover = None;
         self.due = self.open.then_some(now + GRACE);
     }
 
+    /// Windows can deliver a single notch as several fractional deltas
+    /// or combine multiple turns in one message. Keep the remainder and
+    /// move relative to the last queued page, even before the next paint.
+    pub fn scroll(&mut self, delta: i16, page: usize, pages: usize) {
+        if !self.open || pages < 2 {
+            return;
+        }
+        const UNIT: i32 = windows_sys::Win32::UI::WindowsAndMessaging::WHEEL_DELTA as i32;
+        let amount = self.wheel_remainder + i32::from(delta);
+        self.wheel_remainder = amount % UNIT;
+        let steps = amount / UNIT;
+        if steps != 0 {
+            let from = self.wheel_page.unwrap_or(page);
+            let to = from.saturating_add_signed(-(steps as isize)).min(pages - 1);
+            if to != from {
+                self.pressed = None;
+                self.wheel_page = (to != page).then_some(to);
+            }
+        }
+    }
+
+    pub fn reset_scroll(&mut self) {
+        self.wheel_page = None;
+        self.wheel_remainder = 0;
+    }
+
     pub fn press(&mut self, target: Option<Hit>) {
         self.due = None;
-        self.pressed = target;
+        // A queued turn invalidates every row on the old page.
+        if self.wheel_page.is_none() {
+            self.wheel_remainder = 0;
+            self.pressed = target;
+        }
     }
 
     pub fn release(&mut self, target: Option<Hit>) -> Option<Hit> {
@@ -65,6 +98,7 @@ impl Interaction {
             let at = self.phase(now);
             self.transition = animate.then_some((now, at));
             self.open = open;
+            self.reset_scroll();
             self.pulse = None;
             self.keyboard = None;
             self.suppressed = self.inside && !open;
@@ -172,6 +206,42 @@ impl Interaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precision_wheel_preserves_partial_deltas_and_limits_rapid_turns() {
+        let mut ui = Interaction::default();
+        let now = Instant::now();
+        ui.scroll(-240, 0, 5);
+        assert!(ui.wheel_page.is_none());
+        ui.set_open(now, true, false);
+        for delta in [-30, -30, -59] {
+            ui.scroll(delta, 0, 5);
+            assert!(ui.wheel_page.is_none());
+        }
+        ui.press(Some(Hit::Device("a".into())));
+        ui.scroll(-250, 0, 5);
+        assert_eq!(ui.wheel_page, Some(2));
+        assert_eq!(ui.release(Some(Hit::Device("a".into()))), None);
+        ui.press(Some(Hit::Overview));
+        ui.scroll(-110, 0, 5);
+        assert_eq!(ui.wheel_page, Some(3));
+        ui.scroll(360, 0, 5);
+        assert_eq!(ui.wheel_page, None);
+        assert_eq!(ui.release(Some(Hit::Overview)), None);
+        ui.scroll(i16::MIN, 0, 5);
+        assert_eq!(ui.wheel_page, Some(4));
+        ui.scroll(i16::MAX, 0, 5);
+        assert_eq!(ui.wheel_page, None);
+        ui.reset_scroll();
+        ui.scroll(-110, 0, 5);
+        ui.leave(now);
+        ui.scroll(-10, 0, 5);
+        assert_eq!(ui.wheel_page, None);
+        ui.scroll(-110, 0, 5);
+        assert_eq!(ui.wheel_page, Some(1));
+        ui.set_open(now, false, false);
+        assert_eq!(ui.wheel_page, None);
+    }
 
     #[test]
     fn crossing_the_island_does_not_open_it_and_reentry_cancels_close() {
