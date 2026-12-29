@@ -243,6 +243,8 @@ export function candidatePatch(body) {
   const rule=JSON.parse(readFileSync("device-library/rules/"+base+".json","utf8"))
   if(driver==="SONiX"){
     rule.product=key
+    // A new VID:PID can share this protocol without sharing the donor model.
+    rule.name="SONiX · "+key
     rule.driver.interface=iface
     for(const endpoint of rule.config.endpoints) endpoint.interface=iface
   }else{

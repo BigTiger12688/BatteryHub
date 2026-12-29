@@ -22,6 +22,17 @@
 - [本轮明细](devices.csv)列出 123 份按硬件编号新增的规则。其中 99 组编号在 235 份申请中出现，其余 24 组来自配套连接方式和其他报告。`same_id_issues` 只表示编号相同，`model_issue` 才用于上表计数。共用接收器可能关联不同设备，例如 `3554:FC03` 有 11 份申请。
 - 另有 5 份蓝牙规则覆盖 beyerdynamic 的 22 个型号或硬件版本，详见[蓝牙名称匹配测试](../../../src/windows_devices/rfcomm.rs)。MMX 150 wireless 的[接收器规则](../../../device-library/rules/2E50-0035.json)已包含在上述 123 份中。与 [BatteryHub 10d6c53](https://github.com/BigTiger12688/BatteryHub/tree/10d6c53115c4b1a89219e6db2caed9fb33a2e13b) 相比，设备库从 2,033 份增加到 2,161 份。已有的 [Windows 游戏手柄规则](../../../device-library/rules/xbox.json)新增 4 组去重映射，文件数不变。
 
+## 按键盘型号搜索
+
+4 份已有的 SONiX 规则补入可搜索的型号名，保留原来的接收器识别、通信参数和运行时设备名称。这些规则单独记录，不计入新增型号和文件数。
+
+| 名称 | 规则 | 对照申请 |
+| --- | --- | --- |
+| WEIKAV NUT65 | [342D:E51A](../../../device-library/rules/342D-E51A.json) | [3129](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/3129)、[5416](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/5416) |
+| EPOMAKER P75 | [342D:E479](../../../device-library/rules/342D-E479.json) | [2525](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/2525)、[4352](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4352) |
+| MonsGeek M1 V5 VIA | [342D:E4C2](../../../device-library/rules/342D-E4C2.json) | [2250](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/2250)、[4931](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4931) |
+| ATK YOGO 75 PRO | [373B:11FF](../../../device-library/rules/373B-11FF.json) | [4481](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/4481)、[5238](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/5238) |
+
 ## beyerdynamic 连接方式
 
 使用蓝牙时，根据对应的蓝牙名称和服务匹配下表。MMX 150 wireless 使用 2.4 GHz 接收器时走 [2E50:0035](../../../device-library/rules/2E50-0035.json) 的 HID 输入报告，型号只计一次。
