@@ -421,6 +421,8 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
   <a href="https://github.com/hmh247147133" title="hmh247147133 · 🤔"><img src="https://avatars.githubusercontent.com/u/65748643?v=4" width="56" height="56" alt="@hmh247147133" /></a>
   <a href="https://github.com/youyouren1988" title="youyouren1988 · 🤔"><img src="https://avatars.githubusercontent.com/u/128798441?v=4" width="56" height="56" alt="@youyouren1988" /></a>
   <a href="https://github.com/rampageX" title="rampageX · 🤔"><img src="https://avatars.githubusercontent.com/u/994081?v=4" width="56" height="56" alt="@rampageX" /></a>
+  <a href="https://github.com/ogalntatsumi-wq" title="ogalntatsumi-wq · 🤔"><img src="https://avatars.githubusercontent.com/u/374833342?v=4" width="56" height="56" alt="@ogalntatsumi-wq" /></a>
+  <a href="https://github.com/QiyuanZu1234" title="QiyuanZu1234 · 🤔"><img src="https://avatars.githubusercontent.com/u/54874163?v=4" width="56" height="56" alt="@QiyuanZu1234" /></a>
 </p>
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
