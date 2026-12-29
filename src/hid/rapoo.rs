@@ -365,4 +365,46 @@ mod tests {
         r[1] = 3;
         assert!(decode(0x1417, &r).is_none());
     }
+
+    #[test]
+    fn paired_status_routes_share_one_device_and_never_send_a_trigger() {
+        let mut pairs = 0;
+        for row in include_str!("../../docs/audits/device-coverage-20261229/profiles.tsv").lines() {
+            let cols: Vec<_> = row.split('\t').collect();
+            if cols[2] != "VT status 07" || cols[0] != cols[1] {
+                continue;
+            }
+            let id = u16::from_str_radix(&cols[0][5..], 16).unwrap();
+            let route = |pid| Route::select((0x24ae, pid), (0xff00, 2), || Some(19)).unwrap();
+            let rx = route(id);
+            let cable = rx.notification.cable.unwrap();
+            let usb = route(cable);
+            let [lo, hi] = cable.to_le_bytes();
+            let mut report = [
+                7, 0x20, 0, 0, 0, 0, 0, 1, 84, 0, 0, 0, 0, lo, hi, 0, 0, 0, 0,
+            ];
+            let key = rx.decode(&report).unwrap().key;
+            for (path, mode, via) in [(&rx, 0x20, WIRELESS), (&usb, 0x22, CABLE)] {
+                assert!(path.notification.trigger.is_none() && path.wire.request.is_empty());
+                assert_eq!(path.notification.receiver, Some(id));
+                report[1] = mode;
+                for state in 0..=3 {
+                    report[7] = state;
+                    let d = path.decode(&report).unwrap();
+                    assert_eq!(d.name, cols[3]);
+                    assert_eq!(d.key, key);
+                    assert_eq!(d.via, via);
+                    assert_eq!((d.percent, d.charging), (84, state >= 2));
+                }
+                for (index, value) in [(0, 6), (1, 3), (7, 4), (8, 0), (8, 101), (8, 127)] {
+                    let mut invalid = report;
+                    invalid[index] = value;
+                    assert!(path.decode(&invalid).is_none(), "{}", cols[0]);
+                }
+                assert!(path.decode(&report[..8]).is_none());
+            }
+            pairs += 1;
+        }
+        assert!(pairs > 0);
+    }
 }

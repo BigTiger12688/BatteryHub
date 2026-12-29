@@ -1,0 +1,41 @@
+{
+  "adapter": "Receiver",
+  "id": "1D57:A001",
+  "name": "EWEADN G2",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:1D57:A001",
+        "name": "EWEADN G2",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "sizes": [
+          [0,5,5]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 5,
+            "timeout": 1400,
+            "accept": [
+              [0,0,17,17,255],
+              [0,3,1,1,255],
+              [0,4,1,100,255]
+            ],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4]
+          }
+        ],
+        "listen": true,
+        "wired": false
+      }
+    ]
+  }
+}

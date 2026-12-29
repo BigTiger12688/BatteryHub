@@ -1,0 +1,75 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1D41",
+  "name": "ROG Delta II KJP",
+  "config": {
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "rog:1d41:hs",
+        "name": "ROG Delta II KJP",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [204,18,7],
+            "min": 8,
+            "timeout": 900,
+            "accept": [
+              [0,0,204,204,255],
+              [0,1,18,18,255],
+              [0,2,7,7,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,6,1,100,255]
+            ],
+            "reject": [
+              [0,5,255,255,255],
+              [0,6,170,170,255]
+            ],
+            "optional": false,
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [204,18,8],
+            "min": 8,
+            "timeout": 900,
+            "accept": [
+              [0,0,204,204,255],
+              [0,1,18,18,255],
+              [0,2,8,8,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,0,2,255]
+            ],
+            "reject": [
+              [0,5,255,255,255],
+              [0,6,170,170,255]
+            ],
+            "optional": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [1,5,1,1,255]
+            ]
+          }
+        ],
+        "grace": 0,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "interface": 3,
+        "wired": false,
+        "buds": false
+      }
+    ]
+  }
+}

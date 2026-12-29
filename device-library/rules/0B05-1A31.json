@@ -1,0 +1,42 @@
+{
+  "adapter": "Receiver",
+  "id": "0B05:1A31",
+  "name": "ROG Delta S Wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:0B05:1A31",
+        "name": "ROG Delta S Wireless",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [1],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,18,7],
+            "min": 6,
+            "timeout": 900,
+            "accept": [
+              [0,0,18,18,255],
+              [0,1,7,7,255],
+              [0,5,1,100,255]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "adapter": "Receiver",
+  "id": "379A:A001",
+  "name": "Bytech 916 Keyboard",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:379A:A001",
+        "name": "Bytech 916 Keyboard",
+        "kind": "keyboard",
+        "page": null,
+        "usages": [1,2],
+        "sizes": [
+          [2,520,520],
+          [0,1,1024]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,135,0,0,1,0,2],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,9,9,255],
+              [0,1,135,135,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,1,1,255],
+              [0,5,0,0,255],
+              [0,6,2,2,255],
+              [0,8,1,100,255]
+            ],
+            "delay": 25,
+            "size": 520,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,16,16,240]
+            ]
+          }
+        ],
+        "wired": true,
+        "minPage": 65280,
+        "descriptor": [9,1,0],
+        "pages": [65280,65282],
+        "productName": true
+      },
+      {
+        "key": "hid:379A:A001",
+        "name": "Bytech 916 Keyboard",
+        "kind": "keyboard",
+        "page": null,
+        "usages": [1,2],
+        "sizes": [
+          [2,520,520],
+          [0,1,1024]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [6,135,0,0,1,0,2],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,135,135,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,1,1,255],
+              [0,5,0,0,255],
+              [0,6,2,2,255],
+              [0,8,1,100,255]
+            ],
+            "delay": 25,
+            "size": 520,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,16,16,240]
+            ]
+          }
+        ],
+        "wired": true,
+        "minPage": 65280,
+        "descriptor": [6,1,0],
+        "pages": [65280,65282],
+        "productName": true,
+        "fallback": true
+      }
+    ]
+  }
+}

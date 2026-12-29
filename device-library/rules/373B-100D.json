@@ -1,0 +1,47 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:100D",
+  "name": "MADLIONS MAD G",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:100F",
+        "name": "MADLIONS MAD G",
+        "kind": "mouse",
+        "page": 65296,
+        "usages": [1],
+        "sizes": [
+          [2,9,65],
+          [0,11,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,130],
+            "min": 10,
+            "timeout": 700,
+            "accept": [
+              [0,0,130,130,255],
+              [0,8,1,100,127],
+              [0,9,1,255,255]
+            ],
+            "fillFeature": 0,
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "mask": 127,
+            "charging": [
+              [0,8,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "descriptor": [0,11,0]
+      }
+    ]
+  }
+}

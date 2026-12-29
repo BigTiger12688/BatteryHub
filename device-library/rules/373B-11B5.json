@@ -1,0 +1,83 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:11B5",
+  "name": "ATK A9 Ultimate NearLink",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:11B5",
+        "name": "ATK A9 Ultimate NearLink",
+        "kind": "mouse",
+        "page": 65458,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [5,0,0,26],
+            "min": 64,
+            "timeout": 550,
+            "accept": [
+              [0,0,5,5,255],
+              [0,3,26,26,255],
+              [0,8,1,100,255]
+            ],
+            "exact": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [5,64,64]
+      },
+      {
+        "key": "hid:373B:11B5",
+        "name": "ATK A9 Ultimate NearLink",
+        "kind": "mouse",
+        "page": 65458,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26],
+            "min": 64,
+            "timeout": 550,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,8,1,100,255]
+            ],
+            "exact": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [4,64,64],
+        "fallback": true
+      }
+    ]
+  }
+}

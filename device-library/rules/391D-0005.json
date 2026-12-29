@@ -1,0 +1,63 @@
+{
+  "adapter": "Receiver",
+  "id": "391D:0005",
+  "name": "VGN Siren V2",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:391D:0006",
+        "name": "VGN Siren V2",
+        "kind": "headset",
+        "page": 140,
+        "usages": [1],
+        "sizes": [
+          [0,5,65],
+          [1,64,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,11,1],
+            "min": 5,
+            "timeout": 600,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,11,11,255],
+              [0,2,1,1,255]
+            ],
+            "acceptAny": [
+              [
+                [0,4,0,9,255]
+              ],
+              [
+                [0,4,255,255,255]
+              ]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,0,9,255]
+            ],
+            "scale": 10,
+            "add": 10
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,255,255,255]
+            ],
+            "scale": 0,
+            "add": 10
+          }
+        ],
+        "wired": true,
+        "interface": 3
+      }
+    ]
+  }
+}

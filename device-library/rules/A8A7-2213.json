@@ -1,0 +1,48 @@
+{
+  "adapter": "Receiver",
+  "id": "A8A7:2213",
+  "name": "AJAZZ wireless mouse",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:A8A7:2213",
+        "name": "AJAZZ wireless mouse",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [16],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [240,48,1],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,240,240,255],
+              [0,1,48,48,255],
+              [0,2,0,1,255],
+              [0,8,1,100,255],
+              [0,9,0,1,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [240,64,64],
+        "productName": true
+      }
+    ]
+  }
+}

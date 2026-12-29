@@ -1,0 +1,47 @@
+{
+  "adapter": "Receiver",
+  "id": "0B05:1E32",
+  "name": "ROG Harpe II Ace Mini",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:0B05:1E32",
+        "name": "ROG Harpe II Ace Mini",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [3,18,7],
+            "min": 11,
+            "timeout": 500,
+            "accept": [
+              [0,0,3,3,255],
+              [0,1,18,18,255],
+              [0,2,7,7,255],
+              [0,5,1,100,255],
+              [0,10,0,2,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "charging": [
+              [0,10,1,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [3,64,64]
+      }
+    ]
+  }
+}

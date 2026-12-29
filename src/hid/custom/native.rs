@@ -347,6 +347,30 @@ fn build_rows(only: Option<&str>) -> Result<Vec<Value>> {
             if let Some(n) = &p.name {
                 row["name"] = n.clone().into()
             }
+            // Edits can supply different model names without changing the row
+            // title. Only inspect the edited config already held in memory.
+            if let Some(config) = &p.config {
+                let labels = crate::library_files::files::search_names(
+                    &json!(config),
+                    row["name"].as_str().unwrap_or_default(),
+                    row["id"].as_str().unwrap_or_default(),
+                );
+                if !labels.is_empty() {
+                    let mut all = match row["searchNames"].take() {
+                        Value::Array(labels) => labels,
+                        _ => Vec::new(),
+                    };
+                    for label in labels {
+                        if !all
+                            .iter()
+                            .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(&label)))
+                        {
+                            all.push(Value::String(label));
+                        }
+                    }
+                    row["searchNames"] = Value::Array(all);
+                }
+            }
             row["icon"] = json!(p.icon);
             row["deleted"] = p.deleted.into();
             row["edited"] = (p.name.is_some()

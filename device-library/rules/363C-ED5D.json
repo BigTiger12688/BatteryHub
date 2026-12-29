@@ -1,0 +1,82 @@
+{
+  "adapter": "Receiver",
+  "id": "363C:ED5D",
+  "name": "AJAZZ AJ139 V4 AI S Ultra",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:363C:ED5D",
+        "name": "AJAZZ AJ139 V4 AI S Ultra",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [11,20,0],
+            "min": 5,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,11,255],
+              [0,1,20,20,255],
+              [0,2,1,255,255],
+              [0,3,0,0,255],
+              [0,4,0,1,255]
+            ],
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [11,19,0],
+            "min": 21,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,11,255],
+              [0,1,19,19,255],
+              [0,2,18,255,255],
+              [0,3,0,0,255],
+              [0,17,0,1,255],
+              [0,20,0,1,255]
+            ],
+            "padOutput": true,
+            "skipIf": [
+              [0,4,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,18],
+            "when": [
+              [1,20,1,1,255],
+              [1,18,1,100,255]
+            ],
+            "charging": [
+              [1,17,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,0,0,255]
+            ],
+            "asleep": true
+          },
+          {
+            "from": [1,20],
+            "when": [
+              [1,20,0,0,255]
+            ],
+            "asleep": true
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

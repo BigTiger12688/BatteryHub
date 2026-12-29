@@ -1,0 +1,47 @@
+{
+  "adapter": "Receiver",
+  "id": "093A:821A",
+  "name": "Glorious Model I 2 Wireless",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:093A:821D",
+        "name": "Glorious Model I 2 Wireless",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "sizes": [
+          [2,64,64]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [3,8,250,20],
+            "min": 5,
+            "timeout": 600,
+            "accept": [
+              [0,0,3,3,255],
+              [0,1,8,8,255],
+              [0,2,20,20,255],
+              [0,3,1,100,255],
+              [0,4,0,1,255]
+            ],
+            "delay": 50,
+            "size": 64,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "charging": [
+              [0,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

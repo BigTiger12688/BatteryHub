@@ -1,0 +1,78 @@
+{
+  "adapter": "Receiver",
+  "id": "0B05:18D6",
+  "name": "ASUS ROG Strix Go 2.4",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:0B05:18D6",
+        "name": "ASUS ROG Strix Go 2.4",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [1],
+        "sizes": [
+          [2,64,64]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [255,8,0,253,4,18,241,3,82,1],
+            "min": 23,
+            "timeout": 600,
+            "accept": [
+              [0,0,255,255,255],
+              [0,1,27,27,255],
+              [0,2,5,5,255],
+              [0,3,254,254,255],
+              [0,4,18,18,255],
+              [0,8,1,1,255]
+            ],
+            "delay": 35,
+            "size": 64,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "scale": 0,
+            "chargeAlways": true,
+            "voltage": [0,12,11],
+            "voltageRange": [3000,4500],
+            "requireMv": true,
+            "when": [
+              [0,10,1,4,255]
+            ],
+            "mvSteps": [
+              [3000,25],
+              [3971,50],
+              [4061,75],
+              [4111,100]
+            ]
+          },
+          {
+            "from": [0,11],
+            "scale": 0,
+            "chargeAlways": false,
+            "voltage": [0,12,11],
+            "voltageRange": [3000,4500],
+            "requireMv": true,
+            "when": [
+              [0,10,5,5,255]
+            ],
+            "mvSteps": [
+              [3000,25],
+              [3671,50],
+              [3761,75],
+              [3931,100]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "detail": "Estimated from receiver telemetry"
+      }
+    ]
+  }
+}

@@ -858,6 +858,17 @@ mod tests {
         }
     }
     #[test]
+    fn keyboard_vendor_page_does_not_imply_a_mouse_query_channel() {
+        // A shared VID and a 32-byte report do not establish an F7 or duplex mouse endpoint.
+        for pid in [0x1020, 0x3020] {
+            let (status, _) = request_match(0x3151, pid, &[iface(2, 0xff00, 0x000e, (32, 32, 0))]);
+            assert!(
+                matches!(status, "needs-capture" | "needs-review" | "layout-mismatch"),
+                "3151:{pid:04X} {status}"
+            );
+        }
+    }
+    #[test]
     fn numeric_hid_flows_and_legacy_endpoints_share_the_same_id() {
         // Raigor's battery collection alone cannot prove mouse vs keyboard.
         assert_eq!(request_kind(0x32c2, 0x0018), None);

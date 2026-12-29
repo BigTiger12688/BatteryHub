@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:19F8",
+  "name": "ROG Strix Scope NX Wireless Deluxe",
+  "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Strix Scope NX Wireless Deluxe",
+          "kind": "keyboard",
+          "canonical": "19F8",
+          "report": 0,
+          "interface": 1,
+          "scale": 1,
+          "template": "OmniKeyboard0_6x1",
+          "suffix": "kb",
+          "minPercent": 1,
+          "via": "2.4 GHz",
+          "collectionPath": "",
+          "stripReport": false
+        }
+      ]
+    },
+    "icon": "keyboard",
+    "reports": [
+      "OmniKeyboard0_6x1"
+    ]
+  },
+  "templates": {
+    "OmniKeyboard0_6x1": {
+      "collection": "FF00:0001",
+      "request": [0,18,1],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [0,18],
+            [1,1]
+          ],
+          "charging": [
+            [8,1]
+          ],
+          "percent": 5,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

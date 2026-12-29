@@ -1,0 +1,42 @@
+{
+  "adapter": "Receiver",
+  "id": "38C4:C750",
+  "name": "SAVAGE SG5 Ultra Dock",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:38C4:C750",
+        "name": "SAVAGE SG5 Ultra Dock",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [1],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,139,0,0,0,0,0,0,116],
+            "min": 64,
+            "timeout": 600,
+            "accept": [
+              [0,0,139,139,255],
+              [0,1,1,100,255]
+            ],
+            "stripId": 0,
+            "exact": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

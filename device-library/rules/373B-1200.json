@@ -1,0 +1,56 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:1200",
+  "name": "ATK YOGO 75",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:373B:1200",
+        "name": "ATK YOGO 75",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "steps": [
+          {
+            "op": "send",
+            "request": [0,170,16,0,0,0,1],
+            "min": 0,
+            "timeout": 600,
+            "accept": [],
+            "padOutput": true,
+            "delay": 50
+          },
+          {
+            "op": "output",
+            "request": [0,170,48,0,0,0,2],
+            "min": 10,
+            "timeout": 1500,
+            "accept": [
+              [0,0,170,170,255],
+              [0,2,0,254,255],
+              [0,5,2,2,255],
+              [0,6,0,0,255],
+              [0,8,1,100,255]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,8],
+            "charging": [
+              [1,9,2,2,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

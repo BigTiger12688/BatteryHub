@@ -1,0 +1,66 @@
+{
+  "adapter": "Receiver",
+  "id": "24AE:186B",
+  "name": "Rapoo VT7ULTRA NL",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:24AE:186B",
+        "name": "Rapoo VT7ULTRA NL",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [14],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [186,165,170],
+            "min": 4,
+            "timeout": 600,
+            "accept": [],
+            "acceptAny": [
+              [
+                [0,0,186,186,255],
+                [0,1,1,1,255],
+                [0,2,1,2,255],
+                [0,3,1,100,255]
+              ],
+              [
+                [0,0,187,187,255],
+                [0,5,1,2,255],
+                [0,6,1,100,255]
+              ]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "charging": [
+              [0,2,2,2,255]
+            ],
+            "when": [
+              [0,0,186,186,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "charging": [
+              [0,5,2,2,255]
+            ],
+            "when": [
+              [0,0,187,187,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [186,64,64]
+      }
+    ]
+  }
+}

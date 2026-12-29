@@ -1,0 +1,113 @@
+{
+  "adapter": "Vendor",
+  "id": "1B1C:2A12",
+  "name": "Corsair Void MAX Wireless v2",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "corsair:2a12:",
+        "name": "Corsair Void MAX Wireless v2",
+        "kind": "headset",
+        "page": 65346,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "property",
+            "request": [0,2,8,2,54],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,15],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": false,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,18],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,16],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,0],
+            "word": true,
+            "add": 5,
+            "divide": 10,
+            "charging": [
+              [3,0,1,1,255],
+              [3,1,0,0,255],
+              [3,2,0,0,255],
+              [3,3,0,0,255]
+            ],
+            "full": [
+              [3,0,3,3,255],
+              [3,1,0,0,255],
+              [3,2,0,0,255],
+              [3,3,0,0,255]
+            ]
+          }
+        ],
+        "minPage": 65280,
+        "sizes": [],
+        "grace": 0,
+        "bus": {
+          "base": 8,
+          "slotMask": 254,
+          "fallback": 2,
+          "address": 2,
+          "header": [2,0],
+          "numberedSize": 64,
+          "identityStep": 2,
+          "levelStep": 1,
+          "range": [1,1000],
+          "rootVia": "USB / Bluetooth",
+          "models": [
+            [
+              0,
+              "Corsair Void MAX Wireless v2",
+              "headset"
+            ],
+            [
+              10770,
+              "Corsair Void MAX Wireless v2",
+              "headset"
+            ]
+          ],
+          "category": [
+            10,
+            "headset",
+            "Corsair Void MAX Wireless v2"
+          ],
+          "scanStep": 0,
+          "maskAt": 0
+        },
+        "fullSignal": true,
+        "wired": false,
+        "interface": 3,
+        "equalIo": [64,65]
+      }
+    ]
+  }
+}

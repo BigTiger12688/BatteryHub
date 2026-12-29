@@ -1,0 +1,49 @@
+{
+  "adapter": "Receiver",
+  "id": "2F68:8041",
+  "name": "DURGOD K330W",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:2F68:8041",
+        "name": "DURGOD K330W",
+        "kind": "keyboard",
+        "page": 65474,
+        "usages": [2],
+        "sizes": [
+          [0,65,65]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 64,
+            "timeout": 650,
+            "accept": [
+              [0,0,131,131,255],
+              [0,1,7,7,255],
+              [0,2,227,227,255],
+              [0,3,0,0,239],
+              [0,4,193,193,255],
+              [0,5,1,1,255],
+              [0,6,0,0,255],
+              [0,7,1,1,255],
+              [0,8,1,100,255]
+            ],
+            "stripId": 0,
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8]
+          }
+        ],
+        "listen": true,
+        "wired": false,
+        "listenMs": 2400
+      }
+    ]
+  }
+}

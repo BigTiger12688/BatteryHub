@@ -725,6 +725,31 @@ mod tests {
         )
     }
     #[test]
+    fn packed_mouse_channels_keep_usb_routes_and_reject_wrong_status_frames() {
+        let fallback = engine::BASE.configs.load("3434:*").unwrap();
+        for pid in [
+            0xd024, 0xd049, 0xd050, 0xd051, 0xd052, 0xd053, 0xd054, 0xd055, 0xd056, 0xd060,
+        ] {
+            let key = format!("3434:{pid:04X}");
+            let exact = engine::BASE.configs.load(&key).unwrap();
+            assert!(exact.endpoints.starts_with(&fallback.endpoints));
+            let status = ep(pid, 0xffc1);
+            assert!(status.matches(4, (0xffc1, 1), (64, 64, 0)));
+            assert!(!status.matches(4, (0xffc1, 1), (20, 64, 0)));
+            let mut r = [0; 64];
+            r[..2].copy_from_slice(&[180, 6]);
+            r[20] = 0x80 | 53;
+            let d = run(pid, 0xffc1, |q, _| {
+                assert_eq!(q, [179, 6]);
+                Some(r.to_vec())
+            })
+            .unwrap();
+            assert_eq!((d.percent, d.charging), (53, true), "{key}");
+            r[20] = 255;
+            assert!(run(pid, 0xffc1, |_, _| Some(r.to_vec())).is_none());
+        }
+    }
+    #[test]
     fn late_reply_can_cancel_a_resend_without_extending_the_deadline() {
         for ms in [1, 50, 400, 1500, 5000] {
             let mut heard = 0;

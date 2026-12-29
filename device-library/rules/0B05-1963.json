@@ -1,0 +1,67 @@
+{
+  "adapter": "Receiver",
+  "id": "0B05:1963",
+  "name": "ASUS TUF Gaming H3 Wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:0B05:1963",
+        "name": "ASUS TUF Gaming H3 Wireless",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [1],
+        "sizes": [
+          [2,64,64]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [255,7,0,253,4,12,241,2,1],
+            "min": 13,
+            "timeout": 600,
+            "accept": [
+              [0,0,255,255,255],
+              [0,1,18,18,255],
+              [0,2,5,5,255],
+              [0,3,254,254,255],
+              [0,4,12,12,255]
+            ],
+            "delay": 50,
+            "acceptAny": [
+              [
+                [0,9,3,3,255]
+              ],
+              [
+                [0,9,5,5,255]
+              ]
+            ],
+            "size": 64,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "scale": 0,
+            "voltage": [0,12,11],
+            "voltageRange": [3332,4500],
+            "requireMv": true,
+            "mvSteps": [
+              [3332,25],
+              [3637,50],
+              [3778,75],
+              [3937,100]
+            ],
+            "charging": [
+              [0,9,5,5,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "detail": "Estimated from receiver telemetry"
+      }
+    ]
+  }
+}

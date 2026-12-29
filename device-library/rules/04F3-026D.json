@@ -1,0 +1,51 @@
+{
+  "adapter": "Receiver",
+  "id": "04F3:026D",
+  "name": "EWEADN X23 Pro",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:04F3:026D",
+        "name": "EWEADN X23 Pro",
+        "kind": "mouse",
+        "page": 10,
+        "usages": [0],
+        "sizes": [
+          [0,32,32]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 6,
+            "timeout": 2300,
+            "accept": [
+              [0,0,4,4,255],
+              [0,1,1,1,255],
+              [0,2,1,1,255],
+              [0,3,2,2,255],
+              [0,4,1,100,255],
+              [0,5,0,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "full": [
+              [0,4,100,100,255],
+              [0,5,2,2,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "listen": true,
+        "wired": false,
+        "fullSignal": true
+      }
+    ]
+  }
+}

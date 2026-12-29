@@ -466,7 +466,13 @@ mod tests {
             88
         );
         let snapshot = super::super::engine::snapshot();
-        assert_eq!(snapshot.shared.len(), 237);
+        assert_eq!(snapshot.shared.len(), 245);
+        for pid in [
+            0x12af, 0x1325, 0x1326, 0x135a, 0x1372, 0x1376, 0x137e, 0x1385,
+        ] {
+            let key = format!("373B:{pid:04X}");
+            assert_eq!(snapshot.shared[&key], "BitMouse");
+        }
         for id in ["374A:A281", "374A:A334"] {
             assert_eq!(snapshot.shared[id], "Rongyuan");
             let slots = engine::report_by_id(id, "Slots").unwrap();

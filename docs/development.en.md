@@ -142,11 +142,11 @@ To use the optional HeadsetControl helper, set `BATTERYHUB_HEADSETCONTROL` to th
 
 ### Device dependencies
 
-A “driver” in the [device library](../device-library/rules) usually means protocol code inside BatteryHub. This review covered 2,161 rule files, including 27 Windows rules with 33 system flows and all 11 values of `config.flows[].system.transport`. A rule may cover several models or flows. The table lists dependencies. The [device request audit](audits/wdbm-issues-20261229/README.md) lists model names, protocol references and replay results.
+A “driver” in the [device library](../device-library/rules) usually means protocol code inside BatteryHub. This review covered 2,960 rule files, including 27 Windows rules with 33 system flows and all 11 values of `config.flows[].system.transport`. A rule may cover several models or flows. The table lists dependencies. The [device request audit](audits/wdbm-issues-20261229/README.md) lists model names, protocol references and replay results. See the [interface and search audit](audits/device-coverage-20261229/README.md) for hardware IDs, brand references and packet replay instructions.
 
 | Reading path | Requirements and checks |
 | --- | --- |
-| [HID and receivers](../src/hid/README.en.md) | The other 2,134 rules include vendor protocols and model mappings. Check the [Windows HID interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports), receiver, VID/PID and firmware. Some Keychron keyboards need firmware that answers battery queries. VGN rules read device reports directly. |
+| [HID and receivers](../src/hid/README.en.md) | The other 2,933 rules include vendor protocols and model mappings. Check the [Windows HID interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports), receiver, VID/PID and firmware. Some Keychron keyboards need firmware that answers battery queries. VGN rules read device reports directly. |
 | [`hidUsage`, `batteryClass`](../src/windows_devices/generic.rs) | Windows HID battery fields or the system battery class. The battery class rule only matches QCY H3 Pro (3654:4A55). |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows Bluetooth properties and [matching broadcasts](../src/windows_devices/earbuds.rs). Pair first and check for a percentage in Windows. |
 | [`rfcomm`](../src/windows_devices/rfcomm.rs) | Supported Galaxy Buds, Huawei, Motorola, Nothing, Sony, Soundcore, Marshall and beyerdynamic models need an authenticated Bluetooth Classic connection and matching services. Marshall also reads BLE battery data. [Windows Bluetooth sockets](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket) need no AAP bridge. |

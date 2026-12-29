@@ -1,0 +1,55 @@
+{
+  "adapter": "Keyboard",
+  "id": "36B0:3025",
+  "name": "WOB Zen65 RGB",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:36B0:3025",
+        "name": "WOB Zen65 RGB",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,48,0,0,24],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,48,48,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,7,85,85,255],
+              [0,8,0,100,255],
+              [0,9,0,1,255]
+            ],
+            "stripId": 0,
+            "acceptAny": [
+              [
+                [0,8,1,100,255]
+              ],
+              [
+                [0,9,1,1,255]
+              ]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "equalIo": [33,65]
+      }
+    ]
+  }
+}

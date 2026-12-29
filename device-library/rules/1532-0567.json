@@ -1,0 +1,57 @@
+{
+  "adapter": "Vendor",
+  "id": "1532:0567",
+  "name": "Razer Kraken V4 Pro",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "razer:0567",
+        "name": "Razer Kraken V4 Pro",
+        "kind": "headset",
+        "page": 65300,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,0,96,0,0,0,4,0,0,0,33,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,71,0],
+            "min": 64,
+            "timeout": 650,
+            "accept": [
+              [0,0,2,2,255],
+              [0,8,0,0,127],
+              [0,9,0,0,127],
+              [0,10,33,33,255],
+              [0,11,1,2,255],
+              [0,12,1,48,255],
+              [0,13,1,100,255]
+            ],
+            "sequence": [2,96,31],
+            "requestXor": [0,62,62],
+            "sum": [1,62,62],
+            "xor": true,
+            "optional": false,
+            "maskedEcho": [2,2,31],
+            "xorReportIdOptional": true,
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13]
+          }
+        ],
+        "interface": null,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 360,
+        "wired": true,
+        "interval": 300,
+        "minInterval": 300,
+        "cableCharge": false
+      }
+    ]
+  }
+}

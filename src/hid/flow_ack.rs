@@ -109,6 +109,44 @@ impl Stream {
 mod tests {
     use super::*;
     #[test]
+    fn split_replies_accept_one_inner_report_id_and_reject_bad_frames() {
+        for id in ["373B:1242", "373B:124B", "373B:1255"] {
+            let config = engine::BASE.configs.load(id).unwrap();
+            let f = &config.flows[0];
+            let stream = f.stream.as_ref().unwrap();
+            let mut packet = Vec::new();
+            for (index, s) in f.steps.iter().enumerate() {
+                let q = &s.request;
+                let len = usize::from(q[4] & 127);
+                assert_eq!(q[3] & 127, (index + 1) as u8);
+                assert_eq!(q[2] & 127, 5);
+                assert_eq!(q[5 + len], sum(&q[1..5 + len]));
+                let ack = stream.ack(q).unwrap();
+                assert_eq!(ack[4] & 127, 0);
+                assert_eq!(ack[5], sum(&ack[1..5]));
+                packet.extend_from_slice(&q[5..5 + len]);
+            }
+            assert_eq!(packet, config.flows[1].steps[0].request);
+            for extra in [0, 1] {
+                let mut state = State::default();
+                let mut r = [0; 20];
+                r[..6].copy_from_slice(&[9, 102, 5, 1, 14, 9]);
+                r[5 + extra..13 + extra].copy_from_slice(&[135, 0, 0, 1, 0, 2, 81, 16]);
+                r[19] = sum(&r[1..19]);
+                r[19] ^= 1;
+                assert!(stream.feed(&mut state, &r).is_none());
+                assert!(state.data.is_none());
+                r[19] ^= 1;
+                assert!(stream.feed(&mut state, &r).is_some());
+                let mut replies = vec![vec![]; 4];
+                replies.push(state.data.unwrap());
+                let d = f.decode_samples(&replies).unwrap();
+                assert_eq!((d.percent, d.charging), (81, true));
+            }
+        }
+    }
+
+    #[test]
     fn checksum_and_ack_prefer_solicited_reply() {
         let cfg = engine::config("372E:106C");
         let f = &cfg.flows[0];

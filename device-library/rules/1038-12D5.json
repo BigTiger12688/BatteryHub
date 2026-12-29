@@ -1,0 +1,59 @@
+{
+  "adapter": "Vendor",
+  "id": "1038:12D5",
+  "name": "SteelSeries Arctis 7P",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "steelseries:12d5",
+        "name": "SteelSeries Arctis 7P",
+        "kind": "headset",
+        "page": 65347,
+        "usages": [514],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,18],
+            "min": 4,
+            "timeout": 800,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,18,18,255]
+            ],
+            "padOutput": true,
+            "acceptAny": [
+              [
+                [0,2,1,1,255]
+              ],
+              [
+                [0,3,0,100,255]
+              ]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,2,1,1,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,3]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,4,65],
+          [1,2,65]
+        ]
+      }
+    ]
+  }
+}

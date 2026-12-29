@@ -1,0 +1,43 @@
+{
+  "adapter": "Receiver",
+  "id": "39A5:3D21",
+  "name": "Misiom Aries Pro",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:39A5:3D21",
+        "name": "Misiom Aries Pro",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,112],
+            "min": 64,
+            "timeout": 900,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,112,112,255],
+              [0,2,1,100,255]
+            ],
+            "exact": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2]
+          }
+        ],
+        "wired": false,
+        "descriptor": [85,64,64]
+      }
+    ]
+  }
+}

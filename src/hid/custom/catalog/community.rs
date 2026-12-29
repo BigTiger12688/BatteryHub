@@ -222,7 +222,16 @@ pub(super) fn merge(supplied: Details, files: Files) -> Details {
     let mut result = supplied.clone();
     let snapshot = Arc::make_mut(&mut result.snapshot);
     let models = Arc::make_mut(&mut result.models);
-    for entry in files.values() {
+    let names = Arc::make_mut(&mut result.search_names);
+    for (id, entry) in &files {
+        // A private replacement may use the same ID for a different product.
+        let labels =
+            crate::library_files::files::search_names(&json!(entry.config()), &entry.file.name, id);
+        if labels.is_empty() {
+            names.remove(id);
+        } else {
+            names.insert(id.clone(), labels);
+        }
         entry.attach(snapshot, models);
     }
     result.local = Some(Arc::new(Layer { supplied, files }));

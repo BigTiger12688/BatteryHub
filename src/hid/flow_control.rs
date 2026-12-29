@@ -120,27 +120,24 @@ impl Stream {
             .extend_from_slice(raw.get(start..start + usize::from(*raw.get(n as usize)?))?);
         if let Some([tag, key]) = &p.text {
             let s = String::from_utf8_lossy(&self.data);
-            if !s.contains(tag) {
+            // One read can include several status records. Never combine a
+            // new percentage with another record's charging flag, or search
+            // backwards past a newer partial or invalid reading.
+            let row = s.rsplit_once(tag)?.1.split('}').next()?;
+            let (before, after) = row.rsplit_once(key)?;
+            let (value, tail) = after.split_once('"')?;
+            if value.len() > 4 || !value.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            return s
-                .split(key)
-                .skip(1)
-                .filter_map(|part| {
-                    let value = part.split_once('"')?.0;
-                    if value.len() > 4 || !value.bytes().all(|b| b.is_ascii_digit()) {
-                        return None;
-                    }
-                    let mut r = vec![value.parse::<u8>().ok()?];
-                    if let Some(key) = &p.charging_key
-                        && let Some((_, suffix)) = s.rsplit_once(key)
-                        && let Some((state @ ("0" | "1"), _)) = suffix.split_once('"')
-                    {
-                        r.push(u8::from(state == "1"));
-                    }
-                    accept(&r).then_some(r)
-                })
-                .last();
+            let mut r = vec![value.parse::<u8>().ok()?];
+            let fields = if before.contains(key) { tail } else { row };
+            if let Some(charging) = &p.charging_key
+                && let Some((_, suffix)) = fields.rsplit_once(charging)
+                && let Some((state @ ("0" | "1"), _)) = suffix.split_once('"')
+            {
+                r.push(u8::from(state == "1"));
+            }
+            return accept(&r).then_some(r);
         }
         let [head, pos, extra] = p.frame?;
         let pos = pos as usize;
@@ -334,6 +331,7 @@ fn read_with_input(
                 }
                 previous = Some(raw.clone());
             }
+            let previous_len = stream.data.len();
             if let Some(v) = stream.feed(pipe, &raw, accept) {
                 // Stealth 600 sends charging in a later fragment. Keep
                 // the level if that optional field never arrives.
@@ -341,6 +339,9 @@ fn read_with_input(
                     return Some(v);
                 }
                 result = Some(v);
+            } else if pipe.text.is_some() && stream.data.len() > previous_len {
+                // The accumulated text no longer identifies a complete level.
+                result = None;
             }
         }
         result
@@ -451,6 +452,34 @@ mod tests {
         assert_eq!(state.empty_polls, 0);
     }
 
+    #[test]
+    fn level_and_power_must_come_from_the_same_status_record() {
+        for id in [
+            "10F5:2232",
+            "10F5:229B",
+            "10F5:229E",
+            "10F5:2283",
+            "10F5:2285",
+            "10F5:2287",
+        ] {
+            let cfg = engine::config(id);
+            let s = cfg.flows[0].steps.last().unwrap();
+            let mut stream = Stream::default();
+            let mut feed = |bytes: &[u8]| {
+                let mut raw = vec![7, bytes.len() as u8, 0];
+                raw.extend(bytes);
+                stream.feed(s.pipe.as_ref().unwrap(), &raw, &|r| s.accepts(r))
+            };
+            assert_eq!(feed(br#""240":"91","250":"1"}"GSI":{"240":"4"#), None);
+            assert_eq!(feed(br#"8","#), Some(vec![48]));
+            assert_eq!(feed(br#""250":"1"}"#), Some(vec![48, 1]));
+            assert_eq!(feed(br#""GSI":{"240":"6"#), None);
+            assert_eq!(feed(br#"1"}"#), Some(vec![61]));
+            assert_eq!(feed(br#""BT":{"240":"99","250":"1"}"#), Some(vec![61]));
+            assert_eq!(feed(br#""GSI":{"250":"0","240":"54"}"#), Some(vec![54, 0]));
+            assert_eq!(feed(br#""GSI":{"240":"102"}"#), None);
+        }
+    }
     #[test]
     fn stealth_600_retains_level_while_waiting_for_optional_power_fragment() {
         let cfg = engine::config("10F5:2232");

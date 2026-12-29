@@ -1,0 +1,60 @@
+{
+  "adapter": "Receiver",
+  "id": "37B0:0001",
+  "name": "LAMZU Aurora 8K Receiver",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:37B0:0001",
+        "name": "LAMZU Aurora 8K Receiver",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [0],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,2,2,0,131],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,3,2,2,255],
+              [0,4,0,0,255],
+              [0,5,131,131,255]
+            ],
+            "delay": 200,
+            "stripId": 0,
+            "size": 65,
+            "fillFeature": 0,
+            "attempts": 3,
+            "sendOnce": true,
+            "lengthCheck": [3,6]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,0,162,162,255]
+            ],
+            "offline": true
+          },
+          {
+            "from": [0,7],
+            "when": [
+              [0,0,161,161,255],
+              [0,7,1,100,255]
+            ],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

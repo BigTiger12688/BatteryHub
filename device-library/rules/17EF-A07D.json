@@ -1,0 +1,42 @@
+{
+  "adapter": "Receiver",
+  "id": "17EF:A07D",
+  "name": "Lenovo Wireless VoIP Headset",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:17EF:A07D",
+        "name": "Lenovo Wireless VoIP Headset",
+        "kind": "headset",
+        "page": 65287,
+        "usages": [546],
+        "sizes": [
+          [0,8,128],
+          [2,61,61]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [36,1],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,0,39,39,255],
+              [0,1,1,1,255],
+              [0,2,0,0,255],
+              [0,7,1,100,255]
+            ],
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

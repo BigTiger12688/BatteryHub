@@ -1,0 +1,49 @@
+{
+  "adapter": "Receiver",
+  "id": "41E4:2201",
+  "name": "MCHOSE BY Keyboard",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:41E4:2201",
+        "name": "MCHOSE BY Keyboard",
+        "kind": "keyboard",
+        "page": 65280,
+        "usages": [2],
+        "sizes": [
+          [0,20,20],
+          [1,20,20]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [19,74,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,94],
+            "min": 20,
+            "timeout": 600,
+            "accept": [
+              [0,0,19,19,255],
+              [0,1,74,74,255],
+              [0,2,1,1,255],
+              [0,3,0,0,255],
+              [0,4,2,2,255],
+              [0,5,1,100,255]
+            ],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "charging": [
+              [0,6,16,240,240]
+            ]
+          }
+        ],
+        "wired": false,
+        "descriptor": [19,20,20],
+        "productName": true
+      }
+    ]
+  }
+}

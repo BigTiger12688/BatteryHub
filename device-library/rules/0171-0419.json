@@ -1,0 +1,44 @@
+{
+  "adapter": "Controller",
+  "id": "0171:0419",
+  "name": "Amazon Luna Controller",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "hid:0171:0419",
+        "name": "Amazon Luna Controller",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [5],
+        "sizes": [
+          [0,2,65]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 1400,
+            "accept": [
+              [0,0,4,4,255],
+              [0,1,1,255,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "scale": 100,
+            "add": 127,
+            "divide": 255
+          }
+        ],
+        "listen": true,
+        "wired": false,
+        "bluetooth": true,
+        "path": true
+      }
+    ]
+  }
+}

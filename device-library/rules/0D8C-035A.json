@@ -1,0 +1,128 @@
+{
+  "adapter": "Receiver",
+  "id": "0D8C:035A",
+  "name": "picun G2 Pro",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:0D8C:035A",
+        "name": "picun G2 Pro",
+        "kind": "headset",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [0,64,65],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 4,
+            "timeout": 900,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255]
+            ],
+            "acceptAny": [
+              [
+                [0,3,2,3,255],
+                [0,2,1,100,255]
+              ],
+              [
+                [0,3,4,4,255]
+              ]
+            ],
+            "padOutput": true,
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "when": [
+              [0,3,4,4,255]
+            ],
+            "scale": 0,
+            "add": 100,
+            "full": [
+              [0,3,4,4,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,3,2,3,255],
+              [0,2,1,100,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "fullSignal": true
+      },
+      {
+        "key": "hid:0D8C:035A",
+        "name": "picun G2 Pro",
+        "kind": "headset",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [0,64,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,101,1],
+            "min": 4,
+            "timeout": 900,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255]
+            ],
+            "acceptAny": [
+              [
+                [0,3,2,3,255],
+                [0,2,1,100,255]
+              ],
+              [
+                [0,3,4,4,255]
+              ]
+            ],
+            "padOutput": true,
+            "stripId": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "when": [
+              [0,3,4,4,255]
+            ],
+            "scale": 0,
+            "add": 100,
+            "full": [
+              [0,3,4,4,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,3,2,3,255],
+              [0,2,1,100,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "fullSignal": true
+      }
+    ]
+  }
+}

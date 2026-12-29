@@ -1,0 +1,88 @@
+{
+  "adapter": "Receiver",
+  "id": "363C:FD05",
+  "name": "AUSDOM G03 MAX",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:363C:FD06",
+        "name": "AUSDOM G03 MAX",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [11,19,0],
+            "min": 21,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,11,255],
+              [0,1,19,19,255],
+              [0,2,18,255,255],
+              [0,3,0,0,255],
+              [0,17,0,1,255],
+              [0,20,0,1,255],
+              [0,18,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "when": [],
+            "charging": [
+              [0,17,1,1,255]
+            ]
+          }
+        ],
+        "wired": true
+      },
+      {
+        "key": "hid:363C:FD06",
+        "name": "AUSDOM G03 MAX",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,256,256]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [11,19,0],
+            "min": 21,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,11,255],
+              [0,1,19,19,255],
+              [0,2,18,255,255],
+              [0,3,0,0,255],
+              [0,17,0,1,255],
+              [0,20,0,1,255],
+              [0,18,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "when": [],
+            "charging": [
+              [0,17,1,1,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

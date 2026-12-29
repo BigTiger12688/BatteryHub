@@ -1,0 +1,45 @@
+{
+  "adapter": "SoundPad",
+  "id": "20BC:5173",
+  "name": "BEITONG KP70C",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "beitong:5174",
+        "name": "BEITONG KP70C",
+        "kind": "gamepad",
+        "page": 255,
+        "usages": [3],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,21],
+            "min": 5,
+            "timeout": 900,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,21,21,255]
+            ],
+            "nonzeroFrom": 2,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,4,1,1,15]
+            ]
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
+  }
+}

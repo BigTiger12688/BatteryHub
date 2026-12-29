@@ -1,0 +1,53 @@
+{
+  "adapter": "Vendor",
+  "id": "1038:12C4",
+  "name": "SteelSeries Arctis 9",
+  "config": {
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:12c4",
+        "name": "SteelSeries Arctis 9",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,32],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,1,1,255],
+              [0,3,100,154,255],
+              [0,4,0,1,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "scale": 100,
+            "add": -10000,
+            "divide": 54,
+            "clamp": true,
+            "charging": [
+              [0,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 0,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,5,65],
+          [1,2,65]
+        ],
+        "minPage": 65280
+      }
+    ]
+  }
+}

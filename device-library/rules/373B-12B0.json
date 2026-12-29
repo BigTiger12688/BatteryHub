@@ -1,0 +1,53 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:12B0",
+  "name": "ATK Z1 Ultimate 2.0 +",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:373B:12B0",
+        "name": "ATK Z1 Ultimate 2.0 +",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "interface": 1,
+        "sizes": [
+          [0,17,17],
+          [1,17,17]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 500,
+            "exact": true,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255],
+              [0,5,1,255,255],
+              [0,6,1,100,255],
+              [0,7,0,1,255]
+            ],
+            "sum": [0,17,1109]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,7,1,1,255]
+            ],
+            "voltage": [0,8,9],
+            "voltageRange": [2500,4600]
+          }
+        ],
+        "wired": false,
+        "descriptor": [8,17,17],
+        "via": "2.4 GHz / USB"
+      }
+    ]
+  }
+}

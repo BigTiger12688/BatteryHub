@@ -1,0 +1,80 @@
+{
+  "adapter": "Receiver",
+  "id": "3554:F527",
+  "name": "Zaopin Z2 Mini / 8K Receiver",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:3554:F527",
+        "name": "Zaopin Z2 Mini / 8K Receiver",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [0,17,17],
+          [1,17,17]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,74],
+            "min": 17,
+            "timeout": 350,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,3,3,255],
+              [0,2,0,0,255],
+              [0,5,1,255,255],
+              [0,6,0,1,255]
+            ],
+            "sum": [0,17,1109],
+            "optional": true,
+            "exact": true
+          },
+          {
+            "op": "output",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 500,
+            "exact": true,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,2,2,255],
+              [0,6,1,100,255],
+              [0,7,0,1,255]
+            ],
+            "sum": [0,17,1109],
+            "skipIf": [
+              [0,6,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,6],
+            "charging": [
+              [1,7,1,1,255]
+            ],
+            "voltage": [1,8,9],
+            "voltageRange": [2500,4600]
+          },
+          {
+            "from": [0,6],
+            "when": [
+              [0,6,0,0,255]
+            ],
+            "offline": true
+          }
+        ],
+        "wired": false,
+        "descriptor": [8,17,17],
+        "interface": 1
+      }
+    ]
+  }
+}

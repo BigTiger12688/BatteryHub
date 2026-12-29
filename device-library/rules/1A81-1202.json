@@ -1,0 +1,61 @@
+{
+  "adapter": "Receiver",
+  "id": "1A81:1202",
+  "name": "iKBC W200 / W210",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:1A81:1202",
+        "name": "iKBC W200 / W210",
+        "kind": "keyboard",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [2,8,8],
+          [0,0,0],
+          [1,0,0]
+        ],
+        "steps": [
+          {
+            "op": "get",
+            "request": [6],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,7,1,127,255]
+            ],
+            "exact": true,
+            "size": 8,
+            "acceptAny": [
+              [
+                [0,0,6,6,255]
+              ],
+              [
+                [0,0,0,0,255]
+              ]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,7,1,100,255]
+            ]
+          },
+          {
+            "from": [0,7],
+            "when": [
+              [0,7,101,127,255]
+            ],
+            "scale": 0,
+            "add": 100
+          }
+        ],
+        "wired": false,
+        "interface": 1
+      }
+    ]
+  }
+}

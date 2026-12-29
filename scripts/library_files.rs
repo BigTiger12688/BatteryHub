@@ -4,6 +4,92 @@ use std::{fs, io, path::Path};
 
 pub const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 
+/// Only names attached to this product, never arbitrary protocol strings or
+/// a global receiver dictionary. This projection is not a device binding.
+pub fn search_names(config: &serde_json::Value, name: &str, id: &str) -> Vec<String> {
+    use serde_json::Value;
+    fn entries(v: &Value) -> &[Value] {
+        v.as_array().map_or(&[], Vec::as_slice)
+    }
+    let mut names = Vec::<String>::new();
+    let mut push = |v: &Value| {
+        if let Some(s) = v.as_str().map(str::trim)
+            && !s.is_empty()
+            && s.len() <= 192
+            && !s.chars().any(char::is_control)
+            && !s.eq_ignore_ascii_case(name)
+            && names.len() < 64
+            && !names.iter().any(|old| old.eq_ignore_ascii_case(s))
+        {
+            names.push(s.to_string());
+        }
+    };
+    let pid = id
+        .split_once(':')
+        .and_then(|(_, pid)| u16::from_str_radix(pid, 16).ok())
+        .map(u64::from);
+    let own = |model: &Value| model[0].as_u64().is_some_and(|n| Some(n) == pid);
+    for f in entries(&config["flows"]) {
+        push(&f["name"]);
+        push(&f["requireName"]);
+        push(&f["nameIf"][1]);
+        for pair in entries(&f["aliases"]) {
+            push(&pair[1]);
+            push(&pair[0]);
+        }
+        for model in entries(&f["models"])
+            .iter()
+            .chain(entries(&f["directory"]["entries"]))
+        {
+            push(&model[2]);
+        }
+        for models in [
+            &f["signature"]["names"],
+            &f["slotTable"]["models"],
+            &f["identityNames"],
+        ] {
+            for model in entries(models) {
+                push(&model[1]);
+            }
+        }
+        // A negotiated receiver can identify another PID. A fixed cable
+        // cannot, even though it carries the same fallback dictionary.
+        for model in entries(&f["models16"]) {
+            if !f["identify"].is_null() || own(model) {
+                push(&model[1]);
+            }
+        }
+        for model in entries(&f["bus"]["models"]) {
+            if own(model) || model[0].as_u64() == Some(0) {
+                push(&model[1]);
+            }
+        }
+    }
+    let radio = &config["radio"];
+    // Some protocols repeat the entire vendor table on each row.
+    // Only take the name at this PID. Never promote a sibling to a direct hit.
+    if let Some((_, pid)) = id.split_once(':') {
+        push(&radio["names"][pid]);
+        for endpoint in entries(&config["endpoints"]) {
+            for model in entries(&endpoint["names"]) {
+                if own(model) {
+                    push(&model[1]);
+                }
+            }
+        }
+    }
+    for x in entries(&radio["channels"])
+        .iter()
+        .chain(entries(&config["wireless"]["routes"]))
+        .chain(entries(&config["wireless"]["slots"]["parts"]))
+        .chain(entries(&config["endpoints"]))
+    {
+        push(&x["name"]);
+        push(&x["brand"]);
+    }
+    names
+}
+
 // Cargo can put both OUT_DIR and test executables under build/<crate>/<hash>/out.
 // Older toolchains use build/<crate>-<hash>/out.
 pub fn cargo_profile(dir: &Path) -> Option<&Path> {

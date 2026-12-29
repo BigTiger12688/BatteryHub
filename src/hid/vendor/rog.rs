@@ -144,6 +144,29 @@ mod tests {
         r.parse_input(&ch, &engine::BASE.wire(id, &ch.template)?, data)
     }
     #[test]
+    fn additional_keyboard_channels_respect_report_id_and_battery_range() {
+        for (id, report) in [
+            ("0B05:196B", 0),
+            ("0B05:19F8", 0),
+            ("0B05:1DA2", 0),
+            ("0B05:1D6A", 2),
+            ("0B05:1CE8", 2),
+        ] {
+            let mut r = [report, 0x12, 1, 0, 0, 0, 45, 0, 0, 1, 0, 0];
+            let start = usize::from(report == 0);
+            let device = parse(id, report, &r[start..], None).unwrap();
+            assert_eq!((device.percent, device.charging), (45, true));
+            assert!(parse(id, report, &r[start..5], None).is_none());
+            for (offset, value) in [(1, 255), (2, 7), (6, 101), (6, 0)] {
+                let mut bad = r;
+                bad[offset] = value;
+                assert!(parse(id, report, &bad[start..], None).is_none(), "{id}");
+            }
+            r[1..3].copy_from_slice(&[0xff, 0xaa]);
+            assert!(parse(id, report, &r[start..], None).is_none());
+        }
+    }
+    #[test]
     fn rog_uses_report_id_aware_offsets() {
         let mut r = [2, 0x12, 1, 0, 0, 0, 71, 0, 0, 1, 0, 0];
         let k = parse("0B05:1A85", 2, &r, None).unwrap();

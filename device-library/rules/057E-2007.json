@@ -1,0 +1,55 @@
+{
+  "adapter": "Controller",
+  "id": "057E:2007",
+  "name": "Nintendo Joy-Con (R)",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "hid:057E:2007",
+        "name": "Nintendo Joy-Con (R)",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [4,5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 13,
+            "timeout": 350,
+            "accept": [
+              [0,0,48,48,255],
+              [0,2,0,144,240]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "shift": 5,
+            "scale": 25,
+            "labels": [
+              "Empty",
+              "Critical",
+              "Low",
+              "Medium",
+              "Full"
+            ],
+            "charging": [
+              [0,2,16,16,16],
+              [0,2,0,127,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,13,65535]
+        ],
+        "path": true,
+        "productName": true,
+        "via": "Switch mode",
+        "grace": 300,
+        "listen": true
+      }
+    ]
+  }
+}

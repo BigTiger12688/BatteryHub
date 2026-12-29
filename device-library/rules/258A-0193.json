@@ -1,0 +1,54 @@
+{
+  "adapter": "Receiver",
+  "id": "258A:0193",
+  "name": "Royal Kludge S85",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:258A:0193",
+        "name": "Royal Kludge S85",
+        "kind": "keyboard",
+        "page": null,
+        "usages": [],
+        "sizes": [
+          [2,520,520]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,135,0,0,1,0,2],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,9,9,255],
+              [0,1,135,135,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,1,1,255],
+              [0,5,0,0,255],
+              [0,6,2,2,255],
+              [0,7,0,0,255],
+              [0,8,1,100,255]
+            ],
+            "attempts": 3,
+            "sendOnce": true,
+            "delay": 40,
+            "size": 520,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,16,240,240]
+            ]
+          }
+        ],
+        "wired": true,
+        "minPage": 65280
+      }
+    ]
+  }
+}

@@ -393,11 +393,15 @@ fn composite_radio_selects_only_a_bidirectional_data_id_on_the_same_collection()
         for attempt in 1..=3 {
             let mut requests = vec![];
             for (meta, id) in entries.iter().zip(order) {
-                if DuplexIds::excluded(Some(meta), report) {
+                if ReportIds::excluded(Some(meta), ReportBinding::Duplex(report)) {
                     continue;
                 }
                 opens += 1;
-                if DuplexIds::check_live(Some(meta), report, &[0x85, id, 0x81, 2, 0x91, 2]) {
+                if ReportIds::check_live(
+                    Some(meta),
+                    ReportBinding::Duplex(report),
+                    &[0x85, id, 0x81, 2, 0x91, 2],
+                ) {
                     requests.push(id);
                 }
             }
@@ -442,34 +446,48 @@ fn composite_radio_selects_only_a_bidirectional_data_id_on_the_same_collection()
 #[test]
 fn descriptor_ids_follow_global_state_and_reject_padding_or_truncated_items() {
     let meta = super::super::discovery::Descriptor::default();
-    assert!(!DuplexIds::check_live(Some(&meta), 4, &[0x85]));
-    assert!(!DuplexIds::excluded(Some(&meta), 4));
-    assert!(DuplexIds::check_live(
+    assert!(!ReportIds::check_live(
         Some(&meta),
-        4,
+        ReportBinding::Duplex(4),
+        &[0x85]
+    ));
+    assert!(!ReportIds::excluded(Some(&meta), ReportBinding::Duplex(4)));
+    assert!(ReportIds::check_live(
+        Some(&meta),
+        ReportBinding::Duplex(4),
         &[0x85, 4, 0x81, 2, 0x91, 2]
     ));
-    assert!(DuplexIds::excluded(Some(&meta), 3));
+    assert!(ReportIds::excluded(Some(&meta), ReportBinding::Duplex(3)));
     // A cached match cannot authorize a changed descriptor or a failed read.
-    assert!(!DuplexIds::check_live(
+    assert!(!ReportIds::check_live(
         Some(&meta),
-        4,
+        ReportBinding::Duplex(4),
         &[0x85, 3, 0x81, 2, 0x91, 2]
     ));
-    assert!(!DuplexIds::check_live(Some(&meta), 4, &[]));
+    assert!(!ReportIds::check_live(
+        Some(&meta),
+        ReportBinding::Duplex(4),
+        &[]
+    ));
     let after_replug = super::super::discovery::Descriptor::default();
-    assert!(!DuplexIds::excluded(Some(&after_replug), 3));
-    assert!(DuplexIds::check_live(
+    assert!(!ReportIds::excluded(
         Some(&after_replug),
-        3,
+        ReportBinding::Duplex(3)
+    ));
+    assert!(ReportIds::check_live(
+        Some(&after_replug),
+        ReportBinding::Duplex(3),
         &[0x85, 3, 0x81, 2, 0x91, 2]
     ));
-    let ids = DuplexIds::parse(&[
+    let ids = ReportIds::parse(&[
         0x85, 63, 0x81, 2, 0xa4, 0x85, 255, 0x91, 2, 0x81, 2, 0xb4, 0x91, 0,
     ])
     .unwrap();
     for id in 0..=u8::MAX {
-        assert_eq!(ids.contains(id), matches!(id, 63 | 255));
+        assert_eq!(
+            ids.contains(ReportBinding::Duplex(id)),
+            matches!(id, 63 | 255)
+        );
     }
     assert!(!input_output_descriptor(2, &[0x85, 2, 0x81, 1, 0x91, 2]));
     assert!(!input_output_descriptor(2, &[0x85, 2, 0x81, 2, 0x91, 3]));
@@ -483,7 +501,7 @@ fn descriptor_ids_follow_global_state_and_reject_padding_or_truncated_items() {
         &[0x81, 2, 0x91, 2, 0x85],
         &[0xfe],
     ] {
-        assert!(DuplexIds::parse(invalid).is_none());
+        assert!(ReportIds::parse(invalid).is_none());
     }
 }
 
@@ -543,4 +561,37 @@ fn telink_status_is_a_short_control_transfer_on_a_large_feature_collection() {
     }
     let legacy = route("3434:D030", 0);
     assert_eq!(legacy.steps[0].control_size(1001), Some(1001));
+}
+
+#[test]
+fn feature_report_selection_is_disjoint_from_duplex_and_fails_closed() {
+    use ReportBinding::{Duplex, SingleFeature};
+    let cached = super::super::discovery::Descriptor::default();
+    let desc = [
+        0x85, 6, 0xb1, 2, 0xa4, 0x85, 9, 0xb1, 1, 0x81, 2, 0x91, 2, 0xb4, 0xb1, 2,
+    ];
+    assert!(ReportIds::check_live(
+        Some(&cached),
+        SingleFeature(6),
+        &desc
+    ));
+    assert!(ReportIds::excluded(Some(&cached), SingleFeature(9)));
+    assert!(ReportIds::excluded(Some(&cached), Duplex(6)));
+    assert!(!ReportIds::excluded(Some(&cached), Duplex(9)));
+    for bad in [
+        &[][..],
+        &[0x85, 6, 0xb1],
+        &[0x85, 6, 0xb1, 1],
+        &[0x85, 6, 0x81, 2, 0x91, 2],
+        &[0x85, 6, 0xb1, 2, 0x85, 9, 0xb1, 2, 0x85, 6, 0xb1, 2],
+    ] {
+        assert!(!ReportIds::check_live(Some(&cached), SingleFeature(6), bad));
+    }
+    let fresh = super::super::discovery::Descriptor::default();
+    assert!(ReportIds::check_live(
+        Some(&fresh),
+        SingleFeature(9),
+        &[0x85, 9, 0xb1, 2]
+    ));
+    assert!(ReportIds::excluded(Some(&fresh), SingleFeature(6)));
 }

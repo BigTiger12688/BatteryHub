@@ -1,0 +1,42 @@
+{
+  "adapter": "Receiver",
+  "id": "248A:5B4A",
+  "name": "LEOBOG GM5 SE",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:248A:5B4A",
+        "name": "LEOBOG GM5 SE",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [1],
+        "sizes": [
+          [0,9,9]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 9,
+            "timeout": 1000,
+            "accept": [
+              [0,0,9,9,255],
+              [0,1,0,100,255]
+            ],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1]
+          }
+        ],
+        "listen": true,
+        "wired": false,
+        "interface": 2,
+        "listenMs": 3500
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "adapter": "Receiver",
+  "id": "03F0:0FAE",
+  "name": "HyperX Cloud MIX 2",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:03F0:0FAE",
+        "name": "HyperX Cloud MIX 2",
+        "kind": "headset",
+        "page": 448,
+        "usages": [1],
+        "sizes": [
+          [0,7,65],
+          [1,64,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [12,2,3,1,0,6],
+            "min": 7,
+            "timeout": 1200,
+            "accept": [
+              [0,0,12,12,255],
+              [0,1,2,2,255],
+              [0,2,3,3,255],
+              [0,3,1,1,255],
+              [0,4,0,0,255],
+              [0,5,6,6,255],
+              [0,6,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "voltage": [0,7,8],
+            "voltageRange": [2500,5000]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

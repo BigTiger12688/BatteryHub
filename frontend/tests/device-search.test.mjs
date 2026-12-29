@@ -59,3 +59,102 @@ test("partial input, unrelated text and reserved IDs never select a vendor fallb
   assert.equal(layoutHint({layout:{interface:0, sizes:[[0,32,32],[1,32,32]]}}), "IF 0 · Input 32 B · Output 32 B")
   assert.equal(layoutHint(), "")
 })
+
+const shared = { id: "1D57:FA60", product: "1D57:FA60", name: "Wireless mouse", engine: "HID",
+  searchNames: ["Inphic IN6", "Delux M900 Pro", "Attack Shark X11"] }
+
+test("mixed scripts, aliases, separators and model tokens find the matching receiver name", () => {
+  for (const term of ["IN-6 Inphic", "英菲克ＩＮ６", "  英菲克   in6 ", "1D57:FA60 英菲克",
+    "英菲克 VID_1D57&PID_FA60", "IN6 0x1D57 : 0xFA60", "1d57-fa60 Inphic"]) {
+    const search = librarySearch(term)
+    assert(search.direct(shared), term)
+    assert.deepEqual(search.labels(shared, shared.name), ["Inphic IN6"], term)
+    assert(!search.related(receiver))
+  }
+  assert.deepEqual(librarySearch("多彩 M900Pro").labels(shared, shared.name), ["Delux M900 Pro"])
+  assert.deepEqual(librarySearch("攻击鲨 X11").labels(shared, shared.name), ["Attack Shark X11"])
+  assert(!librarySearch("英菲克 M900").direct(shared))
+  assert(!librarySearch("多彩 IN6").direct(shared))
+  assert(!librarySearch("英菲克 VID_1D57&PID_FA61").direct(shared))
+  assert(!librarySearch("1D57:FA60 1D57:FA61").direct(shared))
+  assert(!librarySearch("1D57:FA61 Inphic").direct({...shared, name: "1D57:FA61 Inphic"}))
+  assert.deepEqual(librarySearch("IN6").labels(shared, "Inphic IN6"), [])
+})
+
+test("model search preserves product suffixes, personal links and edited names", () => {
+  for (const [term, name] of [
+    ["VGN F2 master+", "VGN Dragonfly F2 Master+"], ["VGN蜻蜓F2", "VGN Dragonfly F2 Master+"],
+    ["羅技 GPRO", "Logitech G PRO X"], ["logi g-pro x", "羅技 G PRO X"],
+    ["雷蛇毒蝰v3", "Razer Viper V3 Pro"], ["雷柏VT1", "Rapoo Gaming VT1"],
+    ["迈从 a7", "MCHOSE A7 V3 Ultra+"], ["华硕 azoth", "ROG Azoth 96 HE"],
+    ["赛睿 Arctis", "SteelSeries Arctis 7"], ["漫步者 G5", "HECATE G5 Max"],
+    ["猛玛 LarkA2", "Hollyland LARK A2"], ["8bitdo Pro", "八位堂 Pro 2"],
+    ["机械师L8Max", "Machenike L8 Max"], ["华硕Azoth", "ROG Azoth Extreme"],
+    ["VXE R1 SE+", "VXE R1 SE Plus"], ["VXE R1 SE Plus", "VXE R1 SE+"],
+    ["阿斯盾G03", "AUSDOM G03 Pro"], ["黑爵AK820", "AJAZZ AK820 Pro"],
+    ["血手幽灵 R36", "Bloody R36 Ultra"], ["双飞燕 R36", "Bloody R36 Ultra"],
+    ["珂芝 k75", "KZZI K75"], ["联想拯救者 M6X", "Legion M6X SE"],
+    ["HHL ProGCC", "HandHeld Legend ProGCC"], ["VK M3", "Valkyrie M3"],
+  ]) {
+    const query = librarySearch(term)
+    assert(query.direct({...receiver, name}), term)
+    assert(query.direct({...receiver, baseName:name}), term)
+    assert(query.direct(receiver, name), term)
+    assert(query.personal(name, "1234:ABCD"), term)
+  }
+  assert(!librarySearch("VGN F2 Master+").direct({...receiver,name:"VGN F2 Master"}))
+  assert(librarySearch("英菲克").personal("My alias", "1D57:FA60", shared))
+  assert(!librarySearch("英菲克").personal("My alias", "1D57:FA61", shared))
+  assert(!librarySearch("英菲克").personal("My alias", "1D57:FA60"))
+  const serial = {...receiver, serialModels:["373B:11CB ATK Keyboard", "3206:0861 ATK Mouse"]}
+  assert(librarySearch("ATK 373B:11CB").direct(serial))
+  assert(!librarySearch("mouse 373B:11CB").direct(serial))
+})
+
+test("show the matching original model when a personal or live name replaces it", () => {
+  const baseName = "Machenike L8 Max"
+  const edited = { ...receiver, name: "My device", baseName }
+  const lookup = librarySearch("機械師L8Max")
+  assert(lookup.direct(edited))
+  assert.deepEqual(lookup.labels(edited, "My device"), [baseName])
+  assert.deepEqual(lookup.labels({ ...receiver, name: baseName }, "Live name"), [baseName])
+  assert.deepEqual(lookup.labels(edited, baseName), [])
+  assert.deepEqual(librarySearch("").labels(edited, "My device"), [])
+})
+
+test("model digits cannot be supplied by the receiver ID, revision, or issue number", () => {
+  const rule = {...shared, name:"SteelSeries · 1038:1777", product:"1038:1777", id:"1038:1777",
+    release:"0007", issue:7, searchNames:["SteelSeries Arctis Nova 3"]}
+  assert(!librarySearch("赛睿 Arctis 7").direct(rule))
+  assert(!librarySearch("赛睿 7").direct(rule))
+  assert(librarySearch("赛睿 Arctis 3").direct(rule))
+  assert(librarySearch("赛睿 10381777").direct(rule))
+  assert(librarySearch("赛睿 #7").direct(rule))
+  assert(!librarySearch("赛睿 10381778").direct(rule))
+  assert(!librarySearch("-").direct(rule))
+})
+
+test("a complete model ranks above its numbered extensions, including within one receiver", () => {
+  const pro = { ...shared, searchNames: ["Rapoo VT10", "Rapoo Gaming VT11"] }
+  const exact = { ...shared, searchNames: [...pro.searchNames, "Rapoo VT1"] }
+  for (const input of ["雷柏VT1", "Rapoo vt1", "VT1", "VT1 雷柏"]) {
+    const search = librarySearch(input)
+    assert(search.direct(pro))
+    assert(search.rank(exact) < search.rank(pro), input)
+    assert.equal(search.labels(exact, exact.name)[0], "Rapoo VT1")
+    assert.equal(search.rank(pro, "Rapoo VT1"), search.rank(exact))
+    assert(search.rank(exact) < search.rank(pro), input)
+  }
+  assert.equal(librarySearch(shared.product).rank(exact), 0)
+})
+
+test("catalog titles with more than one brand do not mix their respective models", () => {
+  const rule = { ...shared, name: "Redragon M916 / Machenike L7 Air 4K", searchNames: [] }
+  assert(librarySearch("红龙M916").direct(rule))
+  assert(librarySearch("机械师L7").direct(rule))
+  assert(!librarySearch("红龙 L7").direct(rule))
+  assert(!librarySearch("机械师 M916").direct(rule))
+  assert(librarySearch(rule.name).direct(rule))
+  assert(librarySearch("索尼 H7").direct({ ...rule, name: "Sony INZONE H9 / H7" }))
+  assert(librarySearch("ATK NK").direct({ ...rule, name: "ATK / VXE NK mouse" }))
+})

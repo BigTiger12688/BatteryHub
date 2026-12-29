@@ -1,0 +1,49 @@
+{
+  "adapter": "Receiver",
+  "id": "37B0:002E",
+  "name": "LAMZU 8K Dongle V2",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:37B0:002E",
+        "name": "LAMZU 8K Dongle V2",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,2,2,0,131],
+            "min": 8,
+            "timeout": 600,
+            "accept": [
+              [0,3,2,2,255],
+              [0,5,131,131,255]
+            ],
+            "delay": 200,
+            "stripId": 0,
+            "size": 65,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,0,161,162,255],
+              [0,7,1,100,255]
+            ],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

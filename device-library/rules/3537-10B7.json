@@ -1,0 +1,44 @@
+{
+  "adapter": "Controller",
+  "id": "3537:10B7",
+  "name": "GameSir G7 Pro",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "hid:3537:10B9",
+        "name": "GameSir G7 Pro",
+        "kind": "gamepad",
+        "page": 65520,
+        "usages": [64],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [15,11],
+            "min": 64,
+            "timeout": 800,
+            "accept": [
+              [0,0,18,18,255],
+              [0,36,0,100,255]
+            ],
+            "nonzeroFrom": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,36],
+            "charging": [
+              [0,35,1,1,1]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

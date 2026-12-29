@@ -1,0 +1,800 @@
+id	device	protocol	name	source	file	line
+363C:ED06	363C:ED00	AJ 0B 13	AJAZZ AJ200P NL AI MC	tray	src/providers/ajazz_ahub.rs	61
+363C:ED01	363C:ED02	AJ 0B 13	AJAZZ T520	tray	src/providers/ajazz_ahub.rs	84
+363C:ED02	363C:ED02	AJ 0B 13	AJAZZ T520	tray	src/providers/ajazz_ahub.rs	84
+363C:ED03	363C:ED05	AJ 0B 13	AJAZZ AJ200 NL AI MC	tray	src/providers/ajazz_ahub.rs	60
+363C:ED07	363C:ED08	AJ 0B 13	AJAZZ AJ200 NL AI Pro+	tray	src/providers/ajazz_ahub.rs	62
+363C:ED09	363C:ED0A	AJ 0B 13	AJAZZ AJ200P NL AI Ultra	tray	src/providers/ajazz_ahub.rs	63
+363C:ED0B	363C:ED0C	AJ 0B 13	AJAZZ AJ200P NL AI Ultra+	tray	src/providers/ajazz_ahub.rs	64
+363C:ED0E	363C:ED0F	AJ 0B 13	AJAZZ AJ139P V3 Pro	tray	src/providers/ajazz_ahub.rs	75
+363C:ED0F	363C:ED0F	AJ 0B 13	AJAZZ AJ139P V3 Pro	tray	src/providers/ajazz_ahub.rs	75
+363C:ED10	363C:ED11	AJ 0B 13	AJAZZ AJ139P V3 Ultra	tray	src/providers/ajazz_ahub.rs	76
+363C:ED11	363C:ED11	AJ 0B 13	AJAZZ AJ139P V3 Ultra	tray	src/providers/ajazz_ahub.rs	76
+363C:ED12	363C:ED13	AJ 0B 13	AJAZZ AJ159S V3 Pro	tray	src/providers/ajazz_ahub.rs	82
+363C:ED13	363C:ED13	AJ 0B 13	AJAZZ AJ159S V3 Pro	tray	src/providers/ajazz_ahub.rs	82
+363C:ED15	363C:ED16	AJ 0B 13	AJAZZ AJ159 V3 NL AI Ultra	tray	src/providers/ajazz_ahub.rs	81
+363C:ED16	363C:ED16	AJ 0B 13	AJAZZ AJ159 V3 NL AI Ultra	tray	src/providers/ajazz_ahub.rs	81
+363C:ED17	363C:ED18	AJ 0B 13	AJAZZ AJ159S V3 Ultra Plus	tray	src/providers/ajazz_ahub.rs	83
+363C:ED18	363C:ED18	AJ 0B 13	AJAZZ AJ159S V3 Ultra Plus	tray	src/providers/ajazz_ahub.rs	83
+363C:ED1B	363C:ED1C	AJ 0B 13	AJAZZ AJ200P AI Master	tray	src/providers/ajazz_ahub.rs	66
+363C:ED1D	363C:ED1E	AJ 0B 13	AJAZZ AJ200P NL AI Ultra-3955	tray	src/providers/ajazz_ahub.rs	65
+363C:ED21	363C:ED22	AJ 0B 13	AJAZZ AJ159 V3 NL AI Neo	tray	src/providers/ajazz_ahub.rs	80
+363C:ED22	363C:ED22	AJ 0B 13	AJAZZ AJ159 V3 NL AI Neo	tray	src/providers/ajazz_ahub.rs	80
+363C:ED25	363C:ED26	AJ 0B 13	AJAZZ AJ200P NL AI S Ultra	tray	src/providers/ajazz_ahub.rs	67
+363C:ED27	363C:ED28	AJ 0B 13	AJAZZ AJ139P NL AI V3 Pro	tray	src/providers/ajazz_ahub.rs	77
+363C:ED28	363C:ED28	AJ 0B 13	AJAZZ AJ139P NL AI V3 Pro	tray	src/providers/ajazz_ahub.rs	77
+363C:ED29	363C:ED2A	AJ 0B 13	AJAZZ AJ139P NL AI V3 Ultra	tray	src/providers/ajazz_ahub.rs	78
+363C:ED2A	363C:ED2A	AJ 0B 13	AJAZZ AJ139P NL AI V3 Ultra	tray	src/providers/ajazz_ahub.rs	78
+363C:ED2B	363C:ED2C	AJ 0B 13	AJAZZ AJ159 V2 Ultra	tray	src/providers/ajazz_ahub.rs	79
+363C:ED2C	363C:ED2C	AJ 0B 13	AJAZZ AJ159 V2 Ultra	tray	src/providers/ajazz_ahub.rs	79
+363C:ED50	363C:ED51	AJ 0B 13	AJAZZ T520 AI Ultra	tray	src/providers/ajazz_ahub.rs	85
+363C:ED51	363C:ED51	AJ 0B 13	AJAZZ T520 AI Ultra	tray	src/providers/ajazz_ahub.rs	85
+363C:ED52	363C:ED53	AJ 0B 13	AJAZZ AJ139 V4 AI MC	tray	src/providers/ajazz_ahub.rs	68
+363C:ED53	363C:ED53	AJ 0B 13	AJAZZ AJ139 V4 AI MC	tray	src/providers/ajazz_ahub.rs	68
+363C:ED54	363C:ED55	AJ 0B 13	AJAZZ AJ139 V4 AI MC	tray	src/providers/ajazz_ahub.rs	69
+363C:ED55	363C:ED55	AJ 0B 13	AJAZZ AJ139 V4 AI MC	tray	src/providers/ajazz_ahub.rs	69
+363C:ED56	363C:ED57	AJ 0B 13	AJAZZ AJ139 V4 AI Pro	tray	src/providers/ajazz_ahub.rs	70
+363C:ED57	363C:ED57	AJ 0B 13	AJAZZ AJ139 V4 AI Pro	tray	src/providers/ajazz_ahub.rs	70
+363C:ED58	363C:ED59	AJ 0B 13	AJAZZ AJ139 V4 AI Ultra	tray	src/providers/ajazz_ahub.rs	71
+363C:ED59	363C:ED59	AJ 0B 13	AJAZZ AJ139 V4 AI Ultra	tray	src/providers/ajazz_ahub.rs	71
+363C:ED5A	363C:ED5B	AJ 0B 13	AJAZZ AJ139 V4 AI Master	tray	src/providers/ajazz_ahub.rs	73
+363C:ED5B	363C:ED5B	AJ 0B 13	AJAZZ AJ139 V4 AI Master	tray	src/providers/ajazz_ahub.rs	73
+363C:ED5C	363C:ED5D	AJ 0B 13	AJAZZ AJ139 V4 AI S Ultra	tray	src/providers/ajazz_ahub.rs	72
+363C:ED5D	363C:ED5D	AJ 0B 13	AJAZZ AJ139 V4 AI S Ultra	tray	src/providers/ajazz_ahub.rs	72
+363C:ED5E	363C:ED5F	AJ 0B 13	AJAZZ AJ139 V4 AI Master	tray	src/providers/ajazz_ahub.rs	74
+363C:ED5F	363C:ED5F	AJ 0B 13	AJAZZ AJ139 V4 AI Master	tray	src/providers/ajazz_ahub.rs	74
+363C:EF01	363C:EF02	AJ 0B 13	BOW MB163P	tray	src/providers/ajazz_ahub.rs	86
+363C:EF02	363C:EF02	AJ 0B 13	BOW MB163P	tray	src/providers/ajazz_ahub.rs	86
+1532:0587	1532:0588	Audio 02 60	Razer Kraken Kitty V3 Pro	oct	engine/prototable.h	327
+1038:12D5	1038:12D5	Audio 06 12	SteelSeries Arctis 7P	oct	engine/prototable.h	745
+03F0:0FAE	03F0:0FAE	Audio 0C 06	HyperX Cloud MIX 2	fer	src/drivers/hyperx.rs	32
+1532:0556	1532:0556	Audio PA	Razer BlackShark V2 Pro 2023	oct	engine/prototable.h	303
+1532:0583	1532:0583	Audio PA	Razer BlackShark Headset	oct	engine/prototable.h	318
+10F5:225E	10F5:225E	Audio pipe 06 07	Turtle Beach Atlas Air	fer	src/drivers/requested.rs	62
+10F5:2280	10F5:2280	Audio pipe 06 07	Turtle Beach Stealth 500	fer	src/drivers/requested.rs	61
+3329:4B2E	3329:4B28	Audio pipe 06 07	Audeze Maxwell 2 (Xbox)	fer	src/drivers/audeze.rs	30
+3329:4B2A	3329:4B29	Audio pipe 06 07	Audeze Maxwell 2	fer	src/drivers/audeze.rs	29
+0ECB:214B	0ECB:214B	Audio stream D6 0C	JBL Tour Pro 3 / Smart Tx	fer	src/drivers/endorfy.rs	28
+373B:12AF	373B:12AF	BitMouse 72	ATK Y9 Ultimate + / VXE mouse	fer	src/drivers/known_receivers.rs	102
+373B:1325	373B:1325	BitMouse 72	ATK mouse	fer	src/drivers/known_receivers.rs	164
+373B:1326	373B:1326	BitMouse 72	ATK mouse	fer	src/drivers/known_receivers.rs	165
+373B:135A	373B:135A	BitMouse 72	ATK mouse	fer	src/drivers/known_receivers.rs	180
+373B:1372	373B:1372	BitMouse 72	ATK mouse	fer	src/drivers/known_receivers.rs	190
+373B:1376	373B:1376	BitMouse 72	ATK X1 V3 SE NK	fer	src/drivers/known_receivers.rs	192
+373B:137E	373B:137E	BitMouse 72	ATK Phantom Ultimate	fer	src/drivers/known_receivers.rs	193
+373B:1385	373B:1385	BitMouse 72	ATK mouse	fer	src/drivers/known_receivers.rs	194
+260D:1117	260D:1117	CompX 08 04	Dareu A950 PRO Mg	hb	src/BatteryTray/Providers/CompxProvider.cs	234
+3554:F509	3554:F509	CompX 08 04	Pulsar mouse	fer	src/drivers/compx.rs	66
+3554:F510	3554:F510	CompX 08 04	LAMZU mouse	fer	src/drivers/compx.rs	77
+3554:F514	3554:F514	CompX 08 04	AJAZZ AJ179 V2	fer	src/drivers/compx.rs	175
+3554:F515	3554:F515	CompX 08 04	AUSDOM G03 V2 / G06 GT / EWEADN Z7 / S9Ultra V2	fer	src/drivers/compx.rs	225
+3554:F520	3554:F520	CompX 08 04	Teevo Terra Pro	fer	src/drivers/compx.rs	216
+3554:F52D	3554:F52D	CompX 08 04	Ardor Gaming Phantom Pro V2	fer	src/drivers/compx_extra.rs	83
+3554:F539	3554:F539	CompX 08 04	ARDOR GAMING Alpha	fer	src/drivers/compx.rs	136
+3554:F53E	3554:F53E	CompX 08 04	Dark Project Nexus	fer	src/drivers/compx.rs	135
+3554:F545	3554:F545	CompX 08 04	AJAZZ AJ139 MAX	fer	src/drivers/compx.rs	213
+3554:F548	3554:F548	CompX 08 04	GravaStar Mercury M1 Pro	fer	src/drivers/compx.rs	217
+3554:F54B	3554:F54B	CompX 08 04	GravaStar Mercury X	fer	src/drivers/compx.rs	122
+3554:F54D	3554:F54F	CompX 08 04	Redragon M916 / Machenike L7 Air 4K	fer	src/drivers/compx.rs	64
+3554:F54F	3554:F54F	CompX 08 04	Redragon M916 / Machenike L7 Air 4K	fer	src/drivers/compx.rs	63
+3554:F553	3554:F553	CompX 08 04	MCHOSE A5 / Kysona Jupiter Ultra	fer	src/drivers/compx.rs	58
+3554:F567	3554:F567	CompX 08 04	AJAZZ AJ199 4K	fer	src/drivers/compx.rs	137
+3554:F575	3554:F575	CompX 08 04	Gravastar Mercury X	fer	src/drivers/compx_extra.rs	72
+3554:F5A2	3554:F5A2	CompX 08 04	MpandaMouse P1	fer	src/drivers/compx.rs	231
+3554:F5A9	3554:F5A9	CompX 08 04	MpandaMouse	fer	src/drivers/compx.rs	229
+3554:F5AC	3554:F5AC	CompX 08 04	MpandaMouse 4K	fer	src/drivers/compx.rs	169
+3554:F5BC	3554:F5BC	CompX 08 04	Dark Project ME5 Pro	fer	src/drivers/compx.rs	59
+3554:F5C4	3554:F5C4	CompX 08 04	Ardor Gaming Phantom Pro	fer	src/drivers/compx_extra.rs	82
+3554:F5CA	3554:F5CC	CompX 08 04	Force One Phantom PRO	fer	src/drivers/compx_extra.rs	89
+3554:F5CC	3554:F5CC	CompX 08 04	Force One Phantom PRO	fer	src/drivers/compx_extra.rs	88
+3554:F5E4	3554:F5E4	CompX 08 04	Monka mouse	fer	src/drivers/compx.rs	147
+3554:FB07	3554:FB07	CompX 08 04	Dark Project Nexus Ultra	fer	src/drivers/compx.rs	214
+3554:FB08	3554:FB08	CompX 08 04	IO Aurora / Dark Project Novus SE	fer	src/drivers/compx_extra.rs	74
+3554:FB09	3554:FB08	CompX 08 04	Dark Project Novus SE	fer	src/drivers/compx_extra.rs	75
+3554:FB0A	3554:FB0A	CompX 08 04	Dark Project Novus	fer	src/drivers/compx.rs	55
+3554:FB14	3554:FB16	CompX 08 04	Lofree Hypace	fer	src/drivers/compx.rs	141
+3554:FB16	3554:FB16	CompX 08 04	Lofree Hypace	fer	src/drivers/compx.rs	140
+3554:FB23	3554:FB23	CompX 08 04	DELUX mouse	fer	src/drivers/compx.rs	157
+3554:FB2A	3554:FB2A	CompX 08 04	Akko mouse	fer	src/drivers/compx.rs	150
+3554:FB35	3554:FB35	CompX 08 04	AUSDOM G06	fer	src/drivers/compx.rs	222
+3554:FB36	3554:FB35	CompX 08 04	AUSDOM G06	fer	src/drivers/compx.rs	223
+3554:FB3F	3554:FB3F	CompX 08 04	IO Aurora Pro	fer	src/drivers/compx.rs	143
+3554:FB5A	3554:FB5A	CompX 08 04	Red Square Kiro	fer	src/drivers/compx_extra.rs	76
+3554:FB5C	3554:FB5C	CompX 08 04	Kreo Anzu	fer	src/drivers/compx.rs	145
+3710:3415	3710:3415	CompX 08 04	Pulsar XS-1 TenZ	fer	src/drivers/compx.rs	97
+373B:1014	373B:1014	CompX 08 04	ATK F1 PRO	fer	src/drivers/compx_extra.rs	94
+373B:1015	373B:1015	CompX 08 04	ATK F1 PRO MAX	fer	src/drivers/compx_extra.rs	94
+373B:1016	373B:1016	CompX 08 04	ATK X1 PRO	fer	src/drivers/compx_extra.rs	94
+373B:1017	373B:1017	CompX 08 04	ATK X1 PRO MAX	fer	src/drivers/compx_extra.rs	94
+373B:1018	373B:1018	CompX 08 04	ATK Z1 PRO	fer	src/drivers/compx_extra.rs	94
+373B:1019	373B:1019	CompX 08 04	ATK Z1 PRO MAX	fer	src/drivers/compx_extra.rs	94
+373B:102E	373B:102E	CompX 08 04	ATK F1 Ultimate	fer	src/drivers/compx_extra.rs	94
+373B:102F	373B:102F	CompX 08 04	ATK X1 Ultra	fer	src/drivers/compx_extra.rs	94
+373B:1030	373B:1030	CompX 08 04	ATK FIERCE X	fer	src/drivers/compx_extra.rs	94
+373B:1031	373B:1031	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	94
+373B:103C	373B:103C	CompX 08 04	ATK F1 Ultra	fer	src/drivers/compx_extra.rs	94
+373B:103D	373B:103D	CompX 08 04	ATK X1 Ultimate	fer	src/drivers/compx_extra.rs	94
+373B:103E	373B:103E	CompX 08 04	MAD R MAJOR	fer	src/drivers/compx_extra.rs	95
+373B:1045	373B:1045	CompX 08 04	ATK F1 EXTREME	fer	src/drivers/compx_extra.rs	95
+373B:104A	373B:104A	CompX 08 04	ATK Z1 Ultra	fer	src/drivers/compx_extra.rs	95
+373B:104C	373B:104C	CompX 08 04	MAD R MAJOR+	fer	src/drivers/compx_extra.rs	95
+373B:105B	373B:105B	CompX 08 04	ATK F1 LEVIATAN	fer	src/drivers/compx_extra.rs	95
+373B:1065	373B:1065	CompX 08 04	VXE R1 NK	fer	src/drivers/compx_extra.rs	95
+373B:1066	373B:1066	CompX 08 04	VXE R1 NK	fer	src/drivers/compx_extra.rs	95
+373B:1067	373B:1067	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	95
+373B:1068	373B:1068	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	95
+373B:1069	373B:1069	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	95
+373B:106A	373B:106A	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	95
+373B:1084	373B:1084	CompX 08 04	VXE R1S+	fer	src/drivers/compx_extra.rs	96
+373B:1086	373B:1086	CompX 08 04	ATK U2 MINI	fer	src/drivers/compx_extra.rs	96
+373B:1087	373B:1087	CompX 08 04	ATK U2 Ultimate	fer	src/drivers/compx_extra.rs	96
+373B:10AC	373B:10AC	CompX 08 04	ATK U2 Ultra	fer	src/drivers/compx_extra.rs	96
+373B:10C7	373B:10C7	CompX 08 04	VXE R1 NK	fer	src/drivers/compx_extra.rs	96
+373B:10C8	373B:10C8	CompX 08 04	VXE R1 NK	fer	src/drivers/compx_extra.rs	96
+373B:10CA	373B:10CA	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	96
+373B:10CB	373B:10CB	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	96
+373B:10CC	373B:10CC	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	96
+373B:10E7	373B:10E7	CompX 08 04	VXE V3 NK	fer	src/drivers/compx_extra.rs	96
+373B:10E8	373B:10E8	CompX 08 04	VXE V3 PRO NK	fer	src/drivers/compx_extra.rs	96
+373B:10E9	373B:10E9	CompX 08 04	ATK X1 EXTREME	fer	src/drivers/compx_extra.rs	96
+373B:10FD	373B:10FD	CompX 08 04	ATK Y9 PRO MAX	fer	src/drivers/compx_extra.rs	97
+373B:1106	373B:1106	CompX 08 04	ATK X1 S NK	fer	src/drivers/compx_extra.rs	97
+373B:1107	373B:1107	CompX 08 04	ATK X1 SE NK	fer	src/drivers/compx_extra.rs	97
+373B:110D	373B:110D	CompX 08 04	ATK U2 Plus NK	fer	src/drivers/compx_extra.rs	97
+373B:110E	373B:110E	CompX 08 04	ATK U2 NK	fer	src/drivers/compx_extra.rs	97
+373B:1115	373B:1115	CompX 08 04	ATK A9 Plus NK	fer	src/drivers/compx_extra.rs	97
+373B:1116	373B:1116	CompX 08 04	ATK A9 NK	fer	src/drivers/compx_extra.rs	97
+373B:1117	373B:1117	CompX 08 04	ATK A9 Pro Max	fer	src/drivers/compx_extra.rs	97
+373B:1119	373B:1119	CompX 08 04	ATK A9 Ultra	hb	src/BatteryTray/Providers/CompxProvider.cs	78
+373B:111B	373B:111B	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	97
+373B:112E	373B:112E	CompX 08 04	ATK Y9 Pro	hb	src/BatteryTray/Providers/CompxProvider.cs	80
+373B:1135	373B:1135	CompX 08 04	ATK A9 SE NK	fer	src/drivers/compx_extra.rs	97
+373B:113E	373B:113E	CompX 08 04	ATK X1 Lite	fer	src/drivers/compx_extra.rs	97
+373B:113F	373B:113F	CompX 08 04	ATK X1E	fer	src/drivers/compx_extra.rs	97
+373B:1149	373B:1149	CompX 08 04	ATK U2 SE NK	fer	src/drivers/compx_extra.rs	98
+373B:114A	373B:114A	CompX 08 04	DRAGONFLY F1 V2 Plus NK	fer	src/drivers/compx_extra.rs	98
+373B:114B	373B:114B	CompX 08 04	DRAGONFLY F1 V2 NK	fer	src/drivers/compx_extra.rs	98
+373B:114C	373B:114C	CompX 08 04	DRAGONFLY F1 V2 SE NK	fer	src/drivers/compx_extra.rs	98
+373B:1157	373B:1157	CompX 08 04	ATK A9	fer	src/drivers/compx_extra.rs	98
+373B:1158	373B:1158	CompX 08 04	ATK U2 Pro Max	fer	src/drivers/compx_extra.rs	98
+373B:1159	373B:1159	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	98
+373B:115B	373B:115B	CompX 08 04	ATK Y9 Plus NK	fer	src/drivers/compx_extra.rs	98
+373B:115C	373B:115C	CompX 08 04	ATK Y9 NK	fer	src/drivers/compx_extra.rs	98
+373B:115D	373B:115D	CompX 08 04	ATK Y9 SE NK	fer	src/drivers/compx_extra.rs	98
+373B:115E	373B:115E	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	98
+373B:1175	373B:1175	CompX 08 04	DRAGONFLY F1 V2 Pro	hb	src/BatteryTray/Providers/CompxProvider.cs	95
+373B:11A0	373B:11A0	CompX 08 04	ATK A9 X	fer	src/drivers/compx_extra.rs	98
+373B:11A6	373B:11A6	CompX 08 04	ATK Duckbill Ultra	fer	src/drivers/compx_extra.rs	99
+373B:11A7	373B:11A7	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11A9	373B:11A9	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11AA	373B:11AA	CompX 08 04	ATK U2	fer	src/drivers/compx_extra.rs	99
+373B:11AB	373B:11AB	CompX 08 04	DRAGONFLY F1 V2 PRO MAX	fer	src/drivers/compx_extra.rs	99
+373B:11B3	373B:11B3	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11C8	373B:11C8	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11CC	373B:11CC	CompX 08 04	ATK ZERO EX	fer	src/drivers/compx_extra.rs	99
+373B:11CD	373B:11CD	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11CE	373B:11CE	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	99
+373B:11CF	373B:11CF	CompX 08 04	ATK Y9 Ultimate	fer	src/drivers/compx_extra.rs	99
+373B:11D2	373B:11D2	CompX 08 04	VXE R1 UlTRA	fer	src/drivers/compx_extra.rs	100
+373B:11B6	373B:11D9	CompX 08 04	ATK A9 Ultimate	fer	src/drivers/compx_extra.rs	71
+373B:11DD	373B:11DD	CompX 08 04	ATK A9 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11E3	373B:11E3	CompX 08 04	ATK F1 EXTREME 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11E4	373B:11E4	CompX 08 04	ATK F1 Ultimate 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11E5	373B:11E5	CompX 08 04	ATK X1 EXTREME 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11E7	373B:11E7	CompX 08 04	ATK X1 Ultimate 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11EC	373B:11EC	CompX 08 04	ATK X1 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11ED	373B:11ED	CompX 08 04	ATK F1 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11F0	373B:11F0	CompX 08 04	ATK F1 LEVIATAN 2.0	fer	src/drivers/compx_extra.rs	100
+373B:11F2	373B:11F2	CompX 08 04	ATK A9 Ultra Max 2.0 Tri-Mode	fer	src/drivers/compx_extra.rs	100
+373B:11F3	373B:11F3	CompX 08 04	ATK A9 NB ULTRA	fer	src/drivers/compx_extra.rs	100
+373B:11F4	373B:11F4	CompX 08 04	ATK Dragonfly A9 NB Ultra	fer	src/drivers/compx.rs	153
+373B:11F5	373B:11F5	CompX 08 04	ATK U2 Ultimate 2.0	fer	src/drivers/compx_extra.rs	101
+373B:11F6	373B:11F6	CompX 08 04	ATK U2 Mini 2.0	fer	src/drivers/compx_extra.rs	101
+373B:11F7	373B:11F7	CompX 08 04	ATK U2 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	101
+373B:11F9	373B:11F9	CompX 08 04	VXE R1 Ultra	fer	src/drivers/compx_extra.rs	101
+373B:11FD	373B:11FD	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	101
+373B:1201	373B:1201	CompX 08 04	ATK Z1 Ultimate 2.0	fer	src/drivers/compx_extra.rs	101
+373B:120A	373B:120A	CompX 08 04	ATK A9 Air	fer	src/drivers/compx_extra.rs	101
+373B:120B	373B:120B	CompX 08 04	ATK X1 EXTREME GT	fer	src/drivers/compx_extra.rs	101
+373B:120D	373B:120D	CompX 08 04	ATK Ghost EXTREME	fer	src/drivers/compx_extra.rs	101
+373B:120E	373B:120E	CompX 08 04	ATK Ghost Ultimate	fer	src/drivers/compx_extra.rs	101
+373B:121F	373B:121F	CompX 08 04	VXE R1 S NK	fer	src/drivers/compx_extra.rs	101
+373B:1230	373B:1230	CompX 08 04	ATK Duckbill EXTREME	fer	src/drivers/compx_extra.rs	101
+373B:1245	373B:1245	CompX 08 04	ATK A9 NB	fer	src/drivers/compx_extra.rs	102
+373B:1246	373B:1246	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	102
+373B:1248	373B:1248	CompX 08 04	VXE X3	fer	src/drivers/compx_extra.rs	102
+373B:1249	373B:1249	CompX 08 04	VXE X3 Pro	fer	src/drivers/compx_extra.rs	102
+373B:124A	373B:124A	CompX 08 04	VXE X3 Turbo	fer	src/drivers/compx_extra.rs	102
+373B:124E	373B:124E	CompX 08 04	ATK ZERO	fer	src/drivers/compx_extra.rs	102
+373B:1256	373B:1256	CompX 08 04	ATK A9 Mini	fer	src/drivers/compx_extra.rs	102
+373B:125A	373B:125A	CompX 08 04	ATK A9 Mini	fer	src/drivers/compx_extra.rs	102
+373B:1266	373B:1266	CompX 08 04	ATK X EXTREME	fer	src/drivers/compx_extra.rs	102
+373B:1269	373B:1269	CompX 08 04	ATK A9 Mini +	fer	src/drivers/compx_extra.rs	102
+373B:126C	373B:126C	CompX 08 04	ATK U2 Plus NK	fer	src/drivers/compx_extra.rs	102
+373B:126D	373B:126D	CompX 08 04	ATK U2 Pro Max	fer	src/drivers/compx_extra.rs	102
+373B:126E	373B:126E	CompX 08 04	ATK F1 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	103
+373B:126F	373B:126F	CompX 08 04	ATK A9 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	103
+373B:1270	373B:1270	CompX 08 04	ATK A9 Ultra Max 2.0 Tri-Mode	fer	src/drivers/compx_extra.rs	103
+373B:1271	373B:1271	CompX 08 04	VXE R1	fer	src/drivers/compx_extra.rs	103
+373B:1273	373B:1273	CompX 08 04	VXE R1 PRO MAX	fer	src/drivers/compx_extra.rs	103
+373B:1274	373B:1274	CompX 08 04	ATK X1 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	103
+373B:1279	373B:1279	CompX 08 04	ATK A9 Air+	fer	src/drivers/compx.rs	91
+373B:127A	373B:127A	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	103
+373B:127C	373B:127C	CompX 08 04	ATK X1 Air +	fer	src/drivers/compx_extra.rs	103
+373B:127E	373B:127E	CompX 08 04	ATK A9 Ultimate +	fer	src/drivers/compx_extra.rs	103
+373B:127F	373B:127F	CompX 08 04	ATK A9 Air +	fer	src/drivers/compx_extra.rs	103
+373B:1282	373B:1282	CompX 08 04	ATK Duckbill ELITE	hb	src/BatteryTray/Providers/CompxProvider.cs	163
+373B:1285	373B:1285	CompX 08 04	ATK X1 EXTREME 2.0 +	fer	src/drivers/compx_extra.rs	103
+373B:1286	373B:1286	CompX 08 04	ATK X1 Ultimate	fer	src/drivers/compx.rs	124
+373B:1289	373B:1289	CompX 08 04	ATK ZERO EX +	fer	src/drivers/compx_extra.rs	103
+373B:128A	373B:128A	CompX 08 04	ATK Ghost EXTREME +	fer	src/drivers/compx_extra.rs	104
+373B:128B	373B:128B	CompX 08 04	ATK Ghost Ultimate +	fer	src/drivers/compx_extra.rs	104
+373B:128C	373B:128C	CompX 08 04	ATK U2 Ultimate 2.0 +	fer	src/drivers/compx_extra.rs	104
+373B:128D	373B:128D	CompX 08 04	ATK U2 Mini 2.0 +	fer	src/drivers/compx_extra.rs	104
+373B:128E	373B:128E	CompX 08 04	ATK A9 Mini +	fer	src/drivers/compx_extra.rs	104
+373B:1292	373B:1292	CompX 08 04	ATK A9 Ultimate +	fer	src/drivers/compx_extra.rs	104
+373B:1293	373B:1293	CompX 08 04	ATK A9 Air +	fer	src/drivers/compx_extra.rs	104
+373B:1296	373B:1296	CompX 08 04	ATK PHANTOM ULTIMATE	fer	src/drivers/compx_extra.rs	104
+373B:129B	373B:129B	CompX 08 04	ATK F1 V3 EXTREME +	fer	src/drivers/compx_extra.rs	104
+373B:129C	373B:129C	CompX 08 04	ATK F1 Ultimate 2.0 +	fer	src/drivers/compx_extra.rs	104
+373B:12A2	373B:12A2	CompX 08 04	ATK X1 Air +	fer	src/drivers/compx_extra.rs	104
+373B:12A8	373B:12A8	CompX 08 04	ATK F1 V3 ULTIMATE +	fer	src/drivers/compx_extra.rs	105
+373B:12A9	373B:12A9	CompX 08 04	ATK F1 V3 ULTIMATE +	fer	src/drivers/compx_extra.rs	105
+373B:12AB	373B:12AB	CompX 08 04	ATK A9 NB ULTRA +	fer	src/drivers/compx_extra.rs	105
+373B:12B0	373B:12B0	CompX 08 04	ATK Z1 Ultimate 2.0 +	fer	src/drivers/compx_extra.rs	105
+373B:12B3	373B:12B3	CompX 08 04	ATK A9 Ultimate Silent	fer	src/drivers/compx_extra.rs	105
+373B:12B4	373B:12B4	CompX 08 04	ATK X1 Ultimate 2.0 Silent	fer	src/drivers/compx_extra.rs	105
+373B:12BF	373B:12BF	CompX 08 04	VXE R1SE+ Silent	fer	src/drivers/compx_extra.rs	105
+373B:12C6	373B:12C6	CompX 08 04	ATK A9 Wireless Charging	fer	src/drivers/compx_extra.rs	105
+373B:12D7	373B:12D7	CompX 08 04	Flow 7	fer	src/drivers/compx_extra.rs	105
+373B:12DA	373B:12DA	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:12E9	373B:12E9	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:12F7	373B:12F7	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:12F9	373B:12F9	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:12FA	373B:12FA	CompX 08 04	ATK F1 V3 ULTIMATE	fer	src/drivers/compx_extra.rs	106
+373B:12FB	373B:12FB	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:12FF	373B:12FF	CompX 08 04	ATK X1 Ultra Max 2.0	fer	src/drivers/compx_extra.rs	106
+373B:1303	373B:1303	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:1316	373B:1316	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	106
+373B:1319	373B:1319	CompX 08 04	VXE R1 SE+	hb	src/BatteryTray/Providers/CompxProvider.cs	222
+373B:131A	373B:131A	CompX 08 04	ATK X1 S NK	fer	src/drivers/compx_extra.rs	106
+373B:132A	373B:132A	CompX 08 04	ATK F1 V3 PIKACHU Edition	fer	src/drivers/compx_extra.rs	106
+373B:132B	373B:132B	CompX 08 04	MAD R	fer	src/drivers/compx_extra.rs	106
+373B:133B	373B:133B	CompX 08 04	ATK A9 Mini SPRIGATITO Edition	fer	src/drivers/compx_extra.rs	107
+373B:1340	373B:1340	CompX 08 04	ATK A9 MAG	fer	src/drivers/compx_extra.rs	107
+373B:1341	373B:1341	CompX 08 04	ATK X1 MAG	fer	src/drivers/compx_extra.rs	107
+373B:1342	373B:1342	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	107
+373B:1358	373B:1358	CompX 08 04	VXE R1SE+	fer	src/drivers/compx_extra.rs	107
+373B:1359	373B:1359	CompX 08 04	VXE R1SE+ Silent	fer	src/drivers/compx_extra.rs	107
+373B:1363	373B:1363	CompX 08 04	ATK mouse	fer	src/drivers/compx_extra.rs	107
+3554:F527	3554:F527	CompX link + power	Zaopin Z2 Mini / 8K Receiver	fer	src/drivers/compx.rs	81
+35BB:D010	35BB:D011	CompX wired pair	HECATE G2M Pro	fer	src/drivers/known_receivers.rs	75
+35BB:D012	35BB:D013	CompX wired pair	HECATE G5M Pro	fer	src/drivers/known_receivers.rs	73
+35BB:D016	35BB:D017	CompX wired pair	HECATE G5M Ultra	fer	src/drivers/known_receivers.rs	74
+35BB:D018	35BB:D019	CompX wired pair	HECATE G3M Ultra	fer	src/drivers/known_receivers.rs	72
+35BB:D019	35BB:D019	CompX wired pair	HECATE G3M Ultra	fer	src/drivers/known_receivers.rs	97
+20BC:5127	20BC:5127	Controller 02 15	BEITONG KP40	fer	src/drivers/betop.rs	27
+20BC:5160	20BC:5160	Controller 02 15	BEITONG KP70B	fer	src/drivers/betop.rs	28
+20BC:5173	20BC:5174	Controller 02 15	BEITONG KP70C	fer	src/drivers/betop.rs	31
+20BC:5191	20BC:5191	Controller 02 15	BEITONG KP20	fer	src/drivers/betop.rs	29
+20BC:516A	20BC:516A	Controller 02 AD	BEITONG KP40B2	fer	src/drivers/beitong.rs	20
+0B05:1C92	0B05:1C92	Controller B0 12	ASUS ROG Raikiri II	halo	docs/protocols.md	2285
+320F:7062	320F:7062	Evision 20	HECATE G3M Pro	fer	src/drivers/known_receivers.rs	325
+320F:7064	320F:7064	Evision 20	HECATE G4M Pro	fer	src/drivers/known_receivers.rs	328
+320F:706A	320F:706A	Evision 20	HECATE G3M Pro	fer	src/drivers/known_receivers.rs	326
+320F:706F	320F:706F	Evision 20	HECATE G3M Pro	fer	src/drivers/known_receivers.rs	327
+320F:221D	320F:221D	Evision sequence	Delux M618XSD	fer	src/drivers/known_receivers.rs	318
+320F:225A	320F:225B	Evision sequence	Delux M800/M600 Ultra	fer	src/drivers/known_receivers.rs	297
+320F:226D	320F:226D	Evision sequence	Delux M900 Pro+	fer	src/drivers/known_receivers.rs	296
+320F:2271	320F:2271	Evision sequence	Delux M700 Pro+	fer	src/drivers/known_receivers.rs	298
+320F:2289	320F:228A	Evision sequence	Delux M800 Ultra	fer	src/drivers/known_receivers.rs	299
+320F:22FB	320F:22FB	Evision sequence	Evision wireless keyboard	fer	src/drivers/known_receivers.rs	380
+320F:22FC	320F:22FC	Evision sequence	Evision wireless keyboard	fer	src/drivers/known_receivers.rs	381
+320F:22FD	320F:22FD	Evision sequence	Evision wireless keyboard	fer	src/drivers/known_receivers.rs	382
+320F:22FE	320F:22FE	Evision sequence	Evision wireless keyboard	fer	src/drivers/known_receivers.rs	383
+373B:1013	373B:1012	Evision sequence	ATK Z87	fer	src/drivers/evision.rs	201
+373B:1186	373B:1186	Evision sequence	ATK V87 PRO	fer	src/drivers/evision.rs	202
+258A:2027	258A:2027	Feature 00 83	Glorious Model O PRO Wireless	fer	src/drivers/glorious.rs	27
+258A:2029	258A:2029	Feature 00 83	Glorious Model D PRO Wireless	fer	src/drivers/glorious.rs	28
+258A:2018	258A:2031	Feature 00 83	Glorious Series One PRO Wireless	fer	src/drivers/glorious.rs	21
+258A:2031	258A:2031	Feature 00 83	Glorious Series One PRO Wireless	fer	src/drivers/glorious.rs	32
+372E:107B	372E:107B	Feature 03 22	EWEADN 2.4G receiver	my	engine/families/builtin/eweadn_beiyin.json	43
+372E:107C	372E:107C	Feature 03 22	EWEADN 2.4G receiver	my	engine/families/builtin/eweadn_beiyin.json	48
+372E:108A	372E:108A	Feature 03 22	EWEADN 2.4G receiver	my	engine/families/builtin/eweadn_beiyin.json	53
+41E4:1003	41E4:1003	Feature 03 22	MCHOSE G7 MAX	my	engine/families/builtin/eweadn_beiyin.json	73
+41E4:1204	41E4:1204	Feature 03 22	MCHOSE G7 MAX	my	engine/families/builtin/eweadn_beiyin.json	63
+2717:5110	2717:5111	Feature 05 01	Xiaomi Gaming Mouse 2	my	engine/families/builtin/xiaomi_gaming2.json	16
+2717:5111	2717:5111	Feature 05 01	Xiaomi Gaming Mouse 2	my	engine/families/builtin/xiaomi_gaming2.json	17
+093A:EA01	093A:EB01	Feature 06 12	Ninjutso TEN AIR	my	engine/families/builtin/ninjutso_sora_v3.json	23
+093A:E021	093A:EB03	Feature 06 12	Ninjutso Ten Air Pro	my	engine/families/builtin/ninjutso_sora_v3.json	20
+093A:EB03	093A:EB03	Feature 06 12	Ninjutso Ten Air Pro	my	engine/families/builtin/ninjutso_sora_v3.json	19
+25A7:FA0C	25A7:FA0F	Feature 08 04	AQIRYS Polaris	fer	src/drivers/areson.rs	31
+25A7:FA0F	25A7:FA0F	Feature 08 04	AQIRYS Polaris	fer	src/drivers/areson.rs	32
+25A7:FA3F	25A7:FA3F	Feature 08 04	Ironcat One Pro	fer	src/drivers/areson.rs	28
+25A7:FA59	25A7:FA59	Feature 08 04	ARDOR GAMING Prime	fer	src/drivers/areson.rs	28
+258A:019D	258A:019D	Feature 09 87	YD-Y95	my	engine/families/builtin/bytech_916_wired.json	19
+17EF:61B8	17EF:61B8	Feature 0C 20	Lenovo Legion M6X Pro	fer	src/drivers/known_receivers.rs	353
+5253:1140	5253:1140	Feature 11 F9	Metapanda M6 8K	oct	engine/prototable.h	1594
+37B0:0001	37B0:0001	Feature 83 receiver	LAMZU Aurora 8K Receiver	fer	src/drivers/drivercore.rs	20
+37B0:002E	37B0:002E	Feature 83 receiver	LAMZU 8K Dongle V2	fer	src/drivers/drivercore.rs	32
+37B0:0048	37B0:0048	Feature 83 receiver	LAMZU Orbital 8K	fer	src/drivers/drivercore.rs	32
+373B:100D	373B:100F	Feature push 82	MADLIONS MAD G	fer	src/drivers/mad_g.rs	20
+373B:100F	373B:100F	Feature push 82	MADLIONS MAD G	fer	src/drivers/mad_g.rs	21
+373B:1010	373B:100F	Feature push 82	MADLIONS MAD G	fer	src/drivers/mad_g.rs	22
+10F5:2250	10F5:2251	GSI read	Turtle Beach Stealth 700 Gen 3	halo	src/HaloBattery.Core/Providers/Vendors/TurtleBeachProvider.Tables.cs	28
+3537:10B7	3537:10B9	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	46
+3537:10B9	3537:10B9	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	47
+3537:10C7	3537:10C8	Gamepad 0F 0B	GameSir G7 Pro Nioh 3	fer	src/drivers/gamesir.rs	48
+3537:10C8	3537:10C8	Gamepad 0F 0B	GameSir G7 Pro Nioh 3	fer	src/drivers/gamesir.rs	49
+3537:10C9	3537:10CA	Gamepad 0F 0B	GameSir G7 Pro NBA 2K	fer	src/drivers/gamesir.rs	50
+3537:10CA	3537:10CA	Gamepad 0F 0B	GameSir G7 Pro NBA 2K	fer	src/drivers/gamesir.rs	51
+3537:10CB	3537:10CC	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	52
+3537:10CC	3537:10CC	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	53
+3537:10CD	3537:10CE	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	54
+3537:10CE	3537:10CE	Gamepad 0F 0B	GameSir G7 Pro	fer	src/drivers/gamesir.rs	55
+3537:10FD	3537:10FE	Gamepad 0F 0B	GameSir G7 Pro Golden Apple	fer	src/drivers/gamesir.rs	56
+3537:10FE	3537:10FE	Gamepad 0F 0B	GameSir G7 Pro Golden Apple	fer	src/drivers/gamesir.rs	57
+3537:101D	3537:102A	Gamepad 0F F2	GameSir Cyclone 2	oct	engine/prototable.h	2382
+3537:102A	3537:102A	Gamepad 0F F2	GameSir Cyclone 2	oct	engine/prototable.h	2379
+3537:1053	3537:102A	Gamepad 0F F2	GameSir Cyclone 2	oct	engine/prototable.h	2385
+3537:1035	3537:1035	Gamepad 0F F2	GameSir G7 Pro 8K	fer	src/drivers/gamesir.rs	41
+413D:2131	413D:2131	Gamepad 80 F9	ATK Battle Axe	fer	src/drivers/requested.rs	49
+1B1C:1B4C	1B1C:1B4C	HID property direct	Corsair Ironclaw RGB Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	86
+1B1C:1B5E	1B1C:1B5E	HID property direct	Corsair Harpoon RGB Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	87
+1B1C:1B6E	1B1C:1B6E	HID property direct	Corsair K57 RGB Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	93
+1B1C:1B80	1B1C:1B80	HID property direct	Corsair Dark Core RGB Pro	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	86
+1B1C:1B98	1B1C:1B98	HID property direct	Corsair Sabre RGB Pro Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	88
+1B1C:1BAB	1B1C:1BAB	HID property direct	Corsair K100 Air Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	93
+1B1C:1BB2	1B1C:1BB2	HID property direct	Corsair Darkstar Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	92
+1B1C:1BB5	1B1C:1BB5	HID property direct	Corsair M65 RGB Ultra Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	57
+1B1C:1BB6	1B1C:1BB6	HID property direct	Corsair K70 Pro Mini Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	94
+1B1C:1BB8	1B1C:1BB8	HID property direct	Corsair Nightsabre Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	92
+1B1C:1BD3	1B1C:1BD3	HID property direct	Corsair K70 Pro Mini Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	94
+1B1C:1BD6	1B1C:1BD6	HID property direct	Corsair M65 RGB Ultra Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	89
+1B1C:1BDB	1B1C:1BDB	HID property direct	Corsair Scimitar RGB Elite Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	91
+1B1C:1BF1	1B1C:1BF1	HID property direct	Corsair M75 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	89
+1B1C:1BF2	1B1C:1BF2	HID property direct	Corsair M75 Air	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	90
+1B1C:2B02	1B1C:2B02	HID property direct	Corsair K70 Core TKL Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	95
+1B1C:2B04	1B1C:2B04	HID property direct	Corsair MAKR 75	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	97
+1B1C:2B08	1B1C:2B08	HID property direct	Corsair M75 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	90
+1B1C:2B10	1B1C:2B10	HID property direct	Corsair K65 PLUS Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	95
+1B1C:2B23	1B1C:2B23	HID property direct	Corsair K65 PLUS Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	96
+1B1C:2B2E	1B1C:2B2E	HID property direct	Corsair Harpoon V2 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	88
+1B1C:2B32	1B1C:2B32	HID property direct	Corsair Ironclaw Wireless SE	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	87
+1B1C:2B0F	1B1C:2B0F	HID property direct v2	Corsair VANGUARD 96 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	120
+1B1C:2B1C	1B1C:2B1C	HID property direct v2	Corsair NIGHTSWORD V2 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	121
+1B1C:2B21	1B1C:2B21	HID property direct v2	Corsair VANGUARD 99 AIR Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	120
+1B1C:1B62	1B1C:1B62	HID property slot 1	Corsair K57 RGB Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	78
+1B1C:1B66	1B1C:1B66	HID property slot 1	Corsair Ironclaw RGB Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	78
+1B1C:1B81	1B1C:1B81	HID property slot 1	Corsair Dark Core RGB Pro	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	77
+1B1C:1B94	1B1C:1B94	HID property slot 1	Corsair Katar Pro Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	79
+040B:F779	040B:F779	Headset 02 0B	VGN Siren V2 Headset	oct	engine/prototable.h	1704
+391D:0003	391D:0003	Headset 02 0B	VGN Siren V2	fer	src/drivers/requested.rs	69
+391D:0010	391D:0003	Headset 02 0B	VGN Siren V2	fer	src/drivers/requested.rs	70
+391D:0005	391D:0006	Headset 02 0B	VGN Siren V2	oct	engine/prototable.h	1701
+391D:0006	391D:0006	Headset 02 0B	VGN Siren V2 Headset	oct	engine/prototable.h	1695
+1532:0567	1532:0567	Headset 02 21	Razer Kraken V4 Pro	my	engine/families/builtin/razer_blackshark_v2_hs_wired.json	18
+1532:056B	1532:056B	Headset 02 21	Razer Kraken V4	my	engine/families/builtin/razer_blackshark_v2_hs_wired.json	17
+0B05:1A31	0B05:1A31	Headset 12 07	ROG Delta S Wireless	fer	src/drivers/rog_pelta.rs	76
+1532:053C	1532:053C	Headset 50 41	Razer Barracuda 2.4	fer	src/drivers/barracuda_pro.rs	18
+0D8C:0334	0D8C:0334	Headset 55 65	iKF-V11 Max	fer	src/drivers/headsets_55.rs	28
+0D8C:035A	0D8C:035A	Headset 55 65	picun G2 Pro	fer	src/drivers/headsets_55.rs	29
+0D8C:035B	0D8C:035B	Headset 55 65	TAIDU THS326	fer	src/drivers/headsets_55.rs	31
+10D6:4801	10D6:4801	Headset 55 65	XIBERIA K03S	fer	src/drivers/requested.rs	76
+3142:00C3	3142:00C3	Headset 55 65	FIFINE AmpliGame HT6	fer	src/drivers/headsets_55.rs	26
+3654:4255	3654:4255	Headset 55 65	DaiLing G3 / G4	fer	src/drivers/headsets_55.rs	30
+39A5:3D21	39A5:3D21	Headset 55 70	Misiom Aries Pro	my	engine/families/builtin/misiom_aries_pro.json	18
+1038:12C4	1038:12C4	Headset AA 20	SteelSeries Arctis 9	halo	docs/protocols.md	5912
+0951:1743	0951:1743	Headset BB link	HyperX Cloud Alpha Wireless	halo	src/HaloBattery.Core/Providers/Definitions/hyperx_alpha_kingston.json	17
+0951:1765	0951:1765	Headset BB link	HyperX Cloud Alpha Wireless	halo	src/HaloBattery.Core/Providers/Definitions/hyperx_alpha_kingston.json	56
+6993:B204	6993:B204	Headset C8	Yealink headset	fer	src/drivers/requested.rs	53
+0B05:1D41	0B05:1D41	Headset CC 12	ROG Delta II KJP	fer	src/drivers/rog_pelta.rs	31
+35BB:A21F	35BB:A220	Headset D0 E0	HECATE G3	fer	src/drivers/known_receivers.rs	394
+35BB:A225	35BB:A226	Headset D0 E0	HECATE G3 Max	fer	src/drivers/known_receivers.rs	392
+35BB:A229	35BB:A228	Headset D0 E0	HECATE G5 Max	fer	src/drivers/known_receivers.rs	390
+35BB:A22A	35BB:A22B	Headset D0 E0	HECATE G3 Max	fer	src/drivers/known_receivers.rs	393
+35BB:A22C	35BB:A22D	Headset D0 E0	HECATE G4 Max	fer	src/drivers/known_receivers.rs	391
+35BB:A22F	35BB:A22F	Headset D0 E0	HECATE GX07 Ultra	fer	src/drivers/known_receivers.rs	412
+35BB:A232	35BB:A233	Headset D0 E0	HECATE V5 Max	fer	src/drivers/known_receivers.rs	396
+35BB:A233	35BB:A233	Headset D0 E0	HECATE V5 Max	fer	src/drivers/known_receivers.rs	409
+35BB:A234	35BB:A235	Headset D0 E0	HECATE V3 Max	fer	src/drivers/known_receivers.rs	397
+35BB:A235	35BB:A235	Headset D0 E0	HECATE V3 Max	fer	src/drivers/known_receivers.rs	410
+35BB:A238	35BB:A239	Headset D0 E0	HECATE G2 Max	fer	src/drivers/known_receivers.rs	395
+35BB:A23E	35BB:A23F	Headset D0 E0	HECATE G5 Max V2	fer	src/drivers/known_receivers.rs	389
+35BB:A23F	35BB:A23F	Headset D0 E0	HECATE G5 Max V2	fer	src/drivers/known_receivers.rs	408
+35BB:A249	35BB:A24A	Headset D0 E0	HECATE G2 Max	fer	src/drivers/known_receivers.rs	398
+35BB:A24A	35BB:A24A	Headset D0 E0	HECATE G2 Max	fer	src/drivers/known_receivers.rs	411
+1395:0101	1395:0303	Headset EB FE	EPOS H3PRO Hybrid	my	engine/families/builtin/epos_h3pro_wired.json	16
+1395:0303	1395:0303	Headset EB FE	EPOS H3PRO Hybrid	my	engine/families/builtin/epos_h3pro_dongle.json	16
+0B05:1963	0B05:1963	Headset FF 0C	ASUS TUF Gaming H3 Wireless	halo	docs/protocols.md	2303
+0B05:18D6	0B05:18D6	Headset FF 12	ASUS ROG Strix Go 2.4	fer	src/drivers/rog_strix_go.rs	40
+0B05:18D7	0B05:18D6	Headset FF 12	ASUS ROG Strix Go 2.4	oct	engine/prototable.h	565
+0B05:194F	0B05:194F	Headset FF 12	ASUS ROG Strix Go 2.4 Electro Punk	fer	src/drivers/rog_strix_go.rs	40
+057E:2006	057E:2006	Joy-Con status	Nintendo Joy-Con (L)	oct	engine/prototable.h	2035
+057E:2007	057E:2007	Joy-Con status	Nintendo Joy-Con (R)	oct	engine/prototable.h	2038
+373B:111E	373B:111F	Keyboard 02 96	ATK A87 Pro	fer	src/drivers/atk_hub.rs	46
+373B:114D	373B:114E	Keyboard 02 96	ATK A98	fer	src/drivers/atk_hub.rs	47
+373B:114E	373B:114E	Keyboard 02 96	ATK A98	fer	src/drivers/atk_hub.rs	44
+373B:1152	373B:1152	Keyboard 02 96	ATK A98 Pro	fer	src/drivers/atk_hub.rs	45
+373B:1231	373B:1242	Keyboard 02 96	ATK A87 Ultra	fer	src/drivers/atk_hub.rs	49
+046A:01E2	046A:01E2	Keyboard 04 1A	CHERRY PIXIU 75	my	engine/families/builtin/cherry_pixiu75_ff1c.json	24
+379A:0921	379A:0921	Keyboard 06 1F	Icefall PRO G375	fer	src/drivers/requested.rs	51
+373B:1242	373B:1242	Keyboard 09 66	ATK A87 Ultra	fer	src/drivers/atk_hub.rs	50
+373B:124B	373B:124B	Keyboard 09 66	ATK V75X Ultra	fer	src/drivers/atk_hub.rs	52
+373B:1255	373B:1255	Keyboard 09 66	ATK RS8 Neo	fer	src/drivers/atk_hub.rs	53
+258A:0193	258A:0193	Keyboard 09 87	Royal Kludge S85	fer	src/drivers/requested.rs	45
+258A:0218	258A:0218	Keyboard 09 87	Royal Kludge F99	fer	src/drivers/requested.rs	46
+379A:A002	379A:A002	Keyboard 13 4A	Bytech 2.4G Keyboard	oct	engine/prototable.h	1667
+41E4:2201	41E4:2201	Keyboard 13 4A	MCHOSE BY Keyboard	oct	engine/prototable.h	1642
+3837:2023	3837:2023	Keyboard 4D 01	MCHOSE K87 V3	my	engine/families/builtin/mchose_qhw_wired.json	24
+3837:2025	3837:2025	Keyboard 4D 01	MCHOSE G98 V3	my	engine/families/builtin/mchose_qhw_wired.json	19
+1038:1644	1038:1644	Keyboard 5 percent	SteelSeries Apex Pro TKL Wireless Gen 3	tray	src/providers/devices/keyboards.rs	269
+1038:1646	1038:1644	Keyboard 5 percent	SteelSeries Apex Pro TKL Wireless Gen 3	tray	src/providers/devices/keyboards.rs	269
+19F5:1036	19F5:1036	Keyboard 55 05	NuPhy Node100	fer	src/drivers/nuphy.rs	25
+373B:119B	373B:11FF	Keyboard AA 30	ATK YOGO 75 Pro	fer	src/drivers/atk_hub.rs	72
+373B:119C	373B:1200	Keyboard AA 30	ATK YOGO 75	fer	src/drivers/atk_hub.rs	71
+373B:1200	373B:1200	Keyboard AA 30	ATK YOGO 75	fer	src/drivers/atk_hub.rs	69
+1A2C:A071	1A2C:A071	Keyboard AA 55	LANGTU T75	my	engine/families/builtin/langtu_keyboard.json	20
+1A2C:7FFF	1A2C:7FFF	Keyboard AA 55 link	Semico 2.4G Keyboard	oct	engine/prototable.h	1128
+1A2C:B002	1A2C:B002	Keyboard AA 55 link	LANGTU L99	oct	engine/prototable.h	1136
+1A2C:B807	1A2C:B002	Keyboard AA 55 link	LANGTU L99	oct	engine/prototable.h	1139
+0C45:8006	0C45:8006	Keyboard AA LT	LANGTU LT95 V2	oct	engine/prototable.h	1357
+24AE:1924	24AE:1924	Keyboard BD	Rapoo V700DIY Keyboard	oct	engine/prototable.h	996
+24AE:4824	24AE:1924	Keyboard BD	Rapoo V700DIY Keyboard	oct	engine/prototable.h	999
+258A:01A2	258A:01A2	Keyboard Feature 87	RK M87	oct	engine/prototable.h	1685
+258A:01B9	258A:01B9	Keyboard Feature 87	MCHOSE BY Keyboard	oct	engine/prototable.h	1651
+258A:0293	258A:0293	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:0294	258A:0294	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:0295	258A:0295	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:0296	258A:0296	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:0297	258A:0297	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:02A5	258A:02A5	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	41
+258A:02DD	258A:02DD	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+258A:02E9	258A:02E9	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+379A:A000	379A:A000	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+379A:A001	379A:A001	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+379A:A004	379A:A004	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+379A:A005	379A:A005	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+379A:A008	379A:A008	Keyboard Feature 87	Bytech 916 Keyboard	brim	src/BrimDeck.Core/Brands/Bytech916.cs	42
+3837:201A	3837:201A	Keyboard Feature 87	MCHOSE G87 V2	oct	engine/prototable.h	1512
+19F5:8F0B	19F5:8F0B	Keyboard GLW 05	RK R87 Pro V2 / T98	oct	engine/prototable.h	987
+3837:200E	3837:3033	Keyboard GLW 05	MCHOSE K87S	oct	engine/prototable.h	1500
+046A:01DE	046A:01E0	Keyboard MX 1A	CHERRY MX 2.0S WL Pro	halo	docs/protocols.md	4900
+373B:1241	373B:1242	Keyboard Output 09 87	ATK A87 Ultra	oct	engine/prototable.h	533
+373B:1243	373B:1244	Keyboard Output 09 87	ATK A98 Ultra	oct	engine/prototable.h	539
+373B:1247	373B:124B	Keyboard Output 09 87	ATK V75X Ultra	oct	engine/prototable.h	545
+38A6:2336	38A6:2336	Keyboard Output 09 87	LEOBOG Wireless Keyboard	oct	engine/prototable.h	1291
+391D:2015	391D:2015	Keyboard Output 09 87	VGN V87Pro V2	fer	src/drivers/atk_hub.rs	62
+391D:2018	391D:2018	Keyboard Output 09 87	VGN V108Pro	fer	src/drivers/atk_hub.rs	63
+391D:201C	391D:201C	Keyboard Output 09 87	VGN V98Pro V4 TIMI	fer	src/drivers/atk_hub.rs	61
+391D:2A08	391D:2A08	Keyboard Output 09 87	VGN keyboard	fer	src/drivers/atk_hub.rs	58
+3837:2029	3837:2029	Keyboard QHW 0904	MCHOSE G87 V3	oct	engine/prototable.h	1481
+0B05:196B	0B05:196B	Keyboard channel 12 01	ROG Claymore II	fer	src/drivers/rog_azoth.rs	35
+0B05:19F8	0B05:19F8	Keyboard channel 12 01	ROG Strix Scope NX Wireless Deluxe	fer	src/drivers/rog_azoth.rs	39
+0B05:1CE8	0B05:1CE8	Keyboard channel 12 01	ROG Strix Morph 96 Wireless	fer	src/drivers/rog_azoth.rs	44
+0B05:1D6A	0B05:1D6A	Keyboard channel 12 01	ASUS TX75 Analog	fer	src/drivers/rog_azoth.rs	42
+0B05:1DA2	0B05:1DA2	Keyboard channel 12 01	ROG Azoth Extreme Edition 20	fer	src/drivers/rog_azoth.rs	40
+0C45:8012	0C45:8012	Keyboard device info 55	AJAZZ / EWEADN VEGA108	fer	src/drivers/sonix.rs	210
+1A81:1202	1A81:1202	Keyboard get 06	iKBC W200 / W210	fer	src/drivers/ikbc.rs	10
+388D:0024	388D:0024	Keyboard session 04 1A	Lofree Flow Lite84	oct	engine/prototable.h	1230
+388D:0029	388D:0029	Keyboard session 04 1A	Lofree Flow Lite84	oct	engine/prototable.h	1233
+36B0:3025	36B0:3025	Keyboard simple AA 30	WOB Zen65 RGB	oct	engine/prototable.h	1245
+046A:0144	046A:0144	Link 04 AA	CHERRY XTRFY K63W Pro	my	engine/families/builtin/cherry_evision_ff1c.json	16
+38A6:28F9	38A6:28F9	Link 0B D0	AULA L9	my	engine/families/builtin/aula_x5.json	16
+38A6:28FD	38A6:28FD	Link 0B D0	AULA L9	my	engine/families/builtin/aula_x5.json	17
+38A6:2F1A	38A6:2F1A	Link 0B D0	AULA L9	my	engine/families/builtin/aula_x5.json	18
+0171:0419	0171:0419	Luna level	Amazon Luna Controller	oct	engine/prototable.h	2427
+248A:5C2E	248A:5C2F	Mouse 00 10	VK M3 Lite	oct	engine/prototable.h	1057
+248A:5C2F	248A:5C2F	Mouse 00 10	VK M3 Lite	oct	engine/prototable.h	1048
+249A:5C2E	248A:5C2F	Mouse 00 10	VK M3 Lite	oct	engine/prototable.h	1060
+248A:5D2E	248A:5D2E	Mouse 00 10	LEOBOG GM2 Mouse	oct	engine/prototable.h	1063
+248A:5E2E	248A:5E2E	Mouse 00 10	VK M3	oct	engine/prototable.h	1066
+249A:5E2E	248A:5E2E	Mouse 00 10	VK M3	oct	engine/prototable.h	1069
+1915:073C	1915:073C	Mouse 01 81	Darmoshark M3XS Pro / N5	my	engine/families/builtin/darmoshark_n5_wired.json	17
+1915:073F	1915:073F	Mouse 01 81	Darmoshark M2 Pro	my	engine/families/builtin/darmoshark_n5_wired.json	19
+1915:520B	1915:520C	Mouse 02 11	CHAOS M1	oct	engine/prototable.h	1841
+1915:520C	1915:520C	Mouse 02 11	CHAOS M1	oct	engine/prototable.h	1838
+1915:521C	1915:520C	Mouse 02 11	CHAOS M1	oct	engine/prototable.h	1844
+1915:530B	1915:530C	Mouse 02 11	CHAOS M1 PRO	oct	engine/prototable.h	1850
+1915:530C	1915:530C	Mouse 02 11	CHAOS M1 PRO	oct	engine/prototable.h	1847
+1915:531C	1915:530C	Mouse 02 11	CHAOS M1 PRO	oct	engine/prototable.h	1853
+1915:540B	1915:540C	Mouse 02 11	CHAOS M2 PRO	oct	engine/prototable.h	1859
+1915:540C	1915:540C	Mouse 02 11	CHAOS M2 PRO	oct	engine/prototable.h	1856
+1915:541C	1915:540C	Mouse 02 11	CHAOS M2 PRO	oct	engine/prototable.h	1862
+1915:550B	1915:550C	Mouse 02 11	CHAOS M3 PRO	oct	engine/prototable.h	1868
+1915:550C	1915:550C	Mouse 02 11	CHAOS M3 PRO	oct	engine/prototable.h	1865
+1915:551C	1915:550C	Mouse 02 11	CHAOS M3 PRO	oct	engine/prototable.h	1871
+1D57:FA50	1D57:FA50	Mouse 03 40	Attack Shark X3	oct	engine/prototable.h	2138
+1D57:FA56	1D57:FA62	Mouse 03 40	Attack Shark X6	oct	engine/prototable.h	2141
+1D57:FA62	1D57:FA62	Mouse 03 40	Attack Shark X6	oct	engine/prototable.h	2132
+331A:502D	331A:502D	Mouse 05 ADC	Genesis Zircon 660	fer	src/drivers/niceboy.rs	28
+331A:502E	331A:502E	Mouse 05 ADC	Genesis Zircon 660 Pro	fer	src/drivers/niceboy.rs	29
+331A:503C	331A:503C	Mouse 05 ADC	Genesis Zircon 500 G2	fer	src/drivers/niceboy.rs	30
+373B:1147	373B:1148	Mouse 0B 13	ATK A9 Pro Max	fer	src/drivers/atk_hub.rs	73
+373B:1148	373B:1148	Mouse 0B 13	ATK A9 Pro Max	fer	src/drivers/atk_hub.rs	74
+373B:1196	373B:1148	Mouse 0B 13	ATK A9 Pro Max	fer	src/drivers/atk_hub.rs	75
+373B:1156	373B:1179	Mouse 1A	ATK F1 NearLink	fer	src/drivers/atk_hub.rs	66
+373B:1179	373B:1179	Mouse 1A	ATK F1 NearLink	fer	src/drivers/atk_hub.rs	67
+373B:11B5	373B:11B5	Mouse 1A	ATK A9 Ultimate NearLink	fer	src/drivers/atk_hub.rs	68
+248A:FFE2	248A:FFE2	Mouse 51 06	Machenike L8 Pro	fer	src/drivers/requested.rs	67
+362D:D108	362D:D108	Mouse B3 06	JZ M5	fer	src/drivers/keychron.rs	253
+24AE:4400	24AE:1200	Mouse BA status	Rapoo VT9 Air	oct	engine/prototable.h	933
+24AE:4510	24AE:186A	Mouse BA status	Rapoo MT760 NL	oct	engine/prototable.h	947
+24AE:186B	24AE:186B	Mouse BA status	Rapoo VT7ULTRA NL	oct	engine/prototable.h	950
+0461:4E9D	0461:4EC0	Mouse C0 0A	Alienware AW610M	fer	src/drivers/aw610m.rs	15
+0461:4EC0	0461:4EC0	Mouse C0 0A	Alienware AW610M	fer	src/drivers/aw610m.rs	15
+1915:0747	1915:0746	Mouse DMS1	Orbital Pathfinder V1	fer	src/drivers/darmoshark_m3pro.rs	40
+A8A7:2213	A8A7:2213	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	18
+A8A7:2214	A8A7:2214	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	19
+A8A7:2218	A8A7:2218	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	20
+A8A7:2222	A8A7:2222	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	21
+A8A7:2224	A8A7:2224	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	22
+A8A9:2213	A8A9:2213	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	18
+A8A9:2214	A8A9:2214	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	19
+A8A9:2218	A8A9:2218	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	20
+A8A9:2224	A8A9:2224	Mouse F0 30	AJAZZ wireless mouse	my	engine/families/builtin/yjx_mouse_f0.json	22
+17EF:61DA	17EF:61DB	Mouse GET_INFO 10	Lenovo Legion M6X SE	oct	engine/prototable.h	2171
+17EF:61DB	17EF:61DB	Mouse GET_INFO 10	Lenovo Legion M6X SE	oct	engine/prototable.h	2168
+17EF:61DD	17EF:61DE	Mouse GET_INFO 10	Lenovo Legion M6X S	oct	engine/prototable.h	2165
+17EF:61DE	17EF:61DE	Mouse GET_INFO 10	Lenovo Legion M6X S	oct	engine/prototable.h	2162
+17EF:62DD	17EF:62DE	Mouse GET_INFO 10	Lenovo Legion M6X L	oct	engine/prototable.h	2177
+17EF:62DE	17EF:62DE	Mouse GET_INFO 10	Lenovo Legion M6X L	oct	engine/prototable.h	2174
+0B05:1CD3	0B05:1CD3	Mouse MD 12 07	ASUS ProArt Mouse MD301	halo	src/HaloBattery.Core/Providers/Vendors/AsusProvider.Protocol.cs	66
+0B05:1CD5	0B05:1CD3	Mouse MD 12 07	ASUS ProArt Mouse MD301	halo	src/HaloBattery.Core/Providers/Vendors/AsusProvider.Protocol.cs	67
+258A:0136	258A:0136	Mouse feature 09 0C	EWEADN A5 / Pro / Ultra	oct	engine/prototable.h	2491
+093A:821A	093A:821D	Mouse wired 03 08	Glorious Model I 2 Wireless	fer	src/drivers/more_devices.rs	125
+369B:00F3	369B:00F3	NearLink A0 02	Thunderobot ML9 mini	fer	src/drivers/known_receivers.rs	285
+369B:0043	369B:0123	NearLink A0 02	Machenike L8 Max	fer	src/drivers/known_receivers.rs	272
+369B:0123	369B:0123	NearLink A0 02	Machenike L8 Max	fer	src/drivers/known_receivers.rs	284
+3973:0212	3973:0212	NearLink A0 02	Thunderobot X7s Pro Max	fer	src/drivers/known_receivers.rs	287
+3973:0210	3973:0210	NearLink feature 83	Thunderobot X7s Pro	fer	src/drivers/known_receivers.rs	213
+3973:0211	3973:0211	NearLink feature 83	Thunderobot X7s Pro	fer	src/drivers/known_receivers.rs	214
+3973:0214	3973:0214	NearLink feature 83	Thunderobot X7s Ultra	fer	src/drivers/known_receivers.rs	215
+3973:0215	3973:0215	NearLink feature 83	Thunderobot X7s Ultra	fer	src/drivers/known_receivers.rs	216
+3434:D024	3434:D024	Packed B3 06	CANDYSIGN Link	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	40
+3434:D049	3434:D049	Packed B3 06	Keychron M6 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	26
+3434:D050	3434:D050	Packed B3 06	Keychron M3 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	26
+3434:D051	3434:D051	Packed B3 06	Keychron M3 Mini 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	26
+3434:D052	3434:D052	Packed B3 06	Keychron M2 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	27
+3434:D053	3434:D053	Packed B3 06	Keychron M4 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	27
+3434:D054	3434:D054	Packed B3 06	Keychron M1 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	27
+3434:D055	3434:D055	Packed B3 06	Keychron M2 Mini 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	28
+3434:D056	3434:D056	Packed B3 06	Keychron M7 8K	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	28
+3434:D060	3434:D060	Packed B3 06	Keychron M6	halo	src/HaloBattery.Core/Providers/Vendors/KeychronProvider.cs	28
+248A:5B4A	248A:5B4A	Passive 09	LEOBOG GM5 SE	fer	src/drivers/leobog_gm5_se.rs	7
+1D57:A001	1D57:A001	Passive 11 01	EWEADN G2	fer	src/drivers/requested.rs	54
+1038:1624	1038:1624	Passive 12	SteelSeries Apex Pro Mini Wireless	fer	src/drivers/steelseries.rs	424
+1038:1626	1038:1624	Passive 12	SteelSeries Apex Pro Mini Wireless	fer	src/drivers/steelseries.rs	424
+2F68:8041	2F68:8041	Passive 83 07	DURGOD K330W	my	engine/families/builtin/durgod_k330w_passive.json	16
+38A6:0021	38A6:0021	Passive AB 47	AULA G9	my	engine/families/builtin/aula_g9.json	17
+38A6:0030	38A6:0030	Passive AB 47	AULA G9	my	engine/families/builtin/aula_g9.json	18
+24AE:1907	24AE:1907	Passive BD	Rapoo V700DIY-75	fer	src/drivers/rapoo_v700.rs	1
+1B1C:0A6B	1B1C:0A6B	Property bus	Corsair HS80 RGB Wireless	fer	src/drivers/corsair_bragi.rs	43
+1B1C:2A0F	1B1C:2A0F	Property bus	Corsair HS80 MAX Wireless	fer	src/drivers/corsair_bragi.rs	43
+145F:03B5	145F:03B5	Receiver F7	Trust receiver	my	engine/families/builtin/rongyuan.json	355
+145F:03B6	145F:03B6	Receiver F7	Trust receiver	my	engine/families/builtin/rongyuan.json	360
+3151:4007	3151:4007	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	375
+3151:5029	3151:5029	Receiver F7	IROK MG68 ACE	my	engine/families/builtin/rongyuan.json	380
+3151:5072	3151:5072	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	114
+374A:A364	374A:A364	Receiver F7	Valkyrie receiver	my	engine/families/builtin/rongyuan.json	270
+379A:1803	379A:1803	Receiver F7	Rongyuan receiver	fer	src/drivers/rongyuan.rs	45
+39AB:7000	39AB:7000	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	395
+39AB:7003	39AB:7003	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	400
+39AB:7004	39AB:7004	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	405
+39AB:7005	39AB:7005	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	410
+39AB:7006	39AB:7006	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	415
+39AB:7007	39AB:7007	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	420
+39AB:7008	39AB:7008	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	425
+39AB:7009	39AB:7009	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	430
+39AB:9019	39AB:9019	Receiver F7	Rongyuan receiver	my	engine/families/builtin/rongyuan.json	435
+3151:4026	3151:4026	Receiver F7 mouse	Valkyrie M1 / AJAZZ AJ159 APEX	oct	engine/prototable.h	1267
+3151:5043	3151:5043	Receiver F7 mouse	WOB Rainy S1	oct	engine/prototable.h	1264
+374A:0331	374A:0331	Receiver F7 mouse	Valkyrie VK M3 Basic	oct	engine/prototable.h	1270
+391D:1015	391D:1015	Receiver F7 mouse	VGN Dragonfly F1 V2 Pro Max	oct	engine/prototable.h	1755
+352F:041A	352F:041A	Record C4	MAONO DGM20W	fer	src/drivers/maono.rs	14
+10F5:2283	10F5:229B	SGSI read	Turtle Beach Stealth Pro II Xbox	fer	src/drivers/turtle_beach.rs	36
+10F5:2285	10F5:229B	SGSI read	Turtle Beach Stealth Pro II Xbox	fer	src/drivers/turtle_beach.rs	35
+10F5:2287	10F5:229B	SGSI read	Turtle Beach Stealth Pro II PC	fer	src/drivers/turtle_beach.rs	37
+10F5:229B	10F5:229B	SGSI read	Turtle Beach Stealth Pro II	fer	src/drivers/turtle_beach.rs	35
+10F5:229E	10F5:229B	SGSI read	Turtle Beach Stealth Pro II	fer	src/drivers/turtle_beach.rs	35
+2E8A:10C6	2E8A:10C6	SInput status	HandHeld Legend SInput Controller	oct	engine/prototable.h	2459
+2E8A:10DD	2E8A:10DD	SInput status	HandHeld Legend GC Ultimate	oct	engine/prototable.h	2465
+2E8A:10DF	2E8A:10DF	SInput status	HandHeld Legend ProGCC	oct	engine/prototable.h	2462
+2E8A:10E0	2E8A:10E0	SInput status	Bonziri FireBird	oct	engine/prototable.h	2468
+2E8A:10E5	2E8A:10E5	SInput status	Void Gaming PS4 FireBird	oct	engine/prototable.h	2471
+38D2:1014	38D2:1014	SInput status	Void Gaming Void GENESIS	oct	engine/prototable.h	2474
+3554:F5F4	3554:F5F4	Scyrox 08 04	Scyrox Wireless Mouse	oct	engine/prototable.h	387
+0955:7214	0955:7214	Shield battery and power	NVIDIA SHIELD Controller	oct	engine/prototable.h	2362
+260D:1084	260D:1084	Split feature 08 04	Dareu A950	oct	engine/prototable.h	438
+260D:1097	260D:1097	Split feature 08 04	Dareu A955	oct	engine/prototable.h	435
+260D:2043	260D:2043	Status 02 12	DAREU A3 MAX	fer	src/drivers/requested.rs	52
+0B05:1E32	0B05:1E32	Status 03 12	ROG Harpe II Ace Mini	my	engine/families/builtin/asus_rog_harpe2_mini.json	19
+0C45:1007	0C45:1007	Status 04 1A	Delux M618XSD	oct	engine/prototable.h	1031
+17EF:61E0	17EF:61E0	Status 04 1A	Lenovo Legion M6X Pro 8K	oct	engine/prototable.h	2187
+248A:5B50	248A:5B50	Status 04 1A	Delux M618XSD	oct	engine/prototable.h	1028
+372E:10F8	372E:10F9	Status 08 02	IPI WU	fer	src/drivers/requested.rs	42
+372E:10F9	372E:10F9	Status 08 02	IPI WU	fer	src/drivers/requested.rs	43
+391D:1A2E	391D:1A2E	Status 08 02	VGN Dragonfly F1 V2 SE+	fer	src/drivers/requested.rs	40
+391D:1A37	391D:1A37	Status 08 02	VGN Dragonfly F1 V2 Pro+	fer	src/drivers/requested.rs	41
+395A:0003	395A:0004	Status 08 2E	SCYROX V12L	fer	src/drivers/known_receivers.rs	336
+395A:0005	395A:0006	Status 08 2E	SCYROX V12M	fer	src/drivers/known_receivers.rs	337
+395A:0007	395A:0008	Status 08 2E	SCYROX V12L Ultra	fer	src/drivers/known_receivers.rs	338
+395A:0009	395A:000A	Status 08 2E	SCYROX V12M Ultra	fer	src/drivers/known_receivers.rs	339
+395A:000B	395A:000C	Status 08 2E	SCYROX V6S	fer	src/drivers/known_receivers.rs	340
+395A:000C	395A:000C	Status 08 2E	SCYROX V6S	fer	src/drivers/known_receivers.rs	346
+395A:000D	395A:000E	Status 08 2E	SCYROX V8s	fer	src/drivers/known_receivers.rs	341
+395A:000E	395A:000E	Status 08 2E	SCYROX V8s	fer	src/drivers/known_receivers.rs	347
+395A:000F	395A:0010	Status 08 2E	SCYROX V10	fer	src/drivers/known_receivers.rs	342
+395A:0010	395A:0010	Status 08 2E	SCYROX V10	fer	src/drivers/known_receivers.rs	348
+395A:0011	395A:0012	Status 08 2E	SCYROX LX08	fer	src/drivers/known_receivers.rs	343
+395A:0012	395A:0012	Status 08 2E	SCYROX LX08	fer	src/drivers/known_receivers.rs	349
+363C:EA00	363C:EA01	Status 0B 13	AUSDOM M06 Pro	fer	src/drivers/ausdom.rs	40
+363C:EA01	363C:EA01	Status 0B 13	AUSDOM M06 Pro	fer	src/drivers/ausdom.rs	39
+363C:EA03	363C:EA03	Status 0B 13	AUSDOM M05 Pro	fer	src/drivers/ausdom.rs	41
+363C:FD01	363C:FD02	Status 0B 13	AUSDOM G03 SE	fer	src/drivers/ausdom.rs	43
+363C:FD02	363C:FD02	Status 0B 13	AUSDOM G03 SE	fer	src/drivers/ausdom.rs	42
+363C:FD05	363C:FD06	Status 0B 13	AUSDOM G03 MAX	fer	src/drivers/ausdom.rs	45
+363C:FD06	363C:FD06	Status 0B 13	AUSDOM G03 MAX	fer	src/drivers/ausdom.rs	44
+363C:FD07	363C:FD08	Status 0B 13	AUSDOM G02	fer	src/drivers/ausdom.rs	47
+363C:FD08	363C:FD08	Status 0B 13	AUSDOM G02	fer	src/drivers/ausdom.rs	46
+363C:FD09	363C:FD0A	Status 0B 13	AUSDOM G02 Max	fer	src/drivers/ausdom.rs	49
+363C:FD0A	363C:FD0A	Status 0B 13	AUSDOM G02 Max	fer	src/drivers/ausdom.rs	48
+363C:FF92	363C:FF93	Status 0B 13	AUSDOM G04 AIR	fer	src/drivers/ausdom.rs	51
+363C:FF94	363C:FF95	Status 0B 13	AUSDOM G03 AIR	fer	src/drivers/ausdom.rs	53
+363C:FF95	363C:FF95	Status 0B 13	AUSDOM G03 AIR	fer	src/drivers/ausdom.rs	52
+363C:FF98	363C:FF99	Status 0B 13	AUSDOM G03 Pro	fer	src/drivers/ausdom.rs	55
+363C:FF9A	363C:FF9B	Status 0B 13	AUSDOM G04 Pro	fer	src/drivers/ausdom.rs	57
+363C:FF9C	363C:FF9D	Status 0B 13	AUSDOM G04 Ultra	fer	src/drivers/ausdom.rs	59
+363C:FF9E	363C:FF9F	Status 0B 13	AUSDOM G03 Ultra	fer	src/drivers/ausdom.rs	61
+3837:101C	3837:101C	Status 4D 01	MCHOSE V7 Pro	fer	src/drivers/mchose_modern.rs	35
+046A:01ED	046A:01ED	Status 55 65 V9	iKF V11 Pro 7.1	oct	engine/prototable.h	1941
+20F8:A962	20F8:A962	Status 55 65 V9	iKF V11 Pro 7.1	oct	engine/prototable.h	1932
+20F8:A963	20F8:A963	Status 55 65 V9	iKF V11 Pro 7.1	oct	engine/prototable.h	1935
+20F8:A964	20F8:A964	Status 55 65 V9	iKF V11 Pro 7.1	oct	engine/prototable.h	1938
+4C4A:4255	4C4A:4255	Status 55 65 V9	iKF V11 Pro 7.1	oct	engine/prototable.h	1929
+36F9:F039	36F9:F039	Status 55 65 flags	XIBERIA S21GS	my	engine/families/builtin/xiberia_actions_4801.json	16
+38A6:001A	38A6:001A	Status 55 65 flags	AULA G7Pro V2 / A7Max	my	engine/families/builtin/aula_headset_38a6.json	18
+38A6:0025	38A6:0025	Status 55 65 flags	AULA G7 V2	my	engine/families/builtin/aula_headset_38a6.json	19
+38A6:0027	38A6:0027	Status 55 65 flags	AULA G7Max	my	engine/families/builtin/aula_headset_38a6.json	20
+38A6:0029	38A6:0029	Status 55 65 flags	AULA G7L	my	engine/families/builtin/aula_headset_38a6.json	21
+38C4:C746	38C4:C746	Status 8B	SAVAGE SG5 Pro	my	engine/families/builtin/savage_sg.json	18
+38C4:C747	38C4:C747	Status 8B	SAVAGE SG6 Pro	my	engine/families/builtin/savage_sg.json	19
+38C4:C748	38C4:C748	Status 8B	SAVAGE SG7 Pro	my	engine/families/builtin/savage_sg.json	20
+38C4:C750	38C4:C750	Status 8B	SAVAGE SG5 Ultra Dock	my	engine/families/builtin/savage_sg.json	21
+38C4:C795	38C4:C795	Status 8B	SAVAGE SG5/SG6/SG7 Pro	my	engine/families/builtin/savage_sg.json	17
+36F9:AA10	36F9:AA20	Status AA 12	CROCIRIS X7	fer	src/drivers/known_receivers.rs	330
+36F9:AA21	36F9:AA22	Status AA 12	CROCIRIS X7S	fer	src/drivers/known_receivers.rs	331
+36F9:AA22	36F9:AA22	Status AA 12	CROCIRIS X7S	fer	src/drivers/known_receivers.rs	334
+36F9:AA23	36F9:AA23	Status AA 12	CROCIRIS X7 Pro Max	fer	src/drivers/known_receivers.rs	332
+36F9:AA25	36F9:AA25	Status AA 12	CROCIRIS X7 Ultra Max	fer	src/drivers/known_receivers.rs	333
+1038:2298	1038:2298	Status B0	SteelSeries Arctis Nova 7P Gen 2	fer	src/drivers/steelseries.rs	414
+362D:FF09	362D:FF09	Status B3 06	RIDLAG Owl X 8K	my	engine/families/builtin/skn_ultralink_8k.json	19
+04F3:026D	04F3:026D	Status input 04	EWEADN X23 Pro	oct	engine/prototable.h	1561
+258A:00FD	258A:00FD	T9 Feature 87	TOGAR T9	oct	engine/prototable.h	2504
+258A:013D	258A:013D	T9 Feature 87	TOGAR T9 2.0	oct	engine/prototable.h	2507
+258A:018F	258A:018F	T9 Feature 87	TOGAR T9-TFT	oct	engine/prototable.h	2510
+258A:01A1	258A:01A1	T9 Feature 87	TOGAR T9 RGB	oct	engine/prototable.h	2513
+260D:1135	260D:1135	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	19
+260D:1163	260D:1163	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	20
+260D:1238	260D:1238	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	23
+260D:1246	260D:1246	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	24
+260D:1258	260D:1258	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	25
+260D:1333	260D:1333	Two-step 08 03	DAREU wireless mouse	my	engine/families/builtin/dareu_jm_24g_ext.json	27
+3434:0233	3434:0233	Usage beacon 0A	Keychron K3 Pro	oct	engine/prototable.h	1211
+24AE:144A	24AE:144A	VT status 07	Rapoo VT0 Max Master	fer	src/drivers/rapoo.rs	168
+24AE:464A	24AE:144A	VT status 07	Rapoo VT0 Max Master	fer	src/drivers/rapoo.rs	168
+24AE:144B	24AE:144B	VT status 07	Rapoo VT3S Max V2	fer	src/drivers/rapoo.rs	147
+24AE:464B	24AE:144B	VT status 07	Rapoo VT3S Max V2	fer	src/drivers/rapoo.rs	147
+24AE:1451	24AE:1451	VT status 07	Rapoo VT6	fer	src/drivers/rapoo.rs	188
+24AE:4651	24AE:1451	VT status 07	Rapoo VT6	fer	src/drivers/rapoo.rs	188
+24AE:1452	24AE:1452	VT status 07	Rapoo VT6 Max	fer	src/drivers/rapoo.rs	189
+24AE:4652	24AE:1452	VT status 07	Rapoo VT6 Max	fer	src/drivers/rapoo.rs	189
+24AE:1453	24AE:1453	VT status 07	Rapoo VT9S V2	fer	src/drivers/rapoo.rs	208
+24AE:4653	24AE:1453	VT status 07	Rapoo VT9S V2	fer	src/drivers/rapoo.rs	208
+24AE:1459	24AE:1459	VT status 07	Rapoo VT7S V2	fer	src/drivers/rapoo.rs	199
+24AE:4659	24AE:1459	VT status 07	Rapoo VT7S V2	fer	src/drivers/rapoo.rs	199
+24AE:145B	24AE:145B	VT status 07	Rapoo VT4 V2	fer	src/drivers/rapoo.rs	187
+24AE:465B	24AE:145B	VT status 07	Rapoo VT4 V2	fer	src/drivers/rapoo.rs	187
+24AE:145D	24AE:145D	VT status 07	Rapoo VT2S V2	fer	src/drivers/rapoo.rs	179
+24AE:465D	24AE:145D	VT status 07	Rapoo VT2S V2	fer	src/drivers/rapoo.rs	179
+24AE:1460	24AE:1460	VT status 07	Rapoo mouse	fer	src/drivers/rapoo.rs	148
+24AE:4660	24AE:1460	VT status 07	Rapoo mouse	fer	src/drivers/rapoo.rs	148
+24AE:1462	24AE:1462	VT status 07	Rapoo VT3 V2	fer	src/drivers/rapoo.rs	145
+24AE:4662	24AE:1462	VT status 07	Rapoo VT3 V2	fer	src/drivers/rapoo.rs	145
+24AE:1464	24AE:1464	VT status 07	Rapoo VT3S V2	fer	src/drivers/rapoo.rs	146
+24AE:4664	24AE:1464	VT status 07	Rapoo VT3S V2	fer	src/drivers/rapoo.rs	146
+24AE:1466	24AE:1466	VT status 07	Rapoo VT9 V2	fer	src/drivers/rapoo.rs	143
+24AE:4666	24AE:1466	VT status 07	Rapoo VT9 V2	fer	src/drivers/rapoo.rs	143
+24AE:1468	24AE:1468	VT status 07	Rapoo VT2 V2	fer	src/drivers/rapoo.rs	174
+24AE:4668	24AE:1468	VT status 07	Rapoo VT2 V2	fer	src/drivers/rapoo.rs	174
+24AE:146A	24AE:146A	VT status 07	Rapoo VT1S V2	fer	src/drivers/rapoo.rs	170
+24AE:466A	24AE:146A	VT status 07	Rapoo VT1S V2	fer	src/drivers/rapoo.rs	170
+24AE:146C	24AE:146C	VT status 07	Rapoo VT8 V2	fer	src/drivers/rapoo.rs	205
+24AE:466C	24AE:146C	VT status 07	Rapoo VT8 V2	fer	src/drivers/rapoo.rs	205
+24AE:146D	24AE:146D	VT status 07	Rapoo VT3 Max Master V2	fer	src/drivers/rapoo.rs	166
+24AE:466D	24AE:146D	VT status 07	Rapoo VT3 Max Master V2	fer	src/drivers/rapoo.rs	166
+24AE:146E	24AE:146E	VT status 07	Rapoo VT3S Max Master V2	fer	src/drivers/rapoo.rs	167
+24AE:466E	24AE:146E	VT status 07	Rapoo VT3S Max Master V2	fer	src/drivers/rapoo.rs	167
+24AE:1470	24AE:1470	VT status 07	Rapoo VT7 Max Master V2	fer	src/drivers/rapoo.rs	196
+24AE:4670	24AE:1470	VT status 07	Rapoo VT7 Max Master V2	fer	src/drivers/rapoo.rs	196
+24AE:1471	24AE:1471	VT status 07	Rapoo VT7S Max Master V2	fer	src/drivers/rapoo.rs	204
+24AE:4671	24AE:1471	VT status 07	Rapoo VT7S Max Master V2	fer	src/drivers/rapoo.rs	204
+24AE:1473	24AE:1473	VT status 07	Rapoo VT9 Max Master V2	fer	src/drivers/rapoo.rs	198
+24AE:4673	24AE:1473	VT status 07	Rapoo VT9 Max Master V2	fer	src/drivers/rapoo.rs	198
+24AE:1475	24AE:1475	VT status 07	Rapoo VT2 Max Master V2	fer	src/drivers/rapoo.rs	172
+24AE:4675	24AE:1475	VT status 07	Rapoo VT2 Max Master V2	fer	src/drivers/rapoo.rs	172
+24AE:1476	24AE:1476	VT status 07	Rapoo VT2S Max Master V2	fer	src/drivers/rapoo.rs	177
+24AE:4676	24AE:1476	VT status 07	Rapoo VT2S Max Master V2	fer	src/drivers/rapoo.rs	177
+24AE:1477	24AE:1477	VT status 07	Rapoo VT4 Max Master V2	fer	src/drivers/rapoo.rs	185
+24AE:4677	24AE:1477	VT status 07	Rapoo VT4 Max Master V2	fer	src/drivers/rapoo.rs	185
+24AE:1478	24AE:1478	VT status 07	Rapoo VT8 Max Master V2	fer	src/drivers/rapoo.rs	207
+24AE:4678	24AE:1478	VT status 07	Rapoo VT8 Max Master V2	fer	src/drivers/rapoo.rs	207
+24AE:14A1	24AE:14A1	VT status 07	Rapoo VT0 Air MAX	fer	src/drivers/rapoo.rs	160
+24AE:46A1	24AE:14A1	VT status 07	Rapoo VT0 Air MAX	fer	src/drivers/rapoo.rs	160
+24AE:14A2	24AE:14A2	VT status 07	Rapoo VT3S Air MAX	fer	src/drivers/rapoo.rs	180
+24AE:46A2	24AE:14A2	VT status 07	Rapoo VT3S Air MAX	fer	src/drivers/rapoo.rs	180
+24AE:14A4	24AE:14A4	VT status 07	Rapoo VT2K Max	fer	src/drivers/rapoo.rs	175
+24AE:46A4	24AE:14A4	VT status 07	Rapoo VT2K Max	fer	src/drivers/rapoo.rs	175
+24AE:14A5	24AE:14A5	VT status 07	Rapoo VT3 Pro V2	fer	src/drivers/rapoo.rs	154
+24AE:46A5	24AE:14A5	VT status 07	Rapoo VT3 Pro V2	fer	src/drivers/rapoo.rs	154
+24AE:14A6	24AE:14A6	VT status 07	Rapoo VT3S Pro V2	fer	src/drivers/rapoo.rs	183
+24AE:46A6	24AE:14A6	VT status 07	Rapoo VT3S Pro V2	fer	src/drivers/rapoo.rs	183
+24AE:14A7	24AE:14A7	VT status 07	Rapoo VT7 Pro V2	fer	src/drivers/rapoo.rs	191
+24AE:46A7	24AE:14A7	VT status 07	Rapoo VT7 Pro V2	fer	src/drivers/rapoo.rs	191
+24AE:14A8	24AE:14A8	VT status 07	Rapoo VT7S Pro V2	fer	src/drivers/rapoo.rs	192
+24AE:46A8	24AE:14A8	VT status 07	Rapoo VT7S Pro V2	fer	src/drivers/rapoo.rs	192
+24AE:14A9	24AE:14A9	VT status 07	Rapoo VT9 Pro V2	fer	src/drivers/rapoo.rs	157
+24AE:46A9	24AE:14A9	VT status 07	Rapoo VT9 Pro V2	fer	src/drivers/rapoo.rs	157
+24AE:14AA	24AE:14AA	VT status 07	Rapoo VT9S Pro V2	fer	src/drivers/rapoo.rs	209
+24AE:46AA	24AE:14AA	VT status 07	Rapoo VT9S Pro V2	fer	src/drivers/rapoo.rs	209
+24AE:1B01	24AE:1B01	VT status 07	Rapoo VT9S Max V2	fer	src/drivers/rapoo.rs	210
+24AE:4B01	24AE:1B01	VT status 07	Rapoo VT9S Max V2	fer	src/drivers/rapoo.rs	210
+24AE:1B02	24AE:1B02	VT status 07	Rapoo VT7S Max V2	fer	src/drivers/rapoo.rs	194
+24AE:4B02	24AE:1B02	VT status 07	Rapoo VT7S Max V2	fer	src/drivers/rapoo.rs	194
+24AE:1B03	24AE:1B03	VT status 07	Rapoo VT4 Max V2	fer	src/drivers/rapoo.rs	186
+24AE:4B03	24AE:1B03	VT status 07	Rapoo VT4 Max V2	fer	src/drivers/rapoo.rs	186
+24AE:1B04	24AE:1B04	VT status 07	Rapoo VT2S Max V2	fer	src/drivers/rapoo.rs	178
+24AE:4B04	24AE:1B04	VT status 07	Rapoo VT2S Max V2	fer	src/drivers/rapoo.rs	178
+24AE:1B05	24AE:1B05	VT status 07	Rapoo VT7 Max V2	fer	src/drivers/rapoo.rs	195
+24AE:4B05	24AE:1B05	VT status 07	Rapoo VT7 Max V2	fer	src/drivers/rapoo.rs	195
+24AE:1B07	24AE:1B07	VT status 07	Rapoo VT3S Max V2	fer	src/drivers/rapoo.rs	182
+24AE:4B07	24AE:1B07	VT status 07	Rapoo VT3S Max V2	fer	src/drivers/rapoo.rs	182
+24AE:1B08	24AE:1B08	VT status 07	Rapoo VT9 Max V2	fer	src/drivers/rapoo.rs	197
+24AE:4B08	24AE:1B08	VT status 07	Rapoo VT9 Max V2	fer	src/drivers/rapoo.rs	197
+24AE:1B09	24AE:1B09	VT status 07	Rapoo VT2 Max V2	fer	src/drivers/rapoo.rs	173
+24AE:4B09	24AE:1B09	VT status 07	Rapoo VT2 Max V2	fer	src/drivers/rapoo.rs	173
+24AE:1B0A	24AE:1B0A	VT status 07	Rapoo VT1S Max V2	fer	src/drivers/rapoo.rs	169
+24AE:4B0A	24AE:1B0A	VT status 07	Rapoo VT1S Max V2	fer	src/drivers/rapoo.rs	169
+24AE:1B0B	24AE:1B0B	VT status 07	Rapoo VT8 Max V2	fer	src/drivers/rapoo.rs	206
+24AE:4B0B	24AE:1B0B	VT status 07	Rapoo VT8 Max V2	fer	src/drivers/rapoo.rs	206
+24AE:1B0C	24AE:1B0C	VT status 07	Rapoo VT3 Air MAX V2	fer	src/drivers/rapoo.rs	162
+24AE:4B0C	24AE:1B0C	VT status 07	Rapoo VT3 Air MAX V2	fer	src/drivers/rapoo.rs	162
+24AE:1B0D	24AE:1B0D	VT status 07	Rapoo VT3S Air MAX V2	fer	src/drivers/rapoo.rs	181
+24AE:4B0D	24AE:1B0D	VT status 07	Rapoo VT3S Air MAX V2	fer	src/drivers/rapoo.rs	181
+24AE:1B0E	24AE:1B0E	VT status 07	Rapoo VT7 Air MAX V2	fer	src/drivers/rapoo.rs	193
+24AE:4B0E	24AE:1B0E	VT status 07	Rapoo VT7 Air MAX V2	fer	src/drivers/rapoo.rs	193
+24AE:1B0F	24AE:1B0F	VT status 07	Rapoo VT7S Air MAX V2	fer	src/drivers/rapoo.rs	202
+24AE:4B0F	24AE:1B0F	VT status 07	Rapoo VT7S Air MAX V2	fer	src/drivers/rapoo.rs	202
+24AE:1B10	24AE:1B10	VT status 07	Rapoo VT9 Air MAX V2	fer	src/drivers/rapoo.rs	201
+24AE:4B10	24AE:1B10	VT status 07	Rapoo VT9 Air MAX V2	fer	src/drivers/rapoo.rs	201
+24AE:1B11	24AE:1B11	VT status 07	Rapoo VT9S Air MAX V2	fer	src/drivers/rapoo.rs	203
+24AE:4B11	24AE:1B11	VT status 07	Rapoo VT9S Air MAX V2	fer	src/drivers/rapoo.rs	203
+24AE:1B12	24AE:1B12	VT status 07	Rapoo VT2 Air MAX V2	fer	src/drivers/rapoo.rs	171
+24AE:4B12	24AE:1B12	VT status 07	Rapoo VT2 Air MAX V2	fer	src/drivers/rapoo.rs	171
+24AE:1B13	24AE:1B13	VT status 07	Rapoo VT2S Air MAX V2	fer	src/drivers/rapoo.rs	176
+24AE:4B13	24AE:1B13	VT status 07	Rapoo VT2S Air MAX V2	fer	src/drivers/rapoo.rs	176
+24AE:1B14	24AE:1B14	VT status 07	Rapoo VT4 Air MAX V2	fer	src/drivers/rapoo.rs	184
+24AE:4B14	24AE:1B14	VT status 07	Rapoo VT4 Air MAX V2	fer	src/drivers/rapoo.rs	184
+24AE:1B15	24AE:1B15	VT status 07	Rapoo VT8 Air MAX V2	fer	src/drivers/rapoo.rs	200
+24AE:4B15	24AE:1B15	VT status 07	Rapoo VT8 Air MAX V2	fer	src/drivers/rapoo.rs	200
+24AE:1B20	24AE:1B20	VT status 07	Rapoo VT2 RT V2	fer	src/drivers/rapoo.rs	163
+24AE:4B20	24AE:1B20	VT status 07	Rapoo VT2 RT V2	fer	src/drivers/rapoo.rs	163
+17EF:A07D	17EF:A07D	VoIP 24 01	Lenovo Wireless VoIP Headset	oct	engine/prototable.h	2159
+1B1C:0A40	1B1C:0A40	Wireless property slot	Corsair Virtuoso RGB SE	oct	engine/prototable.h	659
+1B1C:0A69	1B1C:0A69	Wireless property slot	Corsair HS80 RGB Wireless	oct	engine/prototable.h	656
+1B1C:1B7F	1B1C:1B7F	Wireless property slot	Corsair Dark Core RGB Pro SE	oct	engine/prototable.h	641
+1B1C:2A03	1B1C:2A03	Wireless property slot	Corsair Virtuoso MAX Wireless Xbox	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	28
+1B1C:2A05	1B1C:2A05	Wireless property slot	Corsair Void MAX Wireless v2 Xbox	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	29
+1B1C:2A0C	1B1C:2A0C	Wireless property slot	Corsair HS80 MAX Wireless Xbox	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	29
+1B1C:2A12	1B1C:2A12	Wireless property slot	Corsair Void MAX Wireless v2	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	29
+1B1C:2A1A	1B1C:2A1A	Wireless property slot	Corsair HS80 MAX v2 Wireless	halo	src/HaloBattery.Core/Providers/Vendors/CorsairProvider.Protocol.cs	23

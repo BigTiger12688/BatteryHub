@@ -1,0 +1,78 @@
+{
+  "adapter": "Receiver",
+  "id": "17EF:61DA",
+  "name": "Lenovo Legion M6X SE",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:17EF:61DB",
+        "name": "Lenovo Legion M6X SE",
+        "kind": "mouse",
+        "page": 1,
+        "usages": [0],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,16],
+            "min": 6,
+            "timeout": 600,
+            "accept": [],
+            "stripId": 0,
+            "acceptAny": [
+              [
+                [0,0,16,16,255],
+                [0,1,0,0,255],
+                [0,12,0,2,255],
+                [0,13,1,100,255],
+                [0,14,1,1,255],
+                [0,31,0,255,255]
+              ],
+              [
+                [0,0,192,192,255],
+                [0,1,1,1,255],
+                [0,2,1,100,255],
+                [0,3,0,2,255]
+              ]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13],
+            "full": [
+              [0,12,2,2,255]
+            ],
+            "charging": [
+              [0,12,1,1,255]
+            ],
+            "when": [
+              [0,0,16,16,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "full": [
+              [0,3,2,2,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ],
+            "when": [
+              [0,0,192,192,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "descriptor": [0,33,33],
+        "fullSignal": true,
+        "cableCharge": false
+      }
+    ]
+  }
+}

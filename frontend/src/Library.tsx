@@ -1,6 +1,6 @@
 import { Profiles } from "./Profiles"
 import { RuleChoice } from "./RuleChoice"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Button, Card, Input, Spinner } from "@heroui/react"
 import {
   ArrowLeft,
@@ -32,6 +32,21 @@ const sizes = [8, 16, 32, 50, 100]
 const preference = "batteryhub.library.pageSize"
 const localWindowsRule = (r: NativeRule) => r.engine === "Windows" && r.edited
 
+function LibraryTitle({ rule, known, lookup }: {
+  rule: NativeRule
+  known?: string
+  lookup: ReturnType<typeof librarySearch>
+}) {
+  const title = (!rule.edited && !rule.local && known) || rule.name
+  const names = lookup.labels(rule, title)
+  return <>
+    <strong>{title}</strong>
+    {!!names.length && <p className="truncate" dir="auto" title={names.join(" · ")}>
+      {names.slice(0, 2).join(" · ")}{names.length > 2 && " …"}
+    </p>}
+  </>
+}
+
 export function DeviceLibrary({ demo, devices = [], request }: {
   demo: boolean
   devices?: Device[]
@@ -39,6 +54,7 @@ export function DeviceLibrary({ demo, devices = [], request }: {
 }) {
   const [personal, setPersonal] = useState<Row[]>([])
   const [library, setLibrary] = useState<NativeRule[]>()
+  const linked = useMemo(() => new Map(library?.map(rule => [rule.id, rule])), [library])
   const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState<Row>()
   const [native, setNative] = useState<NativeRule>()
@@ -107,19 +123,22 @@ export function DeviceLibrary({ demo, devices = [], request }: {
     )
 
   const lookup = librarySearch(query)
-  const mine = personal.filter((r) => lookup.personal(r.profile.name, id(r.profile.source)))
+  const mine = personal.filter(({ profile }) => lookup.personal(profile.name, id(profile.source),
+    profile.source.libraryRule ? linked.get(profile.source.libraryRule) : undefined))
   const known = new Map(devices.filter((d) => d.libraryRule).map((d) => [d.libraryRule, d.name]))
   const all = (library ?? []).filter((r) => lookup.direct(r, known.get(r.id)))
   const missingId = library && !all.length && (view === 2 || (view === 0 && !mine.length))
     ? lookup.product : null
   const related = missingId && library ? library.filter((r) => !r.deleted && lookup.related(r)) : []
+  const byModel = (a: NativeRule, b: NativeRule) =>
+    lookup.rank(a, known.get(a.id)) - lookup.rank(b, known.get(b.id))
   const active = all
     .filter((r) => !r.deleted)
     .sort(
       (a, b) =>
-        Number(known.has(b.id)) - Number(known.has(a.id)) || Number(b.edited ?? false) - Number(a.edited ?? false),
+        byModel(a, b) || Number(known.has(b.id)) - Number(known.has(a.id)) || Number(b.edited ?? false) - Number(a.edited ?? false),
     )
-  const removed = all.filter((r) => r.deleted)
+  const removed = all.filter((r) => r.deleted).sort(byModel)
   // A local Windows override has one identity, even when visible in both filters.
   const overrides = active.filter(r => r.local || localWindowsRule(r))
   const list: (Row | NativeRule)[] = [
@@ -280,7 +299,7 @@ export function DeviceLibrary({ demo, devices = [], request }: {
                     }}
                   />
                   <div className="library-description">
-                    <strong>{(!r.edited && !r.local && known.get(r.id)) || r.name}</strong>
+                    <LibraryTitle rule={r} known={known.get(r.id)} lookup={lookup} />
                       {r.local && <p>{t("本机导入")}</p>}
                     {lookup.term && r.serialModels?.filter(lookup.serial)
                       .map(model => <p key={model}>{model}</p>)}

@@ -1,0 +1,96 @@
+{
+  "adapter": "Rapoo",
+  "id": "24AE:14A1",
+  "name": "Rapoo VT0 Air MAX",
+  "pair": {
+    "receiver": "14A1",
+    "cable": "46A1",
+    "legacy": false
+  },
+  "config": {
+    "reports": [
+      "Push"
+    ],
+    "icon": "mouse",
+    "notification": {
+      "template": "Push",
+      "lengths": [
+        [
+          16,
+          16
+        ],
+        [
+          19,
+          19
+        ]
+      ],
+      "timeout": 5000,
+      "key": "rapoo:{pid}",
+      "kind": "mouse",
+      "mode": [
+        1,
+        15
+      ],
+      "modes": [
+        [
+          0,
+          "2.4 GHz"
+        ],
+        [
+          1,
+          "Bluetooth"
+        ],
+        [
+          2,
+          "USB cable"
+        ]
+      ],
+      "identity": [
+        14,
+        13
+      ],
+      "receiver": 5281,
+      "cable": 18081,
+      "fixedLengths": [
+        7
+      ],
+      "unknownWhileCharging": 127
+    }
+  },
+  "templates": {
+    "Push": {
+      "collection": "FF00:0002",
+      "request": [],
+      "frames": [
+        {
+          "length": 9,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              7
+            ],
+            [
+              7,
+              0,
+              3
+            ],
+            [
+              8,
+              1,
+              100
+            ]
+          ],
+          "charging": [
+            [
+              7,
+              2,
+              3
+            ]
+          ],
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

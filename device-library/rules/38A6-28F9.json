@@ -1,0 +1,69 @@
+{
+  "adapter": "Receiver",
+  "id": "38A6:28F9",
+  "name": "AULA L9",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:38A6:28F9",
+        "name": "AULA L9",
+        "kind": "mouse",
+        "page": 65448,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [11,208],
+            "min": 5,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,10,255],
+              [0,1,208,208,255],
+              [0,3,0,0,255],
+              [0,4,0,1,255]
+            ],
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [11,129],
+            "min": 19,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,10,255],
+              [0,1,129,129,255],
+              [0,3,0,0,255],
+              [0,17,0,1,255],
+              [0,18,1,100,255]
+            ],
+            "padOutput": true,
+            "skipIf": [
+              [0,4,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,18],
+            "charging": [
+              [1,17,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,0,0,255]
+            ],
+            "offline": true
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

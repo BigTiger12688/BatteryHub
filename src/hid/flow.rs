@@ -14,6 +14,9 @@ pub(super) mod bus;
 #[path = "flow_cache.rs"]
 mod cache;
 #[cfg(test)]
+#[path = "flow_coverage_tests.rs"]
+mod coverage_tests;
+#[cfg(test)]
 #[path = "flow_headsets_tests.rs"]
 mod headsets_tests;
 #[path = "flow_inputs.rs"]
@@ -1231,6 +1234,7 @@ impl Flow {
         let n = self.steps.len();
         (1..=16).contains(&n)
             && self.valid_model_map()
+            && (self.descriptor.is_none() || self.report_binding().is_some())
             && self.source().is_none_or(|s| s.valid(&self.steps))
             && self.directory.as_ref().is_none_or(|d| d.valid(&self.steps))
             && self.address.as_ref().is_none_or(|a| a.valid(&self.steps))
@@ -2199,25 +2203,15 @@ impl Drop for RouteGuard<'_> {
 // page/usage and lengths but distinct report IDs. A complete descriptor can
 // rule out a collection for this inventory. It must never authorize a send.
 #[derive(Default)]
-pub(super) struct DuplexIds([u64; 4]);
+pub(super) struct ReportIds {
+    duplex: IdSet,
+    single_feature: Option<u8>,
+}
 
-impl DuplexIds {
-    fn excluded(meta: Option<&super::discovery::Descriptor>, report: u8) -> bool {
-        meta.and_then(|d| d.duplex_ids.get())
-            .is_some_and(|ids| !ids.contains(report))
-    }
+#[derive(Default)]
+struct IdSet([u64; 4]);
 
-    fn check_live(meta: Option<&super::discovery::Descriptor>, report: u8, raw: &[u8]) -> bool {
-        let Some(ids) = Self::parse(raw) else {
-            return false;
-        };
-        let matched = ids.contains(report);
-        if let Some(d) = meta {
-            let _ = d.duplex_ids.set(ids);
-        }
-        matched
-    }
-
+impl IdSet {
     fn insert(&mut self, id: u8) {
         self.0[usize::from(id / 64)] |= 1u64 << (id % 64);
     }
@@ -2225,11 +2219,72 @@ impl DuplexIds {
     fn contains(&self, id: u8) -> bool {
         self.0[usize::from(id / 64)] & (1u64 << (id % 64)) != 0
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReportBinding {
+    Duplex(u8),
+    SingleFeature(u8),
+}
+
+impl Flow {
+    // An explicit descriptor guard on a Feature read is stricter than
+    // matching a report length. Do not guess between neighbouring APIs.
+    fn report_binding(&self) -> Option<ReportBinding> {
+        let [id, _, _] = self.descriptor?;
+        let id = u8::try_from(id).ok()?;
+        if self.steps.iter().all(|step| step.op == Op::Feature) {
+            self.steps
+                .iter()
+                .all(|step| {
+                    step.request.first() == Some(&id)
+                        && step.send_on.is_none()
+                        && step.alternate.first().is_none_or(|&other| other == id)
+                        && step
+                            .retry_query
+                            .as_ref()
+                            .is_none_or(|(_, q)| q.first() == Some(&id))
+                })
+                .then_some(ReportBinding::SingleFeature(id))
+        } else {
+            Some(ReportBinding::Duplex(id))
+        }
+    }
+}
+
+impl ReportIds {
+    fn contains(&self, binding: ReportBinding) -> bool {
+        match binding {
+            ReportBinding::Duplex(id) => self.duplex.contains(id),
+            ReportBinding::SingleFeature(id) => self.single_feature == Some(id),
+        }
+    }
+    fn excluded(meta: Option<&super::discovery::Descriptor>, report: ReportBinding) -> bool {
+        meta.and_then(|d| d.report_ids.get())
+            .is_some_and(|ids| !ids.contains(report))
+    }
+
+    fn check_live(
+        meta: Option<&super::discovery::Descriptor>,
+        report: ReportBinding,
+        raw: &[u8],
+    ) -> bool {
+        let Some(ids) = Self::parse(raw) else {
+            return false;
+        };
+        let matched = ids.contains(report);
+        if let Some(d) = meta {
+            let _ = d.report_ids.set(ids);
+        }
+        matched
+    }
 
     // Inspect HID short items, ignoring identifiers inside payloads. Global
     // Push/Pop saves the report ID. Constant padding is not a data channel.
     fn parse(mut data: &[u8]) -> Option<Self> {
-        let (mut input, mut output) = (Self::default(), Self::default());
+        let (mut input, mut output) = (IdSet::default(), IdSet::default());
+        let mut feature = None;
+        let mut ambiguous = false;
         let mut id = 0;
         let mut stack = Vec::new();
         if data.is_empty() {
@@ -2246,6 +2301,10 @@ impl DuplexIds {
                 0xb4 => id = stack.pop()?,
                 0x81..=0x83 if payload[0] & 1 == 0 => input.insert(id),
                 0x91..=0x93 if payload[0] & 1 == 0 => output.insert(id),
+                0xb1..=0xb3 if payload[0] & 1 == 0 => {
+                    ambiguous |= feature.is_some_and(|other| other != id);
+                    feature = Some(id);
+                }
                 _ => {}
             }
             data = &rest[n..];
@@ -2253,13 +2312,16 @@ impl DuplexIds {
         if !stack.is_empty() {
             return None;
         }
-        Some(Self(std::array::from_fn(|i| input.0[i] & output.0[i])))
+        Some(Self {
+            duplex: IdSet(std::array::from_fn(|i| input.0[i] & output.0[i])),
+            single_feature: if ambiguous { None } else { feature },
+        })
     }
 }
 
 #[cfg(test)]
 fn input_output_descriptor(report: u8, data: &[u8]) -> bool {
-    DuplexIds::parse(data).is_some_and(|ids| ids.contains(report))
+    ReportIds::parse(data).is_some_and(|ids| ids.contains(ReportBinding::Duplex(report)))
 }
 
 // A change in power source does not provide a new battery level.
@@ -2400,10 +2462,10 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     }
     // Collect negative evidence only while handling a normal read. No probing,
     // no persistent cache and no extra handle for a neighbouring report ID.
-    let binding = if let Some([report, _, _]) = flow.descriptor {
-        let report = u8::try_from(report).ok()?;
+    let binding = if flow.descriptor.is_some() {
+        let report = flow.report_binding()?;
         let meta = super::discovery::live_descriptor(info, api);
-        if DuplexIds::excluded(meta.as_deref(), report) {
+        if ReportIds::excluded(meta.as_deref(), report) {
             return None;
         }
         Some((report, meta))
@@ -2428,6 +2490,18 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             });
         }
     };
+    // Validate before any specialized path (including segmented transfers) writes.
+    if let Some((report, meta)) = binding {
+        let mut desc = [0; 4096];
+        let n = dev.get_report_descriptor(&mut desc).ok()?;
+        // hidapi truncates oversized descriptors to the buffer length.
+        if n >= desc.len() {
+            return None;
+        }
+        if !ReportIds::check_live(meta.as_deref(), report, &desc[..n]) {
+            return None;
+        }
+    }
     if !flow.budgets.is_empty() {
         super::meter::active();
         return sample::timed(&dev, flow);
@@ -2453,17 +2527,6 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     }
     if flow.steps.iter().any(|s| s.packets.is_some()) {
         return packets::run(api, info, flow, &dev);
-    }
-    if let Some((report, meta)) = binding {
-        let mut desc = [0; 4096];
-        let n = dev.get_report_descriptor(&mut desc).ok()?;
-        // hidapi truncates oversized descriptors to the buffer length.
-        if n >= desc.len() {
-            return None;
-        }
-        if !DuplexIds::check_live(meta.as_deref(), report, &desc[..n]) {
-            return None;
-        }
     }
     let sibling = flow
         .steps

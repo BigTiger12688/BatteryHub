@@ -1,0 +1,71 @@
+{
+  "adapter": "Receiver",
+  "id": "3837:2029",
+  "name": "MCHOSE G87 V3",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:3837:2029",
+        "name": "MCHOSE G87 V3",
+        "kind": "keyboard",
+        "page": 65408,
+        "usages": [1],
+        "sizes": [
+          [0,32,32],
+          [1,32,32]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [77,1,3,0,4,9,0,0,0],
+            "min": 11,
+            "timeout": 600,
+            "accept": [
+              [0,0,77,77,255],
+              [0,1,1,1,255],
+              [0,3,2,2,255],
+              [0,4,4,4,255],
+              [0,5,9,9,255],
+              [0,6,0,0,255],
+              [0,8,0,2,255],
+              [0,9,1,100,255]
+            ],
+            "acceptAny": [
+              [
+                [0,2,1,1,255]
+              ],
+              [
+                [0,2,3,3,255]
+              ]
+            ],
+            "sequence": [7,0,255],
+            "nonzero": true,
+            "echo": [
+              [7,7,1]
+            ],
+            "requestXor": [2,8,8],
+            "sum": [2,10,10],
+            "xor": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,9],
+            "full": [
+              [0,8,2,2,255]
+            ],
+            "charging": [
+              [0,8,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "descriptor": [77,32,32],
+        "fullSignal": true,
+        "cableCharge": false
+      }
+    ]
+  }
+}

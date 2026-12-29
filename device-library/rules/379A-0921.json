@@ -1,0 +1,46 @@
+{
+  "adapter": "Receiver",
+  "id": "379A:0921",
+  "name": "Icefall PRO G375",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:379A:0921",
+        "name": "Icefall PRO G375",
+        "kind": "keyboard",
+        "page": 65415,
+        "usages": [32],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,31,0,0,2,33],
+            "min": 10,
+            "timeout": 600,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,31,31,255],
+              [0,7,85,85,255],
+              [0,8,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255],
+              [0,8,1,99,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

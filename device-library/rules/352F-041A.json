@@ -1,0 +1,54 @@
+{
+  "adapter": "SoundPad",
+  "id": "352F:041A",
+  "name": "MAONO DGM20W",
+  "config": {
+    "icon": "microphone",
+    "flows": [
+      {
+        "key": "maono:dgm20w",
+        "name": "MAONO DGM20W",
+        "kind": "microphone",
+        "page": 12,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [196,9,0,0,4,66,0,237,254],
+            "min": 11,
+            "timeout": 1000,
+            "accept": [
+              [0,0,196,196,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,4,4,255],
+              [0,1,11,255,255]
+            ],
+            "record": [1,5,4,66],
+            "recordLayout": {
+              "keyAt": 0,
+              "select": [
+                [1,0]
+              ],
+              "status": [
+                [3,0]
+              ]
+            },
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "interface": 3,
+        "wired": false
+      }
+    ]
+  }
+}

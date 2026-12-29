@@ -337,6 +337,28 @@ mod tests {
         assert!(route.next.is_some());
     }
     #[test]
+    fn keyboard_status_session_ends_on_timeout_and_success() {
+        for id in ["388D:0024", "388D:0029"] {
+            for f in &engine::config(id).flows {
+                for reading in [None, Some(73)] {
+                    let mut seen = Vec::new();
+                    let size = f.sizes[0][1];
+                    let result = session(f, size, |_, q, accept| {
+                        assert_eq!(q.len(), usize::from(size));
+                        seen.push(q[3]);
+                        if q[3] != 26 {
+                            return None;
+                        }
+                        let r = vec![4, 0, 0, 26, 0, 0, 0, 0, reading?, 1];
+                        accept(&r).then_some(r)
+                    });
+                    assert_eq!(seen, [1, 26, 2]);
+                    assert_eq!(result.map(|(d, _)| d.percent), reading.map(i32::from));
+                }
+            }
+        }
+    }
+    #[test]
     fn cleanup_after_timeout_and_dynamic_length() {
         let cfg = engine::config("36B0:3002");
         let f = &cfg.flows[0];

@@ -1,0 +1,45 @@
+{
+  "adapter": "Receiver",
+  "id": "258A:0136",
+  "name": "EWEADN A5 / Pro / Ultra",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:258A:0136",
+        "name": "EWEADN A5 / Pro / Ultra",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "sizes": [
+          [2,519,520],
+          [0,1,1024]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,12,9,1,1,0,1,0],
+            "min": 9,
+            "timeout": 600,
+            "accept": [
+              [0,0,9,9,255],
+              [0,2,9,9,255],
+              [0,8,1,100,255]
+            ],
+            "delay": 20,
+            "sendOnce": true,
+            "descriptorSize": true,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8]
+          }
+        ],
+        "wired": true,
+        "descriptor": [9,1,0]
+      }
+    ]
+  }
+}

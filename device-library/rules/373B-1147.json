@@ -1,0 +1,47 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:1147",
+  "name": "ATK A9 Pro Max",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:1148",
+        "name": "ATK A9 Pro Max",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [11,19],
+            "min": 21,
+            "timeout": 800,
+            "accept": [
+              [0,0,11,11,255],
+              [0,1,19,19,255],
+              [0,2,1,255,255],
+              [0,3,0,254,255],
+              [0,17,0,1,255],
+              [0,18,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "charging": [
+              [0,17,1,1,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

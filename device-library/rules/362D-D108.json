@@ -1,0 +1,45 @@
+{
+  "adapter": "Receiver",
+  "id": "362D:D108",
+  "name": "JZ M5",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:362D:D108",
+        "name": "JZ M5",
+        "kind": "mouse",
+        "page": 65473,
+        "usages": [1],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [179,6],
+            "min": 21,
+            "timeout": 600,
+            "accept": [
+              [0,0,180,180,255],
+              [0,1,6,6,255],
+              [0,20,1,100,127]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "mask": 127,
+            "charging": [
+              [0,20,128,128,128]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

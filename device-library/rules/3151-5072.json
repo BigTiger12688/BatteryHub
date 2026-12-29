@@ -1,0 +1,92 @@
+{
+  "adapter": "Receiver",
+  "id": "3151:5072",
+  "name": "Rongyuan receiver",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:3151:5072",
+        "name": "Rongyuan receiver",
+        "kind": "keyboard",
+        "page": 65535,
+        "usages": [2],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,247],
+            "min": 65,
+            "timeout": 450,
+            "accept": [
+              [0,0,0,0,255],
+              [0,1,0,1,255],
+              [0,7,1,3,255],
+              [0,9,0,0,1]
+            ],
+            "exact": true,
+            "delay": 100,
+            "alternate": [0,247,0,0,0,0,0,0,8],
+            "size": 65,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "when": [
+              [0,7,1,1,255],
+              [0,4,0,0,255],
+              [0,2,1,100,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,7,1,1,255],
+              [0,4,1,1,255]
+            ],
+            "asleep": true
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,7,3,3,255],
+              [0,4,0,0,255],
+              [0,2,1,100,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,7,3,3,255],
+              [0,4,1,1,255]
+            ],
+            "asleep": true
+          },
+          {
+            "from": [0,3],
+            "when": [
+              [0,7,2,2,255],
+              [0,5,0,0,255],
+              [0,3,1,100,255]
+            ]
+          },
+          {
+            "from": [0,5],
+            "when": [
+              [0,7,2,2,255],
+              [0,5,1,1,255]
+            ],
+            "asleep": true
+          }
+        ],
+        "wired": false,
+        "interface": 2,
+        "productName": true
+      }
+    ]
+  }
+}

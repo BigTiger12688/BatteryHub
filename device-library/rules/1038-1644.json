@@ -1,0 +1,50 @@
+{
+  "adapter": "Receiver",
+  "id": "1038:1644",
+  "name": "SteelSeries Apex Pro TKL Wireless Gen 3",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:1038:1644",
+        "name": "SteelSeries Apex Pro TKL Wireless Gen 3",
+        "kind": "keyboard",
+        "page": 65472,
+        "usages": [1],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,210],
+            "min": 2,
+            "timeout": 600,
+            "accept": [
+              [0,0,210,210,255],
+              [0,1,1,21,127]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "mask": 127,
+            "scale": 5,
+            "add": -5,
+            "full": [
+              [0,1,149,149,255]
+            ],
+            "charging": [
+              [0,1,128,128,128]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

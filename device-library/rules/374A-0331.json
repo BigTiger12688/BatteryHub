@@ -1,0 +1,105 @@
+{
+  "adapter": "Receiver",
+  "id": "374A:0331",
+  "name": "Valkyrie VK M3 Basic",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:374A:0331",
+        "name": "Valkyrie VK M3 Basic",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [2],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,247,0,0,0,0,0,0,8],
+            "min": 65,
+            "timeout": 420,
+            "accept": [
+              [0,0,0,0,255],
+              [0,1,0,1,255],
+              [0,3,1,100,255],
+              [0,5,0,0,255],
+              [0,6,1,1,255]
+            ],
+            "exact": true,
+            "delay": 55,
+            "acceptAny": [
+              [
+                [0,7,2,3,255]
+              ],
+              [
+                [0,7,0,0,255],
+                [0,4,1,1,255]
+              ]
+            ],
+            "size": 65,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          }
+        ],
+        "wired": false,
+        "interface": 2,
+        "descriptor": [0,0,0],
+        "productName": true
+      },
+      {
+        "key": "hid:374A:0331",
+        "name": "Valkyrie VK M3 Basic",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [2],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [3,247,0,0,0,0,0,0,8],
+            "min": 65,
+            "timeout": 420,
+            "accept": [
+              [0,0,3,3,255],
+              [0,1,0,1,255],
+              [0,3,1,100,255],
+              [0,5,0,0,255],
+              [0,6,1,1,255]
+            ],
+            "exact": true,
+            "delay": 55,
+            "acceptAny": [
+              [
+                [0,7,2,3,255]
+              ],
+              [
+                [0,7,0,0,255],
+                [0,4,1,1,255]
+              ]
+            ],
+            "size": 65,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          }
+        ],
+        "wired": false,
+        "interface": 2,
+        "descriptor": [3,0,0],
+        "productName": true,
+        "fallback": true
+      }
+    ]
+  }
+}

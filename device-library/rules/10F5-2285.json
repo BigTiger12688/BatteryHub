@@ -1,0 +1,71 @@
+{
+  "adapter": "SoundPad",
+  "id": "10F5:2285",
+  "name": "Turtle Beach Stealth Pro II Xbox",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hid:10F5:229B",
+        "name": "Turtle Beach Stealth Pro II Xbox",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,24,0,5,90,20,0,2,153,72,1,192,74,1,0,0,0,0,0,0,0,97,0,83,73,110,102],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 160,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 0,
+              "flush": 2
+            }
+          },
+          {
+            "op": "pipe",
+            "request": [6,24,0,5,90,20,0,2,153,72,1,68,20,4,0,0,0,0,0,0,0,97,0,83,71,83,73],
+            "min": 1,
+            "timeout": 1000,
+            "accept": [
+              [0,0,0,100,255]
+            ],
+            "delay": 60,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 16,
+              "flush": 2,
+              "chunk": [3,1],
+              "text": [
+                "\"GSI\"",
+                "\"240\":\""
+              ],
+              "title": "Turtle Beach",
+              "chargingKey": "\"250\":\""
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,0],
+            "charging": [
+              [1,1,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 300,
+        "wired": false,
+        "sleepOnTimeout": false
+      }
+    ]
+  }
+}

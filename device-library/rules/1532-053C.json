@@ -1,0 +1,66 @@
+{
+  "adapter": "Vendor",
+  "id": "1532:053C",
+  "name": "Razer Barracuda 2.4",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "razer:053c",
+        "name": "Razer Barracuda 2.4",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [1,128,8,80,65,8,8,3,33],
+            "min": 17,
+            "timeout": 450,
+            "accept": [
+              [0,13,33,33,255],
+              [0,14,1,2,255],
+              [0,15,1,32,255],
+              [0,16,1,100,255]
+            ],
+            "attempts": 2,
+            "optional": false,
+            "enter": [1,128,7,80,65,14,8,2,225,1],
+            "leave": [1,128,7,80,65,14,8,2,225,0],
+            "enterDelay": 50,
+            "renew": false,
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [1,128,8,80,65,8,8,3,42],
+            "min": 17,
+            "timeout": 450,
+            "accept": [
+              [0,13,42,42,255],
+              [0,14,1,2,255],
+              [0,15,1,32,255]
+            ],
+            "attempts": 2,
+            "optional": true,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,16],
+            "charging": [
+              [1,16,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,17,64],
+          [1,64,64]
+        ],
+        "grace": 0,
+        "descriptor": [1,17,64]
+      }
+    ]
+  }
+}

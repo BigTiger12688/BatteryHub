@@ -1,0 +1,44 @@
+{
+  "adapter": "Receiver",
+  "id": "24AE:1907",
+  "name": "Rapoo V700DIY-75",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:24AE:1907",
+        "name": "Rapoo V700DIY-75",
+        "kind": "keyboard",
+        "page": 65280,
+        "usages": [2],
+        "sizes": [
+          [0,24,24]
+        ],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 9,
+            "timeout": 1500,
+            "accept": [
+              [0,0,189,189,255],
+              [0,7,1,2,255],
+              [0,8,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,7,2,2,255]
+            ]
+          }
+        ],
+        "listen": true,
+        "wired": false,
+        "listenMs": 5500
+      }
+    ]
+  }
+}

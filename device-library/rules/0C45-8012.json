@@ -1,0 +1,110 @@
+{
+  "adapter": "Receiver",
+  "id": "0C45:8012",
+  "name": "AJAZZ / EWEADN VEGA108",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:0C45:8012",
+        "name": "AJAZZ / EWEADN VEGA108",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16,56,0,0,0,1],
+            "min": 27,
+            "timeout": 600,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,19,56,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,25,1,100,255],
+              [0,26,0,2,255]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,25],
+            "charging": [
+              [0,26,1,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "descriptor": [0,65,65],
+        "productName": true
+      },
+      {
+        "key": "hid:0C45:8012",
+        "name": "AJAZZ / EWEADN VEGA108",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16,24,0,0,0,0],
+            "min": 27,
+            "timeout": 600,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,19,56,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,25,1,100,255],
+              [0,26,0,2,255]
+            ],
+            "stripId": 0,
+            "padOutput": true,
+            "leave": [0,170,16,8,48,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+          },
+          {
+            "op": "output",
+            "request": [0,170,16,24,24],
+            "min": 5,
+            "timeout": 600,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,24,24,255],
+              [0,3,24,24,255]
+            ],
+            "padOutput": true,
+            "stripId": 0,
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,25],
+            "charging": [
+              [0,26,1,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "descriptor": [0,33,33],
+        "productName": true
+      }
+    ]
+  }
+}

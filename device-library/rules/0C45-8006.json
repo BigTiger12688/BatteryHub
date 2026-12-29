@@ -1,0 +1,48 @@
+{
+  "adapter": "Receiver",
+  "id": "0C45:8006",
+  "name": "LANGTU LT95 V2",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "hid:0C45:8006",
+        "name": "LANGTU LT95 V2",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16,48,0,0,0,1],
+            "min": 27,
+            "timeout": 600,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,25,1,100,255],
+              [0,26,0,1,255]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,25],
+            "charging": [
+              [0,26,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "descriptor": [0,65,65],
+        "requireName": "LT95V2-USB"
+      }
+    ]
+  }
+}

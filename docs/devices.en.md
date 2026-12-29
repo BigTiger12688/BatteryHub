@@ -4,6 +4,10 @@
 
 **Looking up a hardware ID? Start in Device library.** Enter the four-digit hexadecimal vendor and product IDs with a colon, for example `3547:0411`. The brand table is a named subset. The [full rules directory](../device-library/rules) also includes shared receivers and matches known only by ID. Check the interface, model and firmware before testing.
 
+**Search by brand and model.** Try “Inphic IN6” or “Keychron Q10 Max”. Several brands can share a receiver ID, so check the matching model in the results. Search aliases have no effect on hardware detection or the protocol used to read a battery.
+
+**Two Bluetooth devices can share a name.** Set a different alias for each keyboard to tell them apart in Dynamic Island and Game mode. If you removed a device in Windows and paired it again, open its online card. If “Restore previous pairing” appears, check the old name and time of the last reading. Confirm only for the same physical device. This restores the previous settings and joins both battery histories. Keep separate entries for separate devices.
+
 ![Search by name or hardware ID](screenshots-en/library.png)
 
 [Home](../README.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)

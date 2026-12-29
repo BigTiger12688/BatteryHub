@@ -39,7 +39,12 @@ fn route(row: &serde_json::Value) -> serde_json::Value {
             collections.insert(name, wire["collection"].clone());
         }
     }
-    json!([head, flows.len(), collections])
+    let id = row["product"]
+        .as_str()
+        .or(row["id"].as_str())
+        .unwrap_or_default();
+    let labels = files::search_names(&row["config"], row["name"].as_str().unwrap_or_default(), id);
+    json!([head, flows.len(), collections, labels])
 }
 fn prepare_library() -> std::io::Result<()> {
     use std::{

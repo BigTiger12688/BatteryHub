@@ -142,11 +142,11 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 ### 设备读取依赖
 
-[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 2,161 份规则，包含 27 份 Windows 规则、33 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。读取依赖见下表，新增规则的型号、协议来源和回放结果见[设备申请对照](audits/wdbm-issues-20261229/README.md)。
+[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 2,960 份规则，包含 27 份 Windows 规则、33 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。读取依赖见下表，新增规则的型号、协议来源和回放结果见[设备申请对照](audits/wdbm-issues-20261229/README.md)。[接口对照和搜索索引](audits/device-coverage-20261229/README.md)列出各批次的编号、品牌线索和报文回放方法。
 
 | 读取方式 | 前提与检查方法 |
 | --- | --- |
-| [常规 HID 与接收器](../src/hid/README.md) | 其余 2,134 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
+| [常规 HID 与接收器](../src/hid/README.md) | 其余 2,933 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
 | [`hidUsage`、`batteryClass`](../src/windows_devices/generic.rs) | 使用系统 HID 电量字段或电池类接口。电池类规则只匹配 QCY H3 Pro（3654:4A55）。 |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows 蓝牙设备属性和[可匹配的广播](../src/windows_devices/earbuds.rs)。先配对并检查系统是否有百分比。 |
 | [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore、Marshall 和 beyerdynamic 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |

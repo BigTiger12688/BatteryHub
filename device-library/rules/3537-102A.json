@@ -1,0 +1,48 @@
+{
+  "adapter": "Controller",
+  "id": "3537:102A",
+  "name": "GameSir Cyclone 2",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "hid:3537:102A",
+        "name": "GameSir Cyclone 2",
+        "kind": "gamepad",
+        "page": 65520,
+        "usages": [64],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [15,242],
+            "min": 37,
+            "timeout": 800,
+            "accept": [
+              [0,0,18,18,255],
+              [0,35,0,2,255],
+              [0,36,1,100,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,36],
+            "full": [
+              [0,35,2,2,255],
+              [0,36,100,100,255]
+            ],
+            "charging": [
+              [0,35,1,1,255]
+            ]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

@@ -61,7 +61,7 @@ pub(crate) struct Descriptor {
     pub product: Product,
     pub usage: (u16, u16),
     absent: OnceLock<Box<[[u16; 2]]>>,
-    pub(super) duplex_ids: OnceLock<super::flow::DuplexIds>,
+    pub(super) report_ids: OnceLock<super::flow::ReportIds>,
 }
 
 impl Descriptor {

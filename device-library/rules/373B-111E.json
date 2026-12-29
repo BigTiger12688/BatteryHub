@@ -1,0 +1,46 @@
+{
+  "adapter": "Receiver",
+  "id": "373B:111E",
+  "name": "ATK A87 Pro",
+  "config": {
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "keyboard:373B:111F",
+        "name": "ATK A87 Pro",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,2,150,36],
+            "min": 5,
+            "timeout": 600,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,150,150,255],
+              [0,2,36,36,255],
+              [0,3,1,100,255]
+            ],
+            "stripId": 0,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "charging": [
+              [0,4,1,255,255]
+            ]
+          }
+        ],
+        "wired": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "adapter": "Receiver",
+  "id": "258A:2027",
+  "name": "Glorious Model O PRO Wireless",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:258A:2027",
+        "name": "Glorious Model O PRO Wireless",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "sizes": [
+          [2,65,65]
+        ],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,2,2,0,131],
+            "min": 9,
+            "timeout": 600,
+            "accept": [
+              [0,0,0,0,255],
+              [0,1,161,162,255],
+              [0,6,131,131,255],
+              [0,8,1,100,255]
+            ],
+            "delay": 200,
+            "size": 65,
+            "fillFeature": 0
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "minPage": 65280,
+        "cableCharge": false
+      }
+    ]
+  }
+}
