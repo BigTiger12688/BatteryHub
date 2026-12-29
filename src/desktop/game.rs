@@ -133,15 +133,16 @@ fn covers_screen(r: RECT, screen: RECT) -> bool {
         && r.bottom >= screen.bottom
 }
 
-pub(super) fn fullscreen() -> bool {
+pub(super) fn d3d_fullscreen() -> bool {
     let mut state = 0;
     // SAFETY: the shell writes a single enumeration to this local value.
-    if unsafe { SHQueryUserNotificationState(&mut state) } == S_OK
-        && state == QUNS_RUNNING_D3D_FULL_SCREEN
-    {
-        return true;
+    unsafe {
+        SHQueryUserNotificationState(&mut state) == S_OK && state == QUNS_RUNNING_D3D_FULL_SCREEN
     }
-    foreground_covers_display()
+}
+
+pub(super) fn fullscreen() -> bool {
+    d3d_fullscreen() || foreground_covers_display()
 }
 
 // Also used at the island's input boundary. A switch to a full-screen

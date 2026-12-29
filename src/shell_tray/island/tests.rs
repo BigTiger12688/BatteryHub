@@ -281,6 +281,8 @@ fn every_edge_expands_in_bounds_and_all_rows_are_reachable_on_small_work_areas()
                         r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h,
                         "{r:?} {g:?}"
                     );
+                    assert!(g.panel.contains(r.x, r.y));
+                    assert!(g.panel.contains(r.x + r.w - 1, r.y + r.h - 1));
                     assert!(r.contains(g.compact.x, g.compact.y));
                     assert!(
                         r.contains(g.compact.x + g.compact.w - 1, g.compact.y + g.compact.h - 1)

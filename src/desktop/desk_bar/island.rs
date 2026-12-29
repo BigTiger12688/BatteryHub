@@ -358,6 +358,19 @@ impl Island {
         self.view = Some(next);
     }
 
+    fn covered_by_game(&self, client: Option<Bounds>, fallback: impl FnOnce() -> bool) -> bool {
+        let Some(client) = client else {
+            return fallback();
+        };
+        // A borderless game can extend a few pixels onto a second screen.
+        // Use the whole expanded panel, which encloses every animation
+        // frame. No part of an interactive island may cover the game.
+        match (&self.screen, self.geometry) {
+            (Some(screen), Some(g)) => absolute(screen.work, g.panel).overlaps(client),
+            _ => true,
+        }
+    }
+
     fn position(&mut self) -> bool {
         let Some(view) = &self.view else { return false };
         if self.screen.is_none() {
@@ -377,6 +390,7 @@ impl Island {
         };
         g.transient = view.transient();
         if self.geometry != Some(g) {
+            self.check = None;
             self.geometry = Some(g);
             self.page = self.page.min(g.pages - 1);
             self.invalidate_page();
@@ -471,16 +485,24 @@ impl Island {
         if transient && !toggle && !self.ui.pulsing() && !self.ui.open && self.surface.is_none() {
             return u32::MAX;
         }
+        let duration = view.config.duration_sec;
+        if self.geometry.is_none() || self.screen.is_none() || notified {
+            self.animate = motion(&view.motion);
+            if !self.position() {
+                self.close();
+                self.screen = None;
+                self.geometry = None;
+                self.check = None;
+                return 1000;
+            }
+        }
         let due = self.check.is_none_or(|at| now >= at);
         if due || self.pending.is_some() || toggle || (self.surface.is_none() && self.ui.pulsing())
         {
-            if self.screen.is_none() {
-                self.screen = target(&screens::list(false), &view.config.monitor).cloned();
-            }
-            self.fullscreen = match (game::fullscreen_bounds(), &self.screen) {
-                (Some(rect), Some(screen)) => screen.area.overlaps(Bounds::from(rect)),
-                _ => game::fullscreen(),
-            };
+            self.fullscreen = self.covered_by_game(
+                game::fullscreen_bounds().map(Bounds::from),
+                game::d3d_fullscreen,
+            );
             self.check = Some(now + Duration::from_secs(1));
         }
         let delay = self.check.map_or(1000, |at| {
@@ -492,18 +514,9 @@ impl Island {
             }
             return delay;
         }
-        if self.geometry.is_none() || notified {
-            self.animate = motion(&view.motion);
-        }
         if toggle {
-            self.ui
-                .toggle_keyboard(now, view.config.duration_sec, self.animate);
+            self.ui.toggle_keyboard(now, duration, self.animate);
             self.art = None;
-        }
-        if !self.position() {
-            self.close();
-            self.screen = None;
-            return delay;
         }
         self.activate(app, now);
         if self.ui.inside
@@ -532,8 +545,7 @@ impl Island {
             }
         }
         if !self.paint(phase) {
-            self.close();
-            self.screen = None;
+            self.display_changed();
             return delay;
         }
         if transient && phase == 0. && !self.ui.pulsing() && !self.ui.open {
@@ -606,6 +618,72 @@ mod tests {
             (1., 4000)
         );
         assert_eq!(island.ui.update(now + Duration::from_secs(5), false).0, 0.);
+    }
+
+    #[test]
+    fn adjacent_fullscreen_only_blocks_the_island_where_it_can_actually_expand() {
+        let mut m = batteryhub::monitor::Monitor::default();
+        let work = Bounds {
+            x: -2560,
+            y: -180,
+            w: 2560,
+            h: 1392,
+        };
+        let mut screen = Screen {
+            id: "DP-left".into(),
+            name: "DISPLAY3".into(),
+            primary: false,
+            area: Bounds { h: 1440, ..work },
+            work,
+            dpi: 96,
+            host: None,
+        };
+        let adjacent = Bounds {
+            x: -1,
+            y: 0,
+            w: 3841,
+            h: 2160,
+        };
+        for dpi in [96, 120, 144, 168, 192, 240, 288] {
+            screen.dpi = dpi;
+            for edge in ["top", "bottom", "left", "right"] {
+                m.settings.island.edge = edge.into();
+                m.settings.island.offset = 50;
+                let mut bar = Island {
+                    view: Some(Content::capture(&m, "en")),
+                    screen: Some(screen.clone()),
+                    ..Default::default()
+                };
+                assert!(bar.position());
+                let g = bar.geometry.unwrap();
+                let overlap = |client| {
+                    bar.covered_by_game(Some(client), || {
+                        panic!("known geometry needs no second lookup")
+                    })
+                };
+                let touches = |region| {
+                    [g.compact, g.peek, g.panel]
+                        .iter()
+                        .any(|&p| absolute(work, p).overlaps(region))
+                };
+                assert_eq!(overlap(adjacent), touches(adjacent), "{edge} {dpi}");
+                assert!(overlap(work));
+                assert!(!overlap(Bounds { x: 0, ..adjacent }));
+                // Every point occupied in a transition is protected too.
+                for pct in 0..=100 {
+                    let rect = absolute(work, g.at(pct as f32 / 100.0));
+                    assert!(overlap(Bounds { w: 1, h: 1, ..rect }));
+                    assert!(overlap(Bounds {
+                        x: rect.x + rect.w - 1,
+                        y: rect.y + rect.h - 1,
+                        w: 1,
+                        h: 1
+                    }));
+                }
+                assert!(bar.covered_by_game(None, || true));
+                assert!(!bar.covered_by_game(None, || false));
+            }
+        }
     }
 
     #[test]

@@ -287,21 +287,31 @@ struct Drag {
     release: Option<POINT>,
 }
 
+// WM_HOTKEY can be delivered ahead of more than one posted copy. Retain
+// only recent, unmatched presses of the already registered HUD chord.
+// No key codes or unrelated input are stored.
 #[derive(Default)]
-struct KeyDelivery(Option<(bool, u32)>);
-
+struct KeyDelivery([Option<(bool, u32)>; 8]);
 impl KeyDelivery {
     fn accept(&mut self, backup: bool, time: u32) -> bool {
-        // Compare input timestamps, not dispatch time. WM_HOTKEY can jump
-        // ahead of posted messages and the Windows millisecond clock wraps.
-        if let Some((other, at)) = self.0
-            && backup != other
-            && (time.wrapping_sub(at) as i32).unsigned_abs() <= 50
-        {
-            self.0 = None;
+        // Compare input timestamps, not dispatch time. Pair the closest
+        // companion once, including across the Windows millisecond wrap.
+        let pending = self
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let (other, at) = (*slot)?;
+                let distance = (time.wrapping_sub(at) as i32).unsigned_abs();
+                (backup != other && distance <= 50).then_some((distance, index))
+            })
+            .min();
+        if let Some((_, index)) = pending {
+            self.0[index] = None;
             return false;
         }
-        self.0 = Some((backup, time));
+        self.0.rotate_right(1);
+        self.0[0] = Some((backup, time));
         true
     }
 }
@@ -942,12 +952,9 @@ impl Overlay {
         let delay = self.next.map_or(u32::MAX, |t| {
             t.saturating_duration_since(now).as_millis().max(1) as u32
         });
-        let delay = delay.min(self.policy.deadline_ms(now));
-        if self.policy.editing() || self.policy.peeking() {
-            delay.min(40)
-        } else {
-            delay
-        }
+        delay
+            .min(self.policy.deadline_ms(now))
+            .min(self.policy.input_wake_ms(now))
     }
 }
 
@@ -1208,6 +1215,26 @@ mod tests {
             overlay.route.click_through = hud;
             overlay.strip_route.click_through = strip;
             assert_eq!(overlay.click_through(), expected);
+        }
+    }
+
+    #[test]
+    fn queued_hotkey_copies_cannot_undo_a_later_press() {
+        for first in [true, false] {
+            // WM_HOTKEY has priority over posted messages. Several real
+            // presses may reach the queue before the first companion.
+            let mut d = KeyDelivery::default();
+            let times = [u32::MAX - 180, u32::MAX - 63, 41, 72];
+            for at in times {
+                assert!(d.accept(first, at));
+            }
+            for at in [times[0], times[1], times[3], times[2]] {
+                assert!(!d.accept(!first, at.wrapping_add(2)));
+            }
+            // Each companion can consume only one real delivery.
+            assert!(d.accept(!first, 79));
+            assert!(!d.accept(first, 81));
+            assert!(d.accept(first, 90));
         }
     }
 
