@@ -41,18 +41,28 @@ struct Charge {
 }
 
 impl Session {
-    fn sample(&mut self, key: &str, part: Option<&str>, percent: i32, charging: bool) {
-        let entries = self.readings.entry(key.to_owned()).or_default();
-        if let Some(charge) = entries.iter_mut().find(|c| c.part.as_deref() == part) {
-            charge.last = percent;
+    fn sample(&mut self, key: &str, part: Option<&str>, percent: Option<i32>, charging: bool) {
+        // Coarse levels can confirm charging during a recorded session, but
+        // their sort weights must never become numeric start or end samples.
+        if let Some(charge) = self
+            .readings
+            .get_mut(key)
+            .and_then(|v| v.iter_mut().find(|c| c.part.as_deref() == part))
+        {
+            if let Some(percent) = percent {
+                charge.last = percent;
+            }
             charge.charged |= charging;
-        } else {
-            entries.push(Charge {
-                part: part.map(str::to_owned),
-                start: percent,
-                last: percent,
-                charged: charging,
-            });
+        } else if let Some(percent) = percent {
+            self.readings
+                .entry(key.to_owned())
+                .or_default()
+                .push(Charge {
+                    part: part.map(str::to_owned),
+                    start: percent,
+                    last: percent,
+                    charged: charging,
+                });
         }
     }
 
@@ -65,18 +75,30 @@ impl Session {
         if self.started.is_none() || self.finished.is_some() {
             return;
         }
-        for d in m.visible().filter(|d| d.live()) {
-            // The aggregate may switch from one battery to another when a
-            // component disconnects or starts charging. Never subtract those.
-            if d.batteries.is_empty() && d.level.is_empty() {
-                self.sample(&d.key, None, d.percent, d.charging);
+        for d in m.visible() {
+            if !d.current_battery_report() {
+                if !d.inventory_incomplete && d.fresh_charge_only() {
+                    self.sample(&d.key, None, None, true);
+                }
+                continue;
             }
-            for cell in d
-                .batteries
-                .iter()
-                .filter(|c| c.reporting() && c.level.is_empty())
-            {
-                self.sample(&d.key, Some(&cell.name), cell.percent, cell.charging);
+            // A session belongs to the physical battery. Some devices have
+            // valid components but deliberately omit the aggregate gauge.
+            if d.batteries.is_empty() {
+                self.sample(
+                    &d.key,
+                    None,
+                    d.level.is_empty().then_some(d.percent),
+                    d.charging || d.level == "Charging",
+                );
+            }
+            for cell in d.batteries.iter().filter(|c| c.reporting()) {
+                self.sample(
+                    &d.key,
+                    Some(&cell.name),
+                    cell.level.is_empty().then_some(cell.percent),
+                    cell.charging || cell.level == "Charging",
+                );
             }
         }
         if !active {
@@ -426,6 +448,142 @@ mod tests {
             serde_json::json!([
                 {"part":"L", "start":10, "last":10, "charged":false},
                 {"part":"R", "start":90, "last":89, "charged":true},
+            ])
+        );
+    }
+
+    #[test]
+    fn sparse_sessions_keep_live_components_separate_from_missing_aggregates() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        m.devices = vec![Device {
+            key: "pair".into(),
+            percent: -1,
+            batteries: vec![
+                Component {
+                    name: "A".into(),
+                    online: false,
+                    percent: 0,
+                    ..Default::default()
+                },
+                Component {
+                    name: "B".into(),
+                    percent: 61,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }];
+        let mut s = Session::default();
+        let t = Instant::now();
+        s.update(&m, true, t);
+        m.devices[0].batteries[1].percent = 56;
+        s.update(&m, false, t + Duration::from_secs(70));
+        assert_eq!(
+            s.view(t)["readings"]["pair"],
+            serde_json::json!([
+                {"part":"B","start":61,"last":56,"charged":false}
+            ])
+        );
+    }
+
+    #[test]
+    fn session_gaps_do_not_change_the_last_sample_or_imply_a_charge() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        for gap in [
+            Device {
+                replayed: true,
+                ..Default::default()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..Default::default()
+            },
+            Device {
+                poll_deferred: true,
+                ..Default::default()
+            },
+            Device {
+                radio_silent: true,
+                ..Default::default()
+            },
+        ] {
+            let mut s = Session::default();
+            m.devices = vec![Device {
+                key: "sample".into(),
+                percent: 72,
+                ..Default::default()
+            }];
+            s.update(&m, true, t);
+            m.devices = vec![Device {
+                key: "sample".into(),
+                percent: 0,
+                charging: true,
+                ..gap
+            }];
+            s.update(&m, false, t + Duration::from_secs(2));
+            assert_eq!(
+                s.view(t)["readings"]["sample"],
+                serde_json::json!([
+                    {"start":72,"last":72,"charged":false}
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn session_can_note_charging_without_treating_a_level_weight_as_a_percent() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        let mut s = Session::default();
+        m.devices = vec![Device {
+            key: "sample".into(),
+            percent: 33,
+            ..Default::default()
+        }];
+        s.update(&m, true, t);
+        m.devices[0].level = "Charging".into();
+        m.devices[0].percent = 100;
+        s.update(&m, false, t + Duration::from_secs(5));
+        assert_eq!(
+            s.view(t)["readings"]["sample"],
+            serde_json::json!([
+                {"start":33,"last":33,"charged":true}
+            ])
+        );
+    }
+
+    #[test]
+    fn a_charge_flag_alone_never_creates_or_overwrites_a_session_gauge() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        m.devices = vec![Device {
+            key: "sample".into(),
+            percent: -1,
+            charging: true,
+            ..Default::default()
+        }];
+        let mut s = Session::default();
+        s.update(&m, true, t);
+        assert!(s.readings.is_empty());
+        m.devices[0].percent = 38;
+        m.devices[0].charging = false;
+        s.update(&m, true, t + Duration::from_secs(1));
+        m.devices[0].charging = true;
+        m.devices[0].percent = -1;
+        m.devices[0].inventory_incomplete = true;
+        s.update(&m, true, t + Duration::from_secs(2));
+        assert!(!s.readings["sample"][0].charged);
+        m.devices[0].inventory_incomplete = false;
+        s.update(&m, false, t + Duration::from_secs(3));
+        assert_eq!(
+            s.view(t)["readings"]["sample"],
+            serde_json::json!([
+                {"start":38,"last":38,"charged":true}
             ])
         );
     }
