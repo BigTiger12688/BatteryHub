@@ -5,6 +5,94 @@ fn route(id: &str) -> Flow {
     engine::BASE.configs.load(id).unwrap().flows[0].clone()
 }
 
+// Keep the exact files linked from issue #33 testable without enabling
+// experimental readers for everyone in the bundled device library.
+fn trial_route(id: &str) -> Flow {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/device-trials/33")
+        .join(format!("{}.json", id.replace(':', "-")));
+    let rule: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(rule["id"], id);
+    let cfg: engine::Config = serde_json::from_value(rule["config"].clone()).unwrap();
+    assert!(cfg.valid(), "{id}");
+    assert_eq!(cfg.flows.len(), 1);
+    cfg.flows.into_iter().next().unwrap()
+}
+
+#[test]
+fn bluetooth_trials_keep_exact_models_and_read_only_plans() {
+    for (id, codec) in [
+        ("beyerdynamic", "gaiaBattery"),
+        ("beyerdynamic-gaia", "gaiaBattery"),
+        ("beyerdynamic-verio", "gaiaBattery"),
+        ("beyerdynamic-bhp", "bhpBattery"),
+        ("beyerdynamic-miy", "miyProperty"),
+    ] {
+        let mut f = trial_route(id);
+        let source = f.source().unwrap();
+        assert_eq!(source.transport, "rfcomm");
+        let audio = source.audio.as_ref().unwrap();
+        assert_eq!(audio.codec, codec);
+        assert!(audio.exact && !audio.allow_audio && f.fixed_steps);
+        assert!(!audio.model_ids.is_empty() || !source.names.is_empty());
+        f.steps[0].request[0] ^= 1;
+        assert!(!f.valid(), "{id} allowed a different command");
+    }
+}
+
+// Realtek bt_audio_trx PC event envelope + LE BAS notification, simulated.
+// A receiver that never forwards this event must stay silent.
+#[test]
+fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
+    let f = trial_route("2E50:0035");
+    // Only GET_REPORT(Input, 0x27) on opening the listener. An unsupported
+    // snapshot must still allow subsequent interrupts to be decoded.
+    assert!(f.listen && f.initial_input == Some(0x27) && f.fixed_steps);
+    assert!(f.steps.len() == 1 && f.steps[0].op == Op::Input && f.steps[0].request.is_empty());
+    assert!(f.matches_layout(3, 0xff07, 0x0212, [63, 61, 63]));
+    assert!(!f.matches_layout(3, 0xff0b, 0x0104, [61, 61, 61]));
+    assert!(!f.matches_layout(3, 0xff07, 0x0222, [63, 61, 63]));
+    assert!(!f.matches_layout(3, 0xff07, 0x0212, [63, 0, 63]));
+    let mut report = [0; 63];
+    report[0] = 0x27;
+    assert!(f.simulate(&report).is_none());
+    assert!(f.simulate(&[0x27, 4, 0, 0x14, 0, 42, 1]).is_none());
+    report[..7].copy_from_slice(&[0x27, 4, 0, 0x0b, 1, 42, 73]);
+    for n in 0..=255 {
+        report[6] = n;
+        let actual = f.simulate(&report).map(|(q, d)| {
+            assert!(q.is_empty() && !d.charging && d.connected && !d.replayed);
+            d.percent
+        });
+        assert_eq!(actual, (n <= 100).then_some(i32::from(n)));
+    }
+    report[6] = 45;
+    for i in 0..7 {
+        assert!(f.simulate(&report[..i]).is_none());
+    }
+    for (at, b) in [
+        (0, 0x2c),
+        (0, 0x3c),
+        (0, 0x3d),
+        (0, 0x81),
+        (1, 5),
+        (2, 1),
+        (3, 0x14),
+        (4, 2),
+        (5, 0),
+    ] {
+        let mut bad = report;
+        bad[at] = b;
+        assert!(f.simulate(&bad).is_none());
+    }
+    // HFP values with an unknown scale must never be presented as a percentage.
+    assert!(f.simulate(&[0x27, 5, 0, 0x87, 3, 1, 0, 7]).is_none());
+    assert!(
+        f.simulate(&[0x3c, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .is_none()
+    );
+}
+
 #[test]
 fn encrypted_kp40_and_plain_gamepad_packets() {
     for id in ["20BC:5145", "20BC:5146", "20DD:5145", "20DD:5146"] {
