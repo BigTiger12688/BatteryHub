@@ -250,15 +250,16 @@ pub(super) async fn game_bar_widget(
     app: AppHandle,
     action: String,
 ) -> Result<overlay::game_bar::WidgetState, String> {
-    let open = matches!(action.as_str(), "open" | "open-strip");
+    let open = match action.as_str() {
+        "open" => Some(false),
+        "open-strip" => Some(true),
+        _ => None,
+    };
     let state = tauri::async_runtime::spawn_blocking(move || overlay::game_bar::manage(&action))
         .await
         .map_err(|_| "unavailable")??;
-    if open {
-        app.state::<Bar>()
-            .hud
-            .opening
-            .store(true, Ordering::Release);
+    if let Some(strip) = open {
+        app.state::<Bar>().hud.open_widget(strip);
         sync(&app);
     }
     Ok(state)

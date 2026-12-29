@@ -2,6 +2,7 @@
 //! top-level, never attaches to a game or changes the foreground application.
 pub(super) mod game_bar;
 mod layout;
+mod placement;
 mod policy;
 mod surface;
 use super::shortcuts::{DesktopKeys, Hotkey};
@@ -11,6 +12,7 @@ use batteryhub::{
     monitor::{GameOverlay, Monitor},
 };
 use layout::Frame;
+use placement::Placement;
 use policy::{Action, Content, Policy};
 use std::{
     sync::{Mutex, atomic::Ordering},
@@ -53,12 +55,20 @@ struct Status {
 
 #[derive(Default)]
 pub(super) struct Shared {
-    pub opening: std::sync::atomic::AtomicBool,
+    opening: std::sync::atomic::AtomicU8,
     command: Mutex<Option<Action>>,
     state: Mutex<Status>,
 }
 
+const OPEN_HUD: u8 = 1;
+const OPEN_STRIP: u8 = 2;
+
 impl Shared {
+    pub fn open_widget(&self, strip: bool) {
+        self.opening
+            .fetch_or(if strip { OPEN_STRIP } else { OPEN_HUD }, Ordering::Release);
+    }
+
     pub fn request(&self, s: &str) -> Result<(), String> {
         let action = match s {
             "preview" => Action::Preview,
@@ -86,7 +96,7 @@ impl Shared {
         let rt = app.state::<Runtime>();
         let m = rt.guard();
         let c = &m.settings.game_overlay;
-        self.opening.load(Ordering::Acquire)
+        self.opening.load(Ordering::Acquire) != 0
             || c.watches_game_bar()
             || (rt.game_active.load(Ordering::Acquire) && (c.enabled || c.edge))
     }
@@ -302,7 +312,9 @@ pub(super) struct Overlay {
     strip: game_bar::Publisher,
     strip_route: game_bar::Route,
     route: game_bar::Route,
-    opening_until: Option<Instant>,
+    hud_placement: Placement,
+    strip_placement: Placement,
+    probe_until: Option<Instant>,
     window: Option<Surface>,
     edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
@@ -327,7 +339,7 @@ impl Overlay {
         // Win+G can cause a foreground event before its widget is activated.
         // Recheck after the shell has created the view. Never query a device.
         if self.config.watches_game_bar() && !self.active {
-            self.opening_until
+            self.probe_until
                 .get_or_insert(Instant::now() + Duration::from_millis(700));
         }
     }
@@ -424,6 +436,12 @@ impl Overlay {
         };
         if disabled && matches!(command, None | Some(Action::Retry)) {
             self.policy.request(Action::Cancel, now);
+        }
+        if next.backend != "gamebar" || (old.enabled && !next.enabled) {
+            self.hud_placement.cancel();
+        }
+        if next.edge_backend != "gamebar" || (old.edge && !next.edge) {
+            self.strip_placement.cancel();
         }
         self.policy.switch_output(old, next);
     }
@@ -537,15 +555,18 @@ impl Overlay {
         }
     }
 
-    fn share(&mut self, app: &AppHandle, now: Instant) {
-        let need_displays = self.needs_widget_displays();
-        self.route = game_bar::Route::default();
-        self.strip_route = game_bar::Route::default();
-        if self.config.backend == "desktop" && self.config.edge_backend == "desktop" {
-            self.game_bar.clear();
-            self.strip.clear();
-            return;
-        }
+    fn active_widgets(&self, now: Instant) -> (bool, bool) {
+        let c = &self.config;
+        (
+            c.backend == "gamebar" && (c.enabled || self.hud_placement.requested(now)),
+            c.edge_backend == "gamebar"
+                && (c.edge || self.policy.testing_strip() || self.strip_placement.requested(now)),
+        )
+    }
+
+    fn share(&mut self, app: &AppHandle, now: Instant, refresh: bool) {
+        let (hud, strip) = self.active_widgets(now);
+        let need_displays = (hud || strip) && self.needs_widget_displays();
         if need_displays
             && self
                 .scanned
@@ -554,31 +575,45 @@ impl Overlay {
             self.screens = screens::list(false);
             self.scanned = Some(now);
         }
-        self.strip_route = self.strip.send(
-            game_bar::Output {
+        // A settings refresh can still discover an inactive pin so users
+        // can try the strip before enabling it. Never let the other output's
+        // heartbeat bind, publish or refresh a disabled widget.
+        if strip || refresh || self.strip_placement.waiting() {
+            self.strip_route = self.strip.send(
+                game_bar::Output {
+                    config: &self.config,
+                    strip: true,
+                    tiles: &[],
+                    level: self.signal,
+                    screens: &self.screens,
+                },
+                game_bar::Transfer::for_tick(strip, refresh),
+                Vec::new,
+            );
+            self.strip_placement
+                .observe(now, self.strip_route.positioning);
+        }
+        if hud || refresh || self.hud_placement.waiting() {
+            let out = game_bar::Output {
                 config: &self.config,
-                strip: true,
-                tiles: &[],
-                level: self.signal,
+                strip: false,
+                tiles: &self.tiles,
+                level: Severity::Normal,
                 screens: &self.screens,
-            },
-            Vec::new,
-        );
-        let out = game_bar::Output {
-            config: &self.config,
-            strip: false,
-            tiles: &self.tiles,
-            level: Severity::Normal,
-            screens: &self.screens,
-        };
-        self.route = self.game_bar.send(out, || {
-            // A Game Bar edit session can preview live readings on the desktop.
-            // Never query hardware or show sample data there.
-            let rt = app.state::<Runtime>();
-            let m = rt.guard();
-            badges(&m)
-        });
+            };
+            self.route =
+                self.game_bar
+                    .send(out, game_bar::Transfer::for_tick(hud, refresh), || {
+                        // An explicit placement can use live readings on the desktop.
+                        // Never query hardware or show sample data there.
+                        let rt = app.state::<Runtime>();
+                        let m = rt.guard();
+                        badges(&m)
+                    });
+            self.hud_placement.observe(now, self.route.positioning);
+        }
     }
+
     fn paint(&mut self, status: &mut Status, now: Instant) -> bool {
         let pinned_hud = self.config.backend == "gamebar";
         let pinned_strip = self.config.edge_backend == "gamebar";
@@ -724,10 +759,14 @@ impl Overlay {
         let bar = app.state::<Bar>();
         let shared = &bar.hud;
         let now = Instant::now();
-        if shared.opening.swap(false, Ordering::AcqRel) {
-            self.opening_until = Some(now + Duration::from_secs(8));
-            self.changed = true;
+        let opening = shared.opening.swap(0, Ordering::AcqRel);
+        if opening & OPEN_HUD != 0 {
+            self.hud_placement.begin(now);
         }
+        if opening & OPEN_STRIP != 0 {
+            self.strip_placement.begin(now);
+        }
+        self.changed |= opening != 0;
         let command = shared
             .command
             .lock()
@@ -842,16 +881,14 @@ impl Overlay {
             let desktop = self.active || self.policy.testing();
             let show = desktop && (!self.tiles.is_empty() || self.signal != Severity::Normal);
             let watch_pin = self.config.watches_game_bar();
-            self.share(app, now);
-            let connected = self.route.connected || self.strip_route.connected;
-            if self.route.positioning
-                || self.strip_route.positioning
-                || self.opening_until.is_some_and(|until| now >= until)
-            {
-                self.opening_until = None;
+            self.share(app, now, refresh);
+            let (hud, strip) = self.active_widgets(now);
+            let connected = (hud && self.route.connected) || (strip && self.strip_route.connected);
+            if !watch_pin || self.probe_until.is_some_and(|until| now >= until) {
+                self.probe_until = None;
             }
             let mut status = Status {
-                positioning: self.route.positioning,
+                positioning: hud && self.route.positioning,
                 strip_pinned: self.strip_route.connected && !self.strip_route.positioning,
                 click_through: self.click_through(),
                 hotkey: self.hotkey.bound(),
@@ -863,19 +900,23 @@ impl Overlay {
             if (widget || show) && !self.paint(&mut status, now) {
                 status.failed = true;
             }
-            self.next =
-                if self.route.pending || self.strip_route.pending || self.opening_until.is_some() {
-                    Some(now + Duration::from_millis(250))
-                } else if connected && !show {
-                    // Win+G can reopen the pinned widget without changing foreground.
-                    // Check only its shared control header. No hardware or monitor scan.
-                    Some(now + Duration::from_millis(500))
-                } else if watch_pin && !show {
-                    // Game Bar can restore its pinned view without any focus event.
-                    Some(now + Duration::from_secs(2))
-                } else {
-                    show.then_some(now + Duration::from_secs(1))
-                };
+            self.next = if self.route.pending
+                || self.strip_route.pending
+                || self.probe_until.is_some()
+                || self.hud_placement.waiting()
+                || self.strip_placement.waiting()
+            {
+                Some(now + Duration::from_millis(250))
+            } else if connected && !show {
+                // Win+G can reopen the pinned widget without changing foreground.
+                // Check only its shared control header. No hardware or monitor scan.
+                Some(now + Duration::from_millis(500))
+            } else if watch_pin && !show {
+                // Game Bar can restore its pinned view without any focus event.
+                Some(now + Duration::from_secs(2))
+            } else {
+                show.then_some(now + Duration::from_secs(1))
+            };
             if !status.visible {
                 self.window = None;
                 self.edge_windows.clear();
@@ -1080,6 +1121,50 @@ mod tests {
             overlay.sync_preview(&config, Some(trial), now);
             assert!(overlay.policy.testing());
         }
+    }
+
+    #[test]
+    fn inactive_widgets_only_publish_during_their_own_explicit_trials() {
+        let now = Instant::now();
+        let mut overlay = Overlay::default();
+        let mut c = GameOverlay {
+            enabled: false,
+            edge: false,
+            backend: "gamebar".into(),
+            edge_backend: "gamebar".into(),
+            ..Default::default()
+        };
+        overlay.config = c.clone();
+        overlay.initialized = true;
+        assert_eq!(overlay.active_widgets(now), (false, false));
+        overlay.strip_placement.begin(now);
+        overlay.hud_placement.observe(now, true);
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.strip_placement.observe(now, true);
+        overlay.strip_placement.observe(now, false);
+        assert_eq!(overlay.active_widgets(now), (false, false));
+        overlay.policy.request(Action::TestEdge(Severity::Low), now);
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.policy.request(Action::Cancel, now);
+        overlay.hud_placement.begin(now);
+        overlay.hud_placement.observe(now, true);
+        assert_eq!(overlay.active_widgets(now), (true, false));
+        c.edge = true;
+        c.backend = "desktop".into();
+        overlay.sync_preview(&c, None, now);
+        overlay.config = c;
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.config.backend = "gamebar".into();
+        assert_eq!(overlay.active_widgets(now), (false, true));
+
+        let shared = Shared::default();
+        shared.open_widget(true);
+        shared.open_widget(false);
+        shared.open_widget(true);
+        assert_eq!(
+            shared.opening.swap(0, Ordering::AcqRel),
+            OPEN_HUD | OPEN_STRIP
+        );
     }
 
     #[test]
