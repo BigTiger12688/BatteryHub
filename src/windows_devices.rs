@@ -39,7 +39,7 @@ use std::{
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
-pub(crate) use generic::hid_lengths;
+pub(crate) use generic::{HidRequestCaps, hid_lengths, hid_request_caps};
 
 /// Local chooser only. Do not forward PnP paths, addresses or container IDs.
 pub(crate) fn bluetooth_request_names() -> Vec<String> {

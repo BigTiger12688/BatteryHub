@@ -1,6 +1,7 @@
 //! Shared discovery for the monitor only. hidapi on Windows opens every HID
 //! interface (including unrelated keyboards and mice) to read its strings.
 //! A timer for one receiver must not do this to every peripheral on every tick.
+use crate::windows_devices::HidRequestCaps;
 use hidapi::{DeviceInfo, HidApi, HidResult};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,7 +27,30 @@ struct Entry {
     index: usize,
     unit: String,
     sizes: OnceLock<Sizes>,
+    request: Mutex<Option<Arc<HidRequestCaps>>>,
     descriptor: Arc<Descriptor>,
+}
+
+impl Entry {
+    // This lock is private to support requests. Neither the steady-state
+    // monitor nor a different interface waits for metadata collection.
+    fn request_caps(
+        &self,
+        read: impl FnOnce() -> Option<HidRequestCaps>,
+    ) -> Option<Arc<HidRequestCaps>> {
+        let mut cache = self.request.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(data) = &*cache {
+            return Some(Arc::clone(data));
+        }
+        let data = Arc::new(read()?);
+        if *self.sizes.get_or_init(|| data.sizes) != data.sizes {
+            return None;
+        }
+        if !data.incomplete {
+            *cache = Some(Arc::clone(&data));
+        }
+        Some(data)
+    }
 }
 
 /// Descriptor facts belong to this particular inventory, not to a VID/PID
@@ -632,6 +656,7 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
                     unit,
                     index,
                     sizes: OnceLock::new(),
+                    request: Mutex::default(),
                     descriptor: Arc::new(Descriptor {
                         product: (d.vendor_id(), d.product_id()),
                         usage: (d.usage_page(), d.usage()),
@@ -693,6 +718,15 @@ pub(super) fn live_descriptor(info: &DeviceInfo, api: &HidApi) -> Option<Arc<Des
 /// path must not open a device that is not due to be queried.
 pub(super) fn cached_lengths(info: &DeviceInfo, api: &HidApi) -> Option<Sizes> {
     with_live_entry(info, api, |_, entry| entry.sizes.get().copied()).flatten()
+}
+
+/// Collect sizes and declared fields with one metadata-only handle. Cache
+/// successes only for this exact enumeration, including a verified absence.
+pub(super) fn request_caps(info: &DeviceInfo, api: &HidApi) -> Option<Arc<HidRequestCaps>> {
+    let path = info.path().to_str().ok()?;
+    let read = || crate::windows_devices::hid_request_caps(path, (info.usage_page(), info.usage()));
+    with_live_entry(info, api, |_, entry| entry.request_caps(read))
+        .unwrap_or_else(|| read().map(Arc::new))
 }
 
 // A reused device path and release number do not prove continuity across
@@ -962,11 +996,37 @@ mod tests {
                         index,
                         unit: String::new(),
                         sizes: OnceLock::new(),
+                        request: Mutex::default(),
                         descriptor: Default::default(),
                     },
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn support_caps_repeat_only_after_failure_or_reenumeration() {
+        let paths = Paths::from(["touch".into(), "mouse".into()]);
+        let entries = known(&paths);
+        let entry = &entries["mouse"];
+        assert!(entry.request_caps(|| None).is_none());
+        let read = |incomplete| {
+            Some(HidRequestCaps {
+                sizes: (47, 0, 2),
+                incomplete,
+                ..Default::default()
+            })
+        };
+        assert!(entry.request_caps(|| read(true)).unwrap().incomplete);
+        assert_eq!(entry.sizes.get(), Some(&(47, 0, 2)));
+        let data = entry.request_caps(|| read(false)).unwrap();
+        assert!(!data.incomplete && data.fields.is_empty());
+        assert!(Arc::ptr_eq(
+            &data,
+            &entry.request_caps(|| panic!("reopened")).unwrap()
+        ));
+        assert!(entries["touch"].request_caps(|| None).is_none());
+        assert!(known(&paths)["mouse"].request_caps(|| None).is_none());
     }
 
     #[test]

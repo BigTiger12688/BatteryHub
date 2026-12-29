@@ -19,7 +19,38 @@ struct Interfaces {
     releases: BTreeSet<u16>,
     kinds: BTreeSet<&'static str>,
     caps: BTreeSet<String>,
+    battery: BTreeSet<String>,
+    unreadable: bool,
     partial: bool,
+}
+
+// The client appends the device type before opening a 1024-byte GitHub draft.
+const INFO_LIMIT: usize = 1024 - "\nDevice type: microphone".len();
+
+impl Interfaces {
+    fn append_battery(&self, text: &mut String) {
+        text.push_str("\nHID battery caps: ");
+        if self.battery.is_empty() {
+            text.push_str(if self.unreadable {
+                "unreadable"
+            } else {
+                "none declared"
+            });
+            return;
+        }
+        if self.unreadable {
+            text.push_str("partial; ");
+        }
+        for (i, value) in self.battery.iter().enumerate() {
+            let prefix = if i == 0 { "" } else { "; " };
+            if text.len() + prefix.len() + value.len() + "; ...".len() > INFO_LIMIT {
+                text.push_str("; ...");
+                break;
+            }
+            text.push_str(prefix);
+            text.push_str(value);
+        }
+    }
 }
 
 fn clean_name(name: &str) -> String {
@@ -109,12 +140,22 @@ fn describe(
                     || usage == "0006:0020")
             });
         }
+        // Keep whole lines and leave room for scope, descriptor status and
+        // at least one complete field even with extreme interface numbers.
+        let reserve = "\n+ 18446744073709551615 more\nHID scope: incomplete".len()
+            + "\nHID battery caps: partial; feature FF 0085:0065 -2147483648..2147483647; ..."
+                .len();
+        let mut shown = 0;
         for line in sorted.into_iter().take(16) {
+            if text.len() + 1 + line.len() + reserve > INFO_LIMIT {
+                break;
+            }
             text.push('\n');
             text.push_str(line);
+            shown += 1;
         }
-        if caps.len() > 16 {
-            text.push_str(&format!("\n+ {} more", caps.len() - 16));
+        if caps.len() > shown {
+            text.push_str(&format!("\n+ {} more", caps.len() - shown));
         }
     }
     text
@@ -166,7 +207,20 @@ fn hid_candidates(api: &HidApi, missing: &[super::Device]) -> Vec<Candidate> {
         } {
             group.kinds.insert(kind);
         }
-        let sizes = lengths(dev)
+        let sizes = if link == "Bluetooth" {
+            if let Some(data) = super::discovery::request_caps(dev, api) {
+                group.unreadable |= data.incomplete;
+                group.battery.extend(data.fields.iter().cloned());
+                Some(data.sizes)
+            } else {
+                // Preserve any existing sizes without reopening a failed path.
+                group.unreadable = true;
+                super::discovery::cached_lengths(dev, api)
+            }
+        } else {
+            lengths(dev)
+        };
+        let sizes = sizes
             .map(|(i, o, f)| format!("{i}/{o}/{f}"))
             .unwrap_or_else(|| "?".into());
         let iface = dev.interface_number();
@@ -188,6 +242,9 @@ fn hid_candidates(api: &HidApi, missing: &[super::Device]) -> Vec<Candidate> {
         let mut info = describe(&group.kinds, &ids, &group.caps, &group.releases);
         if group.partial {
             info.push_str("\nHID scope: incomplete");
+        }
+        if connection == "Bluetooth" {
+            group.append_battery(&mut info);
         }
         out.push(Candidate {
             suggested: missing.iter().any(|d| d.detail == ids) && connection == "USB HID",
@@ -687,6 +744,56 @@ mod tests {
                 .filter(|r| r.info.contains("HID scope: incomplete"))
                 .count()
         );
+    }
+
+    #[test]
+    fn bluetooth_metadata_is_not_a_reading_and_does_not_change_interface_lines() {
+        let mut group = Interfaces::default();
+        let base = "if? 0001:0002 47/0/2";
+        let draft = |g: &Interfaces| {
+            let mut info = base.to_owned();
+            g.append_battery(&mut info);
+            info
+        };
+        assert_eq!(
+            draft(&group),
+            format!("{base}\nHID battery caps: none declared")
+        );
+        group.unreadable = true;
+        assert_eq!(
+            draft(&group),
+            format!("{base}\nHID battery caps: unreadable")
+        );
+        let field = "input 12 0085:0065 0..255";
+        group.battery.insert(field.into());
+        assert_eq!(
+            draft(&group),
+            format!("{base}\nHID battery caps: partial; {field}")
+        );
+        group.unreadable = false;
+        assert_eq!(draft(&group), format!("{base}\nHID battery caps: {field}"));
+    }
+
+    #[test]
+    fn composite_bluetooth_draft_stays_in_budget_with_whole_caps() {
+        let group = Interfaces {
+            unreadable: true,
+            kinds: BTreeSet::from(["mouse", "keyboard", "controller", "telephony", "digitizer"]),
+            releases: BTreeSet::from([65535]),
+            caps: (0..24)
+                .map(|n| format!("if2147483647 FFFF:FFFF 65535/65535/65535 col{n:02X}"))
+                .collect(),
+            battery: (0..32)
+                .map(|n| format!("feature {n:02X} 0085:0065 -2147483648..2147483647"))
+                .collect(),
+            ..Default::default()
+        };
+        let mut text = describe(&group.kinds, "0001:0002", &group.caps, &group.releases);
+        text.push_str("\nHID scope: incomplete");
+        group.append_battery(&mut text);
+        assert!(text.contains("partial; feature 00 0085:0065 -2147483648..2147483647"));
+        assert!(text.ends_with("; ...") && text.contains(" more\n"));
+        assert!(text.len() + "\nDevice type: microphone".len() <= 1024);
     }
 
     #[test]

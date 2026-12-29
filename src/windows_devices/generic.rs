@@ -82,7 +82,8 @@ impl Collection {
         &self,
         cfg: &Source,
         vid: u16,
-        bluetooth_input: bool,
+        bluetooth: bool,
+        kind: Option<&str>,
         mut before_read: impl FnMut() -> bool,
     ) -> Option<(i32, bool)> {
         let caps = &self.caps;
@@ -152,7 +153,15 @@ impl Collection {
                 let Some(raw) = report.value(cap, usage) else {
                     continue;
                 };
-                let apple = apple_bt_input(vid, bluetooth_input, cap.ReportID);
+                let apple = apple_bt_input(
+                    vid,
+                    bluetooth,
+                    kind,
+                    (caps.UsagePage, caps.Usage),
+                    ty,
+                    cap,
+                    usage,
+                );
                 // The 0x90 report can keep Fully Charged set after unplugging.
                 let charging = !apple && report.charging(&values);
                 if let Some(percent) = scale(
@@ -183,6 +192,80 @@ pub(crate) fn hid_lengths(path: &str) -> Option<(u16, u16, u16)> {
     ))
 }
 
+/// Support requests only. These are standard HID descriptor declarations, not
+/// measured values. Do not call Collection::battery or issue a GET_REPORT here.
+#[derive(Default)]
+pub(crate) struct HidRequestCaps {
+    pub sizes: (u16, u16, u16),
+    pub fields: BTreeSet<String>,
+    pub incomplete: bool,
+}
+
+impl HidRequestCaps {
+    fn record(&mut self, kind: &str, cap: &HIDP_VALUE_CAPS) {
+        // Battery Strength and relative/absolute State of Charge. A field
+        // declared in the descriptor does not imply a supported live reading.
+        for (page, usage) in [(0x06, 0x20), (0x85, 0x64), (0x85, 0x65)] {
+            if cap.UsagePage == page && contains_usage(cap, usage) {
+                self.fields.insert(format!(
+                    "{kind} {:02X} {page:04X}:{usage:04X} {}..{}",
+                    cap.ReportID, cap.LogicalMin, cap.LogicalMax
+                ));
+            }
+        }
+    }
+}
+
+pub(crate) fn hid_request_caps(path: &str, usage: (u16, u16)) -> Option<HidRequestCaps> {
+    let item = Collection::new(path)?;
+    let caps = &item.caps;
+    if (caps.UsagePage, caps.Usage) != usage {
+        return None;
+    }
+    let mut metadata = HidRequestCaps {
+        sizes: (
+            caps.InputReportByteLength,
+            caps.OutputReportByteLength,
+            caps.FeatureReportByteLength,
+        ),
+        ..Default::default()
+    };
+    for (kind, ty, length, mut count) in [
+        (
+            "input",
+            HidP_Input,
+            caps.InputReportByteLength,
+            caps.NumberInputValueCaps,
+        ),
+        (
+            "feature",
+            HidP_Feature,
+            caps.FeatureReportByteLength,
+            caps.NumberFeatureValueCaps,
+        ),
+    ] {
+        if count == 0 {
+            continue;
+        }
+        if length == 0 || count > 1024 {
+            metadata.incomplete = true;
+            continue;
+        }
+        let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
+        // SAFETY: the preparsed data remains owned by item. HidP parses this
+        // in-memory descriptor, with room for exactly the advertised count.
+        let result = unsafe { HidP_GetValueCaps(ty, values.as_mut_ptr(), &mut count, item.data) };
+        if result != HIDP_STATUS_SUCCESS || usize::from(count) != values.len() {
+            metadata.incomplete = true;
+            continue;
+        }
+        for cap in &values {
+            metadata.record(kind, cap);
+        }
+    }
+    Some(metadata)
+}
+
 fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
     // SAFETY: IsRange selects the active union field in HIDP_VALUE_CAPS.
     unsafe {
@@ -201,8 +284,28 @@ fn battery_usage(cap: &HIDP_VALUE_CAPS, usages: &[[u16; 2]]) -> Option<u16> {
     })
 }
 
-fn apple_bt_input(vid: u16, bluetooth_input: bool, report: u8) -> bool {
-    bluetooth_input && vid == 0x004c && report == 0x90
+// Windows can expose the battery collection separately from the mouse or
+// keyboard. Do not scale an already encoded percentage as a 0..255 counter.
+// This only affects decoding a declared reading, never which reports we ask for.
+fn apple_bt_input(
+    vid: u16,
+    bluetooth: bool,
+    kind: Option<&str>,
+    collection: (u16, u16),
+    ty: HIDP_REPORT_TYPE,
+    cap: &HIDP_VALUE_CAPS,
+    usage: u16,
+) -> bool {
+    if !bluetooth || vid != 0x004c || cap.ReportID != 0x90 {
+        return false;
+    }
+    if let Some(kind) = kind {
+        return matches!(kind, "keyboard" | "mouse");
+    }
+    collection == (0xff00, 0x0014)
+        && ty == HidP_Input
+        && (cap.UsagePage, usage) == (0x85, 0x65)
+        && (cap.BitSize, cap.LogicalMin, cap.LogicalMax) == (8, 0, 255)
 }
 fn scale(cfg: &Source, vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
     // Some devices declare a byte but already report percentages.
@@ -445,22 +548,16 @@ pub(super) fn scan(
             // Only enter the accounting scope at a real feature/input GET.
             let mut scope = None;
             let value = item
-                .battery(
-                    &rule.src,
-                    vid,
-                    bt && matches!(kind, Some("keyboard" | "mouse")),
-                    || {
-                        if !monitor {
-                            return true;
-                        }
-                        scope.get_or_insert_with(|| {
-                            let policy =
-                                crate::hid::custom::policy_for_id(rule.id).unwrap_or_default();
-                            traffic::known((vid, pid), &key, policy)
-                        });
-                        traffic::io(false)
-                    },
-                )
+                .battery(&rule.src, vid, bt, kind, || {
+                    if !monitor {
+                        return true;
+                    }
+                    scope.get_or_insert_with(|| {
+                        let policy = crate::hid::custom::policy_for_id(rule.id).unwrap_or_default();
+                        traffic::known((vid, pid), &key, policy)
+                    });
+                    traffic::io(false)
+                })
                 .and_then(|(percent, charging)| rule.decode(&[percent as u8, u8::from(charging)]));
             if scope.is_some() && !traffic::denied() {
                 traffic::finish_device(Some(&key), value.as_ref());
@@ -576,6 +673,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn support_caps_only_include_declared_battery_values() {
+        let mut caps = HidRequestCaps::default();
+        let mut value = HIDP_VALUE_CAPS {
+            ReportID: 0x91,
+            UsagePage: 1,
+            LogicalMax: 255,
+            ..Default::default()
+        };
+        value.Anonymous.NotRange.Usage = 0x30;
+        caps.record("input", &value);
+        value.UsagePage = 0xff00;
+        value.Anonymous.NotRange.Usage = 0x65;
+        caps.record("input", &value);
+        assert!(caps.fields.is_empty());
+        value.UsagePage = 0x85;
+        value.IsRange = true;
+        value.Anonymous.Range.UsageMin = 0x64;
+        value.Anonymous.Range.UsageMax = 0x65;
+        caps.record("input", &value);
+        value.IsRange = false;
+        value.UsagePage = 6;
+        value.Anonymous.NotRange.Usage = 0x20;
+        value.LogicalMax = 100;
+        value.ReportID = 0;
+        caps.record("feature", &value);
+        caps.record("feature", &value);
+        assert_eq!(
+            caps.fields,
+            BTreeSet::from([
+                "input 91 0085:0064 0..255".into(),
+                "input 91 0085:0065 0..255".into(),
+                "feature 00 0006:0020 0..100".into()
+            ])
+        );
+    }
+
+    #[test]
     fn a_second_battery_usage_on_the_same_page_is_not_negative_evidence() {
         let usages = [[6, 32], [133, 100], [133, 101]];
         let mut cap = HIDP_VALUE_CAPS {
@@ -601,11 +735,67 @@ mod tests {
     }
 
     #[test]
+    fn separate_charge_collection_requires_the_declared_input_field() {
+        let cap = HIDP_VALUE_CAPS {
+            ReportID: 0x90,
+            UsagePage: 0x85,
+            BitSize: 8,
+            LogicalMax: 255,
+            ..Default::default()
+        };
+        let cfg = provider("hidUsage").unwrap().src;
+        let read = |vid, bt, kind, collection, ty, usage, cap: &HIDP_VALUE_CAPS| {
+            let direct = apple_bt_input(vid, bt, kind, collection, ty, cap, usage);
+            scale(
+                &cfg,
+                vid,
+                73,
+                cap.LogicalMin,
+                if direct { 100 } else { cap.LogicalMax },
+            )
+        };
+        let battery = (0xff00, 0x14);
+        assert_eq!(
+            read(0x4c, true, None, battery, HidP_Input, 0x65, &cap),
+            Some(73)
+        );
+        assert_eq!(
+            read(0x4c, true, Some("mouse"), (1, 2), HidP_Input, 0x65, &cap),
+            Some(73)
+        );
+        assert_eq!(
+            read(0x4c, true, None, (1, 2), HidP_Input, 0x65, &cap),
+            Some(28)
+        );
+        assert_eq!(
+            read(0x4c, true, None, battery, HidP_Feature, 0x65, &cap),
+            Some(28)
+        );
+        assert_eq!(
+            read(0x4c, true, None, battery, HidP_Input, 0x64, &cap),
+            Some(28)
+        );
+        assert_eq!(
+            read(0x4c, false, None, battery, HidP_Input, 0x65, &cap),
+            Some(28)
+        );
+        assert_eq!(
+            read(0x1234, true, None, battery, HidP_Input, 0x65, &cap),
+            Some(28)
+        );
+        let cap = HIDP_VALUE_CAPS {
+            ReportID: 0x91,
+            ..cap
+        };
+        assert_eq!(
+            read(0x4c, true, None, battery, HidP_Input, 0x65, &cap),
+            Some(28)
+        );
+    }
+
+    #[test]
     fn hid_levels_respect_declared_ranges_and_apple_quirk() {
         let cfg = provider("hidUsage").unwrap().src;
-        assert!(apple_bt_input(0x4c, true, 0x90));
-        assert!(!apple_bt_input(0x4c, false, 0x90));
-        assert!(!apple_bt_input(0x4c, true, 0x91));
         assert_eq!(scale(&cfg, 0x004c, 73, 0, 100), Some(73));
         assert_eq!(scale(&cfg, 0x004c, 73, 0, 255), Some(28));
         assert_eq!(scale(&cfg, 0x05ac, 85, 0, 255), Some(85));
