@@ -163,8 +163,13 @@ impl Notice {
         Some((&self.key, self.event))
     }
 
+    pub(super) fn same_component(&self, other: &Self) -> bool {
+        self.key == other.key && self.part == other.part
+    }
+
     // The island mirrors only actual monitor alerts. Never generate a second
     // threshold decision or treat an estimated full charge as a measured one.
+
     pub(super) fn island_priority(&self, s: &Settings) -> Option<u8> {
         let c = &s.island;
         let selected = match self.event {
@@ -266,7 +271,7 @@ fn priority(n: &Notice) -> u8 {
 fn enqueue(waiting: &mut Vec<Notice>, new: Notice) -> Option<Notice> {
     // Different parts can change while a previous alert is on screen. Keep
     // each part's newest state until we know which one still applies.
-    waiting.retain(|n| !n.preview && (new.preview || n.key != new.key || n.part != new.part));
+    waiting.retain(|n| !n.preview && (new.preview || !n.same_component(&new)));
     if waiting.len() >= 32 {
         return Some(new);
     }

@@ -65,8 +65,22 @@ impl Interaction {
         }
     }
 
+    pub fn can_show(&self) -> bool {
+        !self.open && self.pressed.is_none()
+    }
+
+    pub fn active_at(&self, now: Instant) -> bool {
+        self.pulse.is_some_and(|t| t > now)
+    }
+
+    // The entire next display slot passed without a frame, e.g. while the
+    // machine was asleep. Do not start playing the old backlog on resume.
+    pub fn missed_slot(&self, now: Instant, duration: Duration) -> bool {
+        self.pulse.is_some_and(|t| t + duration <= now)
+    }
+
     pub fn show(&mut self, now: Instant, until: Instant, animate: bool) {
-        if self.open || self.pressed.is_some() || until <= now {
+        if !self.can_show() || until <= now {
             return;
         }
         if self.pulse.is_none() {

@@ -47,7 +47,7 @@ pub(super) struct Bar {
     game_chord: AtomicU32,
     quick: Mutex<Option<island::quick::Request>>,
     shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
-    island_notice: Mutex<Option<(Instant, u8, super::battery_alerts::Notice)>>,
+    island_notices: Mutex<Vec<(Instant, u8, super::battery_alerts::Notice)>>,
     thread: AtomicU32,
     buttons: Mutex<ButtonScan>,
     status: Mutex<BTreeMap<String, Status>>,
@@ -352,23 +352,32 @@ pub(super) fn notify_island(
     settings: &batteryhub::monitor::Settings,
     notices: &[super::battery_alerts::Notice],
 ) {
-    let Some((priority, notice)) = notices
-        .iter()
-        .filter_map(|n| n.island_priority(settings).map(|p| (p, n)))
-        .min_by_key(|(p, _)| *p)
-    else {
-        return;
-    };
     let bar = app.state::<Bar>();
-    let mut slot = bar.island_notice.lock().unwrap_or_else(|e| e.into_inner());
-    if slot
-        .as_ref()
-        .is_none_or(|(at, p, _)| *p >= priority || at.elapsed() >= Duration::from_secs(1))
-    {
-        *slot = Some((Instant::now(), priority, notice.clone()));
+    if stage_notices(&bar, settings, notices, Instant::now()) {
+        wake(&bar);
     }
-    drop(slot);
-    wake(&bar);
+}
+
+fn stage_notices(
+    bar: &Bar,
+    settings: &batteryhub::monitor::Settings,
+    notices: &[super::battery_alerts::Notice],
+    now: Instant,
+) -> bool {
+    let mut slot = bar.island_notices.lock().unwrap_or_else(|e| e.into_inner());
+    let lifespan = Duration::from_secs(u64::from(settings.island.duration_sec));
+    slot.retain(|(at, _, _)| *at + lifespan > now);
+    let mut added = false;
+    for n in notices {
+        if let Some(priority) = n.island_priority(settings) {
+            // Several feeds can publish before the desktop thread runs.
+            // Only replace a notice for the same device and component.
+            slot.retain(|(_, _, old)| !old.same_component(n));
+            slot.push((now, priority, n.clone()));
+            added = true;
+        }
+    }
+    added
 }
 
 pub(super) fn display_changed(app: &AppHandle, reset: bool) {

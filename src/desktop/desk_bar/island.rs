@@ -1,6 +1,10 @@
 //! The optional island shares the taskbar's message queue. Only display or
 //! monitor events capture a new view; animation never takes the monitor lock.
+mod alerts;
+#[cfg(test)]
+mod alerts_tests;
 mod interaction;
+use alerts::{Alert, Queued};
 #[cfg(test)]
 mod native_test;
 pub(super) mod quick;
@@ -75,8 +79,8 @@ pub(super) struct Island {
     surface: Option<Surface>,
     art: Option<Artwork>,
     pulse: Option<Pulse>,
-    changes: std::collections::VecDeque<Pulse>,
-    alert: Option<(u8, super::super::battery_alerts::Notice)>,
+    changes: std::collections::VecDeque<Queued>,
+    alert: Option<Alert>,
     panel: bool,
     phase: Option<f32>,
     animate: bool,
@@ -252,11 +256,8 @@ impl Island {
 
     fn refresh(&mut self, rt: &Runtime, bar: &super::Bar, now: Instant) {
         // Never wait for the monitor while holding the pending-event lock.
-        let pending = bar
-            .island_notice
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let pending =
+            std::mem::take(&mut *bar.island_notices.lock().unwrap_or_else(|e| e.into_inner()));
         let m = rt.guard();
         if !m.settings.island.enabled || game::hide_all_outputs(rt, &m.settings) {
             drop(m);
@@ -268,80 +269,20 @@ impl Island {
         }
         let locale = super::super::language(&m.settings);
         let mut next = Content::capture(&m, &locale);
-        let was = self.view.as_ref();
-        let duration = Duration::from_secs(u64::from(next.config.duration_sec));
-        let mut fresh = false;
-        let mut until = now + duration;
-        let mut pulse = None;
-        let mut active = None;
-        let mut restart = true;
-        if let Some(old) = was {
-            let changes = next.changes_from(old);
-            restart = old.config != next.config;
-            if !restart && !self.ui.open {
-                let from_notice = |n: &super::super::battery_alerts::Notice| {
-                    let (d, name, title) = n.island_reading(&m)?;
-                    Some(Pulse::notice(&m.settings, &locale, &d, &name, &title))
-                };
-                if self.ui.pulsing() {
-                    if let Some((priority, notice)) = &self.alert {
-                        pulse = from_notice(notice);
-                        if pulse.is_some() {
-                            active = Some((*priority, notice.clone()))
-                        }
-                    } else {
-                        pulse = self.pulse.as_ref().and_then(|p| p.refreshed(&next))
-                    }
-                }
-                if let Some((time, priority, notice)) = pending
-                    && time + duration > now
-                    && active
-                        .as_ref()
-                        .is_none_or(|(current, _)| priority <= *current)
-                    && let Some(p) = from_notice(&notice)
-                {
-                    fresh = true;
-                    pulse = Some(p);
-                    until = time + duration;
-                    active = Some((priority, notice));
-                }
-                // A burst of device changes must not replace the current warning.
-                // Keep only events which are still true and refresh their readings.
-                self.changes.retain_mut(|queued| {
-                    if let Some(current) = queued.refreshed(&next) {
-                        *queued = current;
-                        true
-                    } else {
-                        false
-                    }
-                });
-                self.changes.extend(changes);
-                if let Some(current) = &pulse {
-                    self.changes.retain(|queued| !queued.same_source(current));
-                } else if let Some(change) = self.changes.pop_front() {
-                    pulse = Some(change);
-                    fresh = true;
-                }
-            }
-        }
-        drop(m);
         self.initialized = true;
-        if restart {
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|old| old.config != next.config)
+        {
+            drop(m);
             self.close();
             self.screen = None;
             self.geometry = None;
             self.check = None;
-        }
-        if fresh {
-            self.ui.show(now, until, self.animate)
-        }
-        if pulse.is_none() && self.ui.pulsing() {
-            self.ui.dismiss_pulse(now, self.animate)
-        }
-        self.alert = active;
-        if self.ui.pulsing() && self.pulse != pulse {
-            self.pulse = pulse;
-            self.art = None;
+        } else {
+            self.refresh_alerts(&mut next, now, pending, &m, &locale);
+            drop(m);
         }
         if self.view.as_ref() == Some(&next) {
             return;
@@ -450,26 +391,6 @@ impl Island {
             view.config.opacity
         };
         s.present(bounds, pixels.as_deref(), alpha)
-    }
-
-    fn advance(&mut self, now: Instant) -> (f32, u32) {
-        let frame = self.ui.update(now, self.animate);
-        if self.ui.open {
-            self.changes.clear();
-        } else if !self.ui.pulsing()
-            && !self.changes.is_empty()
-            && let Some(view) = &self.view
-        {
-            let duration = Duration::from_secs(u64::from(view.config.duration_sec));
-            self.ui.show(now, now + duration, self.animate);
-            if self.ui.pulsing() {
-                self.pulse = self.changes.pop_front();
-                self.art = None;
-                self.alert = None;
-                return self.ui.update(now, self.animate);
-            }
-        }
-        frame
     }
 
     pub fn tick(&mut self, app: &AppHandle, notified: bool, toggle: bool) -> u32 {
