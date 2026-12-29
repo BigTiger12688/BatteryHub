@@ -420,7 +420,7 @@ impl Island {
             );
         }
         let Some(art) = &self.art else { return false };
-        let bounds = absolute(screen.work, g.at(phase));
+        let bounds = absolute(screen.work, art.placement(&g, phase));
         let pixels = if changed || self.phase != Some(phase) {
             let Some(bytes) = art.pixels(&g, phase) else {
                 return false;
@@ -522,7 +522,10 @@ impl Island {
             }
         }
         let (phase, transition) = self.advance(now);
-        if (phase == 0. && !self.ui.pulsing()) || self.ui.open {
+        // Keep the narrower status layer until the transition reaches the
+        // panel. Dropping it on the first hover frame jumps to normal width.
+        let opening_status = phase < 1. && self.pulse.as_ref().is_some_and(Pulse::status_only);
+        if (phase == 0. && !self.ui.pulsing()) || (self.ui.open && !opening_status) {
             if phase == 0. {
                 self.page = 0
             }

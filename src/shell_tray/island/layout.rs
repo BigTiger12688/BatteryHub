@@ -140,6 +140,27 @@ impl Geometry {
         (n * self.scale + 500) / 1000
     }
 
+    /// Keep a content-sized alert attached to the same edge and fractional
+    /// anchor as the compact island, including corner and side placements.
+    pub(super) fn status_bounds(&self, width: i32, height: i32, offset: u8) -> Placement {
+        let w = width.clamp(self.compact.w, self.peek.w);
+        let h = height.clamp(self.compact.h, self.peek.h);
+        let shift = |delta| (delta * i32::from(offset.min(100)) + 50) / 100;
+        let dx = w - self.compact.w;
+        let dy = h - self.compact.h;
+        let (x, y) = if self.vertical {
+            (if self.reverse { dx } else { 0 }, shift(dy))
+        } else {
+            (shift(dx), if self.reverse { dy } else { 0 })
+        };
+        Placement {
+            x: self.compact.x - x,
+            y: self.compact.y - y,
+            w,
+            h,
+        }
+    }
+
     /// Compact -> status pulse -> device controls. Interpolate both edges,
     /// not origin + size, so e.g. a bottom-docked island never jitters.
     pub fn at(&self, progress: f32) -> Placement {

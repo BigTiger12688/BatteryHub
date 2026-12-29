@@ -82,8 +82,7 @@ pub(super) fn contrast(rgb: Rgb) -> Rgb {
 // text on a light taskbar. Use the same alert inks for native and editable
 // text, then account for a colored or translucent layer under the reading.
 pub(super) fn alert_text(severity: Severity, background: Rgb) -> Rgb {
-    let paper = luminance(background) + 0.05;
-    let light = paper >= 0.229;
+    let light = luminance(background) + 0.05 >= 0.229;
     let ink = match (severity, light) {
         (Severity::Normal, _) => return foreground(light),
         (Severity::Low, true) => [137, 69, 0],
@@ -93,6 +92,12 @@ pub(super) fn alert_text(severity: Severity, background: Rgb) -> Rgb {
         (Severity::Emergency, true) => [173, 26, 48],
         (Severity::Emergency, false) => [255, 135, 151],
     };
+    text_on(ink, background)
+}
+
+pub(super) fn text_on(ink: Rgb, background: Rgb) -> Rgb {
+    let paper = luminance(background) + 0.05;
+    let light = paper >= 0.229;
     tune(ink, light, |c| {
         let text = luminance(c) + 0.05;
         if light {

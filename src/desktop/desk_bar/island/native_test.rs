@@ -75,6 +75,25 @@ fn exercise() {
             assert!(controller.position());
             assert!(controller.paint(0.5));
             let first = controller.pulse.clone().unwrap();
+            assert!(first.status_only());
+            let geometry = controller.geometry.unwrap();
+            let placement = controller.art.as_ref().unwrap().placement(&geometry, 0.5);
+            assert!(placement.h < geometry.peek.h);
+            let expected = absolute(monitor.work, placement);
+            let mut bounds = RECT::default();
+            assert_ne!(
+                GetWindowRect(controller.surface.as_ref().unwrap().handle, &mut bounds),
+                0
+            );
+            assert_eq!(
+                (
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top
+                ),
+                (expected.x, expected.y, expected.w, expected.h)
+            );
             controller.refresh(&rt, &bar, now + Duration::from_millis(100));
             assert_eq!(controller.changes.len(), 1);
             assert_eq!(controller.pulse.as_ref(), Some(&first));
@@ -96,6 +115,14 @@ fn exercise() {
             let hwnd = controller.surface.as_ref().unwrap().handle;
             assert_ne!(IsWindowVisible(hwnd), 0);
             assert_eq!(GetForegroundWindow(), before);
+            for progress in [0.51, 0.68, 0.83, 1.] {
+                assert!(controller.paint(progress));
+                assert_eq!(GetForegroundWindow(), before);
+            }
+            assert_eq!(
+                controller.surface.as_ref().unwrap().rect.w,
+                controller.geometry.unwrap().panel.w
+            );
             controller.close();
         }
         for (i, edge) in ["top", "bottom", "left", "right"].into_iter().enumerate() {

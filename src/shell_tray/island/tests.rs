@@ -308,6 +308,115 @@ fn every_edge_expands_in_bounds_and_all_rows_are_reachable_on_small_work_areas()
 }
 
 #[test]
+fn status_alerts_fit_the_edge_without_moving_the_tab_or_the_panel() {
+    let mut c = BatteryIsland::default();
+    for edge in ["left", "right", "top", "bottom"] {
+        c.edge = edge.into();
+        for mode in ["always", "edge", "events", "low", "charging"] {
+            c.visibility = mode.into();
+            for shape in ["pill", "notch"] {
+                c.shape = shape.into();
+                for (w, h, dpi, scale) in [
+                    (224, 116, 96, 80),
+                    (1080, 1920, 120, 100),
+                    (1800, 980, 144, 175),
+                    (3840, 2160, 192, 125),
+                ] {
+                    c.scale = scale;
+                    for offset in [0, 1, 17, 50, 95, 100] {
+                        c.offset = offset;
+                        let g = Geometry::fit(&c, 6, dpi, w, h).unwrap();
+                        for (width, height) in [(195, 48), (235, 48), (286, 61)] {
+                            let mut layout = g;
+                            layout.peek = g.status_bounds(g.px(width), g.px(height), offset);
+                            assert_eq!(layout.at(0.), g.compact);
+                            assert_eq!(layout.at(1.), g.panel);
+                            for frame in 0..=20 {
+                                let r = layout.at(frame as f32 / 20.);
+                                assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);
+                                assert!(r.contains(g.compact.x, g.compact.y));
+                                assert!(r.contains(
+                                    g.compact.x + g.compact.w - 1,
+                                    g.compact.y + g.compact.h - 1
+                                ));
+                                let anchor = |p: Placement| match edge {
+                                    "left" => p.x,
+                                    "right" => p.x + p.w,
+                                    "bottom" => p.y + p.h,
+                                    _ => p.y,
+                                };
+                                assert_eq!(anchor(r), anchor(g.compact));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn status_alerts_size_to_content_and_return_to_unmodified_device_controls() {
+    let mut m = Monitor::default();
+    m.settings.island.visibility = "edge".into();
+    m.settings.island.shape = "notch".into();
+    m.settings.island.show_offline = false;
+    m.devices = vec![sample("Desk", 84), sample("Other", 62)];
+    let online = Content::capture(&m, "zh-CN");
+    m.devices[0].connected = false;
+    let mut offline = Content::capture(&m, "zh-CN");
+    let mut pulse = offline.changes_from(&online).pop().unwrap();
+    assert_eq!(pulse.status(), Some(events::Status::Disconnected));
+    assert!(pulse.0.value.is_empty() && !pulse.0.live && pulse.0.gauge.is_none());
+    assert!(!offline.has_key("Desk"));
+    let g = Geometry::fit(&offline.config, offline.len(), 144, 1920, 1080).unwrap();
+    let ordinary = Artwork::prepare(&offline, &g, true, 0, None, None).unwrap();
+    for long in [false, true] {
+        if long {
+            pulse.0.name = "Wireless device with a very long localized name".repeat(3);
+        }
+        let alert = Artwork::prepare(&offline, &g, true, 0, None, Some(&pulse)).unwrap();
+        let mid = alert.placement(&g, 0.5);
+        assert!(mid.w <= g.peek.w);
+        assert_eq!(mid.h, g.px(if long { 61 } else { 48 }));
+        for t in [0., 0.24, 0.49, 0.5, 0.54, 0.79, 1.] {
+            let frame = alert.placement(&g, t);
+            let bytes = alert.pixels(&g, t).unwrap();
+            assert_eq!(bytes.len(), (frame.w * frame.h * 4) as usize);
+            if t == 0. || t == 1. {
+                assert_eq!(bytes, ordinary.pixels(&g, t).unwrap());
+            }
+        }
+    }
+    let notice = Pulse::notice(&m.settings, "zh-CN", &m.devices[1], "Other", "电量不足");
+    let live = Artwork::prepare(&offline, &g, true, 0, None, Some(&notice)).unwrap();
+    assert_eq!(live.placement(&g, 0.5), g.peek);
+    assert!(!notice.status_only());
+}
+
+#[test]
+fn status_preview_matches_actual_alerts_without_simulating_state_changes() {
+    let mut m = Monitor::default();
+    m.settings.island.show_offline = false;
+    m.devices = vec![sample("keyboard", 77)];
+    let online = Content::capture(&m, "en");
+    assert!(online.preview_status().is_none());
+    m.devices[0].connected = false;
+    let mut offline = Content::capture(&m, "en");
+    let p = offline.changes_from(&online).pop().unwrap();
+    assert_eq!(offline.preview_status().as_ref(), Some(&p));
+    let g = Geometry::fit(&offline.config, 0, 120, 1920, 1080).unwrap();
+    let art = Artwork::prepare(&offline, &g, true, 0, None, Some(&p)).unwrap();
+    let frame = art.placement(&g, 0.5);
+    assert_eq!(
+        Artwork::preview(&offline, &g, "event").unwrap(),
+        super::super::dock::Badge::preview_pixels(frame.w, frame.h, &art.pixels(&g, 0.5).unwrap())
+    );
+    m.settings.island.on_connect = false;
+    assert!(Content::capture(&m, "en").preview_status().is_none());
+}
+
+#[test]
 fn preview_and_native_match_across_dpi_themes_and_edges() {
     let m = Monitor::open(true);
     let mut c = Content::capture(&m, "en");
@@ -441,6 +550,7 @@ fn island_link_edges_survive_hidden_rows_and_intermediate_samples() {
         if let Some(text) = expected {
             let p = &changes[0];
             assert_eq!(p.0.subtitle, text);
+            assert_eq!(p.status_only(), !m.devices[0].live());
             if !m.devices[0].live() {
                 assert!(p.0.value.is_empty() && p.0.gauge.is_none() && !p.0.charging);
             }
@@ -510,9 +620,11 @@ fn island_events_use_component_identity_and_not_the_current_featured_cell() {
     assert_eq!(changes.len(), 2);
     assert!(changes[0].0.name.ends_with("A"));
     assert_eq!(changes[0].0.subtitle, "Asleep");
+    assert_eq!(changes[0].status(), Some(events::Status::Sleeping));
     assert!(changes[1].0.name.ends_with("B"));
     assert_eq!(changes[1].0.value, "64%");
     assert_eq!(changes[1].0.subtitle, "Charging");
+    assert!(!changes[1].status_only());
     m.devices[0].batteries[0].online = false;
     let mut offline = Content::capture(&m, "en");
     let changes = offline.changes_from(&next);

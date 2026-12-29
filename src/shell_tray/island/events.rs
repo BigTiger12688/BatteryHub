@@ -1,6 +1,9 @@
 //! Compare confirmed status independently of list order, focus, battery
 //! percentage and whether disconnected devices are visible in the panel.
-use super::{Content, Device, Row, Settings, component_name, part_reading, single_line, translate};
+use super::{
+    BatteryIsland, Content, Device, Row, Settings, component_name, part_reading, single_line,
+    translate,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +24,16 @@ enum State {
 }
 
 impl State {
+    fn status_event(self, config: &BatteryIsland) -> Option<Event> {
+        match self {
+            Self::Offline if config.on_connect => Some(Event::Status(Status::Disconnected)),
+            Self::SignalLost if config.on_connect => Some(Event::Status(Status::SignalLost)),
+            Self::Error if config.on_connect => Some(Event::Status(Status::Error)),
+            Self::Sleeping if config.on_sleep => Some(Event::Status(Status::Sleeping)),
+            _ => None,
+        }
+    }
+
     fn for_device(d: &Device) -> Option<Self> {
         // Removal may clone the last reading, including its replay/defer flags.
         // A confirmed unplug invalidates that reading regardless of its origin.
@@ -135,11 +148,8 @@ impl Observations {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Connected,
-    Disconnected,
-    Sleeping,
+    Status(Status),
     Wake,
-    SignalLost,
-    Error,
     Charging,
     Stopped,
     Full,
@@ -150,11 +160,13 @@ impl Event {
     fn label(self, locale: &str) -> &str {
         match self {
             Self::Connected => translate(locale, "已连接", "Connected"),
-            Self::Disconnected => translate(locale, "已断开", "Disconnected"),
-            Self::Sleeping => translate(locale, "休眠", "Asleep"),
+            Self::Status(Status::Disconnected) => translate(locale, "已断开", "Disconnected"),
+            Self::Status(Status::Sleeping) => translate(locale, "休眠", "Asleep"),
             Self::Wake => translate(locale, "已唤醒", "Woke up"),
-            Self::SignalLost => translate(locale, "等待无线信号", "Waiting for signal"),
-            Self::Error => translate(locale, "设备错误", "Device error"),
+            Self::Status(Status::SignalLost) => {
+                translate(locale, "等待无线信号", "Waiting for signal")
+            }
+            Self::Status(Status::Error) => translate(locale, "设备错误", "Device error"),
             Self::Charging => translate(locale, "充电中", "Charging"),
             Self::Stopped => translate(locale, "已停止充电", "Charging stopped"),
             Self::Full => translate(locale, "已充满", "Fully charged"),
@@ -166,7 +178,28 @@ impl Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pulse(pub(super) Row, Source, Option<(State, Event)>);
 
+/// Only confirmed states without a live reading use a status-only layout.
+/// Battery notices and power transitions keep their reading and gauge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Disconnected,
+    Sleeping,
+    SignalLost,
+    Error,
+}
+
 impl Pulse {
+    pub fn status_only(&self) -> bool {
+        self.status().is_some()
+    }
+
+    pub(super) fn status(&self) -> Option<Status> {
+        match self.2?.1 {
+            Event::Status(status) => Some(status),
+            _ => None,
+        }
+    }
+
     pub fn notice(
         settings: &Settings,
         locale: &str,
@@ -211,6 +244,22 @@ impl Pulse {
 }
 
 impl Content {
+    /// Preview a real inactive state when there is no live reading. The
+    /// preview never queues a change or invents a disconnect for a live device.
+    pub(super) fn preview_status(&self) -> Option<Pulse> {
+        if self.featured.is_some() {
+            return None;
+        }
+        self.observations.0.iter().find_map(|(source, sample)| {
+            if !sample.current || sample.row.muted {
+                return None;
+            }
+            let state = sample.last?;
+            let event = state.status_event(&self.config)?;
+            Some(Pulse::event(source, state, event, sample, &self.locale))
+        })
+    }
+
     pub fn changes_from(&mut self, old: &Self) -> Vec<Pulse> {
         let c = &self.config;
         if c != &old.config {
@@ -234,10 +283,12 @@ impl Content {
                 continue;
             }
             let event = match (previous, state) {
-                (_, State::Offline) if c.on_connect => Event::Disconnected,
-                (_, State::SignalLost) if c.on_connect => Event::SignalLost,
-                (_, State::Error) if c.on_connect => Event::Error,
-                (_, State::Sleeping) if c.on_sleep => Event::Sleeping,
+                (_, State::Offline | State::SignalLost | State::Error | State::Sleeping) => {
+                    let Some(event) = state.status_event(c) else {
+                        continue;
+                    };
+                    event
+                }
                 (Some(State::Sleeping), State::Online(_)) if c.on_sleep => Event::Wake,
                 (_, State::Online(Power::Charging)) if c.on_charge => Event::Charging,
                 (Some(State::Online(_)), State::Online(Power::Full))

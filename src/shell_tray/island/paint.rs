@@ -6,6 +6,8 @@ use crate::shell_tray::dock::{Badge, text_mask};
 use batteryhub::DeviceIcon;
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
+mod status;
+
 type Rgb = [u8; 3];
 
 fn ink([r, g, b]: Rgb, alpha: u8) -> Paint<'static> {
@@ -563,12 +565,13 @@ impl Layer<'_> {
     }
 }
 
-/// On a resting desktop only the compact artwork is allocated. All three
-/// layers have fixed pixel grids; opening the island does not stretch text.
+/// On a resting desktop only the compact artwork is allocated. Layers
+/// have fixed pixel grids; opening the island does not stretch text.
 pub(crate) struct Artwork {
     palette: GamePalette,
     compact: Pixmap,
     details: Option<(Pixmap, Pixmap)>,
+    status: Option<(Placement, Pixmap)>,
 }
 
 impl Artwork {
@@ -593,6 +596,7 @@ impl Artwork {
         };
         let mut closed = layer(g.compact)?;
         closed.compact(content);
+        let mut status = None;
         let details = if details {
             let page = page.min(g.pages - 1);
             let mut hero = layer(g.peek)?;
@@ -603,10 +607,20 @@ impl Artwork {
             } else {
                 None
             };
+            if let Some(p) = pulse
+                && let Some(kind) = p.status()
+            {
+                let layout = status::Layout::new(g, &p.0, content.config.offset);
+                let mut alert = layer(layout.bounds)?;
+                layout.draw(&mut alert, p.0.icon, kind);
+                status = Some((layout.bounds, alert.map));
+            }
+            // The alert may refer to a hidden offline device. Expanding it
+            // reveals the normal, current panel, never the alert as a row.
             hero.hero(
                 content,
                 selected
-                    .or_else(|| pulse.map(|p| &p.0))
+                    .or_else(|| pulse.filter(|_| status.is_none()).map(|p| &p.0))
                     .or_else(|| {
                         content
                             .featured
@@ -624,13 +638,22 @@ impl Artwork {
             palette,
             compact: closed.map,
             details,
+            status,
         })
+    }
+
+    pub fn placement(&self, g: &Geometry, progress: f32) -> Placement {
+        let mut layout = *g;
+        if let Some((bounds, _)) = &self.status {
+            layout.peek = *bounds;
+        }
+        layout.at(progress)
     }
 
     /// Phase 0 is the resting shape, 0.5 is a short status change and 1 is
     /// interactive. Interruptions blend back from the last visible geometry.
     pub fn pixels(&self, g: &Geometry, progress: f32) -> Option<Vec<u8>> {
-        let frame = g.at(progress);
+        let frame = self.placement(g, progress);
         let mut image = Pixmap::new(frame.w as u32, frame.h as u32)?;
         silhouette(&mut image, g, progress, self.palette.paper);
         let wide = (2. * progress).clamp(0., 1.);
@@ -672,7 +695,21 @@ impl Artwork {
             } else {
                 ((g.heading() - g.peek.h) as f32 * open / 2.).round() as i32
             };
-            layer(hero, x, y, cross);
+            let hero_alpha = if let Some((rect, status)) = &self.status {
+                // Fade the label in only when its entire text fits. Keep the
+                // same geometry if the user expands an in-flight notification.
+                let reveal = ((wide - 0.86) / 0.14).clamp(0., 1.);
+                layer(
+                    status,
+                    (frame.w - rect.w) / 2,
+                    (frame.h - rect.h) / 2,
+                    reveal * (1. - 2.5 * open),
+                );
+                (open - 0.30) / 0.50
+            } else {
+                cross
+            };
+            layer(hero, x, y, hero_alpha);
             layer(
                 devices,
                 (frame.w - g.panel.w) / 2,
@@ -693,8 +730,13 @@ impl Artwork {
             "expanded" => 1.,
             _ => return None,
         };
-        let art = Self::prepare(content, g, t > 0., 0, None, None)?;
-        let frame = g.at(t);
+        let pulse = if stage == "event" {
+            content.preview_status()
+        } else {
+            None
+        };
+        let art = Self::prepare(content, g, t > 0., 0, None, pulse.as_ref())?;
+        let frame = art.placement(g, t);
         let data = art.pixels(g, t)?;
         Some(Badge::preview_pixels(frame.w, frame.h, &data))
     }
