@@ -440,6 +440,32 @@ mod tests {
         assert!(frames.next().is_none());
     }
     #[test]
+    fn every_declared_shared_route_is_indexed_once() {
+        #[derive(Deserialize)]
+        struct Row {
+            id: Option<String>,
+            product: Option<String>,
+            shared: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Document {
+            rules: Vec<Row>,
+        }
+        let doc: Document = serde_json::from_slice(crate::library_files::bundled()).unwrap();
+        let mut expected = BTreeMap::new();
+        for row in doc.rules {
+            if let Some(group) = row.shared {
+                let key = row.id.or(row.product).unwrap();
+                assert!(expected.insert(key, group).is_none());
+            }
+        }
+        // Retain regression floors, but additions never need a code edit.
+        assert!(expected.len() >= 245);
+        assert!(expected.values().filter(|g| *g == "Rongyuan").count() >= 88);
+        assert_eq!(engine::BASE.shared, expected);
+    }
+
+    #[test]
     fn rongyuan_dual_slot_without_ghosts() {
         assert_eq!(
             slot_name(0x3151, 0x5007, "mouse", "AJAZZ 2.4G 8K", Some(1755), true),
@@ -457,16 +483,7 @@ mod tests {
             slot_name(0x3151, 0x5038, "keyboard", "2.4G 8K", None, false),
             "MonsGeek keyboard"
         );
-        assert_eq!(
-            super::super::engine::snapshot()
-                .shared
-                .values()
-                .filter(|f| f.as_str() == "Rongyuan")
-                .count(),
-            88
-        );
         let snapshot = super::super::engine::snapshot();
-        assert_eq!(snapshot.shared.len(), 245);
         for pid in [
             0x12af, 0x1325, 0x1326, 0x135a, 0x1372, 0x1376, 0x137e, 0x1385,
         ] {

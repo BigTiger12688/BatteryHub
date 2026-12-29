@@ -1,5 +1,7 @@
 //! One immutable snapshot for protocol templates, model parameters and system providers.
 //! Personal changes are resolved by hardware key and never mutate a shared template.
+mod extensions;
+
 use super::{
     custom::native,
     models::{Protocols, Wire},
@@ -512,64 +514,6 @@ impl Snapshot {
         self.configs.entries.insert(id.to_string(), c.clone());
         Ok(())
     }
-    fn extension(&self, id: &str, c: &Config) -> bool {
-        let Some(pair) = super::models::pair(id) else {
-            return false;
-        };
-        if matches!(pair.0, 0 | 65535)
-            || matches!(pair.1, 0 | 65535)
-            || super::safety::blocked_product(pair)
-            || c.radio.is_some()
-            || c.notification.is_some()
-            || !c.transactions.is_empty()
-        {
-            return false;
-        }
-        if let Some(a) = self.adapters.get(id) {
-            // Admission follows the actual transport. An adapter label such as
-            // Board is metadata and must not require a new executable.
-            let valid_label = |s: &str| {
-                !s.trim().is_empty() && s.chars().count() <= 96 && !s.chars().any(char::is_control)
-            };
-            if !valid_label(&a.name)
-                || !valid_label(&a.adapter)
-                || a.shared.is_some()
-                || a.pair.is_some()
-                || c.wireless.is_some()
-                || !c.endpoints.is_empty()
-            {
-                return false;
-            }
-            if let Some(spec) = &a.poll {
-                return spec.exclude.is_empty()
-                    && c.flows.is_empty()
-                    && c.reports
-                        .first()
-                        .and_then(|key| self.wire(id, key))
-                        .is_some_and(|w| w.collection.0 >= 0xff00 && spec.fits(c, &w));
-            }
-            return c.reports.is_empty()
-                && !c.flows.is_empty()
-                && c.flows.iter().all(super::flow::Flow::exact_hid);
-        }
-        // Model extensions are additionally checked in models::validate.
-        // A bare product ID is not an executable rule.
-        !c.reports.is_empty()
-            && c.flows.is_empty()
-            && (!c.endpoints.is_empty()
-                || c.wireless
-                    .as_ref()
-                    .is_some_and(|w| w.discovery.is_none() && !w.routes.is_empty()))
-            && c.reports.iter().all(|k| {
-                self.wire(id, k).is_some_and(|w| {
-                    !w.frames.is_empty()
-                        && w.frames.len() <= 24
-                        && w.frames.iter().all(|f| f.valid())
-                        && w.request.len() <= 1024
-                        && w.collection.0 >= 0xff00
-                })
-            })
-    }
     pub fn check(&self) -> bool {
         self.check_against(&BASE)
     }
@@ -577,7 +521,14 @@ impl Snapshot {
         self.adapters
             .keys()
             .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id))
-            && self.shared == base.shared
+            // An additional exact receiver may join a group, but cannot
+            // change the grouping of any previously shipped product.
+            && base.shared.iter().all(|(id, group)| self.shared.get(id) == Some(group))
+            && self.shared.iter().all(|(id, name)| {
+                base.shared.contains_key(id)
+                    || (!base.configs.contains_key(id)
+                        && self.adapters.get(id).and_then(|a| a.shared.as_ref()) == Some(name))
+            })
             && base.adapters.iter().all(|(id, a)| {
                 self.adapters.get(id).is_some_and(|v| {
                     v.adapter == a.adapter
