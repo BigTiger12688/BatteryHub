@@ -77,7 +77,7 @@ impl Reports {
             return Ok(None);
         };
         if let Some(old) = known
-            && frame.value.live()
+            && frame.value.current_battery_report()
             && !self.needs_peer
         {
             let mut row = frame.read(None);
@@ -406,7 +406,7 @@ fn start(
                     && !value.replayed
                     && worker.running()
                 {
-                    if value.live() {
+                    if value.current_battery_report() {
                         crate::energy::observe(&value.key, crate::energy::Event::Passive);
                     }
                     if let Ok(mut guard) = worker.sample.lock()
@@ -725,6 +725,67 @@ mod tests {
         assert!(reports.push(sample_row(57)));
         assert!(reports.partial(Some(&old), now).unwrap().is_some());
     }
+    #[test]
+    fn part_only_passive_event_updates_only_its_known_route() {
+        use crate::{BatterySummary, Component, monitor::Monitor};
+        let mut m = Monitor::default();
+        let base = Device {
+            usb_id: Some((1, 2)),
+            input_id: Some((1, 2)),
+            battery_summary: BatterySummary::Buds,
+            batteries: vec![Component {
+                name: "Left".into(),
+                percent: 65,
+                ..Default::default()
+            }],
+            grace_sec: 55,
+            ..sample_row(65)
+        };
+        let other = Device {
+            key: "other".into(),
+            percent: 78,
+            ..Default::default()
+        };
+        m.accept(vec![base.clone(), other.clone()], 100);
+        let update = Device {
+            percent: -1,
+            batteries: vec![Component {
+                name: "Case".into(),
+                percent: 8,
+                ..Default::default()
+            }],
+            ..base.clone()
+        };
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        reports.push(update);
+        let patch = reports
+            .partial(Some(&base), Instant::now())
+            .unwrap()
+            .unwrap();
+        assert!(reports.next_scan.is_none());
+        let notices = m.receive_power(vec![patch], 102);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].0.percent, 8);
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == base.key && !d.live() && m.low_reading(d))
+        );
+        assert_eq!(m.minimum(), Some(78));
+        assert!(
+            m.accept(vec![reports.full(None).unwrap(), other], 104)
+                .is_empty()
+        );
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == base.key && m.low_reading(d))
+        );
+    }
+
     #[test]
     fn a_partial_report_preserves_siblings_and_full_replay_preserves_its_age() {
         let mut monitor = crate::monitor::Monitor::default();

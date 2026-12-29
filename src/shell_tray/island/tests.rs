@@ -589,6 +589,59 @@ fn island_respects_selection_and_independent_switches() {
 }
 
 #[test]
+fn expanded_list_reserves_space_for_a_live_cell_after_three_absent_slots() {
+    let mut d = sample("multi", -1);
+    d.batteries = (1..=4)
+        .map(|idx| Component {
+            name: format!("Slot {idx}"),
+            percent: 36,
+            online: idx == 4,
+            ..Default::default()
+        })
+        .collect();
+    let row = Row::capture(&d, &Settings::default(), "en");
+    assert!(row.subtitle.starts_with("Slot 4 36%"));
+    assert!(row.subtitle.ends_with("+1"));
+    assert!(row.value.is_empty() && row.gauge.is_none());
+}
+
+#[test]
+fn partial_reports_keep_their_own_labels_after_a_cached_aggregate() {
+    let mut m = Monitor::default();
+    let key = "custom:buds";
+    let report = |name: &str, n: i32, aggregate| Device {
+        kind: "headset".into(),
+        battery_summary: batteryhub::BatterySummary::Buds,
+        batteries: vec![Component {
+            name: name.into(),
+            percent: n,
+            ..Default::default()
+        }],
+        grace_sec: 120,
+        ..sample(key, aggregate)
+    };
+    let feed = batteryhub::monitor::Feed::of(key);
+    m.receive(feed, vec![report("Left", 72, 72)], 100);
+    m.receive(feed, vec![report("Case", 7, -1)], 106);
+    for &(locale, _) in batteryhub::localize::builtin_languages() {
+        m.settings.island.visibility = "always".into();
+        let shown = Content::capture(&m, locale);
+        assert_eq!(shown.featured, None);
+        let row = &shown.rows[0];
+        assert!(row.value.is_empty() && row.gauge.is_none());
+        assert!(row.parts && row.subtitle.contains("7%"), "{locale} {row:?}");
+        assert!(
+            row.subtitle
+                .contains(component_name(locale, "headset", "Case"))
+        );
+        m.settings.island.visibility = "low".into();
+        let c = Content::capture(&m, locale);
+        assert!(!c.transient());
+        assert_eq!(c.rows[c.featured.unwrap()].value, "7%");
+    }
+}
+
+#[test]
 fn component_transitions_continue_when_the_summary_excludes_the_only_reporting_cell() {
     let mut m = Monitor::default();
     m.devices = vec![Device {

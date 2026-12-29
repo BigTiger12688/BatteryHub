@@ -65,9 +65,14 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
         };
     }
     if !d.batteries.is_empty() {
-        let mut parts = d
-            .batteries
-            .iter()
+        // A long receiver list can start with several unused slots. Make
+        // room for reporting cells first without reordering short lists.
+        let overflow = d.batteries.len() > 3;
+        let cells = d.batteries.iter();
+        let mut parts = cells
+            .clone()
+            .filter(|cell| !overflow || cell.reporting())
+            .chain(cells.filter(|cell| overflow && !cell.reporting()))
             .take(3)
             .map(|part| {
                 let label = component_name(locale, &d.kind, &part.name);
@@ -181,8 +186,12 @@ impl Row {
     fn capture(d: &Device, settings: &Settings, locale: &str) -> Self {
         let live = d.live();
         let valid = (0..=100).contains(&d.percent);
+        let reported = d.current_battery_report();
+        // The aggregate policy may omit the only active component. Show
+        // it by name in details without inventing a primary gauge.
+        let parts = (live || reported) && !d.batteries.is_empty();
         let charging = live
-            && d.current_battery_report()
+            && reported
             && d.reported_full() != Some(true)
             && !d.inferred_full
             && (d.charging || d.level == "Charging");
@@ -217,8 +226,8 @@ impl Row {
                 .or(d.icon)
                 .unwrap_or_else(|| icons::symbol(&d.kind)),
             value,
-            subtitle: status(locale, d, live, valid),
-            parts: live && !d.batteries.is_empty(),
+            subtitle: status(locale, d, live || parts, valid),
+            parts,
             live,
             connected: d.connected,
             charging,

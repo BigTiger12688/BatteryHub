@@ -146,7 +146,7 @@ impl crate::Device {
         if new.entirely_older_than(previous) {
             return false;
         }
-        if !old.live() && old.cached_at.is_none() {
+        if !old.current_battery_report() && old.cached_at.is_none() {
             return true;
         }
         let mut changed = false;

@@ -1320,6 +1320,42 @@ mod tests {
     }
 
     #[test]
+    fn primary_and_game_bar_share_the_same_component_evidence_after_grace() {
+        use batteryhub::{BatterySummary, Component, Device};
+        let mut m = Monitor::default();
+        let report = |name: &str, level: i32| Device {
+            key: "pair".into(),
+            percent: if name == "Case" { -1 } else { level },
+            batteries: vec![Component {
+                name: name.into(),
+                percent: level,
+                ..Default::default()
+            }],
+            battery_summary: BatterySummary::Buds,
+            grace_sec: 240,
+            ..Device::default()
+        };
+        m.accept(vec![report("Right", 62)], 100);
+        assert_eq!(badges(&m).len(), 1);
+        for (i, (level, expected)) in [
+            (0, None), // an unconfirmed first byte
+            (32, None),
+            (6, Some(Severity::Critical)),
+            (26, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            m.accept(vec![report("Case", level)], 110 + i as i64);
+            assert_eq!(warnings(&m).max(), expected);
+            assert!(badges(&m).is_empty(), "a case is not a new aggregate");
+        }
+        m.accept(vec![report("Left", 53)], 120);
+        assert_eq!(badges(&m).len(), 1);
+        assert_eq!(m.devices[0].percent, 53);
+    }
+
+    #[test]
     fn game_warnings_and_status_agree_when_only_one_component_is_reporting() {
         use batteryhub::{Component, Device};
         let mut m = Monitor::open(true);
