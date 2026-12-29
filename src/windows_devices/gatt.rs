@@ -54,14 +54,29 @@ fn wait<T: RuntimeType + 'static>(
     deadline: Instant,
     feed: Option<&Feed>,
 ) -> Option<T> {
+    wait_with_grace(begin, deadline, feed, Duration::ZERO)
+}
+
+const DESCRIPTOR_GRACE: Duration = Duration::from_millis(800);
+
+fn wait_with_grace<T: RuntimeType + 'static>(
+    begin: impl FnOnce() -> windows::core::Result<IAsyncOperation<T>>,
+    deadline: Instant,
+    feed: Option<&Feed>,
+    grace: Duration,
+) -> Option<T> {
     let stopped = || feed.is_some_and(Feed::stopped);
     if stopped() || Instant::now() >= deadline {
         return None;
     }
     let op = begin().ok()?;
+    // An in-flight descriptor enable may already have reached the device.
+    // Give only that started operation a short chance to acknowledge so
+    // teardown can undo our change. Never start new work after a stop.
+    let stopping = std::cell::OnceCell::new();
     wait_ready(
         deadline,
-        stopped,
+        || stopped() && stopping.get_or_init(Instant::now).elapsed() >= grace,
         || op.Status().ok(),
         || {
             let _ = op.Cancel();
@@ -195,22 +210,53 @@ fn read_battery(
     }
 }
 
-// Never change an unknown descriptor or interrupt an existing indication
-// subscription. This applies equally to one-shot and long-lived requests.
-fn needs_notify(
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum Subscription {
+    Existing,
+    Temporary(Config),
+}
+
+// Keep an existing subscription intact. Some battery endpoints only
+// acknowledge indications. Prefer notifications when both are available.
+fn subscription(
     initial: Option<Config>,
     props: Props,
     admit: impl FnOnce() -> Option<()>,
-) -> Option<bool> {
-    let change = match initial {
-        Some(Config::None) if props.contains(Props::Notify) => true,
-        Some(Config::Notify) if props.contains(Props::Notify) => false,
-        Some(Config::Indicate) if props.contains(Props::Indicate) => false,
+) -> Option<Subscription> {
+    let plan = match initial? {
+        Config::None if props.contains(Props::Notify) => Subscription::Temporary(Config::Notify),
+        Config::None if props.contains(Props::Indicate) => {
+            Subscription::Temporary(Config::Indicate)
+        }
+        Config::Notify if props.contains(Props::Notify) => Subscription::Existing,
+        Config::Indicate if props.contains(Props::Indicate) => Subscription::Existing,
         _ => return None,
     };
     // A rejected query must never touch the remote descriptor.
     admit()?;
-    Some(change)
+    Some(plan)
+}
+
+fn while_subscribed<T>(
+    plan: Option<Subscription>,
+    mut configure: impl FnMut(Config) -> bool,
+    receive: impl FnOnce() -> Option<T>,
+    detach: impl FnOnce(),
+) -> Option<T> {
+    let owned = match plan {
+        Some(Subscription::Existing) => false,
+        Some(Subscription::Temporary(value)) if configure(value) => true,
+        _ => {
+            detach();
+            return None;
+        }
+    };
+    let result = receive();
+    detach();
+    if owned {
+        configure(Config::None);
+    }
+    result
 }
 
 fn notifications<T>(
@@ -257,25 +303,21 @@ fn notifications<T>(
     )
     .filter(|r| r.Status() == Ok(Status::Success))
     .and_then(|r| r.ClientCharacteristicConfigurationDescriptor().ok());
-    let Some(change) = needs_notify(initial, rx_props, || {
+    let plan = subscription(initial, rx_props, || {
         (Instant::now() < end).then_some(())?;
         stream.0.query(true)
-    }) else {
-        let _ = rx.RemoveValueChanged(token);
-        return None;
+    });
+    let feed = stream.0;
+    let configure = |config| {
+        let write = || rx.WriteClientCharacteristicConfigurationDescriptorAsync(config);
+        let ack = if config == Config::None {
+            wait(write, Instant::now() + DESCRIPTOR_GRACE, None)
+        } else {
+            wait_with_grace(write, end, Some(feed), DESCRIPTOR_GRACE)
+        };
+        ack == Some(Status::Success)
     };
-    let mut modified = false;
-    let reply = (|| {
-        if change
-            && wait(
-                || rx.WriteClientCharacteristicConfigurationDescriptorAsync(Config::Notify),
-                end,
-                Some(stream.0),
-            )? != Status::Success
-        {
-            return None;
-        }
-        modified = change;
+    let receive = || {
         if stream.0.stopped() || Instant::now() >= end {
             return None;
         }
@@ -308,17 +350,10 @@ fn notifications<T>(
             }
         }
         None
-    })();
-    let _ = rx.RemoveValueChanged(token);
-    if modified {
-        // Cleanup has its own short deadline even if the session was cancelled.
-        let _ = wait(
-            || rx.WriteClientCharacteristicConfigurationDescriptorAsync(Config::None),
-            Instant::now() + Duration::from_millis(800),
-            None,
-        );
-    }
-    reply
+    };
+    while_subscribed(plan, configure, receive, || {
+        let _ = rx.RemoveValueChanged(token);
+    })
 }
 
 #[cfg(test)]
@@ -630,30 +665,83 @@ mod tests {
         }
     }
     #[test]
-    fn gatt_subscription_only_writes_a_known_disabled_descriptor() {
+    fn gatt_subscription_accepts_an_indication_only_receiver() {
+        use Subscription::*;
         let admit = || Some(());
-        assert_eq!(needs_notify(None, Props::Notify, || unreachable!()), None);
+        let both = Props::Notify | Props::Indicate;
+        for (flags, cfg) in [
+            (Props::Indicate, Config::Indicate),
+            (Props::Notify, Config::Notify),
+            (both, Config::Notify),
+        ] {
+            assert_eq!(
+                subscription(Some(Config::None), flags, admit),
+                Some(Temporary(cfg))
+            );
+            assert_eq!(subscription(Some(Config::None), flags, || None), None);
+            assert_eq!(subscription(Some(cfg), flags, admit), Some(Existing));
+            assert_eq!(subscription(None, flags, || unreachable!()), None);
+        }
         assert_eq!(
-            needs_notify(Some(Config::Indicate), Props::Notify, || unreachable!()),
+            subscription(Some(Config::Indicate), both, admit),
+            Some(Existing)
+        );
+        assert_eq!(
+            subscription(Some(Config::Notify), Props::Indicate, || unreachable!()),
             None
         );
         assert_eq!(
-            needs_notify(Some(Config::Notify), Props::Notify, admit),
-            Some(false)
+            subscription(Some(Config::Indicate), Props::Notify, || unreachable!()),
+            None
         );
         assert_eq!(
-            needs_notify(Some(Config::None), Props::Notify, admit),
-            Some(true)
-        );
-        assert_eq!(
-            needs_notify(Some(Config::Indicate), Props::Indicate, admit),
-            Some(false)
-        );
-        assert_eq!(
-            needs_notify(Some(Config::None), Props::Notify, || None),
+            subscription(Some(Config::None), Props::Read, || unreachable!()),
             None
         );
     }
+
+    #[test]
+    fn gatt_subscription_only_writes_a_known_disabled_descriptor() {
+        use Subscription::*;
+        use std::cell::Cell;
+        for plan in [
+            None,
+            Some(Existing),
+            Some(Temporary(Config::Indicate)),
+            Some(Temporary(Config::Notify)),
+        ] {
+            for accepted in [false, true] {
+                for response in [None, Some(34)] {
+                    let mut writes = vec![];
+                    let detached = Cell::new(false);
+                    let result = while_subscribed(
+                        plan,
+                        |config| {
+                            assert_eq!(detached.get(), config == Config::None);
+                            writes.push(config);
+                            accepted
+                        },
+                        || {
+                            assert!(!detached.get());
+                            assert!(plan == Some(Existing) || plan.is_some() && accepted);
+                            response
+                        },
+                        || detached.set(true),
+                    );
+                    assert!(detached.get());
+                    let expected = match plan {
+                        Some(Temporary(c)) if accepted => vec![c, Config::None],
+                        Some(Temporary(c)) => vec![c],
+                        _ => vec![],
+                    };
+                    assert_eq!(writes, expected);
+                    let received = plan == Some(Existing) || plan.is_some() && accepted;
+                    assert_eq!(result, if received { response } else { None });
+                }
+            }
+        }
+    }
+
     #[test]
     fn gatt_pending_operation_honors_stop_before_deadline_but_keeps_completed_cleanup() {
         use std::cell::Cell;
