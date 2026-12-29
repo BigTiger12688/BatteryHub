@@ -67,6 +67,22 @@ The [keyboard and mouse driver index](../../docs/driver-input.tsv) lists the Rus
 - [safety.rs](safety.rs) handles the ignore list and firmware update interfaces. It records unidentified wireless keyboards and mice during normal enumeration. Viewing this list sends no additional queries.
 - Experimental detection in [autodetect.rs](autodetect.rs) is off by default. When enabled, it queries only known report layouts, skips blocked or ambiguous interfaces and increases the polling interval after repeated failures. It saves successful matches by VID, PID and protocol name in `hid-families.tsv` in the data directory. The HID++ module handles unlisted Logitech models separately to avoid sending commands intended for other vendors. Vendor-specific interfaces can have identical layouts but different meanings.
 
+## Can an older app use a library-only update?
+
+Check the actual interface, messages and battery units. An independent rule can add a model that uses capabilities the app already has. Check compatibility before replacing a route or introducing another system transport. Multiple devices can share a hardware ID.
+
+Run the [compatibility check](../../examples/library_compat.rs) from a clean checkout of the **receiving client**. Point it at the candidate library in a separate directory. For an earlier checkout, copy just this example into its `examples` directory. Keep its original code and bundled rules, and use a separate Cargo target directory. Checking a new build against its own data only tests that build.
+
+```powershell
+cargo run --locked --example library_compat -- ..\candidate\device-library --explain --require-newer
+```
+
+- Compare the versions, rule counts and digests under `bundled` and `candidate`. The `added`, `modified` and `removed` lists identify the changed rules.
+- `rulesCompatible` records whether the receiving engine accepts the entire candidate. A rejection returns exit code 2. With `--explain`, the tool checks subsets in memory. `rejectedAlone` lists changes that also fail individually. `remainingTogether` records the result of rechecking all remaining changes together. These checks can take several minutes and leave every rule intact.
+- `versionIncreased` is a separate check. With `--require-newer`, compatible rules with an unchanged or lower version return exit code 3. Omit that flag when comparing work in progress.
+
+The check runs offline without touching hardware or publishing an update. Release signing, personal import and physical device readings need separate verification.
+
 ## Verification and retesting
 
 For the Keychron Q10 Max on 2.4 GHz, BatteryHub checks connectivity and battery level separately. Once the Link receiver’s `B2` response confirms the keyboard is online, BatteryHub waits up to 1.3 seconds for `A4`. If that fails, it waits once more for 1.5 seconds. Wired connections and other keyboards retain their original timeouts. As long as `B2` confirms connectivity, a battery timeout alone will not mark the keyboard as asleep. For D030 and D031 receivers, BatteryHub retries once if there is no `B2` response.
