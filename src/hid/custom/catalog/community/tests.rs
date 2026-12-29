@@ -230,6 +230,7 @@ fn offline_install_reopen_edit_revert_and_adopt() {
     );
     for stage in [
         "install",
+        "refresh",
         "restart",
         "supplied",
         "routes",
@@ -312,10 +313,75 @@ fn isolated_file_worker() {
         command("ruleEdit", change).unwrap();
         command("ruleDelete", writeable(OTHER)).unwrap();
         assert!(native::disabled(models::pair(OTHER).unwrap()));
-        assert_eq!(read_files(&directory()).unwrap().len(), 2);
+        assert_eq!(engine::snapshot().local.len(), 2);
         fs::write(directory().join("CCCC-BBBB.json"), b"{").unwrap();
         fs::write(directory().join("FFFF-FFFF.json"), sample().to_string()).unwrap();
         fs::write(directory().join("broken.tmp"), b"not committed").unwrap();
+        return;
+    }
+    if phase == "refresh" {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = directory().join(filename(NEW).unwrap());
+        let second = directory().join(filename(OTHER).unwrap());
+        let bytes = fs::read(&file).unwrap();
+        let stale = writeable(NEW);
+        let before = native::revision();
+        let saved = engine::snapshot();
+        assert!(saved.local.contains_key(NEW) && saved.local.contains_key(OTHER));
+
+        // A text editor's workspace or an in-progress write cannot evict an
+        // unrelated locked profile or invalidate a perfectly good preview.
+        let busy = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&second)
+            .unwrap();
+        fs::write(directory().join("not-a-rule.tmp"), b"working").unwrap();
+        refresh_local().unwrap();
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        assert_eq!(native::revision(), before);
+
+        // Change a file in place (the directory modification time may stay
+        // unchanged). Keep its last good route while a writer owns it.
+        let mut edited: Value = serde_json::from_slice(&bytes).unwrap();
+        edited["name"] = json!("New local sensor name");
+        fs::write(&file, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let editing = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), before);
+        assert!(engine::snapshot().local.contains_key(NEW));
+        drop(editing);
+        assert_eq!(installed(NEW)["name"], "New local sensor name");
+        assert!(command("ruleEdit", stale).is_err());
+        assert_ne!(native::revision(), before);
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        drop(busy);
+        // A formatting-only rewrite must not churn device schedules.
+        let current = native::revision();
+        fs::write(&file, serde_json::to_vec_pretty(&edited).unwrap()).unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), current);
+        let pending = writeable(NEW);
+        fs::write(&file, b"{").unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), current);
+        assert!(engine::snapshot().local.contains_key(NEW));
+        assert!(command("ruleDelete", pending).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"{");
+
+        // Removing a file really does remove the route; an unrelated
+        // profile keeps its identity, and a direct read sees the re-add.
+        let moved = file.with_extension("paused");
+        fs::rename(&file, &moved).unwrap();
+        refresh_local().unwrap();
+        assert!(!engine::snapshot().local.contains_key(NEW));
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(installed(NEW)["name"], "Local sensor");
         return;
     }
     if phase == "restart" {
@@ -345,6 +411,26 @@ fn isolated_file_worker() {
         assert!(command("ruleEdit", before).is_err());
         assert_eq!(overview(NEW)["alsoSupplied"], true);
         assert_eq!(installed(NEW)["name"], "Local sensor");
+        // An external replacement with a preserved timestamp and length
+        // must not be moved out of the way using a stale preview.
+        let reverting = writeable(NEW);
+        let path = directory().join(filename(NEW).unwrap());
+        let old = fs::read_to_string(&path).unwrap();
+        let previous = fs::metadata(&path).unwrap().modified().unwrap();
+        let external = old.replace("Desk sensor", "Test sensor");
+        assert_ne!(old, external);
+        assert_eq!(old.len(), external.len());
+        fs::write(&path, &external).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(previous)
+            .unwrap();
+        assert!(command("ruleUseLibrary", reverting).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), external);
+        fs::write(&path, old).unwrap();
+        refresh_local().unwrap();
         command("ruleUseLibrary", writeable(NEW)).unwrap();
         assert_eq!(installed(NEW)["name"], "Supplied sensor");
         assert_eq!(
@@ -358,7 +444,7 @@ fn isolated_file_worker() {
         assert_eq!(overview(NEW)["local"], Value::Null);
         assert!(engine::snapshot().local.contains_key(OTHER));
     } else if phase == "supplied" {
-        assert_eq!(read_files(&directory()).unwrap().len(), 1);
+        assert_eq!(engine::snapshot().local.len(), 1);
         assert!(!engine::snapshot().local.contains_key(NEW));
         assert_eq!(installed(OTHER)["name"], "Independent keyboard");
         command("ruleReset", writeable(OTHER)).unwrap();
