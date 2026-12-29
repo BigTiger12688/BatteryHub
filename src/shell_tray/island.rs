@@ -87,12 +87,12 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
                     }
                 } else if part.status == "sleeping" {
                     asleep.to_owned()
-                } else if !part.online || part.status == "offline" {
-                    translate(locale, "离线", "Offline").to_owned()
                 } else if part.status == "error" {
                     translate(locale, "设备异常", "Device error").to_owned()
                 } else if part.status == "unknown" {
                     translate(locale, "未知", "Unknown").to_owned()
+                } else if !part.online || part.status == "offline" {
+                    translate(locale, "离线", "Offline").to_owned()
                 } else if part.full {
                     translate(locale, "已充满", "Fully charged").to_owned()
                 } else if part.inferred_full {
@@ -151,6 +151,16 @@ impl Row {
                     return (row, part.percent);
                 }
             }
+            // No cell matches. Keep the aggregate visible in the expanded
+            // list, but do not reapply a threshold to the receiver's minimum
+            // or pair its charging bit with a different cell.
+            let mut row = Self::capture(d, settings, locale);
+            if mode == "low" {
+                row.severity = Severity::Normal;
+            } else {
+                row.charging = false;
+            }
+            return (row, d.percent);
         }
         (Self::capture(d, settings, locale), d.percent)
     }

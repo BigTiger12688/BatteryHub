@@ -81,9 +81,44 @@ struct Sample {
 type Source = (String, Option<String>);
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub(super) struct Observations(BTreeMap<Source, Sample>);
+pub(super) struct Observations(
+    BTreeMap<Source, Sample>,
+    // Last confirmed component states during a receiver gap. Never carry
+    // rows, percentages or timestamps into the new view.
+    BTreeMap<Source, State>,
+);
 
 impl Observations {
+    fn baseline(&self, source: &Source) -> Option<State> {
+        self.0
+            .get(source)
+            .and_then(|s| s.last)
+            .or_else(|| self.1.get(source).copied())
+    }
+
+    fn bridge_gaps(&mut self, old: &Self) {
+        let pending: std::collections::BTreeSet<_> = self
+            .0
+            .iter()
+            .filter(|((_, part), sample)| part.is_none() && !sample.current)
+            .map(|((key, _), _)| key.as_str())
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        // An absent, sleeping, unplugged or newly confirmed parent resets
+        // its children. A missing receiver sample alone proves no change.
+        let known = old
+            .0
+            .iter()
+            .filter_map(|(id, sample)| Some((id, sample.last?)));
+        for (id, state) in known.chain(old.1.iter().map(|(id, state)| (id, *state))) {
+            if id.1.is_some() && pending.contains(id.0.as_str()) {
+                self.1.insert(id.clone(), state);
+            }
+        }
+    }
+
     pub(super) fn capture(&mut self, d: &Device, settings: &Settings, locale: &str) {
         let state = State::for_device(d);
         let parent = Row::capture(d, settings, locale);
@@ -199,6 +234,9 @@ impl Pulse {
 
     pub fn refreshed(&self, next: &Content) -> Option<Self> {
         let (state, event) = self.2.as_ref()?;
+        if !next.full_alerts && matches!(event, Event::Full | Event::LikelyFull) {
+            return None;
+        }
         let source = &self.1;
         let sample = next.observations.0.get(source)?;
         (sample.current && !sample.row.muted && sample.last == Some(*state))
@@ -216,15 +254,15 @@ impl Content {
         if c != &old.config {
             return Vec::new();
         }
+        self.observations.bridge_gaps(&old.observations);
         let mut changes = Vec::new();
         for (source, sample) in &mut self.observations.0 {
-            let before = old.observations.0.get(source);
+            let previous = old.observations.baseline(source);
             if !sample.current {
-                sample.last = before.and_then(|s| s.last);
+                sample.last = previous;
                 continue;
             }
             let Some(state) = sample.last else { continue };
-            let previous = before.and_then(|s| s.last);
             if sample.row.muted || previous == Some(state) {
                 continue;
             }
