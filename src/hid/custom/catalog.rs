@@ -763,13 +763,22 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
                 row["vendorScope"] = scope;
             }
             // System transports are in the routing index. No lazy per-HID
-            // files need to be opened just to search by serial model or PID.
+            // files need to be opened just to search by model or product ID.
             if a.adapter == "Windows"
                 && let Some(cfg) = lib.details.snapshot.configs.get(id)
             {
                 let models: Vec<_> = cfg.flows.iter().filter_map(|f| f.serial_model()).collect();
                 if !models.is_empty() {
                     row["serialModels"] = json!(models)
+                }
+                let mut hardware = Vec::new();
+                for flow in &cfg.flows {
+                    flow.hardware_models(&mut hardware);
+                }
+                if !hardware.is_empty() {
+                    hardware.sort_unstable();
+                    hardware.dedup();
+                    row["hardwareModels"] = json!(hardware);
                 }
             }
             row
@@ -1713,6 +1722,47 @@ mod tests {
             assert!(data["rows"][0]["vendorScope"].is_null(), "{id}");
         }
     }
+    #[test]
+    fn windows_audio_search_finds_concrete_models_without_turning_filters_into_names() {
+        for (id, label) in [
+            ("huawei", "huawei freebuds 6"),
+            ("jbl", "jbl flip 7"),
+            ("beyerdynamic-bhp", "beyerdynamic blue byrd 2"),
+            ("soundcore", "Soundcore life q30"),
+        ] {
+            let info = info_for(Some(id)).unwrap();
+            assert!(
+                info["rows"][0]["searchNames"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == label)),
+                "{id}: {label}"
+            );
+        }
+        let cfg = json!({"flows":[{"name":"Sound","system":{
+            "transport":"rfcomm","audio":{"codec":"framed","exact":true,
+                "mustContain":"pods","excludeNames":["pro"]},
+            "names":["my pods","my pods pro","other","\u{0007}pods"]
+        }},{"system":{"transport":"rfcomm","audio":{"codec":"negotiated","prefixMatch":true},
+            "names":["wh-","scope 3"]}}]});
+        assert_eq!(
+            crate::library_files::files::search_names(&cfg, "Sound", "audio"),
+            ["my pods"]
+        );
+    }
+
+    #[test]
+    fn windows_products_are_searchable_without_listed_wildcards_or_exceptions() {
+        for (id, expected) in [
+            ("xbox", "2DC8:2072 8BitDo Ultimate 3 Controller for Xbox"),
+            ("gamesir", "3537:1015 GameSir Cyclone Pro"),
+            ("hidbatt", "3654:4A55 QCY H3 Pro"),
+            ("armorx", "045E:0B12 Armor X Pro"),
+        ] {
+            let info = info_for(Some(id)).unwrap();
+            assert_eq!(info["rows"][0]["hardwareModels"], json!([expected]), "{id}");
+        }
+    }
+
     #[test]
     fn serial_products_are_searchable_under_their_installed_rule() {
         let data = info_for(Some("atk-serial")).unwrap();

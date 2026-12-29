@@ -533,6 +533,37 @@ impl Flow {
     pub(crate) fn source(&self) -> Option<&Source> {
         self.system.as_deref()
     }
+    // Exact products only. A provider may also have vendor-wide routes or
+    // name filters, neither of which denotes an individual hardware ID.
+    pub(crate) fn hardware_models(&self, models: &mut Vec<String>) {
+        let Some(src) = self.source() else { return };
+        let mut add = |[v, p]: [u16; 2], model: &str| {
+            if [v, p].iter().any(|&n| n == 0 || n == u16::MAX) {
+                return;
+            }
+            let label = if model.trim().is_empty() {
+                &self.name
+            } else {
+                model
+            };
+            models.push(format!("{v:04X}:{p:04X} {label}"));
+        };
+        match src.transport.as_str() {
+            "gamingInput" => {
+                for (v, p, model) in &src.products {
+                    if !src.exclude.contains(&[*v, *p]) {
+                        add([*v, *p], model);
+                    }
+                }
+            }
+            "gatt" | "batteryClass" | "batteryService" => {
+                if let Some(product) = src.product {
+                    add(product, &self.name);
+                }
+            }
+            _ => {}
+        }
+    }
     pub(crate) fn serial_model(&self) -> Option<String> {
         let [v, p] = self.serial_product()?;
         Some(format!("{v:04X}:{p:04X} {}", self.name))
@@ -584,6 +615,33 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardware_labels_respect_provider_scope_and_exclusions() {
+        let mut flow = Flow {
+            name: "Controller".into(),
+            system: Some(Box::new(Source {
+                transport: "gamingInput".into(),
+                products: vec![
+                    (0x1234, 0, "Family".into()),
+                    (0x1234, 1, "Excluded".into()),
+                    (0x1234, 2, String::new()),
+                    (0x1234, u16::MAX, "Reserved".into()),
+                ],
+                exclude: vec![[0x1234, 1]],
+                product: Some([0x1234, 3]),
+                ..Source::default()
+            })),
+            ..Flow::default()
+        };
+        let mut labels = Vec::new();
+        flow.hardware_models(&mut labels);
+        assert_eq!(labels, ["1234:0002 Controller"]);
+        flow.system.as_mut().unwrap().transport = "xInput".into();
+        labels.clear();
+        flow.hardware_models(&mut labels);
+        assert!(labels.is_empty());
+    }
+
     #[test]
     fn rfcomm_battery_plans_require_exact_targets_and_read_commands() {
         let send = |request: &[u8]| -> Step {

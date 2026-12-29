@@ -641,6 +641,12 @@ async function checkStandaloneImport(page) {
       if (action==="ruleIndex") return installed ? [installed, {
         id:"auto:receiver",product:"auto:receiver",engine:"HID",name:"Receiver family",
         vendorScope:{vid:"DA3C",layout:{page:65535,usage:2,sizes:[[2,65,4096]]}},
+      }, {
+        id:"controls",product:"controls",engine:"Windows",name:"Controllers",
+        hardwareModels:["2DC8:2072 8BitDo Ultimate 3 Controller for Xbox","3537:1015 GameSir Cyclone Pro"],
+      }, {
+        id:"audio",product:"audio",engine:"Windows",name:"Headphones",
+        searchNames:["huawei freebuds 6"],
       }] : []
       if (action==="rulePreview") {
         const {id, name, adapter:engine, config} = JSON.parse(data.json)
@@ -682,6 +688,17 @@ async function checkStandaloneImport(page) {
     assert.equal(calls[0].data.revision,7)
     assert.deepEqual(calls[0].data.file.config.flows[0].steps[0].request,[71,3])
     const search=page.locator('.shell[data-page="library"] .bh-bar input').first()
+    const beforeSearch=await page.evaluate(()=>window.importActions.length)
+    await search.fill("华为FreeBuds6")
+    await page.locator("li.library-row").getByText("huawei freebuds 6",{exact:true}).waitFor()
+    for (const q of ["VID_2DC8&PID_2072","八位堂 Ultimate 3"]) {
+      await search.fill(q)
+      const row=page.locator("li.library-row").filter({hasText:"Controllers"})
+      await row.getByText("2DC8:2072 8BitDo Ultimate 3 Controller for Xbox",{exact:true}).waitFor()
+      assert.doesNotMatch(await row.innerText(),/GameSir/)
+      assert.equal(await page.locator('li[role="status"]').count(),0)
+    }
+    assert.equal(await page.evaluate(()=>window.importActions.length),beforeSearch)
     await search.fill("VID_DA3C&PID_E107")
     const hint=page.locator('li[role="status"]')
     await page.locator("li.library-row").filter({hasText:"DA3C:E107"}).waitFor()

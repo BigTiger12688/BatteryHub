@@ -301,8 +301,8 @@ export function DeviceLibrary({ demo, devices = [], request }: {
                   <div className="library-description">
                     <LibraryTitle rule={r} known={known.get(r.id)} lookup={lookup} />
                       {r.local && <p>{t("本机导入")}</p>}
-                    {lookup.term && r.serialModels?.filter(lookup.serial)
-                      .map(model => <p key={model}>{model}</p>)}
+                    {lookup.term && lookup.matchingModels(r)
+                      ?.map(model => <p key={model} dir="ltr">{model}</p>)}
                       {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}
                     {r.personal && <p>{t("设备正在使用个人规则")}</p>}
                     <p dir="ltr">

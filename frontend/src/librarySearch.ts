@@ -22,6 +22,7 @@ type Entry = {
   release?: string
   issue?: number
   serialModels?: string[]
+  hardwareModels?: string[]
   searchNames?: string[]
   vendorScope?: VendorScope
 }
@@ -33,12 +34,22 @@ function productId(input: string) {
   return pair && pair[1] + ":" + pair[2]
 }
 
+// Keep the label and ID for each product together, even when the
+// provider can read several unrelated devices.
+function productEntry(model: string) {
+  const id = model.split(" ", 1)[0].toLowerCase()
+  return { model, id, name: modelText(model.slice(id.length)), fields: id + " " + id.replace(":", "") }
+}
+
 function indexEntry(rule: Entry) {
   return {
     fields: [rule.id, rule.product, rule.product.replace(":", ""), rule.engine, rule.release,
       rule.issue ? "#" + rule.issue : undefined, rule.vendorScope?.vid].filter(Boolean).join(" ").toLowerCase(),
     primary: [rule.name, rule.baseName === rule.name ? undefined : rule.baseName].map(s => s && modelText(s)),
     models: rule.searchNames?.map(modelText),
+    products: (rule.hardwareModels || rule.serialModels)
+      ? [...new Set([...(rule.serialModels ?? []), ...(rule.hardwareModels ?? [])])].map(productEntry)
+      : undefined,
   }
 }
 
@@ -102,15 +113,18 @@ export function librarySearch(query: string) {
       best = 4
       for (const name of primary) if (name) best = Math.min(best, score(name))
       for (const name of models ?? []) best = Math.min(best, score(name))
-      for (const model of rule.serialModels ?? []) best = Math.min(best, score(modelText(model)))
+      for (const item of index(rule).products ?? []) best = Math.min(best, score(item.name))
       scores.set(rule, best)
     }
     return known ? Math.min(best, score(modelText(known))) : best
   }
-  function serial(model: string) {
-    const id = model.split(" ", 1)[0].toLowerCase()
+  function matchesProduct({ id, name, fields }: ReturnType<typeof productEntry>) {
     if (product) return id.toUpperCase() === product
-    return pairs.every(p => p === id) && matches(modelText(model), id + " " + id.replace(":", ""))
+    return pairs.every(p => p === id) && matches(name, fields)
+  }
+  function serial(model: string) { return matchesProduct(productEntry(model)) }
+  function matchingModels(rule: Entry) {
+    return index(rule).products?.filter(matchesProduct).map(p => p.model)
   }
   function personal(name: string, id: string, origin?: Entry) {
     if (!term) return true
@@ -121,8 +135,9 @@ export function librarySearch(query: string) {
   }
   function direct(rule: Entry, known?: string) {
     if (!term) return true
-    if (product) return rule.product === product || !!rule.serialModels?.some(serial)
-    if (rule.serialModels?.some(serial)) return true
+    if (product && rule.product === product) return true
+    if ((rule.hardwareModels || rule.serialModels) && index(rule).products?.some(matchesProduct)) return true
+    if (product) return false
     if (!words.length || !pairs.every(p => p === rule.product.toLowerCase())) return false
     const { primary, fields, models } = index(rule)
     return primary.some(s => !!s && matches(s, fields))
@@ -150,7 +165,7 @@ export function librarySearch(query: string) {
       && !product.endsWith(":0000") && !product.endsWith(":FFFF")
       && !scope.except?.includes(product)
   }
-  return { term, product, personal, direct, serial, related, labels, rank }
+  return { term, product, personal, direct, serial, matchingModels, related, labels, rank }
 }
 
 export function layoutHint(scope?: VendorScope) {

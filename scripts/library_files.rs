@@ -11,6 +11,62 @@ pub fn search_names(config: &serde_json::Value, name: &str, id: &str) -> Vec<Str
     fn entries(v: &Value) -> &[Value] {
         v.as_array().map_or(&[], Vec::as_slice)
     }
+    // System providers are indexed just like HID rules. Prefer concrete
+    // model names over brand fragments, service identifiers and exclusions.
+    fn audio_names(f: &Value, push: &mut impl FnMut(&Value)) {
+        let src = &f["system"];
+        let audio = &src["audio"];
+        let codec = audio["codec"].as_str().unwrap_or("");
+        let allow = |s: &str| {
+            s.len() <= 192
+                && s.contains(audio["mustContain"].as_str().unwrap_or(""))
+                && !entries(&audio["excludeNames"])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|n| s.contains(n))
+        };
+        match (src["transport"].as_str(), codec) {
+            (Some("rfcomm"), "bhpBattery" | "gaiaBattery") => {
+                if let Some(ids) = audio["modelIds"].as_object() {
+                    for s in ids.keys().filter(|s| allow(s)) {
+                        push(&Value::String(s.to_owned()));
+                    }
+                }
+            }
+            (Some("gatt"), "addressedGatt") | (Some("rfcomm"), _)
+                if audio["exact"] == true || codec == "addressedGatt" =>
+            {
+                for v in entries(&src["names"]) {
+                    if v.as_str().is_some_and(allow) {
+                        push(v)
+                    }
+                }
+            }
+            (Some("rfcomm"), "scaled") if audio["prefixMatch"] != true => {
+                let names = entries(&src["names"]);
+                let Some(brand) = f["name"].as_str().filter(|b| {
+                    !b.is_empty()
+                        && b.len() <= 64
+                        && names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .any(|n| n.eq_ignore_ascii_case(b))
+                }) else {
+                    return;
+                };
+                for s in names.iter().filter_map(Value::as_str) {
+                    if allow(s)
+                        && s.bytes().any(|c| c.is_ascii_digit())
+                        && s.bytes().any(|c| c.is_ascii_alphabetic())
+                        && !s.to_ascii_lowercase().contains(&brand.to_ascii_lowercase())
+                    {
+                        push(&Value::String(format!("{brand} {s}")));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     let mut names = Vec::<String>::new();
     let mut push = |v: &Value| {
         if let Some(s) = v.as_str().map(str::trim)
@@ -31,6 +87,9 @@ pub fn search_names(config: &serde_json::Value, name: &str, id: &str) -> Vec<Str
     let own = |model: &Value| model[0].as_u64().is_some_and(|n| Some(n) == pid);
     for f in entries(&config["flows"]) {
         push(&f["name"]);
+        if f["system"]["audio"].is_object() {
+            audio_names(f, &mut push);
+        }
         push(&f["requireName"]);
         push(&f["nameIf"][1]);
         for pair in entries(&f["aliases"]) {
