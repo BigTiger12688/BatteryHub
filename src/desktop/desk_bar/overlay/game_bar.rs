@@ -355,8 +355,10 @@ impl Route {
         Self {
             connected: true,
             click_through: match view.get(15) {
-                3 => Some(true),
-                5 => Some(false),
+                // Bit 0 signals a drawable image. An idle pinned strip still
+                // reports the global input setting before the first warning.
+                2 | 3 => Some(true),
+                4 | 5 => Some(false),
                 _ => None, // Legacy widgets report only image size.
             },
             positioning,
@@ -952,6 +954,19 @@ mod tests {
         );
         assert_eq!(v.get(4), seq);
         assert_eq!(v.get(9), 200);
+        for (value, expected) in [
+            (0, None),
+            (2, Some(true)),
+            (4, Some(false)),
+            (6, None),
+            (7, None),
+        ] {
+            v.put(15, value);
+            let route = publisher.update(&v, || 245, output(), None);
+            assert_eq!(route.click_through, expected);
+            assert!(!route.visible);
+            assert_eq!(route.display, None);
+        }
         for (value, expected) in [(1, None), (5, Some(false)), (3, Some(true))] {
             v.put(15, value);
             let route = publisher.update(&v, || 250, output(), None);

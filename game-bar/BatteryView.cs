@@ -42,6 +42,7 @@ namespace BatteryHubWidget
         int? expiredHeartbeat;
         bool positioning;
         int clickThrough;
+        bool lastPinnedOnly, updating;
         void ReadClickThrough()
         {
             // Game Bar owns hit testing of the host window. This SDK
@@ -78,18 +79,44 @@ namespace BatteryHubWidget
             catch (Exception) when (disposed) { }
         }
 
-        void Tick(object sender, object args)
-        {
-            if (disposed) return;
-            if (data == IntPtr.Zero) Sync();
-            else Read();
-        }
+        void Tick(object sender, object args) => Sync();
 
         void Sync()
         {
+            if (disposed || updating) return;
+            updating = true;
+            try
+            {
+                bool visible = widget.Visible;
+                // A host property call can synchronously close this view.
+                if (disposed) return;
+                if (!visible)
+                {
+                    Stop();
+                    return;
+                }
+                if (data == IntPtr.Zero) Attach();
+                else Read();
+            }
+            catch (Exception ex) when (ex is COMException || ex is InvalidOperationException)
+            {
+                // The host can retire or recreate an SDK view during a mode
+                // switch. Never leave the last frame visible after a failure.
+                Retry();
+            }
+            finally { updating = false; }
+        }
+
+        void Retry()
+        {
+            Stop();
             if (disposed) return;
-            if (!widget.Visible) { Stop(); return; }
-            if (data != IntPtr.Zero) return;
+            timer.Interval = TimeSpan.FromSeconds(2);
+            timer.Start();
+        }
+
+        void Attach()
+        {
             timer.Stop();
             section = CreateFileMappingFromApp(new IntPtr(-1), IntPtr.Zero, 4, Capacity, channel);
             if (section != IntPtr.Zero)
@@ -98,9 +125,7 @@ namespace BatteryHubWidget
             {
                 // A transient mapping failure must not require unpinning or
                 // relaunching the widget. Retry only while the host is visible.
-                Stop();
-                timer.Interval = TimeSpan.FromSeconds(2);
-                timer.Start();
+                Retry();
                 return;
             }
             Marshal.WriteInt32(data, 44, 0);
@@ -137,7 +162,11 @@ namespace BatteryHubWidget
 
         void Clear(bool hidden)
         {
-            if (data != IntPtr.Zero && last != 0) Marshal.WriteInt32(data, 44, 0);
+            if (data != IntPtr.Zero && last != 0)
+            {
+                Marshal.WriteInt32(data, 60, clickThrough);
+                Marshal.WriteInt32(data, 44, 0);
+            }
             if (last == 0 && pixels == null && hint.Visibility == (hidden ? Visibility.Collapsed : Visibility.Visible)) return;
             image.Source = null;
             bitmap = null;
@@ -150,26 +179,42 @@ namespace BatteryHubWidget
         void Read()
         {
             var scale = DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel;
-            Marshal.WriteInt32(data, 4, (int)Math.Max(96, Math.Min(1536, ActualWidth * scale)));
-            Marshal.WriteInt32(data, 8, (int)Math.Max(48, Math.Min(768, ActualHeight * scale)));
-            Marshal.WriteInt32(data, 12, (int)Math.Round(96 * scale));
+            if (!(scale >= 1) || double.IsInfinity(scale)) scale = Math.Max(lastScale, 1);
+            var pinnedOnly = widget.GameBarDisplayMode == XboxGameBarDisplayMode.PinnedOnly;
+            bool pinned = widget.Pinned;
+            // The installed Game Bar reports 1.0 when fully opaque. Some SDK
+            // versions describe percentages instead. Never divide twice.
+            var requestedOpacity = widget.RequestedOpacity;
+            double opacity = pinnedOnly ? NormalizeOpacity(requestedOpacity) : 1;
             int now = Environment.TickCount;
-            if (scale != lastScale || unchecked((uint)(now - displayTick)) >= 1500)
+            bool refreshMonitor = scale != lastScale || unchecked((uint)(now - displayTick)) >= 1500;
+            if (refreshMonitor || pinnedOnly != lastPinnedOnly)
             {
-                Marshal.WriteInt32(data, 56, MonitorKey());
                 ReadClickThrough();
+                lastPinnedOnly = pinnedOnly;
+            }
+            int monitor = refreshMonitor ? MonitorKey() : 0;
+            if (disposed || data == IntPtr.Zero) return;
+            if (refreshMonitor)
+            {
+                Marshal.WriteInt32(data, 56, monitor);
                 displayTick = now;
                 if (scale != lastScale && bitmap != null) SetBudget(scale);
                 lastScale = scale;
             }
-            var pinnedOnly = widget.GameBarDisplayMode == XboxGameBarDisplayMode.PinnedOnly;
-            var opacity = widget.RequestedOpacity;
-            // The installed Game Bar reports 1.0 when fully opaque. Some SDK
-            // documentation describes percentages instead. Never divide twice.
-            Opacity = pinnedOnly ? NormalizeOpacity(opacity) : 1;
-            Marshal.WriteInt32(data, 48, (int)Math.Round(Opacity * 100));
-            Marshal.WriteInt32(data, 52, (pinnedOnly ? 1 : 0) | (widget.Pinned ? 2 : 0));
-            Marshal.WriteInt32(data, 60, image.ActualWidth > 0 && image.ActualHeight > 0 ? (1 | clickThrough) : 0);
+            if (Opacity != opacity) Opacity = opacity;
+            int viewWidth = (int)Math.Max(96, Math.Min(1536, ActualWidth * scale));
+            int viewHeight = (int)Math.Max(48, Math.Min(768, ActualHeight * scale));
+            // Input settings are meaningful while a strip is idle. Reserve
+            // bit zero for the independent image acknowledgement.
+            bool laidOut = last != 0 && image.ActualWidth > 0 && image.ActualHeight > 0;
+            if (disposed) return;
+            Marshal.WriteInt32(data, 4, viewWidth);
+            Marshal.WriteInt32(data, 8, viewHeight);
+            Marshal.WriteInt32(data, 12, (int)Math.Round(96 * scale));
+            Marshal.WriteInt32(data, 48, (int)Math.Round(opacity * 100));
+            Marshal.WriteInt32(data, 52, (pinnedOnly ? 1 : 0) | (pinned ? 2 : 0));
+            Marshal.WriteInt32(data, 60, (laidOut ? 1 : 0) | clickThrough);
             Thread.MemoryBarrier();
             Marshal.WriteInt32(data, 40, Environment.TickCount);
             int seq = Marshal.ReadInt32(data, 16);
@@ -188,7 +233,7 @@ namespace BatteryHubWidget
             // Even an interrupted writer (odd sequence) must not leave a
             // positioning guide or a placeholder visible in a pinned game.
             if (pinnedOnly && (positioning || last == 0)) Clear(true);
-            if ((seq & 1) != 0) return;
+            if (disposed || (seq & 1) != 0) return;
             if (seq == last) return;
             int width = Marshal.ReadInt32(data, 20), height = Marshal.ReadInt32(data, 24);
             int state = Marshal.ReadInt32(data, 28);
@@ -212,6 +257,7 @@ namespace BatteryHubWidget
             bitmap.Invalidate();
             image.Opacity = Math.Max(0, Math.Min(1, alpha / 100.0));
             hint.Visibility = Visibility.Collapsed;
+            if (disposed) return;
             positioning = state == 3;
             last = seq;
             Marshal.WriteInt32(data, 44, seq);
@@ -227,11 +273,14 @@ namespace BatteryHubWidget
         void Stop()
         {
             timer.Stop();
-            Clear(true);
-            expiredHeartbeat = null;
-            if (data != IntPtr.Zero) UnmapViewOfFile(data);
-            if (section != IntPtr.Zero) CloseHandle(section);
-            data = section = IntPtr.Zero;
+            try { Clear(true); }
+            finally
+            {
+                expiredHeartbeat = null;
+                if (data != IntPtr.Zero) UnmapViewOfFile(data);
+                if (section != IntPtr.Zero) CloseHandle(section);
+                data = section = IntPtr.Zero;
+            }
         }
 
         public void Dispose()
