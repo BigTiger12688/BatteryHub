@@ -96,7 +96,9 @@ impl Pack {
 
 fn ukrainian_overrides() -> &'static Pack {
     static UKRAINIAN: OnceLock<Pack> = OnceLock::new();
-    UKRAINIAN.get_or_init(|| Pack::parse(UKRAINIAN_OVERRIDES).expect("invalid bundled Ukrainian overrides"))
+    UKRAINIAN.get_or_init(|| {
+        Pack::parse(UKRAINIAN_OVERRIDES).expect("invalid bundled Ukrainian overrides")
+    })
 }
 
 fn local_packs() -> &'static [Pack] {
@@ -442,6 +444,9 @@ mod tests {
             assert_eq!(translate("uk", "unused", english), expected, "{english}");
         }
         assert_eq!(translate("uk", "unused", "Unknown phrase"), "Unknown phrase");
+        let guidance = translate("uk", "unused", "Some devices disconnect while still showing a charge. After three similar disconnects followed by charging, BatteryHub checks the endpoints against the observed gauge step and shows **Full charge to disconnect** with the observed percentage. Manually turning off a device can look the same. This measures the time until disconnection. Sleep followed by more use and early top-ups while still connected do not establish an empty battery.");
+        assert!(guidance.contains("Час від повного заряду до від’єднання"));
+        assert!(!guidance.contains("відключення"));
     }
 
     #[test]
