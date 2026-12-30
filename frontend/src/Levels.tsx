@@ -13,23 +13,24 @@ const initial: Levels = [20, 10, 5]
 
 function rasterSide(length: number) {
   const side = Math.sqrt(length / 4)
-  return Number.isInteger(side) && side >= 16 && side <= 128 ? side : 0
+  return Number.isInteger(side) && side >= 16 && side <= 256 ? side : 0
 }
 export type MeterImage = Uint8ClampedArray<ArrayBuffer>
 
 export const presetSize = 26
 
-// Use the shell raster on the five standard scales. Other zoom levels
-// keep a high-resolution thumbnail instead of scaling a small bitmap.
+export const symbolPresetSize = 32
+
+// Render style tiles on the settings monitor’s own physical pixel grid.
+function meterSide(cssSize: number, ratio: number) {
+  return Math.min(128, Math.max(16, Math.round(cssSize * ratio)))
+}
 export function usePresetSides() {
   const ratio = usePixelRatio()
-  const side = Math.min(128, Math.max(16, Math.round(presetSize * ratio)))
-  const native = ratio >= 1 && ratio <= 2 && Number.isInteger(ratio * 4)
-  return { side, symbolSide: native ? 16 * ratio : side }
+  return { side: meterSide(presetSize, ratio), symbolSide: meterSide(symbolPresetSize, ratio) }
 }
 export function useMeterSide(cssSize: number) {
-  const ratio = usePixelRatio()
-  return Math.min(128, Math.max(16, Math.round(cssSize * ratio)))
+  return meterSide(cssSize, usePixelRatio())
 }
 
 function rasters(bytes: ArrayBuffer, count: number, expected?: number): MeterImage[] {
@@ -46,16 +47,15 @@ export async function previewMeters(args: {
   return rasters(bytes, args.percent == null ? 3 : 1, args.side)
 }
 
-// Keep the shell's physical pixel grid. Double-size samples magnify the
-// original icon without a second font render or a smoothing filter.
-export function Meter({ pixels, size, scale = 1 }: { pixels?: MeterImage | number[]; size?: number; scale?: 1 | 2 }) {
+// Native previews, including zoomed designs, arrive at their final pixel size.
+export function Meter({ pixels, size }: { pixels?: MeterImage | number[]; size?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const side = rasterSide(pixels?.length ?? 0) || 16
   // Explorer and the settings window can be on different monitors. Only
   // decorative thumbnails use a fixed CSS size. Actual previews map one
-  // shell pixel to one (or two) physical pixels on the current screen.
+  // raster pixel to one physical pixel on the current screen.
   const ratio = usePixelRatio(size == null)
-  const displayed = size ?? side * scale / ratio
+  const displayed = size ?? side / ratio
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d")
     if (!ctx) return
@@ -65,7 +65,7 @@ export function Meter({ pixels, size, scale = 1 }: { pixels?: MeterImage | numbe
     } else ctx.clearRect(0, 0, side, side)
   }, [pixels, side])
   return <canvas ref={canvas} width={side} height={side}
-    style={{ width: displayed, height: displayed, imageRendering: scale === 2 ? "pixelated" : "auto" }} aria-hidden />
+    style={{ width: displayed, height: displayed }} aria-hidden />
 }
 
 type EditorProps = {

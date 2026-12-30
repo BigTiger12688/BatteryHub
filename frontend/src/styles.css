@@ -275,8 +275,8 @@
     margin-top: auto;
     color: var(--muted);
     font-size: 12px;
-    justify-content: space-between;
-    padding: 0 5px 0 14px;
+    justify-content: center;
+    text-align: center;
   }
   .titlebar {
     display: flex;

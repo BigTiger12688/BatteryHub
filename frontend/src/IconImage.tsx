@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Button, Label, Slider } from "@heroui/react"
 import { ImagePlus, X } from "lucide-react"
 import { t } from "./i18n"
+import { usePixelRatio } from "./pixelRatio"
 
 const side = 64
 const byteLimit = 5 * 1024 * 1024
@@ -48,34 +49,37 @@ function dimensions(bytes: DataView): [number, number] | null {
   return null
 }
 
+function paint(context: CanvasRenderingContext2D, image: ImageBitmap, width: number) {
+  const target = context.canvas.width
+  const ratio = width / Math.max(image.width, image.height)
+  const w = Math.max(1, Math.round(image.width * ratio))
+  const h = Math.max(1, Math.round(image.height * ratio))
+  context.clearRect(0, 0, target, target)
+  context.imageSmoothingQuality = "high"
+  context.drawImage(image, Math.floor((target - w) / 2), Math.floor((target - h) / 2), w, h)
+}
+
 function draw(image: ImageBitmap, width: number) {
   const canvas = document.createElement("canvas")
   canvas.width = canvas.height = side
   const context = canvas.getContext("2d")
   if (!context) return null
-  const ratio = width / Math.max(image.width, image.height)
-  const w = Math.max(1, Math.round(image.width * ratio))
-  const h = Math.max(1, Math.round(image.height * ratio))
-  context.imageSmoothingQuality = "high"
-  context.drawImage(image, Math.floor((side - w) / 2), Math.floor((side - h) / 2), w, h)
+  paint(context, image, width)
   const rgba = context.getImageData(0, 0, side, side).data
   if (!rgba.some((byte, i) => i % 4 === 3 && byte !== 0)) return null
   return Array.from(rgba, byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-export function CustomIcon({ image, size }: { image: string; size: number }) {
+// Preview from the decoded original. Only the saved icon uses the fixed 64px format.
+function CustomIcon({ image, size }: { image: ImageBitmap; size: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const target = Math.round(side * usePixelRatio())
   useLayoutEffect(() => {
     const ctx = ref.current?.getContext("2d")
-    if (!ctx) return
-    ctx.clearRect(0, 0, side, side)
-    if (!/^[a-f0-9]{32768}$/.test(image)) return
-    const data = ctx.createImageData(side, side)
-    for (let i = 0; i < data.data.length; i++) data.data[i] = parseInt(image.slice(i * 2, i * 2 + 2), 16)
-    ctx.putImageData(data, 0, 0)
-  }, [image])
-  return <canvas className="display-image-icon" ref={ref} width={side} height={side}
-    style={{ width: size, height: size }} aria-hidden />
+    if (ctx) paint(ctx, image, size * target / side)
+  }, [image, size, target])
+  return <canvas className="display-image-icon" ref={ref} width={target} height={target}
+    style={{ width: side, height: side }} aria-hidden />
 }
 
 export function ImageImport({ image, change, disabled, layer }: {
@@ -141,7 +145,7 @@ export function ImageImport({ image, change, disabled, layer }: {
     {error && <p className="display-caption" role="alert">{t(error)}</p>}
     {bitmap && <div className="image-adjust">
       <div className="image-transparent">
-        {pixels && <CustomIcon image={pixels} size={side} />}
+        {pixels && <CustomIcon image={bitmap} size={size} />}
       </div>
       <Slider className="min-w-0 w-full" minValue={16} maxValue={62} value={size}
         onChange={value => typeof value === "number" && setSize(value)}>

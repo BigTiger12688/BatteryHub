@@ -94,6 +94,7 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
     const canvas = ref.current!
     const context = canvas.getContext("2d")
     let closed = false, busy = false, frame = 0, pending = false
+    let physical: ResizeObserverSize | undefined
     function schedule() {
       if (closed) return
       pending = true
@@ -107,9 +108,11 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
       const sample = latest.current
       // Keep the zoomed editing canvas independent of the real raster. The
       // latter can live on a monitor with a different DPI or a narrow taskbar.
-      const { width: w, height: h } = sample.layout
       const ratio = devicePixelRatio
-      const scale = Math.min(1024 / w, 512 / h, ratio * Math.min(canvas.clientWidth / w, canvas.clientHeight / h))
+      // Use the browser's snapped pixel bounds, including fractional DPI and flex/grid sizing.
+      const w = physical?.inlineSize ?? Math.round(canvas.clientWidth * ratio)
+      const h = physical?.blockSize ?? Math.round(canvas.clientHeight * ratio)
+      const scale = Math.min(1, 2048 / w, 1024 / h)
       const args = { ...sample, width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)),
         nativeDpi: native ? Math.round(96 * ratio) : undefined }
       try {
@@ -119,7 +122,6 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
         const width = header?.getUint16(0, true) ?? args.width
         const height = header?.getUint16(2, true) ?? args.height
         const bitmap = new ImageData(new Uint8ClampedArray(pixels, native ? 4 : 0), width, height)
-        canvas.style.imageRendering = width < canvas.clientWidth * ratio ? "pixelated" : "auto"
         notify.current?.(width, height, ratio)
         if (canvas.width !== width) canvas.width = width
         if (canvas.height !== height) canvas.height = height
@@ -133,9 +135,12 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
       }
     }
     repaint.current = schedule
-    const observer = new ResizeObserver(schedule)
+    const observer = new ResizeObserver(([entry]) => {
+      physical = entry.devicePixelContentBoxSize?.[0]
+      schedule()
+    })
     observer.observe(canvas, { box: "device-pixel-content-box" })
-    const unwatch = observePixelRatio(schedule)
+    const unwatch = observePixelRatio(() => { physical = undefined; schedule() })
     schedule()
     return () => {
       closed = true

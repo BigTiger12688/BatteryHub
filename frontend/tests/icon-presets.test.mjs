@@ -12,6 +12,13 @@ const types = {
 const make = (pref, dock = false, picture = null, face) =>
   starter({ pref }, settings, dock, color, picture, face)
 
+test("per-device tray defaults to a halo without overriding existing bar designs", () => {
+  const layers = (pref, s) => starter({ pref }, s, false, color, null).items.map(item => item.kind)
+  assert.deepEqual(layers({}, {}), types.halo)
+  assert.deepEqual(layers({}, settings), types.device)
+  assert.deepEqual(layers({tray_style:"device"}, {device_tray_style:"halo"}), types.device)
+})
+
 test("same-model editor targets remain distinguishable without changing aliases or exposing device identifiers", () => {
   const devices = [
     {title:"Board",via:"BLE",key:"private-b"},

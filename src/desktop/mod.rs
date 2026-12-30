@@ -758,11 +758,19 @@ fn snapshot_data(
             row
         })
         .collect();
+    let icon_overrides = (!hover && need_startup).then(|| {
+        use batteryhub::monitor::IconChannel;
+        json!({
+            "tray": IconChannel::Tray.count(&m.settings),
+            "taskbar": IconChannel::Taskbar.count(&m.settings)
+        })
+    });
     let can_undo = !hover && page.as_deref() == Some("settings") && m.has_preferences_backup();
     let (minimum, updated, demo, error) = (m.minimum(), m.updated, m.demo, m.error.clone());
     drop(m);
     let mut result = json!({
         "undoPreferences": can_undo,
+        "iconOverrides": icon_overrides,
         "hoverKey": hover_key,
         "minimum": minimum,
         "updates": (!hover).then(|| state.checks.lock().unwrap_or_else(|e|e.into_inner()).view()),
@@ -936,6 +944,7 @@ async fn preview_tray_slots(
     state: State<'_, Runtime>,
     light: bool,
     offset: Option<usize>,
+    enlarged: Option<bool>,
 ) -> Result<TraySamples, String> {
     let light = crate::shell_tray::tray_light().unwrap_or(light);
     let (source, tray) = {
@@ -944,7 +953,7 @@ async fn preview_tray_slots(
         (source, crate::shell_tray::TrayState::from_monitor(&monitor))
     };
     let icons = tauri::async_runtime::spawn_blocking(move || {
-        tray.samples(light, offset.unwrap_or_default())
+        tray.samples(light, offset.unwrap_or_default(), enlarged.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -1114,8 +1123,8 @@ async fn preview_icon_layout(
     sample: IconSample,
 ) -> Result<tauri::ipc::Response, String> {
     if sample.percent > 100
-        || !(1..=1024).contains(&sample.width)
-        || !(1..=512).contains(&sample.height)
+        || !(1..=2048).contains(&sample.width)
+        || !(1..=1024).contains(&sample.height)
         || !sample.layout.valid_draft(sample.dock)
         || sample
             .image
@@ -1453,6 +1462,24 @@ fn device_sound_changed(before: &Preference, after: &Preference, game: bool) -> 
                 || before.normal_event_tones != after.normal_event_tones
                 || before.charge_limit != after.charge_limit
         }
+}
+
+#[tauri::command]
+async fn reset_device_icons(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, Runtime>,
+    channel: batteryhub::monitor::IconChannel,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("无效的设置".into());
+    }
+    state
+        .guard()
+        .reset_device_icons(channel)
+        .map_err(|e| e.to_string())?;
+    present(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1979,6 +2006,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         history_series,
         phrases,
         settings,
+        reset_device_icons,
         device,
         action,
         profiles,

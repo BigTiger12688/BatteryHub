@@ -3,7 +3,7 @@ import { PixelContext } from "./PixelMark"
 import { DesignCopy, type CopySource } from "./DesignCopy"
 import { transferIcon } from "./DesignTransfer"
 import { IconPreview, type IconLayout, type IconReading } from "./IconLayout"
-import { iconExample, readIconDesign } from "./IconPresets"
+import { defaultDeviceTrayStyle, iconExample, readIconDesign } from "./IconPresets"
 import { sameDesignData } from "./StudioLayers"
 import { designNames } from "./designNames"
 import { defaultDockAppearance, followSharedTray, hasDockDesign, hasTrayDesign, type Device, type Settings } from "./model"
@@ -35,7 +35,7 @@ function common(d:Device, s:Settings, surface:Surface, builtin = false, pixel = 
     tray_image: single ? s.single_tray_image : s.device_tray_image,
   }
   const factory = single ? {tray_style:"classic" as const,tray_color:"#22c55e"} :
-    {tray_style:"device" as const,tray_color:"#58a6ff"}
+    {tray_style:defaultDeviceTrayStyle,tray_color:"#58a6ff"} as const
   return readIconDesign({...d,pref:{...d.pref,...followSharedTray,...(builtin ? factory : preset)}},s,false)
 }
 
@@ -83,7 +83,7 @@ export function IconCopy({d,settings,devices=[],names,dock,scope,draft,saved,var
   return <DesignCopy<IconLayout> areas={areas} destination={destination} condition={condition} width={64}
     render={(copy,condition)=>{
       const {pct,level} = condition ? iconExample(condition) : {pct:percent,level:reading}
-      return <span className="copy-icon" data-light={light}><IconPreview d={d} settings={settings} native layout={copy.layout}
+      return <span className="copy-icon" data-light={light}><IconPreview d={d} settings={settings} layout={copy.layout}
         image={copy.image} dock={dock} percent={pct} light={light} reading={level} /></span>
     }}
     apply={(value,all)=>apply({layout:value.layout,image:value.image ?? null},all)} />

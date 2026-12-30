@@ -13,10 +13,10 @@ import { activeRule } from "./batteryRules"
 import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { defaultHalo, meterFaces, symbolFaces } from "./IconPresets"
+import { defaultDeviceTrayStyle, defaultHalo, meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
-import { Meter, presetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
+import { Meter, presetSize, symbolPresetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
 import {
   call, defaultDockAppearance, followSharedTray, hasDockDesign, hasTrayDesign, iconsVisible,
   type Device, type Preference, type Settings,
@@ -136,7 +136,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
     return () => { stopped = true; clearTimeout(timer) }
   }, [kind, color, dark, enabled, side, symbolSide, low, critical, emergency, dock, settings.tray_ring_width, settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,
     settings.dock_ring_weight, settings.dock_symbol_weight, settings.dock_ring_symbol, settings.dock_ring_track])
-  return { samples, native: !dock && symbolSide !== side }
+  return samples
 }
 
 function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
@@ -152,7 +152,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const icon = dock ? p.dock_icon : p.tray_icon
   const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
-  const style = (dock ? p.dock_style ?? (defaultHalo(d, settings) ? "halo" : "glyph") : p.tray_style ?? settings.device_tray_style) || "device"
+  const style = (dock ? p.dock_style ?? (defaultHalo(d, settings) ? "halo" : "glyph") : p.tray_style ?? settings.device_tray_style) || defaultDeviceTrayStyle
   const baseColor = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
   const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
@@ -178,13 +178,12 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
     : location !== "taskbar"
   const custom = dock ? hasDockDesign(p) : hasTrayDesign(p)
-  const { samples, native } = useSamples(kind, color, dark, !layout || inherited, p.levels ?? settings.levels, dock, settings)
+  const samples = useSamples(kind, color, dark, !layout || inherited, p.levels ?? settings.levels, dock, settings)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
   const SectionIcon = dock ? PanelBottom : Battery
   function preview(face: Face, side: number) {
     const pixels = samples[face]
-    if (pixels && native && usesSymbol(face)) return <Meter pixels={pixels} scale={2} />
     if (pixels) return <Meter pixels={pixels} size={side} />
     if (face === "number") return <b style={{ color }}>76</b>
     const Icon = usesSymbol(face) ? DeviceIcon : face === "ring" ? CircleGauge : Battery
@@ -224,7 +223,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
         <div style={{ width: dock ? (raster ? raster.width / raster.ratio : shown.width) : 48,
           aspectRatio: raster ? raster.width / raster.height : shown.width / shown.height }}>
-          <IconPreview d={target} dock={dock} settings={settings} native onRaster={onRaster}
+          <IconPreview d={target} dock={dock} settings={settings} native={dock} onRaster={dock ? onRaster : undefined}
             image={rule ? rule.image : image} layout={shown} percent={76}
             reading={layout.rules?.length ? "device" : "sample"} light={!onDark} />
         </div>
@@ -262,7 +261,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       {faces.map(([face, name]) => <button key={face} type="button" disabled={disabled}
         title={usesSymbol(face) ? faceHint(face) : undefined}
         aria-pressed={!inherited && !image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
-        {preview(face, presetSize)}<span>{t(name)}</span>
+        {preview(face, !dock && usesSymbol(face) ? symbolPresetSize : presetSize)}<span>{t(name)}</span>
       </button>)}
     </div>
     <div>

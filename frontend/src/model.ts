@@ -431,6 +431,7 @@ export type Snapshot = {
   error: string | null
   polling: boolean
   startup: boolean
+  iconOverrides?: { tray: number; taskbar: number } | null
   taskbarLight?: boolean | null
   startupPath?: string | null
   startupStatus: "other" | "duplicate" | "broken" | "on" | "off" | "disabled" | "external" | "stale" | "unknown"

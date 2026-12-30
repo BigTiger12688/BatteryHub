@@ -1,3 +1,4 @@
+import { ResetDeviceIcons } from "./ResetDeviceIcons"
 import { useState } from "react"
 import { Button, Card } from "@heroui/react"
 import { deviceMatcher } from "./deviceMatcher"
@@ -23,7 +24,7 @@ function BadgePreview({ d, settings, dark, light }: { d: Device; settings: Setti
 export function TaskbarDevices({ snap, names, open }: {
   snap: Snapshot; names: Map<string,string>; open: (target: DeviceFocus) => void
 }) {
-  const { devices, settings, saveDevice } = useSavedDesigns(snap, true)
+  const { devices, settings, saveDevice, count, resetDevices } = useSavedDesigns(snap, true)
   const dark = useDarkMode(settings.dark)
   const light = snap.taskbarLight ?? !dark
   const available = devices.filter(d => !d.pref.hidden)
@@ -41,6 +42,7 @@ export function TaskbarDevices({ snap, names, open }: {
       <Card.Title className="settings-title flex items-center gap-2">
         <Monitor size={17} aria-hidden />{t("设备外观与位置")}
       </Card.Title>
+      <ResetDeviceIcons dock count={count} reset={resetDevices} />
       {(available.length > 4 || query) && <DeviceSearch value={query} onChange={search} />}
     </div>
     <p className="display-caption">{shown.length

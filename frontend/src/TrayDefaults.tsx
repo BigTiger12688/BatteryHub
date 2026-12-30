@@ -1,3 +1,5 @@
+import { ResetDeviceIcons } from "./ResetDeviceIcons"
+import { defaultDeviceTrayStyle } from "./IconPresets"
 import { useTrayVersion } from "./pixelRatio"
 import { SliderControl } from "./GameOverlaySettings"
 import { StyleFiles } from "./StyleFiles"
@@ -13,7 +15,7 @@ import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
 import { activeRule } from "./batteryRules"
 import { IconStudio } from "./IconStudio"
-import { Meter, presetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
+import { Meter, presetSize, symbolPresetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
 import { common, deviceId, template, useSavedDesigns, type Design } from "./useIconDesigns"
 import { localizeMessage, t } from "./i18n"
@@ -99,7 +101,7 @@ function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, ki
         title={faceHint(face)} aria-pressed={style === face} onClick={() => setStyle(face)}>
         <span className="flex flex-wrap items-center justify-center gap-3" aria-hidden>
           {samples.length ? (kind ? [kind] : examples).map((name, i, list) =>
-            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={symbolSide !== side ? 32 : presetSize} scale={symbolSide !== side ? 2 : 1} />
+            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={symbolPresetSize} />
           ) : <Mouse size={24} />}
         </span>
         <span>{t(label)}</span>
@@ -124,7 +126,7 @@ function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, ki
 }
 
 function Profile({ snap, names: labels, change, save }: Props) {
-  const { devices, settings, remember, saveDevice } = useSavedDesigns(snap, false)
+  const { devices, settings, remember, saveDevice, count, resetDevices } = useSavedDesigns(snap, false)
   const [s, stage] = usePendingAppearance(settings)
   const [error, fail] = useState("")
   async function choose(patch: Partial<Settings>) {
@@ -145,7 +147,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const trayVersion = useTrayVersion()
   const [large, enlarge] = useState(false)
   const [requested, go] = useState(0)
-  const style = single ? s.tray_style || "classic" : s.device_tray_style || "device"
+  const style = single ? s.tray_style || "classic" : s.device_tray_style || defaultDeviceTrayStyle
   const color = single ? s.tray_color || colors[0] : s.device_tray_color || "#58a6ff"
   const layout = single ? s.single_tray_layout : s.device_tray_layout
   const image = single ? s.single_tray_image : s.device_tray_image
@@ -191,12 +193,12 @@ function Profile({ snap, names: labels, change, save }: Props) {
   useEffect(() => {
     let disposed = false
     const timer = setTimeout(() => {
-      void call<Preview>("preview_tray_slots", { light: !dark, offset: page * sampleCount }).then(data => {
+      void call<Preview>("preview_tray_slots", { light: !dark, offset: page * sampleCount, enlarged: large }).then(data => {
         if (!disposed && data?.icons) show({ ...data, page })
       }).catch(() => { if (!disposed) show(undefined) })
     }, 60)
     return () => { clearTimeout(timer); disposed = true }
-  }, [snap, dark, page, trayVersion])
+  }, [snap, dark, page, trayVersion, large])
   return <>
     <div className="tray-logic">
       <Options label={t("托盘模式")} value={s.tray_mode ?? "single"}
@@ -227,14 +229,14 @@ function Profile({ snap, names: labels, change, save }: Props) {
             : single ? <Button size="sm" variant="ghost" isIconOnly
               aria-label={t("设计合并图标") + " · " + describe(source)} onPress={() => open(common)}>
               <span role="img" aria-label={describe(source)} title={describe(source)}>
-                <Meter pixels={preview?.icons[0]?.[1]} scale={large ? 2 : 1} />
+                <Meter pixels={preview?.icons[0]?.[1]} />
               </span>
             </Button> : preview?.page === page && preview.icons.map(([key, pixels]) => {
               const device = tray.find(d => d.key === key)
               return device && <Button size="sm" variant="ghost" isIconOnly key={key}
                 aria-label={t("设计托盘图标") + " · " + targetName(device)}
                 data-device-icon={key} onPress={() => open(deviceId(device))}>
-                <span title={describe(device)}><Meter pixels={pixels} scale={large ? 2 : 1} /></span>
+                <span title={describe(device)}><Meter pixels={pixels} /></span>
               </Button>
             })}
         </div>
@@ -284,6 +286,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
           <PencilRuler size={16} />{t(single ? "设计合并图标" : "设计通用样式")}
         </Button>
       </div>
+      {!single && <ResetDeviceIcons count={count} reset={resetDevices} />}
     </div>
     <div className="tray-design-profile">
       {error && <p role="alert" className="text-danger">{error}</p>}
@@ -306,7 +309,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
           {samples.map(sample => {
             const rule = activeRule(layout.rules, sample)
             return <div key={sample.key} title={sample.title}>
-              <IconPreview d={sample} dock={false} settings={s} native image={rule ? rule.image : image} layout={rule?.design ?? layout}
+              <IconPreview d={sample} dock={false} settings={s} image={rule ? rule.image : image} layout={rule?.design ?? layout}
                 reading={layout.rules?.length && sample.key ? "device" : "sample"} percent={76} light={!onDark} />
             </div>
           })}

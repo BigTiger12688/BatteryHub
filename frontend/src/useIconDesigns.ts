@@ -56,5 +56,17 @@ export function useSavedDesigns(snap: Snapshot, dock: boolean) {
     await call("device", { key: id.slice(prefix.length), patch: appearance(dock, design) })
     remember(id, design)
   }
-  return { devices, settings, remember, saveDevice }
+  const channel = dock ? "taskbar" : "tray"
+  const customized = devices.filter(d => dock ? hasDockDesign(d.pref) : hasTrayDesign(d.pref))
+  // The backend also counts saved designs for devices absent from the snapshot.
+  const count = Math.max(snap.iconOverrides?.[channel] ?? 0, customized.length)
+  async function resetDevices() {
+    await call("reset_device_icons", { channel })
+    setPending(old => {
+      const next = new Map(old)
+      for (const d of customized) next.set(deviceId(d), { layout: null, image: null })
+      return next
+    })
+  }
+  return { devices, settings, remember, saveDevice, count, resetDevices }
 }

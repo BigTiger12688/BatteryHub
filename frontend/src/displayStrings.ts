@@ -1,4 +1,7 @@
 export const displayStrings: Record<string, string> = {
+  "恢复默认样式": "Restore default style",
+  "所有设备的独立托盘设计将被清除，重新跟随当前通用样式。": "Remove individual tray designs from all devices and use the current shared style.",
+  "所有设备的任务栏图标将恢复默认样式，位置保持不变。": "Restore the default taskbar icon style for all devices without changing their positions.",
   "蓝牙": "Bluetooth",
   "托盘分区": "Tray sections",
   "托盘与任务栏": "Tray and taskbar",

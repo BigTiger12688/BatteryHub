@@ -689,14 +689,21 @@ impl TrayState {
 
     /// Show the actual slot set, including inherited layouts and individual
     /// overrides. Rasterize only the requested page of larger fleets.
-    pub(crate) fn samples(self, light: bool, offset: usize) -> Vec<(Option<String>, Vec<u8>)> {
+    pub(crate) fn samples(
+        self,
+        light: bool,
+        offset: usize,
+        enlarged: bool,
+    ) -> Vec<(Option<String>, Vec<u8>)> {
         self.slots
             .into_iter()
             .skip(offset)
             .take(8)
             .map(|mut slot| {
                 slot.light = light;
-                let pixels = slot.image().rgba().to_vec();
+                // Zoom the design, never an already rasterized Explorer bitmap.
+                let side = if enlarged { slot.side * 2 } else { slot.side };
+                let pixels = slot.raster(side).rgba().to_vec();
                 (slot.key, pixels)
             })
             .collect()
@@ -880,6 +887,36 @@ mod tests {
     }
 
     #[test]
+    fn enlarged_samples_rasterize_the_same_slots_at_double_resolution() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        for mode in ["single", "device"] {
+            m.settings.tray_mode = mode.into();
+            m.settings.tray_style = "halo".into();
+            m.settings.device_tray_style = "glyph".into();
+            for light in [true, false] {
+                for side in [16, 20, 24, 28, 32] {
+                    let mut state = TrayState::from_monitor(&m);
+                    let mut expected = Vec::new();
+                    for slot in &mut state.slots {
+                        slot.side = side;
+                        slot.light = light;
+                        expected.push((slot.key.clone(), slot.raster(side * 2).rgba().to_vec()));
+                    }
+                    let actual = state.samples(light, 0, true);
+                    assert!(!actual.is_empty());
+                    assert_eq!(actual, expected);
+                    assert!(
+                        actual
+                            .iter()
+                            .all(|(_, pixels)| pixels.len() == 16 * side * side)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cached_appearance_changes_without_polling_or_modifying_the_device() {
         let mut m = Monitor::default();
         m.devices = batteryhub::demo();
@@ -1033,7 +1070,12 @@ mod tests {
                     for pct in [26, 14, 6, 100] {
                         m.devices[0].percent = pct;
                         m.devices[0].full = pct == 100;
-                        expected.extend(TrayState::from_monitor(&m).samples(light, 0).remove(0).1);
+                        expected.extend(
+                            TrayState::from_monitor(&m)
+                                .samples(light, 0, false)
+                                .remove(0)
+                                .1,
+                        );
                     }
                 }
                 assert!(raw == expected, "{mode} layered={layered}");
@@ -1068,7 +1110,7 @@ mod tests {
     #[test]
     fn device_style_uses_preferences_then_reported_icon_then_device_kind() {
         let mut m = Monitor::default();
-        m.settings.tray_style = "device".into();
+        m.settings.device_tray_style = "device".into();
         m.settings.tray_mode = "device".into();
         m.devices = batteryhub::demo();
         let face = |m: &Monitor| slots(m, None)[ID].face;
@@ -1188,12 +1230,12 @@ mod tests {
         assert_eq!(split[ID].key.as_deref(), Some("demo:gamepad"));
         assert!(matches!(
             split[ID].face,
-            Face::Device(Meter { pct: Some(100), .. }, _, DeviceIcon::Phone)
+            Face::Halo(Meter { pct: Some(100), .. }, _, DeviceIcon::Phone)
         ));
         for (i, style, color, icon) in [
             (0, "ring", "#112233", DeviceIcon::Mouse),
-            (1, "device", "#Fa608C", DeviceIcon::Headset),
-            (2, "device", "#112233", DeviceIcon::Microphone),
+            (1, "halo", "#Fa608C", DeviceIcon::Headset),
+            (2, "halo", "#112233", DeviceIcon::Microphone),
         ] {
             let d = &m.devices[i];
             let slot = &split[&format!("{ID}:{}", d.key)];
@@ -1289,7 +1331,7 @@ mod tests {
         assert_eq!(group.layout.items[0].kind, "shape");
         assert_eq!(group.icon, DeviceIcon::Keyboard);
         assert_eq!(group.pct, Some(18));
-        let sample = TrayState::from_monitor(&m).samples(false, 0);
+        let sample = TrayState::from_monitor(&m).samples(false, 0, false);
         assert_eq!(sample.len(), 1);
         assert_eq!(sample[0].0, None);
         assert_eq!(sample[0].1, combined[ID].image().rgba());
@@ -1320,14 +1362,17 @@ mod tests {
         assert!(keyboard.composition.is_none());
         assert!(matches!(
             keyboard.face,
-            Face::Device(_, _, DeviceIcon::Speaker)
+            Face::Halo(_, _, DeviceIcon::Speaker)
         ));
-        let samples = TrayState::from_monitor(&m).samples(true, 0);
+        let samples = TrayState::from_monitor(&m).samples(true, 0, false);
         assert_eq!(samples.len(), 3);
-        assert_eq!(TrayState::from_monitor(&m).samples(true, 2), samples[2..]);
+        assert_eq!(
+            TrayState::from_monitor(&m).samples(true, 2, false),
+            samples[2..]
+        );
         assert!(
             TrayState::from_monitor(&m)
-                .samples(true, usize::MAX)
+                .samples(true, usize::MAX, false)
                 .is_empty()
         );
         assert!(samples.iter().all(|(key, pixels)| key.is_some()

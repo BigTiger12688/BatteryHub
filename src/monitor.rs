@@ -306,7 +306,7 @@ impl Default for Settings {
             tray_focus: None,
             single_tray_layout: None,
             single_tray_image: None,
-            device_tray_style: "device".into(),
+            device_tray_style: "halo".into(),
             device_tray_color: "#58a6ff".into(),
             device_tray_layout: None,
             device_tray_image: None,
@@ -1243,6 +1243,59 @@ impl LastReading {
         d.percent = self.percent;
         d.level.clone_from(&self.level);
         d.cached_at = self.time;
+    }
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconChannel {
+    Tray,
+    Taskbar,
+}
+
+impl IconChannel {
+    fn customized(self, p: &Preference) -> bool {
+        match self {
+            Self::Tray => p.has_tray_design(),
+            Self::Taskbar => {
+                p.dock_style.is_some()
+                    || p.dock_color.is_some()
+                    || p.dock_icon.is_some()
+                    || p.dock_image.is_some()
+                    || p.dock_layout.is_some()
+                    || p.dock_size.is_some()
+                    || p.dock_label.is_some()
+            }
+        }
+    }
+
+    pub fn count(self, settings: &Settings) -> usize {
+        settings
+            .devices
+            .values()
+            .filter(|p| self.customized(p))
+            .count()
+    }
+
+    fn reset(self, p: &mut Preference) {
+        match self {
+            Self::Tray => {
+                p.tray_style = None;
+                p.tray_color = None;
+                p.tray_icon = None;
+                p.tray_image = None;
+                p.tray_layout = None;
+            }
+            Self::Taskbar => {
+                p.dock_style = None;
+                p.dock_color = None;
+                p.dock_icon = None;
+                p.dock_image = None;
+                p.dock_layout = None;
+                p.dock_size = None;
+                p.dock_label = None;
+            }
+        }
     }
 }
 
@@ -2522,6 +2575,23 @@ impl Monitor {
         self.persist(false)
     }
 
+    // Include stored devices even when hidden, offline or absent from this scan.
+    // Commit once before changing live preferences. No device I/O or history writes.
+    pub fn reset_device_icons(&mut self, channel: IconChannel) -> io::Result<()> {
+        if channel.count(&self.settings) == 0 {
+            return Ok(());
+        }
+        let mut next = self.settings.clone();
+        for pref in next.devices.values_mut() {
+            channel.reset(pref);
+        }
+        if let Some(dir) = &self.dir {
+            save(&dir.join("settings.json"), &next)?;
+        }
+        self.settings = next;
+        Ok(())
+    }
+
     pub fn backup_preferences(&self, patch: &serde_json::Value) -> io::Result<()> {
         if self.demo {
             return Ok(());
@@ -2641,6 +2711,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resetting_device_icons_is_atomic_and_scoped_to_one_channel() {
+        use serde_json::json;
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-icons-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let mut m = Monitor {
+            dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        m.settings.device_tray_style = "halo".into();
+        m.settings.dock_halo = true;
+        for key in ["offline", "hidden"] {
+            *m.settings.edit(key)=serde_json::from_value(json!({
+                "alias":"test","hidden":key=="hidden","show_offline_icons":false,
+                "tray_style":"glyph","tray_icon":"mouse","tray_color":"#ff0000",
+                "dock_style":"ring","dock_icon":"keyboard","dock_label":"name","dock_size":"large","dock_color":"#224466",
+                "dock_position":{"monitor":"Display 2","x":0,"y":10000},
+                "dock_floating":true,"dock_auto":false,"levels":[25,15,5]
+            })).unwrap();
+        }
+        m.settings.edit("inherited").order = 4;
+        let mut expected = json!(m.settings);
+        let file = dir.join("settings.json");
+        fs::create_dir(&file).unwrap();
+        assert!(m.reset_device_icons(IconChannel::Tray).is_err());
+        assert_eq!(json!(m.settings), expected);
+        fs::remove_dir(&file).unwrap();
+        for (channel, prefix) in [
+            (IconChannel::Tray, "tray_"),
+            (IconChannel::Taskbar, "dock_"),
+        ] {
+            assert_eq!(channel.count(&m.settings), 2);
+            m.reset_device_icons(channel).unwrap();
+            assert_eq!(channel.count(&m.settings), 0);
+            for key in ["offline", "hidden"] {
+                for field in ["style", "icon", "color", "size", "label"] {
+                    let name = format!("{prefix}{field}");
+                    if expected["devices"][key].get(&name).is_some() {
+                        expected["devices"][key][name] = serde_json::Value::Null;
+                    }
+                }
+            }
+            assert_eq!(json!(m.settings), expected);
+            assert_eq!(load::<serde_json::Value>(&file).unwrap(), expected);
+        }
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn per_device_appearance_defaults_roundtrip_and_reject_invalid_values() {
         use serde_json::json;
         let old: Preference = serde_json::from_value(json!({"alias": "Work"})).unwrap();
@@ -2726,6 +2849,9 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let path = d.join("settings.json");
         let fresh = Settings::read_from(&d).unwrap();
+        assert_eq!(fresh.tray_mode, "single");
+        assert_eq!(fresh.tray_style, "classic");
+        assert_eq!(fresh.device_tray_style, "halo");
         assert_eq!(fresh.game_mode, "auto");
         assert!(
             !fresh.game_overlay.edge && !fresh.game_overlay.enabled && fresh.game_overlay.valid()
@@ -2982,6 +3108,12 @@ mod tests {
         assert_eq!(saved.device_tray_style, "glyph");
         assert_eq!(saved.device_tray_color, "#ffaa33");
         assert!(saved.valid_tray_defaults());
+        old.device_tray_style = "device".into();
+        save(&path, &old).unwrap();
+        assert_eq!(
+            Settings::read_from(&dir).unwrap().device_tray_style,
+            "device"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

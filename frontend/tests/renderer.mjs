@@ -59,6 +59,14 @@ function installMock() {
       if (cmd==="suggest_shortcut") {
         return args.candidates.find(v=>!window.reservedShortcuts?.includes(v)) ?? null
       }
+      if (cmd==="reset_device_icons") {
+        if (window.rejectBulkReset) throw new Error("Reset failed")
+        const dock = args.channel === "taskbar"
+        const fields = ["style","icon","image","layout","color",...(dock ? ["size","label"] : [])]
+        for (const d of devices) for (const field of fields) d.pref[(dock?"dock_":"tray_")+field] = null
+        window.fire("changed")
+        return
+      }
       if (cmd==="device") {
         if (window.rejectRestore && args.patch.tray_layout === null) throw new Error("Restore failed")
         if (window.rejectDesign && (args.patch.tray_layout || args.patch.dock_layout)) throw new Error("Save failed")
@@ -159,7 +167,7 @@ function installMock() {
         const live=rows.filter(d=>d.live || d.holding)
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
-        return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array((window.traySide ?? 16)**2*4).fill(128)])}
+        return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array(((window.traySide ?? 16)*(args.enlarged ? 2 : 1))**2*4).fill(128)])}
       }
       if (cmd==="game_bar_widget") {
         if (args.action!=="check") window.widgetAction=args.action
@@ -301,7 +309,7 @@ function installMock() {
           devices:structuredClone(devices), updated:window.sampleTime ?? window.snapshots.length, hoverKey,
           settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView,
             tray_style:"classic", tray_mode:"single", tray_color:"#22c55e",
-            device_tray_style:"device", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
+            device_tray_style:"halo", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
           gameActive:window.preferences.game_mode==="on",
           gameOverlay:args.page==="game" ? window.hud : undefined,
@@ -791,7 +799,9 @@ async function importIcons(page, device, tray, dock, pref) {
   assert(await button(tray,"确认导入").isDisabled())
   await button(tray,"取消").click()
   await choose(tray,await fixture("jpeg","#ffd500"))
-  await tray.locator(".image-adjust .display-image-icon").waitFor()
+  const imported = tray.locator(".image-adjust .display-image-icon")
+  await imported.waitFor()
+  assert(await imported.evaluate(c=>c.width===Math.round(64*devicePixelRatio) && c.height===c.width))
   await button(tray,"取消").click()
   assert.equal((await pref()).tray_image,null)
   await choose(tray,png)
@@ -884,6 +894,47 @@ async function changeTraySide(page, selector, sides) {
   assert.equal(await page.evaluate(()=>devicePixelRatio),ratio)
 }
 
+async function checkBulkIconReset(page, tab) {
+  await page.evaluate(()=>{
+    window.savedPrefs = structuredClone(window.devicePrefs)
+    for (const key of ["k1","k2"]) Object.assign(window.devicePrefs[key],
+      {tray_color:"#123456", dock_color:"#654321", dock_floating:true})
+    window.fire("changed")
+  })
+  const dialog = page.getByRole("alertdialog")
+  const button = area => area.getByRole("button",{name:"恢复默认样式",exact:true})
+  const tray = button(page.locator(".tray-defaults"))
+  await tray.click()
+  await dialog.getByRole("button",{name:"取消",exact:true}).click()
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k1.tray_color),"#123456")
+  await page.evaluate(()=>window.rejectBulkReset=true)
+  await tray.click()
+  await button(dialog).click()
+  await page.getByText("Reset failed",{exact:true}).first().waitFor()
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k2.tray_color),"#123456")
+  await page.evaluate(()=>window.rejectBulkReset=false)
+  await tray.click()
+  await button(dialog).click()
+  await page.waitForFunction(()=>Object.values(window.devicePrefs).every(p=>p.tray_color==null))
+  await page.locator(".tray-defaults button:disabled").filter({hasText:"恢复默认样式"}).waitFor()
+  assert(await page.evaluate(()=>window.devicePrefs.k2.dock_color==="#654321" && window.preferences.device_tray_style==="glyph"))
+  await tab("任务栏与屏幕")
+  await button(page.locator(".taskbar-devices")).click()
+  await button(dialog).click()
+  await page.waitForFunction(()=>Object.values(window.devicePrefs).every(p=>p.dock_color==null))
+  await page.locator(".taskbar-devices button:disabled").filter({hasText:"恢复默认样式"}).waitFor()
+  assert(await page.evaluate(()=>window.devicePrefs.k1.dock_floating))
+  await page.evaluate(()=>{
+    for (const [k,p] of Object.entries(window.devicePrefs)) {
+      for (const field of Object.keys(p)) delete p[field]
+      Object.assign(p,window.savedPrefs[k])
+    }
+    delete window.savedPrefs
+    window.fire("changed")
+  })
+  await tab("托盘")
+}
+
 async function checkTrayModes(page) {
   const root = page.locator(".tray-defaults")
   const icon = page.locator(".icon-studio")
@@ -910,12 +961,19 @@ async function checkTrayModes(page) {
     const n=s===".tray-current"?16:Math.round(26*devicePixelRatio)
     return canvas?.width===n && canvas.height===n && canvas.getContext("2d").getImageData(15,15,1,1).data[3]===128
   }))
+  await page.waitForFunction(()=>{
+    const tiles = [...document.querySelectorAll('.tray-faces[data-single="true"] canvas')]
+    return tiles.length===7 && tiles.every((c,i)=>c.width===Math.round((i<4?26:32)*devicePixelRatio))
+  })
   await changeTraySide(page, ".tray-current canvas", [20,24,28,32])
   const original=await tray.locator("canvas").evaluate(c=>c.toDataURL())
   await press("放大至两倍")
+  await page.waitForFunction(()=>document.querySelector(".tray-current canvas")?.width===32)
   assert.equal((await tray.locator("canvas").boundingBox()).width,32)
-  assert.equal(await tray.locator("canvas").evaluate(c=>c.toDataURL()),original)
+  assert.notEqual(await tray.locator("canvas").evaluate(c=>c.toDataURL()),original)
   await press("查看原尺寸")
+  await page.waitForFunction(()=>document.querySelector(".tray-current canvas")?.width===16)
+  assert.equal(await tray.locator("canvas").evaluate(c=>c.toDataURL()),original)
   assert.equal((await tray.locator("canvas").boundingBox()).width,16)
   await focus("Test 2")
   await tray.getByRole("img",{name:/^Test 2 · /}).waitFor()
@@ -932,6 +990,9 @@ async function checkTrayModes(page) {
   await press("数字")
   await root.locator('input[type=color]').fill("#ae532a")
   await press("每台设备一个图标")
+  await active("图标＋电量环")
+  await root.getByRole("group",{name:"电量环颜色",exact:true}).waitFor()
+  await press("图标＋电量条")
   await active("图标＋电量条")
   const automatic = root.getByRole("switch",{name:"自动显示托盘图标",exact:true})
   assert(await automatic.isChecked())
@@ -1154,6 +1215,10 @@ async function checkTrayModes(page) {
   await page.evaluate(()=>{window.resume();window.resume=undefined})
   await root.locator(".channel-result").waitFor()
   assert.equal(await root.locator(".tray-template-samples[data-dark=true] canvas").count(),5)
+  await page.waitForFunction(()=>{
+    const tiles = [...document.querySelectorAll(".tray-template-samples canvas")]
+    return tiles.length>0 && tiles.every(c=>Math.abs(c.width-c.getBoundingClientRect().width*devicePixelRatio)<=1)
+  })
   const device = (await prefs()).device_tray_layout
   assert.equal(device.items[0].color,"#34d4cf")
   assert.equal(device.items[0].tone,"adaptive")
@@ -2640,12 +2705,12 @@ async function conditionalDesigns(page, tab) {
   await icon.locator(".icon-hit[data-layer-kind=text]").waitFor()
   await click(icon,"从…复制")
   await copyDesign(page,"内置默认设计",{area:"独立托盘图标"})
-  await icon.locator(".icon-hit[data-layer-kind=bar]").waitFor()
+  await icon.locator(".icon-hit[data-layer-kind=ring]").waitFor()
   await icon.locator(".copy-trigger:focus").waitFor()
   await page.keyboard.press("Control+z")
   await icon.locator(".icon-hit[data-layer-kind=text]").waitFor()
   await page.keyboard.press("Control+y")
-  await icon.locator(".icon-hit[data-layer-kind=bar]").waitFor()
+  await icon.locator(".icon-hit[data-layer-kind=ring]").waitFor()
   await page.keyboard.press("Control+s")
   await icon.waitFor({state:"detached"})
   const [from,to] = await page.evaluate(()=>["k2","k1"].map(k=>window.devicePrefs[k].dock_layout))
@@ -2792,8 +2857,8 @@ async function personalization(page) {
   assert.equal(await page.locator('.tray-device-face[aria-pressed="true"] canvas').count(),5)
   await button("图标＋电量环").click()
   await page.waitForFunction(()=>window.preferences.device_tray_style==="halo")
-    await page.waitForFunction(()=>[...document.querySelectorAll(".tray-device-face canvas")].every(c=>
-      [1,1.25,1.5,1.75,2].includes(devicePixelRatio) ? c.width===16*devicePixelRatio && c.getBoundingClientRect().width===32 && c.style.imageRendering==="pixelated" : c.width===Math.round(26*devicePixelRatio)))
+  await page.waitForFunction(()=>[...document.querySelectorAll(".tray-device-face canvas")].every(c=>
+    c.width===Math.round(32*devicePixelRatio) && c.height===c.width && c.getBoundingClientRect().width===32 && c.style.imageRendering!=="pixelated"))
   for (const [name,rounded] of [["经典线框",false],["圆润线框",true]]) {
     await page.locator(".tray-defaults").getByRole("button",{name,exact:true}).click()
     await page.waitForFunction(v=>window.preferences.tray_rounded_icons===v,rounded)
@@ -2807,6 +2872,7 @@ async function personalization(page) {
   await page.waitForFunction(()=>window.preferences.tray_symbol_weight===100 && window.preferences.tray_ring_width===4)
   await button("仅彩色图标").click()
   await page.waitForFunction(()=>window.preferences.device_tray_style==="glyph")
+  await checkBulkIconReset(page, tab)
   await tab("显示规则")
   assert.equal(await page.locator(".tray-defaults:visible,.display-device:visible,.taskbar-defaults:visible").count(),0)
   await page.getByText("悬停显示电量",{exact:true}).waitFor()
@@ -2949,8 +3015,8 @@ async function personalization(page) {
   assert.equal(await device.locator(".channel-faces canvas").count(),7)
   await page.waitForFunction(()=>[...document.querySelectorAll(".channel-faces")].every(group=>
     [...group.querySelectorAll("canvas")].every((c,i)=>{
-      const native = i >= 4 && [1,1.25,1.5,1.75,2].includes(devicePixelRatio) && group.closest('[data-icon-channel="tray"]')
-      return native ? c.width===16*devicePixelRatio && c.getBoundingClientRect().width===32 : c.width===Math.round(26*devicePixelRatio)
+      const size = i >= 4 && group.closest('[data-icon-channel="tray"]') ? 32 : 26
+      return c.width===Math.round(size*devicePixelRatio) && c.height===c.width && c.getBoundingClientRect().width===size && c.style.imageRendering!=="pixelated"
     })))
   await importIcons(page,device,tray,dock,pref)
   await click(device,"位置与大小")
