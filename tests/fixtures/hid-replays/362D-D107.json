@@ -1,0 +1,91 @@
+{
+  "id": "362D:D107",
+  "kind": "mouse",
+  "evidence": "Windows HID descriptor from BatteryHub #38. Known battery prefix from MoFeng2223/BrimDeck #640, padded to the report length. Negative and charging variants are synthetic.",
+  "layout": {
+    "interface": 1,
+    "usage": "FFC1:0001",
+    "sizes": [64, 64, 0]
+  },
+  "rejectLayouts": [
+    {
+      "interface": 3,
+      "usage": "FF60:0061",
+      "sizes": [33, 33, 0]
+    },
+    {
+      "interface": 1,
+      "usage": "008C:0001",
+      "sizes": [33, 33, 0]
+    },
+    {
+      "interface": 1,
+      "usage": "FFC1:0001",
+      "sizes": [64, 33, 0]
+    },
+    {
+      "interface": 1,
+      "usage": "FFC1:0001",
+      "sizes": [33, 64, 0]
+    },
+    {
+      "interface": 2,
+      "usage": "FFC1:0001",
+      "sizes": [64, 64, 0]
+    }
+  ],
+  "queries": [
+    {
+      "op": "output",
+      "bytes": "B3 06",
+      "padOutput": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "wireless reading",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 62 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": { "reading": { "percent": 98, "charging": false } }
+    },
+    {
+      "name": "charging bit",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A E2 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": { "reading": { "percent": 98, "charging": true } }
+    },
+    {
+      "name": "short prefix",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 0 = 179",
+      "replies": ["B3 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 62 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 1 = 7",
+      "replies": ["B4 07 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 62 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 20 = 0",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 20 = 128",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 20 = 101",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    },
+    {
+      "name": "reject byte 20 = 255",
+      "replies": ["B4 06 00 11 11 01 20 03 40 06 60 09 80 0C A0 0F 15 05 04 0A FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"],
+      "expect": "reject"
+    }
+  ]
+}

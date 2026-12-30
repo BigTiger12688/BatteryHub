@@ -333,6 +333,8 @@ export type Device = {
   canCapture?: boolean
   idleSupported: boolean
   live: boolean
+  // Only the game page requests this snapshot-local selection.
+  gameCheck?: ({ chargeOnly: true } | { index: number | null; low: boolean; hardwareLow: boolean })[]
   hardwareLow?: boolean
   pendingReading?: boolean
   holding?: boolean

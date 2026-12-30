@@ -350,6 +350,22 @@ pub(super) struct Route {
     pub positioning: bool,
     pub click_through: Option<bool>,
 }
+impl Route {
+    fn observed(view: &View, positioning: bool) -> Self {
+        Self {
+            connected: true,
+            click_through: match view.get(15) {
+                // Bit 0 signals a drawable image. An idle pinned strip still
+                // reports the global input setting before the first warning.
+                2 | 3 => Some(true),
+                4 | 5 => Some(false),
+                _ => None, // Legacy widgets report only image size.
+            },
+            positioning,
+            ..Self::default()
+        }
+    }
+}
 fn locate(screens: &[Screen], key: u32) -> Option<usize> {
     if screens.len() == 1 {
         return Some(0);
@@ -438,9 +454,29 @@ impl Picture {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Transfer {
+    Inspect,
+    Refresh,
+    Heartbeat,
+}
+
+impl Transfer {
+    pub(super) fn for_tick(enabled: bool, refresh: bool) -> Self {
+        if !enabled {
+            Self::Inspect
+        } else if refresh {
+            Self::Refresh
+        } else {
+            Self::Heartbeat
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Publisher {
     last: Option<Picture>,
+    viewport: Option<(u32, Bounds, u32)>,
     sequence: u32,
     owner: Option<usize>,
 }
@@ -459,16 +495,20 @@ pub(super) struct Output<'a> {
 impl Publisher {
     pub(super) fn clear(&mut self) {
         if let Some(i) = self.owner.take()
+            && self.last.is_some()
             && let Some(v) = View::open(i)
             && v.get(4) == self.sequence
         {
             v.clear();
         }
         self.last = None;
+        self.viewport = None;
+        self.sequence = 0;
     }
     pub(super) fn send(
         &mut self,
         output: Output<'_>,
+        transfer: Transfer,
         preview: impl FnOnce() -> Vec<Badge>,
     ) -> Route {
         let backend = if output.strip {
@@ -479,6 +519,11 @@ impl Publisher {
         if backend != "gamebar" {
             self.clear();
             return Route::default();
+        }
+        if transfer == Transfer::Inspect {
+            // Revoke the frame we own before inspecting pin state. A
+            // disabled widget must not take ownership of a reader.
+            self.clear();
         }
         for index in readers(output.strip) {
             let Some(view) = View::open(index) else {
@@ -491,17 +536,77 @@ impl Publisher {
             if !matches!(flags, 0 | 2 | 3) {
                 continue;
             }
-            if self.owner != Some(index) {
+            if transfer != Transfer::Inspect && self.owner != Some(index) {
                 self.clear();
                 self.owner = Some(index);
             }
-            let positioning = flags & 1 == 0;
-            let tiles = positioning.then(preview);
-            return self.update(&view, ticks, output, tiles.as_deref());
+            return self.publish_view(&view, ticks, output, transfer, preview);
         }
         self.clear();
         Route::default()
     }
+    fn publish_view(
+        &mut self,
+        view: &View,
+        clock: impl FnOnce() -> u32,
+        output: Output<'_>,
+        transfer: Transfer,
+        preview: impl FnOnce() -> Vec<Badge>,
+    ) -> Route {
+        let flags = view.get(13);
+        if !matches!(flags, 0 | 2 | 3) {
+            // This view became hidden after discovery. A refresh may carry
+            // new readings, so the previous frame cannot be reused later.
+            self.viewport = None;
+            return Route::default();
+        }
+        let positioning = flags & 1 == 0;
+        if transfer == Transfer::Inspect {
+            return Route::observed(view, positioning);
+        }
+        // No monitor event, configuration change or new action since the
+        // last frame. A reader can still resize, move to another screen,
+        // toggle its pin or recreate its section independently.
+        if transfer == Transfer::Heartbeat {
+            let (dpi, area) = view.geometry();
+            if self.viewport == Some((dpi, area, flags))
+                && let Some(frame) = &self.last
+                && self.owns_frame(view, frame)
+            {
+                let mut route = Route::observed(view, positioning);
+                self.acknowledge(&mut route, view, output.screens, frame);
+                view.put(9, clock());
+                return route;
+            }
+        }
+        // A resident or already visible HUD has a current snapshot. Do not
+        // re-lock the monitor to rebuild it when the editor opens. A strip
+        // never uses device badges, even for its placement guide.
+        let extra = (positioning && !output.strip && output.tiles.is_empty()).then(preview);
+        let editing = positioning.then_some(extra.as_deref().unwrap_or(output.tiles));
+        self.update(view, clock, output, editing)
+    }
+    fn owns_frame(&self, v: &View, frame: &Picture) -> bool {
+        self.sequence != 0
+            && self.sequence & 1 == 0
+            && v.get(4) == self.sequence
+            && v.get(7) == if frame.preview { 3 } else { 1 }
+    }
+
+    fn acknowledge(&self, route: &mut Route, v: &View, screens: &[Screen], frame: &Picture) {
+        if !route.positioning
+            && !frame.preview
+            && v.get(11) == self.sequence
+            && matches!(v.get(15), 1 | 3 | 5)
+            && v.get(13) == 3
+        {
+            // The pin can move without the foreground game moving.
+            route.visible = true;
+            route.display = locate(screens, v.get(14));
+            route.count = frame.frame.count();
+        }
+    }
+
     fn update(
         &mut self,
         v: &View,
@@ -517,21 +622,14 @@ impl Publisher {
             screens,
         } = out;
         let positioning = preview.is_some();
-        let mut route = Route {
-            connected: true,
-            click_through: match v.get(15) {
-                3 => Some(true),
-                5 => Some(false),
-                _ => None, // Legacy widgets report only image size.
-            },
-            positioning,
-            ..Route::default()
-        };
+        let mut route = Route::observed(v, positioning);
         let (dpi, area) = v.geometry();
+        let flags = v.get(13);
+        self.viewport = (positioning == (flags & 1 == 0)).then_some((dpi, area, flags));
         // A placement guide only exists while the Game Bar editor is open.
         // A pinned strip with no real warning has no pixels or battery data.
         let frame = if strip {
-            let guide = positioning && (level == Severity::Normal || v.get(13) != 2);
+            let guide = positioning && (level == Severity::Normal || flags != 2);
             Picture::strip(
                 c,
                 if guide { Severity::Low } else { level },
@@ -540,7 +638,7 @@ impl Publisher {
                 guide,
             )
         } else {
-            let resident = v.get(13) == 2 && c.enabled && c.mode == "always" && !tiles.is_empty();
+            let resident = flags == 2 && c.enabled && c.mode == "always" && !tiles.is_empty();
             let requested = if resident {
                 tiles
             } else {
@@ -554,26 +652,13 @@ impl Publisher {
             }
             return route;
         };
-        let seq = v.get(4);
-        let same =
-            seq == self.sequence && seq != 0 && seq & 1 == 0 && self.last.as_ref() == Some(&frame);
-        let acknowledged = seq != 0
-            && seq == self.sequence
-            && v.get(11) == seq
-            && matches!(v.get(15), 1 | 3 | 5)
-            && v.get(13) == 3;
-        if !positioning && same && acknowledged && !frame.preview {
-            // Game Bar chooses the monitor independently of the foreground
-            // window. A frame can be visible even with an ambiguous display.
-            route.visible = true;
-            route.display = locate(screens, v.get(14));
-            route.count = frame.frame.count();
-        }
-        route.pending = !positioning && !same;
-        if same {
+        if self.last.as_ref() == Some(&frame) && self.owns_frame(v, &frame) {
+            self.acknowledge(&mut route, v, screens, &frame);
             v.put(9, clock());
             return route;
         }
+        route.pending = !positioning;
+        let seq = v.get(4);
         let bytes = frame.draw();
         let (w, h) = frame.size;
         assert!((1..=MAX_W).contains(&w) && (1..=MAX_H).contains(&h));
@@ -675,6 +760,133 @@ mod tests {
         }
     }
     #[test]
+    fn reuse_a_live_frame_for_placement_without_requesting_monitor_data() {
+        let view = view();
+        let mut publisher = Publisher::default();
+        let c = GameOverlay {
+            enabled: true,
+            backend: "gamebar".into(),
+            ..Default::default()
+        };
+        let tiles = [sample()];
+        view.put(13, 2);
+        let no_lock = || panic!("a current frame or strip cannot need another snapshot");
+        let r = publisher.publish_view(
+            &view,
+            || 150,
+            inputs(&c, &tiles),
+            Transfer::Refresh,
+            no_lock,
+        );
+        assert!(r.positioning);
+        assert_eq!(view.get(7), 1);
+        let seq = view.get(4);
+        view.put(13, 3);
+        view.put(11, seq);
+        view.put(15, 3);
+        let r = publisher.publish_view(
+            &view,
+            || 200,
+            inputs(&c, &tiles),
+            Transfer::Heartbeat,
+            no_lock,
+        );
+        assert!(r.visible);
+        assert_eq!(view.get(4), seq);
+        view.put(13, 2);
+        let strip = Output {
+            strip: true,
+            ..inputs(&c, &[])
+        };
+        let s = publisher.publish_view(&view, || 250, strip, Transfer::Refresh, no_lock);
+        assert!(s.positioning);
+        assert_eq!(view.get(7), 3);
+        publisher.publish_view(
+            &view,
+            || 300,
+            inputs(&c, &[]),
+            Transfer::Refresh,
+            || tiles.to_vec(),
+        );
+        assert_eq!(view.get(7), 3);
+        view.put(13, 3);
+        publisher.publish_view(&view, || 350, inputs(&c, &[]), Transfer::Heartbeat, no_lock);
+        assert_eq!(view.get(7), 2);
+    }
+
+    #[test]
+    fn idle_heartbeats_recheck_pins_geometry_and_display_without_rebuilding_the_editor() {
+        let v = view();
+        let mut publisher = Publisher::default();
+        let c = GameOverlay {
+            enabled: true,
+            backend: "gamebar".into(),
+            ..Default::default()
+        };
+        let tiles = [sample()];
+        let screens = [screen("first", 0, 96), screen("second", -1920, 144)];
+        let empty = || Output {
+            screens: &screens,
+            ..inputs(&c, &[])
+        };
+        let live = || Output {
+            screens: &screens,
+            ..inputs(&c, &tiles)
+        };
+        let stale = || panic!("no extra preview requested");
+        v.put(13, 0);
+        let inspected = publisher.publish_view(&v, || panic!(), empty(), Transfer::Inspect, stale);
+        assert!(inspected.positioning && !inspected.visible);
+        assert_eq!(v.get(4), 0);
+        publisher.publish_view(&v, || 150, empty(), Transfer::Refresh, || tiles.to_vec());
+        let seq = v.get(4);
+        for time in 151..451 {
+            let route = publisher.publish_view(&v, || time, empty(), Transfer::Heartbeat, stale);
+            assert!(route.positioning && !route.visible);
+            assert_eq!((v.get(4), v.get(9)), (seq, time));
+        }
+        v.put(3, 144);
+        let mut fetched = false;
+        publisher.publish_view(
+            &v,
+            || 500,
+            empty(),
+            Transfer::Heartbeat,
+            || {
+                fetched = true;
+                tiles.to_vec()
+            },
+        );
+        assert!(fetched);
+        v.put(13, 3);
+        let first = publisher.publish_view(&v, || 600, live(), Transfer::Heartbeat, stale);
+        assert!(!first.visible && first.pending);
+        let seq = v.get(4);
+        v.put(11, seq);
+        v.put(15, 3);
+        for (i, id) in ["first", "second"].iter().enumerate() {
+            v.put(14, display_id(id));
+            let moved = publisher.publish_view(&v, || 700, live(), Transfer::Heartbeat, stale);
+            assert_eq!(moved.display, Some(i));
+            assert_eq!(v.get(4), seq);
+        }
+        v.put(4, 0);
+        v.put(11, 0);
+        let reset = publisher.publish_view(&v, || 800, live(), Transfer::Heartbeat, stale);
+        assert!(!reset.visible && reset.pending);
+        assert_eq!(v.get(4), 2);
+        v.put(13, 1);
+        assert!(
+            !publisher
+                .publish_view(&v, || 850, empty(), Transfer::Refresh, stale)
+                .connected
+        );
+        v.put(13, 3);
+        publisher.publish_view(&v, || 900, empty(), Transfer::Heartbeat, stale);
+        assert_eq!(v.get(7), 2);
+    }
+
+    #[test]
     fn no_takeover_before_render_ack_and_foreground_preview_never_survives_pin() {
         let v = view();
         let mut p = Publisher::default();
@@ -742,6 +954,19 @@ mod tests {
         );
         assert_eq!(v.get(4), seq);
         assert_eq!(v.get(9), 200);
+        for (value, expected) in [
+            (0, None),
+            (2, Some(true)),
+            (4, Some(false)),
+            (6, None),
+            (7, None),
+        ] {
+            v.put(15, value);
+            let route = publisher.update(&v, || 245, output(), None);
+            assert_eq!(route.click_through, expected);
+            assert!(!route.visible);
+            assert_eq!(route.display, None);
+        }
         for (value, expected) in [(1, None), (5, Some(false)), (3, Some(true))] {
             v.put(15, value);
             let route = publisher.update(&v, || 250, output(), None);

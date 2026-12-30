@@ -13,6 +13,12 @@ pub(super) struct Place {
 }
 
 impl Place {
+    /// Borderless games sometimes extend a pixel onto another monitor.
+    /// Check the final badge after docking, collision resolution or fallback.
+    pub fn covered_by(&self, game: Option<Bounds>) -> bool {
+        game.is_some_and(|area| area.overlaps(self.rect))
+    }
+
     // A moving Explorer boundary must not push a row of unrelated devices.
     // Rank previously docked children by whether their own slot is still
     // usable, applying the same axis, host and clearance as actual placement.
@@ -285,6 +291,65 @@ mod tests {
             badge: Badge::new(d, &Default::default()),
             anchor: None,
             floating: false,
+        }
+    }
+
+    #[test]
+    fn game_coverage_is_per_badge_on_docked_and_detached_outputs() {
+        let item = example();
+        let area = Bounds {
+            x: -2560,
+            y: -170,
+            w: 2560,
+            h: 1440,
+        };
+        let adjacent = Bounds {
+            x: -1,
+            y: -240,
+            w: 3841,
+            h: 2160,
+        };
+        assert!(area.overlaps(adjacent));
+        for dpi in [96, 120, 144, 192, 240, 288, 384] {
+            let strip = (dpi as i32) / 2;
+            let bar = Bounds {
+                y: area.y + area.h - strip,
+                h: strip,
+                ..area
+            };
+            let screen = Screen {
+                id: "left".into(),
+                name: "left".into(),
+                primary: false,
+                dpi,
+                area,
+                work: Bounds {
+                    h: area.h - strip,
+                    ..area
+                },
+                host: Some(Host {
+                    hwnd: 12,
+                    area: bar,
+                    controls: vec![],
+                }),
+            };
+            let target = Target {
+                screen: &screen,
+                buttons: &[],
+                taken: &[],
+            };
+            for floating in [true, false] {
+                let badge = target.place(&item, None, None, floating);
+                assert_eq!(badge.parent == 0, floating);
+                assert!(!badge.covered_by(Some(adjacent)));
+                let across = Bounds {
+                    x: badge.rect.x + badge.rect.w - 1,
+                    ..adjacent
+                };
+                assert!(badge.covered_by(Some(across)));
+                assert!(badge.covered_by(Some(area)));
+                assert!(!badge.covered_by(None));
+            }
         }
     }
 

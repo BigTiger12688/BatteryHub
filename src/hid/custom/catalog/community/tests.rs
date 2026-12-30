@@ -229,7 +229,9 @@ fn offline_install_reopen_edit_revert_and_adopt() {
         std::env::temp_dir().canonicalize().unwrap()
     );
     for stage in [
+        "publish",
         "install",
+        "refresh",
         "restart",
         "supplied",
         "routes",
@@ -291,6 +293,60 @@ fn isolated_file_worker() {
         .unwrap();
     }
     refresh_local().unwrap();
+    if phase == "publish" {
+        // Add a signed binding to an existing personal reader, then offer
+        // a catalog that would remove that binding while it is still used.
+        let profile: Profile = serde_json::from_str(include_str!(
+            "../../../../../docs/custom-device.example.json"
+        ))
+        .unwrap();
+        let id = engine::key(profile.ids());
+        let mut file = sample();
+        file["id"] = json!(id);
+        file["config"]["flows"][0]["key"] = json!(format!("hid:{id}"));
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+        doc["rules"].as_array_mut().unwrap().push(file);
+        let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let base = Prepared::parse(bundled()).unwrap();
+        with_state(|state| {
+            state.records.push(Record {
+                id: "ae".into(),
+                enabled: true,
+                profile,
+            });
+            Ok(())
+        })
+        .unwrap();
+        activate_library(&next, || Ok(())).unwrap();
+        let active = engine::snapshot();
+        assert!(active.configs.contains_key(&id));
+        let mut committed = false;
+        assert!(
+            activate_library(&base, || {
+                committed = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!committed);
+        assert!(Arc::ptr_eq(&active, &engine::snapshot()));
+        with_state(|state| {
+            let record = &state.records[0];
+            assert!(record.enabled);
+            assert_eq!(record.profile.layout().library_rule.as_ref(), Some(&id));
+            assert_eq!(
+                record
+                    .profile
+                    .decode("ae", &[1, 170, 63, 0])
+                    .unwrap()
+                    .percent,
+                63
+            );
+            Ok(())
+        })
+        .unwrap();
+        return;
+    }
     if phase == "install" {
         let first = proposed(NEW, &sample());
         let old_model = proposed(OTHER, &model());
@@ -312,10 +368,75 @@ fn isolated_file_worker() {
         command("ruleEdit", change).unwrap();
         command("ruleDelete", writeable(OTHER)).unwrap();
         assert!(native::disabled(models::pair(OTHER).unwrap()));
-        assert_eq!(read_files(&directory()).unwrap().len(), 2);
+        assert_eq!(engine::snapshot().local.len(), 2);
         fs::write(directory().join("CCCC-BBBB.json"), b"{").unwrap();
         fs::write(directory().join("FFFF-FFFF.json"), sample().to_string()).unwrap();
         fs::write(directory().join("broken.tmp"), b"not committed").unwrap();
+        return;
+    }
+    if phase == "refresh" {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = directory().join(filename(NEW).unwrap());
+        let second = directory().join(filename(OTHER).unwrap());
+        let bytes = fs::read(&file).unwrap();
+        let stale = writeable(NEW);
+        let before = native::revision();
+        let saved = engine::snapshot();
+        assert!(saved.local.contains_key(NEW) && saved.local.contains_key(OTHER));
+
+        // A text editor's workspace or an in-progress write cannot evict an
+        // unrelated locked profile or invalidate a perfectly good preview.
+        let busy = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&second)
+            .unwrap();
+        fs::write(directory().join("not-a-rule.tmp"), b"working").unwrap();
+        refresh_local().unwrap();
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        assert_eq!(native::revision(), before);
+
+        // Change a file in place (the directory modification time may stay
+        // unchanged). Keep its last good route while a writer owns it.
+        let mut edited: Value = serde_json::from_slice(&bytes).unwrap();
+        edited["name"] = json!("New local sensor name");
+        fs::write(&file, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let editing = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), before);
+        assert!(engine::snapshot().local.contains_key(NEW));
+        drop(editing);
+        assert_eq!(installed(NEW)["name"], "New local sensor name");
+        assert!(command("ruleEdit", stale).is_err());
+        assert_ne!(native::revision(), before);
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        drop(busy);
+        // A formatting-only rewrite must not churn device schedules.
+        let current = native::revision();
+        fs::write(&file, serde_json::to_vec_pretty(&edited).unwrap()).unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), current);
+        let pending = writeable(NEW);
+        fs::write(&file, b"{").unwrap();
+        refresh_local().unwrap();
+        assert_eq!(native::revision(), current);
+        assert!(engine::snapshot().local.contains_key(NEW));
+        assert!(command("ruleDelete", pending).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"{");
+
+        // Removing a file really does remove the route; an unrelated
+        // profile keeps its identity, and a direct read sees the re-add.
+        let moved = file.with_extension("paused");
+        fs::rename(&file, &moved).unwrap();
+        refresh_local().unwrap();
+        assert!(!engine::snapshot().local.contains_key(NEW));
+        assert!(engine::snapshot().local.contains_key(OTHER));
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(installed(NEW)["name"], "Local sensor");
         return;
     }
     if phase == "restart" {
@@ -339,12 +460,105 @@ fn isolated_file_worker() {
         official["name"] = json!("Supplied sensor");
         let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
         doc["rules"].as_array_mut().unwrap().push(official);
+        // A subsequent signed catalog can add an audio model to the active
+        // editor and assistant index while a personal route stays in effect.
+        let mut audio: Value = serde_json::from_str(include_str!(
+            "../../../../../device-library/rules/beyerdynamic-miy.json"
+        ))
+        .unwrap();
+        let id = "community-studio";
+        let model = "example studio audio";
+        audio["id"] = json!(id);
+        let route = &mut audio["config"]["flows"][0];
+        route["key"] = json!(id);
+        route["system"]["names"] = json!([model]);
+        route["system"]["audio"]["rank"] = json!(240);
+        doc["rules"].as_array_mut().unwrap().push(audio);
+        let mut pad: Value = serde_json::from_str(include_str!(
+            "../../../../../device-library/rules/gamesir.json"
+        ))
+        .unwrap();
+        let pad_id = "studio-pad";
+        pad["id"] = json!(pad_id);
+        let flow = &mut pad["config"]["flows"][0];
+        flow["key"] = json!(pad_id);
+        flow["fixedSteps"] = json!(true);
+        let src = flow["system"].as_object_mut().unwrap();
+        src.remove("product");
+        src.remove("prefix");
+        src.insert("names".into(), json!(["studio pad", "studio pad mini"]));
+        doc["rules"].as_array_mut().unwrap().push(pad);
         let next = Prepared::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
         let count = next.count();
-        assert_eq!(activate_library(next).unwrap(), count);
+        // A storage error after validation must leave all published
+        // indexes, local bindings and previously issued edits untouched.
+        let old = engine::snapshot();
+        let rev = native::revision();
+        assert_eq!(
+            activate_library(&next, || Err("storage".to_owned())).unwrap_err(),
+            "storage"
+        );
+        assert!(Arc::ptr_eq(&old, &engine::snapshot()));
+        assert_eq!(native::revision(), rev);
+        assert!(!crate::hid::system::active_windows_ids().contains(id));
+        assert!(crate::hid::system::named_controller("studio pad").is_none());
+        assert_eq!(before, writeable(NEW));
+        assert_eq!(activate_library(&next, || Ok(())).unwrap(), count);
         assert!(command("ruleEdit", before).is_err());
+        use crate::hid::system;
+        assert!(system::active_windows_ids().contains(id));
+        assert!(
+            system::find_audio(|key, src| src
+                .names
+                .iter()
+                .any(|n| n == model)
+                .then(|| key.clone()))
+            .is_some_and(|key| key == id)
+        );
+        let added = installed(id);
+        assert_eq!(added["config"]["flows"][0]["system"]["names"][0], model);
+        assert_eq!(proposed(id, &added)["identical"], true);
+        assert!(system::active_windows_ids().contains(pad_id));
+        for name in ["studio pad", "studio pad mini"] {
+            assert_eq!(system::named_controller(name).as_deref(), Some(pad_id));
+        }
+        assert!(system::named_controller("studio pad xl").is_none());
+        let pad = installed(pad_id);
+        assert_eq!(proposed(pad_id, &pad)["identical"], true);
+        assert_eq!(system::query(pad_id, 0).unwrap().0, [1, 1]);
+        let mut frame = [0; 20];
+        frame[0] = 0xc9;
+        frame[19] = 67;
+        assert_eq!(system::decode(pad_id, &frame).unwrap().percent, 67);
+        command("ruleDelete", writeable(pad_id)).unwrap();
+        assert!(system::named_controller("studio pad").is_none());
+        command("ruleRestore", writeable(pad_id)).unwrap();
+        assert_eq!(
+            system::named_controller("studio pad").as_deref(),
+            Some(pad_id)
+        );
         assert_eq!(overview(NEW)["alsoSupplied"], true);
         assert_eq!(installed(NEW)["name"], "Local sensor");
+        // An external replacement with a preserved timestamp and length
+        // must not be moved out of the way using a stale preview.
+        let reverting = writeable(NEW);
+        let path = directory().join(filename(NEW).unwrap());
+        let old = fs::read_to_string(&path).unwrap();
+        let previous = fs::metadata(&path).unwrap().modified().unwrap();
+        let external = old.replace("Desk sensor", "Test sensor");
+        assert_ne!(old, external);
+        assert_eq!(old.len(), external.len());
+        fs::write(&path, &external).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(previous)
+            .unwrap();
+        assert!(command("ruleUseLibrary", reverting).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), external);
+        fs::write(&path, old).unwrap();
+        refresh_local().unwrap();
         command("ruleUseLibrary", writeable(NEW)).unwrap();
         assert_eq!(installed(NEW)["name"], "Supplied sensor");
         assert_eq!(
@@ -358,7 +572,7 @@ fn isolated_file_worker() {
         assert_eq!(overview(NEW)["local"], Value::Null);
         assert!(engine::snapshot().local.contains_key(OTHER));
     } else if phase == "supplied" {
-        assert_eq!(read_files(&directory()).unwrap().len(), 1);
+        assert_eq!(engine::snapshot().local.len(), 1);
         assert!(!engine::snapshot().local.contains_key(NEW));
         assert_eq!(installed(OTHER)["name"], "Independent keyboard");
         command("ruleReset", writeable(OTHER)).unwrap();

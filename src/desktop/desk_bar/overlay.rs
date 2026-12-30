@@ -2,6 +2,7 @@
 //! top-level, never attaches to a game or changes the foreground application.
 pub(super) mod game_bar;
 mod layout;
+mod placement;
 mod policy;
 mod surface;
 use super::shortcuts::{DesktopKeys, Hotkey};
@@ -11,6 +12,7 @@ use batteryhub::{
     monitor::{GameOverlay, Monitor},
 };
 use layout::Frame;
+use placement::Placement;
 use policy::{Action, Content, Policy};
 use std::{
     sync::{Mutex, atomic::Ordering},
@@ -53,12 +55,20 @@ struct Status {
 
 #[derive(Default)]
 pub(super) struct Shared {
-    pub opening: std::sync::atomic::AtomicBool,
+    opening: std::sync::atomic::AtomicU8,
     command: Mutex<Option<Action>>,
     state: Mutex<Status>,
 }
 
+const OPEN_HUD: u8 = 1;
+const OPEN_STRIP: u8 = 2;
+
 impl Shared {
+    pub fn open_widget(&self, strip: bool) {
+        self.opening
+            .fetch_or(if strip { OPEN_STRIP } else { OPEN_HUD }, Ordering::Release);
+    }
+
     pub fn request(&self, s: &str) -> Result<(), String> {
         let action = match s {
             "preview" => Action::Preview,
@@ -86,7 +96,7 @@ impl Shared {
         let rt = app.state::<Runtime>();
         let m = rt.guard();
         let c = &m.settings.game_overlay;
-        self.opening.load(Ordering::Acquire)
+        self.opening.load(Ordering::Acquire) != 0
             || c.watches_game_bar()
             || (rt.game_active.load(Ordering::Acquire) && (c.enabled || c.edge))
     }
@@ -118,30 +128,12 @@ fn warnings(m: &Monitor) -> impl Iterator<Item = Severity> + '_ {
     m.visible()
         .filter(|d| {
             s.low_alerts
-                && d.live()
                 && s.game_overlay.edge_includes(&d.key)
                 && s.devices
                     .get(&d.key)
                     .is_none_or(|p| p.levels != Some([0; 3]))
         })
-        .map(|d| {
-            let limits = s.display_levels(&d.key);
-            if d.batteries.is_empty() {
-                return if d.charging || d.level == "Charging" || d.full {
-                    Severity::Normal
-                } else {
-                    Severity::measured(&d.level, d.percent, limits, d.low_signal)
-                };
-            }
-            // The displayed minimum can belong to a charging component.
-            // Score live, discharging components individually, as for notifications.
-            d.batteries
-                .iter()
-                .filter(|b| b.reporting() && !b.charging && !b.full && b.level != "Charging")
-                .map(|b| Severity::measured(&b.level, b.percent, limits, b.low_signal))
-                .max()
-                .unwrap_or_default()
-        })
+        .map(|d| d.low_severity(s.display_levels(&d.key)))
         .filter(|level| *level != Severity::Normal)
 }
 
@@ -273,25 +265,52 @@ fn edge_targets(screens: &[Screen], ids: Option<&[String]>, hud: usize) -> (Vec<
 
 struct Drag {
     grab: (f64, f64),
-    origin: usize,
+    origin: String,
     release: Option<POINT>,
 }
 
-#[derive(Default)]
-struct KeyDelivery(Option<(bool, u32)>);
-
-impl KeyDelivery {
-    fn accept(&mut self, backup: bool, time: u32) -> bool {
-        // Compare input timestamps, not dispatch time. WM_HOTKEY can jump
-        // ahead of posted messages and the Windows millisecond clock wraps.
-        if let Some((other, at)) = self.0
-            && backup != other
-            && (time.wrapping_sub(at) as i32).unsigned_abs() <= 50
-        {
-            self.0 = None;
+impl Drag {
+    // Always re-read Windows on release. DPI changes on the same monitor
+    // are fine. A different output under the pointer must not silently
+    // become the user's saved display, even if it reused the same index.
+    fn same_target(&self, before: &[Screen], after: &[Screen], point: POINT) -> bool {
+        if !after.iter().any(|s| s.id == self.origin) {
             return false;
         }
-        self.0 = Some((backup, time));
+        let under = |screens: &[Screen]| screens.iter().position(|s| s.area.contains(point));
+        match (under(before), under(after)) {
+            (Some(old), Some(new)) => before[old].id == after[new].id,
+            (None, None) => true, // A drag can cross gaps in the virtual desktop.
+            _ => false,
+        }
+    }
+}
+
+// WM_HOTKEY can be delivered ahead of more than one posted copy. Retain
+// only recent, unmatched presses of the already registered HUD chord.
+// No key codes or unrelated input are stored.
+#[derive(Default)]
+struct KeyDelivery([Option<(bool, u32)>; 8]);
+impl KeyDelivery {
+    fn accept(&mut self, backup: bool, time: u32) -> bool {
+        // Compare input timestamps, not dispatch time. Pair the closest
+        // companion once, including across the Windows millisecond wrap.
+        let pending = self
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let (other, at) = (*slot)?;
+                let distance = (time.wrapping_sub(at) as i32).unsigned_abs();
+                (backup != other && distance <= 50).then_some((distance, index))
+            })
+            .min();
+        if let Some((_, index)) = pending {
+            self.0[index] = None;
+            return false;
+        }
+        self.0.rotate_right(1);
+        self.0[0] = Some((backup, time));
         true
     }
 }
@@ -302,7 +321,9 @@ pub(super) struct Overlay {
     strip: game_bar::Publisher,
     strip_route: game_bar::Route,
     route: game_bar::Route,
-    opening_until: Option<Instant>,
+    hud_placement: Placement,
+    strip_placement: Placement,
+    probe_until: Option<Instant>,
     window: Option<Surface>,
     edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
@@ -327,7 +348,7 @@ impl Overlay {
         // Win+G can cause a foreground event before its widget is activated.
         // Recheck after the shell has created the view. Never query a device.
         if self.config.watches_game_bar() && !self.active {
-            self.opening_until
+            self.probe_until
                 .get_or_insert(Instant::now() + Duration::from_millis(700));
         }
     }
@@ -386,13 +407,16 @@ impl Overlay {
         }
         match msg.message {
             WM_LBUTTONDOWN if self.drag.is_none() => {
+                let Some(origin) = self.screens.get(self.display) else {
+                    return true;
+                };
                 let r = w.rect;
                 self.drag = Some(Drag {
                     grab: (
                         f64::from(msg.pt.x - r.x) / f64::from(r.w.max(1)),
                         f64::from(msg.pt.y - r.y) / f64::from(r.h.max(1)),
                     ),
-                    origin: self.display,
+                    origin: origin.id.clone(),
                     release: None,
                 });
             }
@@ -424,6 +448,12 @@ impl Overlay {
         };
         if disabled && matches!(command, None | Some(Action::Retry)) {
             self.policy.request(Action::Cancel, now);
+        }
+        if next.backend != "gamebar" || (old.enabled && !next.enabled) {
+            self.hud_placement.cancel();
+        }
+        if next.edge_backend != "gamebar" || (old.edge && !next.edge) {
+            self.strip_placement.cancel();
         }
         self.policy.switch_output(old, next);
     }
@@ -462,10 +492,15 @@ impl Overlay {
                 GetAsyncKeyState(key as i32) < 0
             }
         };
-        let refresh = self.scanned.is_none();
+        let refresh = self.scanned.is_none() || !down;
         if refresh {
-            self.screens = screens::list(false);
+            let next = screens::list(false);
+            let valid = drag.same_target(&self.screens, &next, point);
+            self.screens = next;
             self.scanned = Some(Instant::now());
+            if !valid {
+                return false;
+            }
         }
         let Some(index) = self.screens.iter().position(|s| s.area.contains(point)) else {
             return down;
@@ -505,7 +540,7 @@ impl Overlay {
         if *c == self.config {
             c.x = x;
             c.y = y;
-            if index != drag.origin || (!c.monitor.is_empty() && !s.matches(&c.monitor)) {
+            if s.id != drag.origin || (!c.monitor.is_empty() && !s.matches(&c.monitor)) {
                 c.monitor = s.id.clone();
             }
             m.persist(true);
@@ -537,48 +572,90 @@ impl Overlay {
         }
     }
 
-    fn share(&mut self, app: &AppHandle, now: Instant) {
-        let need_displays = self.needs_widget_displays();
-        self.route = game_bar::Route::default();
-        self.strip_route = game_bar::Route::default();
-        if self.config.backend == "desktop" && self.config.edge_backend == "desktop" {
-            self.game_bar.clear();
-            self.strip.clear();
+    fn active_widgets(&self, now: Instant) -> (bool, bool) {
+        let c = &self.config;
+        (
+            c.backend == "gamebar" && (c.enabled || self.hud_placement.requested(now)),
+            c.edge_backend == "gamebar"
+                && (c.edge || self.policy.testing_strip() || self.strip_placement.requested(now)),
+        )
+    }
+
+    // During an exclusive-mode switch Windows may briefly return no
+    // monitors. Retry on an ordinary tick without running a tight scan loop.
+    fn refresh_screens(&mut self, now: Instant, read: impl FnOnce() -> Vec<Screen>) {
+        let interval = if self.screens.is_empty() {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_secs(10)
+        };
+        if self
+            .scanned
+            .is_some_and(|last| now.saturating_duration_since(last) < interval)
+        {
             return;
         }
-        if need_displays
-            && self
-                .scanned
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
-        {
-            self.screens = screens::list(false);
-            self.scanned = Some(now);
+        let next = read();
+        // A widget and a desktop window can share the same scan. An output
+        // number can change before the queued display notification arrives.
+        self.display = self
+            .screens
+            .get(self.display)
+            .and_then(|old| next.iter().position(|s| s.id == old.id))
+            .unwrap_or(0);
+        self.scanned = Some(now);
+        self.screens = next;
+        if self.screens.is_empty() {
+            self.window = None;
+            self.edge_windows.clear();
         }
-        self.strip_route = self.strip.send(
-            game_bar::Output {
-                config: &self.config,
-                strip: true,
-                tiles: &[],
-                level: self.signal,
-                screens: &self.screens,
-            },
-            Vec::new,
-        );
-        let out = game_bar::Output {
-            config: &self.config,
-            strip: false,
-            tiles: &self.tiles,
-            level: Severity::Normal,
-            screens: &self.screens,
-        };
-        self.route = self.game_bar.send(out, || {
-            // A Game Bar edit session can preview live readings on the desktop.
-            // Never query hardware or show sample data there.
-            let rt = app.state::<Runtime>();
-            let m = rt.guard();
-            badges(&m)
-        });
     }
+
+    fn share(&mut self, app: &AppHandle, now: Instant, refresh: bool) {
+        let (hud, strip) = self.active_widgets(now);
+        let need_displays = (hud || strip) && self.needs_widget_displays();
+        if need_displays {
+            self.refresh_screens(now, || screens::list(false));
+        }
+        // A settings refresh can still discover an inactive pin so users
+        // can try the strip before enabling it. Never let the other output's
+        // heartbeat bind, publish or refresh a disabled widget.
+        if strip || refresh || self.strip_placement.waiting() {
+            self.strip_route = self.strip.send(
+                game_bar::Output {
+                    config: &self.config,
+                    strip: true,
+                    tiles: &[],
+                    level: self.signal,
+                    screens: &self.screens,
+                },
+                game_bar::Transfer::for_tick(strip, refresh),
+                Vec::new,
+            );
+            self.strip_placement
+                .observe(now, self.strip_route.positioning);
+        }
+        if hud || refresh || self.hud_placement.waiting() {
+            let out = game_bar::Output {
+                config: &self.config,
+                strip: false,
+                tiles: &self.tiles,
+                level: Severity::Normal,
+                screens: &self.screens,
+            };
+            self.route =
+                self.game_bar
+                    .send(out, game_bar::Transfer::for_tick(hud, refresh), || {
+                        // An explicit placement can use live readings on the desktop.
+                        // Never query hardware or show sample data there.
+                        let rt = app.state::<Runtime>();
+                        let m = rt.guard();
+                        badges(&m)
+                    });
+            self.hud_placement.observe(now, self.route.positioning);
+        }
+    }
+
     fn paint(&mut self, status: &mut Status, now: Instant) -> bool {
         let pinned_hud = self.config.backend == "gamebar";
         let pinned_strip = self.config.edge_backend == "gamebar";
@@ -622,13 +699,7 @@ impl Overlay {
         let pinned = pin
             .then(|| self.screens.get(self.display).map(|s| s.id.clone()))
             .flatten();
-        if self
-            .scanned
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10))
-        {
-            self.screens = screens::list(false);
-            self.scanned = Some(now);
-        }
+        self.refresh_screens(now, || screens::list(false));
         let selected = if pinned_hud {
             ""
         } else {
@@ -724,10 +795,14 @@ impl Overlay {
         let bar = app.state::<Bar>();
         let shared = &bar.hud;
         let now = Instant::now();
-        if shared.opening.swap(false, Ordering::AcqRel) {
-            self.opening_until = Some(now + Duration::from_secs(8));
-            self.changed = true;
+        let opening = shared.opening.swap(0, Ordering::AcqRel);
+        if opening & OPEN_HUD != 0 {
+            self.hud_placement.begin(now);
         }
+        if opening & OPEN_STRIP != 0 {
+            self.strip_placement.begin(now);
+        }
+        self.changed |= opening != 0;
         let command = shared
             .command
             .lock()
@@ -842,16 +917,14 @@ impl Overlay {
             let desktop = self.active || self.policy.testing();
             let show = desktop && (!self.tiles.is_empty() || self.signal != Severity::Normal);
             let watch_pin = self.config.watches_game_bar();
-            self.share(app, now);
-            let connected = self.route.connected || self.strip_route.connected;
-            if self.route.positioning
-                || self.strip_route.positioning
-                || self.opening_until.is_some_and(|until| now >= until)
-            {
-                self.opening_until = None;
+            self.share(app, now, refresh);
+            let (hud, strip) = self.active_widgets(now);
+            let connected = (hud && self.route.connected) || (strip && self.strip_route.connected);
+            if !watch_pin || self.probe_until.is_some_and(|until| now >= until) {
+                self.probe_until = None;
             }
             let mut status = Status {
-                positioning: self.route.positioning,
+                positioning: hud && self.route.positioning,
                 strip_pinned: self.strip_route.connected && !self.strip_route.positioning,
                 click_through: self.click_through(),
                 hotkey: self.hotkey.bound(),
@@ -863,19 +936,23 @@ impl Overlay {
             if (widget || show) && !self.paint(&mut status, now) {
                 status.failed = true;
             }
-            self.next =
-                if self.route.pending || self.strip_route.pending || self.opening_until.is_some() {
-                    Some(now + Duration::from_millis(250))
-                } else if connected && !show {
-                    // Win+G can reopen the pinned widget without changing foreground.
-                    // Check only its shared control header. No hardware or monitor scan.
-                    Some(now + Duration::from_millis(500))
-                } else if watch_pin && !show {
-                    // Game Bar can restore its pinned view without any focus event.
-                    Some(now + Duration::from_secs(2))
-                } else {
-                    show.then_some(now + Duration::from_secs(1))
-                };
+            self.next = if self.route.pending
+                || self.strip_route.pending
+                || self.probe_until.is_some()
+                || self.hud_placement.waiting()
+                || self.strip_placement.waiting()
+            {
+                Some(now + Duration::from_millis(250))
+            } else if connected && !show {
+                // Win+G can reopen the pinned widget without changing foreground.
+                // Check only its shared control header. No hardware or monitor scan.
+                Some(now + Duration::from_millis(500))
+            } else if watch_pin && !show {
+                // Game Bar can restore its pinned view without any focus event.
+                Some(now + Duration::from_secs(2))
+            } else {
+                show.then_some(now + Duration::from_secs(1))
+            };
             if !status.visible {
                 self.window = None;
                 self.edge_windows.clear();
@@ -901,12 +978,9 @@ impl Overlay {
         let delay = self.next.map_or(u32::MAX, |t| {
             t.saturating_duration_since(now).as_millis().max(1) as u32
         });
-        let delay = delay.min(self.policy.deadline_ms(now));
-        if self.policy.editing() || self.policy.peeking() {
-            delay.min(40)
-        } else {
-            delay
-        }
+        delay
+            .min(self.policy.deadline_ms(now))
+            .min(self.policy.input_wake_ms(now))
     }
 }
 
@@ -1083,6 +1157,50 @@ mod tests {
     }
 
     #[test]
+    fn inactive_widgets_only_publish_during_their_own_explicit_trials() {
+        let now = Instant::now();
+        let mut overlay = Overlay::default();
+        let mut c = GameOverlay {
+            enabled: false,
+            edge: false,
+            backend: "gamebar".into(),
+            edge_backend: "gamebar".into(),
+            ..Default::default()
+        };
+        overlay.config = c.clone();
+        overlay.initialized = true;
+        assert_eq!(overlay.active_widgets(now), (false, false));
+        overlay.strip_placement.begin(now);
+        overlay.hud_placement.observe(now, true);
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.strip_placement.observe(now, true);
+        overlay.strip_placement.observe(now, false);
+        assert_eq!(overlay.active_widgets(now), (false, false));
+        overlay.policy.request(Action::TestEdge(Severity::Low), now);
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.policy.request(Action::Cancel, now);
+        overlay.hud_placement.begin(now);
+        overlay.hud_placement.observe(now, true);
+        assert_eq!(overlay.active_widgets(now), (true, false));
+        c.edge = true;
+        c.backend = "desktop".into();
+        overlay.sync_preview(&c, None, now);
+        overlay.config = c;
+        assert_eq!(overlay.active_widgets(now), (false, true));
+        overlay.config.backend = "gamebar".into();
+        assert_eq!(overlay.active_widgets(now), (false, true));
+
+        let shared = Shared::default();
+        shared.open_widget(true);
+        shared.open_widget(false);
+        shared.open_widget(true);
+        assert_eq!(
+            shared.opening.swap(0, Ordering::AcqRel),
+            OPEN_HUD | OPEN_STRIP
+        );
+    }
+
+    #[test]
     fn only_connected_widgets_with_visible_content_need_display_scans() {
         let mut overlay = Overlay::default();
         overlay.config.backend = "gamebar".into();
@@ -1123,6 +1241,26 @@ mod tests {
             overlay.route.click_through = hud;
             overlay.strip_route.click_through = strip;
             assert_eq!(overlay.click_through(), expected);
+        }
+    }
+
+    #[test]
+    fn queued_hotkey_copies_cannot_undo_a_later_press() {
+        for first in [true, false] {
+            // WM_HOTKEY has priority over posted messages. Several real
+            // presses may reach the queue before the first companion.
+            let mut d = KeyDelivery::default();
+            let times = [u32::MAX - 180, u32::MAX - 63, 41, 72];
+            for at in times {
+                assert!(d.accept(first, at));
+            }
+            for at in [times[0], times[1], times[3], times[2]] {
+                assert!(!d.accept(!first, at.wrapping_add(2)));
+            }
+            // Each companion can consume only one real delivery.
+            assert!(d.accept(!first, 79));
+            assert!(!d.accept(first, 81));
+            assert!(d.accept(first, 90));
         }
     }
 
@@ -1223,6 +1361,121 @@ mod tests {
         assert_eq!(warnings(&m).count(), 0);
         m.settings.game_overlay.devices = Some(vec![]);
         assert!(badges(&m).is_empty());
+    }
+
+    #[test]
+    fn primary_and_game_bar_share_the_same_component_evidence_after_grace() {
+        use batteryhub::{BatterySummary, Component, Device};
+        let mut m = Monitor::default();
+        let report = |name: &str, level: i32| Device {
+            key: "pair".into(),
+            percent: if name == "Case" { -1 } else { level },
+            batteries: vec![Component {
+                name: name.into(),
+                percent: level,
+                ..Default::default()
+            }],
+            battery_summary: BatterySummary::Buds,
+            grace_sec: 240,
+            ..Device::default()
+        };
+        m.accept(vec![report("Right", 62)], 100);
+        assert_eq!(badges(&m).len(), 1);
+        for (i, (level, expected)) in [
+            (0, None), // an unconfirmed first byte
+            (32, None),
+            (6, Some(Severity::Critical)),
+            (26, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            m.accept(vec![report("Case", level)], 110 + i as i64);
+            assert_eq!(warnings(&m).max(), expected);
+            assert!(badges(&m).is_empty(), "a case is not a new aggregate");
+        }
+        m.accept(vec![report("Left", 53)], 120);
+        assert_eq!(badges(&m).len(), 1);
+        assert_eq!(m.devices[0].percent, 53);
+    }
+
+    #[test]
+    fn game_warnings_and_status_agree_when_only_one_component_is_reporting() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        let pair = Device {
+            key: "pair".into(),
+            percent: -1,
+            batteries: vec![
+                Component {
+                    name: "A".into(),
+                    online: false,
+                    percent: 0,
+                    ..Default::default()
+                },
+                Component {
+                    name: "B".into(),
+                    percent: 7,
+                    ..Default::default()
+                },
+            ],
+            ..Device::default()
+        };
+        m.devices = vec![pair];
+        assert_eq!(warnings(&m).max(), Some(Severity::Critical));
+        assert!(m.low_reading(&m.devices[0]));
+        assert!(badges(&m).is_empty());
+        m.devices[0].batteries[1].low_signal = true;
+        m.devices[0].batteries[1].level = "Charging".into();
+        m.devices[0].percent = 7;
+        assert!(!m.low_reading(&m.devices[0]));
+        assert_eq!(warnings(&m).next(), None);
+    }
+
+    #[test]
+    fn game_warnings_and_status_exclude_non_measurements() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        let low = Device {
+            key: "group".into(),
+            percent: 2,
+            low_signal: true,
+            ..Default::default()
+        };
+        for d in [
+            Device {
+                level: "Charging".into(),
+                ..low.clone()
+            },
+            Device {
+                inferred_full: true,
+                ..low.clone()
+            },
+            Device {
+                replayed: true,
+                ..low.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..low.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..low.clone()
+            },
+            Device {
+                batteries: vec![Component {
+                    percent: 2,
+                    inferred_full: true,
+                    ..Default::default()
+                }],
+                ..low.clone()
+            },
+        ] {
+            m.devices = vec![d];
+            assert!(!m.low_reading(&m.devices[0]), "{:?}", m.devices[0]);
+            assert_eq!(warnings(&m).max(), None);
+        }
     }
 
     #[test]
@@ -1377,12 +1630,65 @@ mod tests {
     }
 
     #[test]
+    fn a_mode_switch_recovers_on_the_next_tick_without_scanning_every_frame() {
+        let mut hud = Overlay::default();
+        let now = Instant::now();
+        let monitor = |id: &str, x, dpi| Screen {
+            id: id.into(),
+            name: id.into(),
+            primary: x == 0,
+            area: Bounds {
+                x,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            work: Bounds::default(),
+            dpi,
+            host: None,
+        };
+        let left = monitor("DP", -1920, 144);
+        let main = monitor("HDMI", 0, 96);
+        hud.refresh_screens(now, || vec![left.clone(), main.clone()]);
+        hud.refresh_screens(now + Duration::from_secs(9), || panic!("healthy cache"));
+        hud.metrics_changed();
+        hud.refresh_screens(now + Duration::from_secs(9), || {
+            vec![main.clone(), left.clone()]
+        });
+        assert_eq!(hud.screens[hud.display].id, "DP");
+        hud.display_changed();
+        let switch = now + Duration::from_secs(10);
+        hud.refresh_screens(switch, Vec::new);
+        for ms in 0..500 {
+            hud.refresh_screens(switch + Duration::from_millis(ms), || {
+                panic!("repeated scan")
+            });
+        }
+        hud.refresh_screens(switch + Duration::from_secs(1), || {
+            vec![main.clone(), left.clone()]
+        });
+        assert_eq!(hud.screens[1].dpi, 144);
+        let drag = Drag {
+            grab: (0.3, 0.7),
+            origin: main.id.clone(),
+            release: None,
+        };
+        let pt = POINT { x: -820, y: 205 };
+        let updated = monitor("DP", -1920, 192);
+        assert!(drag.same_target(&hud.screens, &[updated, main.clone()], pt));
+        assert!(!drag.same_target(&hud.screens, std::slice::from_ref(&left), pt));
+        let moved = monitor("other", -1920, 144);
+        assert!(!drag.same_target(&hud.screens, &[main, moved], pt));
+        assert!(!drag.same_target(&hud.screens, &[], pt));
+    }
+
+    #[test]
     fn moving_between_scales_does_not_abort_placement_but_detaching_does() {
         let mut overlay = Overlay {
             scanned: Some(Instant::now()),
             drag: Some(Drag {
                 grab: (0.2, 0.7),
-                origin: 1,
+                origin: "secondary".into(),
                 release: None,
             }),
             ..Default::default()

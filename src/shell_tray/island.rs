@@ -11,7 +11,7 @@ use batteryhub::{
     Device, DeviceIcon,
     alerts::{Severity, part_reading},
     localize::{component_name, translate},
-    monitor::{BatteryIsland, Monitor, Settings, hardware_warning},
+    monitor::{BatteryIsland, Monitor, Settings},
 };
 pub(crate) use layout::{Geometry, Hit, Placement};
 pub(crate) use paint::Artwork;
@@ -65,9 +65,14 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
         };
     }
     if !d.batteries.is_empty() {
-        let mut parts = d
-            .batteries
-            .iter()
+        // A long receiver list can start with several unused slots. Make
+        // room for reporting cells first without reordering short lists.
+        let overflow = d.batteries.len() > 3;
+        let cells = d.batteries.iter();
+        let mut parts = cells
+            .clone()
+            .filter(|cell| !overflow || cell.reporting())
+            .chain(cells.filter(|cell| overflow && !cell.reporting()))
             .take(3)
             .map(|part| {
                 let label = component_name(locale, &d.kind, &part.name);
@@ -87,12 +92,12 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
                     }
                 } else if part.status == "sleeping" {
                     asleep.to_owned()
-                } else if !part.online || part.status == "offline" {
-                    translate(locale, "离线", "Offline").to_owned()
                 } else if part.status == "error" {
                     translate(locale, "设备异常", "Device error").to_owned()
                 } else if part.status == "unknown" {
                     translate(locale, "未知", "Unknown").to_owned()
+                } else if !part.online || part.status == "offline" {
+                    translate(locale, "离线", "Offline").to_owned()
                 } else if part.full {
                     translate(locale, "已充满", "Fully charged").to_owned()
                 } else if part.inferred_full {
@@ -123,6 +128,16 @@ fn status(locale: &str, d: &Device, live: bool, valid: bool) -> String {
 }
 
 impl Row {
+    // Single-line layouts don't have a separate status field. A cable
+    // signal can be shown here without exposing a retained percentage.
+    fn compact_value(&self) -> &str {
+        if self.charging && self.value.is_empty() {
+            &self.subtitle
+        } else {
+            &self.value
+        }
+    }
+
     fn matches_condition(&self, mode: &str) -> bool {
         self.live
             && match mode {
@@ -136,30 +151,56 @@ impl Row {
     // charges. Use the actual matching part, not a parent percentage paired
     // with a charging flag from another battery.
     fn for_island(d: &Device, settings: &Settings, locale: &str, mode: &str) -> (Self, i32) {
-        if d.live() && matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
-            let mut cells = d
-                .batteries
-                .iter()
-                .filter(|part| part.reporting())
-                .collect::<Vec<_>>();
-            cells.sort_by_key(|part| part.percent);
-            for part in cells {
+        if matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
+            let levels = settings.display_levels(&d.key);
+            let selected = d
+                .current_batteries()
+                .filter_map(|reading| {
+                    let (_, part) = reading.component?;
+                    let severity = reading.low_severity(levels);
+                    let matches = if mode == "charging" {
+                        reading.charging && !part.full && !part.inferred_full
+                    } else {
+                        severity != Severity::Normal
+                    };
+                    matches.then_some((severity, part))
+                })
+                // The numeric weight of a named level may be lower than a
+                // different cell's emergency percentage. Rank urgency first.
+                .min_by_key(|(severity, part)| (std::cmp::Reverse(*severity), part.percent));
+            if let Some((_, part)) = selected {
                 let mut part_value = part_reading(d, part);
                 part_value.icon = d.icon;
-                let row = Self::capture(&part_value, settings, locale);
-                if row.matches_condition(mode) {
-                    return (row, part.percent);
-                }
+                return (Self::capture(&part_value, settings, locale), part.percent);
             }
+            // No cell matches. Keep the aggregate visible in the expanded
+            // list, but do not reapply a threshold to the receiver's minimum
+            // or pair its charging bit with a different cell.
+            let mut row = Self::capture(d, settings, locale);
+            if mode == "low" {
+                row.severity = Severity::Normal;
+            } else {
+                row.charging = false;
+            }
+            return (row, d.percent);
         }
         (Self::capture(d, settings, locale), d.percent)
     }
 
     fn capture(d: &Device, settings: &Settings, locale: &str) -> Self {
-        let live = d.live();
-        let valid = (0..=100).contains(&d.percent);
-        let charging =
-            live && d.reported_full() != Some(true) && (d.charging || d.level == "Charging");
+        let charge_only = d.fresh_charge_only();
+        let live = d.live() || charge_only;
+        let valid = !charge_only && (0..=100).contains(&d.percent);
+        let reported = d.current_battery_report();
+        // The aggregate policy may omit the only active component. Show
+        // it by name in details without inventing a primary gauge.
+        let parts = (live || reported) && !d.batteries.is_empty();
+        let charging = charge_only
+            || (live
+                && reported
+                && d.reported_full() != Some(true)
+                && !d.inferred_full
+                && (d.charging || d.level == "Charging"));
         let value = if !valid {
             String::new()
         } else if !live && !d.level.is_empty() {
@@ -177,12 +218,7 @@ impl Row {
             value(locale, d)
         };
         let severity = if live && !charging && d.reported_full() != Some(true) {
-            Severity::measured(
-                &d.level,
-                d.percent,
-                settings.display_levels(&d.key),
-                hardware_warning(d),
-            )
+            d.low_severity(settings.display_levels(&d.key))
         } else {
             Severity::Normal
         };
@@ -196,12 +232,12 @@ impl Row {
                 .or(d.icon)
                 .unwrap_or_else(|| icons::symbol(&d.kind)),
             value,
-            subtitle: status(locale, d, live, valid),
-            parts: live && !d.batteries.is_empty(),
+            subtitle: status(locale, d, live || parts, valid),
+            parts,
             live,
             connected: d.connected,
             charging,
-            gauge: (live && d.level.is_empty()).then_some(d.percent as u8),
+            gauge: (live && valid && d.level.is_empty()).then_some(d.percent as u8),
             severity,
             muted: settings
                 .devices
@@ -256,7 +292,12 @@ impl Content {
                 let score = (
                     !row.matches_condition(&config.visibility),
                     config.focus.as_ref() != Some(&d.key),
-                    percent,
+                    // A charging status alone has no rank as a percentage.
+                    if row.value.is_empty() {
+                        i32::MAX
+                    } else {
+                        percent
+                    },
                     Reverse(row.severity),
                 );
                 if best.is_none_or(|old| score < old) {

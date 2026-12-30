@@ -36,7 +36,11 @@ fn confirmed(
 
 pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, now: i64) -> Pending {
     let mut waiting = Pending::new();
-    if !d.live() || d.replayed || d.voltage_only || d.key == crate::windows_devices::host::KEY {
+    if (!d.live() && !d.current_battery_report())
+        || d.replayed
+        || d.voltage_only
+        || d.key == crate::windows_devices::host::KEY
+    {
         return waiting;
     }
     // A previously withheld zero becomes a first real sample on independent
@@ -52,7 +56,7 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
     }
     // An ordinal low bucket, a voltage estimate or the former aggregate
     // of several cells cannot corroborate a new exact zero.
-    let live = old.filter(|o| o.live() && !o.voltage_only);
+    let live = old.filter(|o| (o.live() || o.current_battery_report()) && !o.voltage_only);
     let mut hold = |name: Option<&str>, prior: Option<i32>| {
         // Do not let a coarse report, fallback provider or unrelated
         // time base validate the first zero from another gauge.
@@ -166,6 +170,125 @@ mod tests {
                 ..Default::default()
             }],
             ..Default::default()
+        }
+    }
+
+    fn case_report(key: &str, percent: i32, grace: u32) -> Device {
+        let mut d = row(key, -1);
+        d.battery_summary = crate::BatterySummary::Buds;
+        d.batteries[0].name = "Case".to_owned();
+        d.batteries[0].percent = percent;
+        d.grace_sec = grace;
+        d
+    }
+
+    #[test]
+    fn part_only_sample_survives_aggregate_grace_without_reusing_a_bud() {
+        for key in ["custom:pair", "receiver"] {
+            let mut m = Monitor::default();
+            let feed = Feed::of(key);
+            let mut first = row(key, 64);
+            first.grace_sec = 60;
+            first.battery_summary = crate::BatterySummary::Buds;
+            m.receive(feed, vec![first], T);
+            let notices = m.receive(feed, vec![case_report(key, 9, 60)], T + 5);
+            let d = &m.devices[0];
+            assert!(d.current_battery_report() && !d.live());
+            assert_eq!((d.percent, d.cached_at), (-1, None));
+            assert!(d.batteries[0].reporting() && m.low_reading(d));
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0].0.percent, 9);
+            assert_eq!(m.minimum(), None);
+            assert_eq!(m.history.last_sample(key).unwrap().percent, 64);
+            let item = &m.status()["devices"][0];
+            assert_eq!(item["batteries"][0]["percent"], 9);
+            assert_eq!(item["low"], true);
+            assert_eq!(item["live"], false);
+        }
+    }
+
+    #[test]
+    fn part_only_zero_requires_evidence_on_first_connection() {
+        for (key, low) in [("custom:a", false), ("receiver", true)] {
+            let feed = Feed::of(key);
+            let mut m = Monitor::default();
+            let mut empty = case_report(key, 0, 60);
+            empty.batteries[0].low_signal = low;
+            let notices = m.receive(feed, vec![empty.clone()], T);
+            assert_eq!(!notices.is_empty(), low);
+            assert_eq!(m.low_reading(&m.devices[0]), low);
+            assert_eq!(m.devices[0].batteries[0].reporting(), low);
+            let repeat = m.receive(feed, vec![empty.clone()], T);
+            assert!(repeat.is_empty());
+            assert_eq!(m.low_reading(&m.devices[0]), low);
+            let confirmed = m.receive(feed, vec![empty], T + 1);
+            assert_eq!(confirmed.len(), usize::from(!low));
+            assert!(m.low_reading(&m.devices[0]));
+            assert_eq!(m.minimum(), None);
+        }
+    }
+
+    #[test]
+    fn part_only_sample_is_not_a_new_low_when_deferred() {
+        let mut m = Monitor::default();
+        let key = "custom:pair";
+        let d = case_report(key, 9, 60);
+        m.receive(Feed::Custom, vec![d.clone()], T);
+        assert!(m.low_reading(&m.devices[0]));
+        let skipped = Device {
+            replayed: true,
+            poll_deferred: true,
+            ..d.clone()
+        };
+        m.receive(Feed::Custom, vec![skipped], T + 1);
+        assert!(!m.low_reading(&m.devices[0]));
+        assert!(m.devices[0].poll_deferred && !m.devices[0].current_battery_report());
+        let again = m.receive(Feed::Custom, vec![d], T + 2);
+        assert!(m.low_reading(&m.devices[0]));
+        assert!(again.is_empty());
+    }
+
+    #[test]
+    fn part_only_sample_beats_link_placeholders_in_either_order() {
+        let key = "custom:pair";
+        let part = case_report(key, 8, 60);
+        let mut link = row(key, -1);
+        link.batteries.clear();
+        for rows in [vec![link.clone(), part.clone()], vec![part, link]] {
+            let mut m = Monitor::default();
+            let notices = m.receive(Feed::Custom, rows, T);
+            assert_eq!(notices.len(), 1);
+            assert!(m.low_reading(&m.devices[0]));
+            assert!(!m.devices[0].live());
+        }
+    }
+
+    #[test]
+    fn part_only_sample_cannot_resurrect_a_forgotten_device() {
+        use crate::windows_devices::{Reception, Sample};
+        let key = "receiver";
+        let mut m = Monitor::default();
+        m.retired_at.insert(key.into(), T);
+        for offset in [-1, 0, 1] {
+            let mut d = case_report(key, 6, 0);
+            d.reception = Some(Reception {
+                state: "received".into(),
+                bridge: None,
+                samples: vec![Sample {
+                    name: "Case".into(),
+                    raw: 6,
+                    charging: false,
+                    repeated: false,
+                    source: "example".into(),
+                    at: T + offset,
+                    step: Some(1),
+                    status_at: None,
+                    status_source: None,
+                }],
+            });
+            let notices = m.receive(Feed::Standard, vec![d], T + 10);
+            assert_eq!(m.devices.len(), usize::from(offset > 0));
+            assert_eq!(notices.len(), usize::from(offset > 0));
         }
     }
 

@@ -67,6 +67,38 @@ The [keyboard and mouse driver index](../../docs/driver-input.tsv) lists the Rus
 - [safety.rs](safety.rs) handles the ignore list and firmware update interfaces. It records unidentified wireless keyboards and mice during normal enumeration. Viewing this list sends no additional queries.
 - Experimental detection in [autodetect.rs](autodetect.rs) is off by default. When enabled, it queries only known report layouts, skips blocked or ambiguous interfaces and increases the polling interval after repeated failures. It saves successful matches by VID, PID and protocol name in `hid-families.tsv` in the data directory. The HID++ module handles unlisted Logitech models separately to avoid sending commands intended for other vendors. Vendor-specific interfaces can have identical layouts but different meanings.
 
+## Can an older app use a library-only update?
+
+Check the actual interface, messages and battery units. An independent rule can add a model that uses capabilities the app already has. Check compatibility before replacing a route or introducing another system transport. Multiple devices can share a hardware ID.
+
+For example, a client with paired GATT profile support can pick up another controller that uses an existing battery query from the signed library. Give the rule a unique `id`, set `key` to the same value and set `fixedSteps` to `true`. List the exact Bluetooth names in `system.names` with lowercase ASCII letters and remove `prefix` and `product`. Keep the request, service, characteristic and polling policy intact. Set `fields` from recorded replies. The app skips known keyboards and mice, unpaired endpoints and ambiguous addresses. Adding names does not start a nearby device scan.
+
+Run the [compatibility check](../../examples/library_compat.rs) from a clean checkout of the **receiving client**. Point it at the candidate library in a separate directory. For an earlier checkout, copy just this example into its `examples` directory. Keep its original code and bundled rules, and use a separate Cargo target directory. Checking a new build against its own data only tests that build.
+
+```powershell
+cargo run --locked --example library_compat -- ..\candidate\device-library --explain --require-newer
+```
+
+- Compare the versions, rule counts and digests under `bundled` and `candidate`. The `added`, `modified` and `removed` lists identify the changed rules.
+- `rulesCompatible` records whether the receiving engine accepts the entire candidate. A rejection returns exit code 2. With `--explain`, the tool checks subsets in memory. `rejectedAlone` lists changes that also fail individually. `remainingTogether` records the result of rechecking all remaining changes together. These checks can take several minutes and leave every rule intact.
+- `versionIncreased` is a separate check. With `--require-newer`, compatible rules with an unchanged or lower version return exit code 3. Omit that flag when comparing work in progress.
+
+The check runs offline without touching hardware or publishing an update. Release signing, personal import and physical device readings need separate verification.
+
+## Replay a new rule with JSON
+
+When the existing HID operations cover a device, put its standalone rule in [device-library/rules](../../device-library/rules) and the offline cases in [tests/fixtures/hid-replays](../../tests/fixtures/hid-replays). Only the rule ships with the device library. Start with the [362D:D107 example](../../tests/fixtures/hid-replays/362D-D107.json) and run the following command without connecting a device.
+
+```powershell
+cargo test --locked --lib library_replays
+```
+
+- Set `layout` to the interface number, hexadecimal usage page and usage, and input, output and feature report lengths in bytes. List interfaces to skip in `rejectLayouts`. The zero-based `flow` index defaults to the first flow.
+- In `queries`, list operations and request bytes in execution order. If the rule uses `padOutput`, set it to true here too and give the bytes before padding. Each entry in `cases` supplies replies in order and expects a percentage and charging flag or `"reject"`.
+- Use `evidence` to document the origin of the descriptor and bytes, including any synthetic data. Include at least one valid reading and one rejection. Keep keystrokes, serial numbers and personal information out of the fixtures.
+
+The test runs the actual rule decoder and checks the layout, query and reply. Verify import on older clients, automatic updates and physical device behavior separately.
+
 ## Verification and retesting
 
 For the Keychron Q10 Max on 2.4 GHz, BatteryHub checks connectivity and battery level separately. Once the Link receiver’s `B2` response confirms the keyboard is online, BatteryHub waits up to 1.3 seconds for `A4`. If that fails, it waits once more for 1.5 seconds. Wired connections and other keyboards retain their original timeouts. As long as `B2` confirms connectivity, a battery timeout alone will not mark the keyboard as asleep. For D030 and D031 receivers, BatteryHub retries once if there is no `B2` response.

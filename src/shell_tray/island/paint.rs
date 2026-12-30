@@ -344,7 +344,7 @@ impl Layer<'_> {
             rect
         };
         self.text(
-            &row.value,
+            row.compact_value(),
             area,
             if named {
                 11
@@ -511,7 +511,7 @@ impl Layer<'_> {
                 );
             }
             self.meter(r, (cx, cy), if active { 41 } else { 38 });
-            let text = if r.live { &r.value } else { "···" };
+            let text = if r.live { r.compact_value() } else { "···" };
             if r.charging {
                 let center = (cx + px(15), cy + px(13));
                 self.dot(

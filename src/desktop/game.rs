@@ -41,18 +41,28 @@ struct Charge {
 }
 
 impl Session {
-    fn sample(&mut self, key: &str, part: Option<&str>, percent: i32, charging: bool) {
-        let entries = self.readings.entry(key.to_owned()).or_default();
-        if let Some(charge) = entries.iter_mut().find(|c| c.part.as_deref() == part) {
-            charge.last = percent;
+    fn sample(&mut self, key: &str, part: Option<&str>, percent: Option<i32>, charging: bool) {
+        // Coarse levels can confirm charging during a recorded session, but
+        // their sort weights must never become numeric start or end samples.
+        if let Some(charge) = self
+            .readings
+            .get_mut(key)
+            .and_then(|v| v.iter_mut().find(|c| c.part.as_deref() == part))
+        {
+            if let Some(percent) = percent {
+                charge.last = percent;
+            }
             charge.charged |= charging;
-        } else {
-            entries.push(Charge {
-                part: part.map(str::to_owned),
-                start: percent,
-                last: percent,
-                charged: charging,
-            });
+        } else if let Some(percent) = percent {
+            self.readings
+                .entry(key.to_owned())
+                .or_default()
+                .push(Charge {
+                    part: part.map(str::to_owned),
+                    start: percent,
+                    last: percent,
+                    charged: charging,
+                });
         }
     }
 
@@ -65,18 +75,17 @@ impl Session {
         if self.started.is_none() || self.finished.is_some() {
             return;
         }
-        for d in m.visible().filter(|d| d.live()) {
-            // The aggregate may switch from one battery to another when a
-            // component disconnects or starts charging. Never subtract those.
-            if d.batteries.is_empty() && d.level.is_empty() {
-                self.sample(&d.key, None, d.percent, d.charging);
+        for d in m.visible() {
+            if d.fresh_charge_only() {
+                self.sample(&d.key, None, None, true);
             }
-            for cell in d
-                .batteries
-                .iter()
-                .filter(|c| c.reporting() && c.level.is_empty())
-            {
-                self.sample(&d.key, Some(&cell.name), cell.percent, cell.charging);
+            for reading in d.current_batteries() {
+                self.sample(
+                    &d.key,
+                    reading.component.map(|(_, part)| part.name.as_str()),
+                    reading.level.is_empty().then_some(reading.percent),
+                    reading.charging,
+                );
             }
         }
         if !active {
@@ -102,6 +111,25 @@ impl Session {
 
 // Kept only for the current process. This does not start a second poller,
 // request foreground process names or turn on persistent battery history.
+/// The web view already has the gauges. Only send indices and decisions
+/// for this snapshot, without duplicating names, values or theme data.
+pub(super) fn preflight(d: &batteryhub::Device, levels: [i32; 3]) -> serde_json::Value {
+    if d.fresh_charge_only() {
+        return serde_json::json!([{"chargeOnly": true}]);
+    }
+    serde_json::Value::Array(
+        d.current_batteries()
+            .map(|reading| {
+                serde_json::json!({
+                    "index": reading.component.map(|(index, _)| index),
+                    "low": reading.low_severity(levels) != batteryhub::alerts::Severity::Normal,
+                    "hardwareLow": reading.hardware_low,
+                })
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn record(rt: &Runtime, m: &Monitor, active: bool) {
     rt.game_session
         .lock()
@@ -133,15 +161,16 @@ fn covers_screen(r: RECT, screen: RECT) -> bool {
         && r.bottom >= screen.bottom
 }
 
-pub(super) fn fullscreen() -> bool {
+pub(super) fn d3d_fullscreen() -> bool {
     let mut state = 0;
     // SAFETY: the shell writes a single enumeration to this local value.
-    if unsafe { SHQueryUserNotificationState(&mut state) } == S_OK
-        && state == QUNS_RUNNING_D3D_FULL_SCREEN
-    {
-        return true;
+    unsafe {
+        SHQueryUserNotificationState(&mut state) == S_OK && state == QUNS_RUNNING_D3D_FULL_SCREEN
     }
-    foreground_covers_display()
+}
+
+pub(super) fn fullscreen() -> bool {
+    d3d_fullscreen() || foreground_covers_display()
 }
 
 // Also used at the island's input boundary. A switch to a full-screen
@@ -427,6 +456,284 @@ mod tests {
                 {"part":"R", "start":90, "last":89, "charged":true},
             ])
         );
+    }
+
+    #[test]
+    fn sparse_sessions_keep_live_components_separate_from_missing_aggregates() {
+        use batteryhub::{Component, Device};
+        let mut m = Monitor::open(true);
+        m.devices = vec![Device {
+            key: "pair".into(),
+            percent: -1,
+            batteries: vec![
+                Component {
+                    name: "A".into(),
+                    online: false,
+                    percent: 0,
+                    ..Default::default()
+                },
+                Component {
+                    name: "B".into(),
+                    percent: 61,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }];
+        let mut s = Session::default();
+        let t = Instant::now();
+        s.update(&m, true, t);
+        m.devices[0].batteries[1].percent = 56;
+        s.update(&m, false, t + Duration::from_secs(70));
+        assert_eq!(
+            s.view(t)["readings"]["pair"],
+            serde_json::json!([
+                {"part":"B","start":61,"last":56,"charged":false}
+            ])
+        );
+    }
+
+    #[test]
+    fn session_gaps_do_not_change_the_last_sample_or_imply_a_charge() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        for gap in [
+            Device {
+                replayed: true,
+                ..Default::default()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..Default::default()
+            },
+            Device {
+                poll_deferred: true,
+                ..Default::default()
+            },
+            Device {
+                radio_silent: true,
+                ..Default::default()
+            },
+        ] {
+            let mut s = Session::default();
+            m.devices = vec![Device {
+                key: "sample".into(),
+                percent: 72,
+                ..Default::default()
+            }];
+            s.update(&m, true, t);
+            m.devices = vec![Device {
+                key: "sample".into(),
+                percent: 0,
+                charging: true,
+                ..gap
+            }];
+            s.update(&m, false, t + Duration::from_secs(2));
+            assert_eq!(
+                s.view(t)["readings"]["sample"],
+                serde_json::json!([
+                    {"start":72,"last":72,"charged":false}
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn session_can_note_charging_without_treating_a_level_weight_as_a_percent() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        let mut s = Session::default();
+        m.devices = vec![Device {
+            key: "sample".into(),
+            percent: 33,
+            ..Default::default()
+        }];
+        s.update(&m, true, t);
+        m.devices[0].level = "Charging".into();
+        m.devices[0].percent = 100;
+        s.update(&m, false, t + Duration::from_secs(5));
+        assert_eq!(
+            s.view(t)["readings"]["sample"],
+            serde_json::json!([
+                {"start":33,"last":33,"charged":true}
+            ])
+        );
+    }
+
+    #[test]
+    fn independent_charge_report_survives_grace_but_never_refreshes_a_gauge() {
+        use batteryhub::Device;
+        let t = Instant::now();
+        for ttl in [0, 240] {
+            let read = |percent, charging| Device {
+                key: "route".into(),
+                percent,
+                charging,
+                grace_sec: ttl,
+                ..Device::default()
+            };
+            let mut m = Monitor::default();
+            let mut session = Session::default();
+            m.accept(vec![read(32, false)], 100);
+            session.update(&m, true, t);
+            m.accept(vec![read(-1, true)], 103);
+            assert!(m.devices[0].fresh_charge_only());
+            assert!(!m.devices[0].current_battery_report());
+            session.update(&m, true, t + Duration::from_secs(3));
+            m.accept(vec![read(32, false)], 106);
+            session.update(&m, false, t + Duration::from_secs(6));
+            assert_eq!(
+                session.view(t)["readings"]["route"],
+                serde_json::json!([{"start":32,"last":32,"charged":true}])
+            );
+        }
+    }
+
+    #[test]
+    fn a_charge_flag_alone_never_creates_or_overwrites_a_session_gauge() {
+        use batteryhub::Device;
+        let mut m = Monitor::open(true);
+        let t = Instant::now();
+        m.devices = vec![Device {
+            key: "sample".into(),
+            percent: -1,
+            charging: true,
+            ..Default::default()
+        }];
+        let mut s = Session::default();
+        s.update(&m, true, t);
+        assert!(s.readings.is_empty());
+        m.devices[0].percent = 38;
+        m.devices[0].charging = false;
+        s.update(&m, true, t + Duration::from_secs(1));
+        m.devices[0].charging = true;
+        m.devices[0].percent = -1;
+        m.devices[0].inventory_incomplete = true;
+        s.update(&m, true, t + Duration::from_secs(2));
+        assert!(!s.readings["sample"][0].charged);
+        m.devices[0].inventory_incomplete = false;
+        s.update(&m, false, t + Duration::from_secs(3));
+        assert_eq!(
+            s.view(t)["readings"]["sample"],
+            serde_json::json!([
+                {"start":38,"last":38,"charged":true}
+            ])
+        );
+    }
+
+    #[test]
+    fn game_check_and_warnings_use_only_the_live_cells_and_their_own_flags() {
+        use batteryhub::{Component, Device, alerts::Severity};
+        let cell = |name: &str, percent| Component {
+            name: name.to_owned(),
+            percent,
+            ..Default::default()
+        };
+        let mut d = Device {
+            percent: -1,
+            charging: true,
+            batteries: vec![
+                Component {
+                    charging: true,
+                    low_signal: true,
+                    ..cell("dock", 1)
+                },
+                Component {
+                    online: false,
+                    ..cell("left", 0)
+                },
+                cell("right", 12),
+                Component {
+                    status: "unknown".into(),
+                    ..cell("remote", 4)
+                },
+                Component {
+                    low_signal: true,
+                    ..cell("pack", 72)
+                },
+                Component {
+                    inferred_full: true,
+                    low_signal: true,
+                    ..cell("spare", 100)
+                },
+            ],
+            ..Default::default()
+        };
+        let levels = [15, 10, 5];
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([
+                {"index":0,"low":false,"hardwareLow":false},
+                {"index":2,"low":true,"hardwareLow":false},
+                {"index":4,"low":true,"hardwareLow":true},
+                {"index":5,"low":false,"hardwareLow":false}
+            ])
+        );
+        assert_eq!(d.low_severity(levels), Severity::Low);
+        assert_eq!(preflight(&d, [9, 6, 3])[1]["low"], false);
+        d.percent = 1;
+        for stale in [
+            Device {
+                inventory_incomplete: true,
+                ..d.clone()
+            },
+            Device {
+                cached_at: Some(2),
+                ..d.clone()
+            },
+            Device {
+                radio_silent: true,
+                ..d.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..d.clone()
+            },
+            Device {
+                replayed: true,
+                ..d.clone()
+            },
+            Device {
+                asleep: true,
+                ..d.clone()
+            },
+        ] {
+            assert_eq!(preflight(&stale, levels), serde_json::json!([]));
+            assert_eq!(stale.low_severity(levels), Severity::Normal);
+        }
+    }
+
+    #[test]
+    fn game_check_never_displays_a_cached_percentage_for_charge_only_or_uses_rank_as_a_threshold() {
+        let levels = [20, 10, 5];
+        let mut d = batteryhub::Device {
+            charging: true,
+            percent: -1,
+            ..Default::default()
+        };
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"chargeOnly":true}])
+        );
+        d.cached_at = Some(10);
+        d.charge_with_retained_level = true;
+        d.percent = 1;
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"chargeOnly":true}])
+        );
+        d.cached_at = None;
+        d.charging = false;
+        d.level = "High".into();
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"index":null,"low":false,"hardwareLow":false}])
+        );
+        d.level = "Low".into();
+        d.percent = 42;
+        assert_eq!(preflight(&d, levels)[0]["low"], true);
     }
 
     #[test]

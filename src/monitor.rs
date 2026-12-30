@@ -590,20 +590,7 @@ impl Settings {
 /// Any live, discharging cell with an independent low flag. Cached readings
 /// must not turn an old flag into a warning on wake.
 pub fn hardware_warning(d: &Device) -> bool {
-    if !d.live() {
-        return false;
-    }
-    if d.batteries.is_empty() {
-        d.low_signal && !d.charging && !d.full
-    } else {
-        d.batteries.iter().any(|c| {
-            c.reporting()
-                && (0..=100).contains(&c.percent)
-                && c.low_signal
-                && !c.charging
-                && !c.full
-        })
-    }
+    d.current_batteries().any(|reading| reading.hardware_low)
 }
 
 pub fn data_dir() -> PathBuf {
@@ -721,8 +708,8 @@ impl ScanGauges {
                         tracker.interrupt(&state.0);
                         if state.0.live() {
                             state.0.cached_at = Some(state.2);
-                            clear_deferred_telemetry(&mut state.0);
                         }
+                        clear_deferred_telemetry(&mut state.0);
                         state.0.poll_deferred = true;
                     }
                     d.clone_from(&state.0);
@@ -746,7 +733,7 @@ impl ScanGauges {
             };
             let waiting = initial::screen(d, old.as_ref(), pending, now);
             adjust_scan(tracker, d, now);
-            if d.live() || !waiting.is_empty() {
+            if d.live() || d.current_battery_report() || !waiting.is_empty() {
                 let measured = gauge_time(
                     d,
                     now,
@@ -881,7 +868,16 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
             d.via = via.into();
         }
         if let Some(&i) = seen.get(&d.key) {
-            let rank = |row: &Device| (!row.replayed, row.live(), row.connected, !row.asleep);
+            let rank = |row: &Device| {
+                (
+                    !row.replayed,
+                    row.current_battery_report(),
+                    row.live(),
+                    row.fresh_charge_only(),
+                    row.connected,
+                    !row.asleep,
+                )
+            };
             let prior = &out[i];
             // Arrival order is not observation order. Break ties only for
             // comparable endpoints, never across different rules or clocks.
@@ -893,7 +889,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
                 {
                     return false;
                 }
-                if d.live() {
+                if d.current_battery_report() {
                     return matches!((&prior.reception, &d.reception), (Some(a), Some(b))
                         if b.dominates(a));
                 }
@@ -903,7 +899,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
             if rank(&d) > rank(prior)
                 || (rank(&d) == rank(prior)
                     && (fresher()
-                        || (d.live()
+                        || (d.current_battery_report()
                             && !d.replayed
                             && same_route(&d, prior)
                             && d.battery_identity == prior.battery_identity
@@ -1009,11 +1005,14 @@ impl Cache {
                 }
             } else if !d.connected
                 || d.live()
+                || d.current_battery_report()
                 || self
                     .0
                     .get(&d.key)
                     .is_some_and(|(_, old)| crate::hid::distinct_identity(old, d))
             {
+                // A summary can exclude the only responding part. A previous
+                // aggregate must never overwrite or disconnect that live cell.
                 self.0.remove(&d.key);
             } else if let Some((time, old)) = self.0.get(&d.key) {
                 // Preserve the driver's link state. In particular, a Keychron
@@ -1025,7 +1024,8 @@ impl Cache {
                     && !d.asleep
                     && !d.replayed
                     && d.percent >= 0;
-                let charging = reported && d.charging || d.fresh_charge_only();
+                let charge_only = d.fresh_charge_only();
+                let charging = reported && d.charging || charge_only;
                 if !reported {
                     d.percent = old.percent;
                     d.level.clone_from(&old.level);
@@ -1033,6 +1033,7 @@ impl Cache {
                 }
                 clear_telemetry(d);
                 d.charging = charging;
+                d.charge_with_retained_level = charge_only;
             }
         }
         let present: HashSet<_> = out.iter().map(|d| d.key.as_str()).collect();
@@ -1091,6 +1092,7 @@ fn clear_deferred_telemetry(d: &mut Device) {
 }
 
 fn clear_telemetry(d: &mut Device) {
+    d.charge_with_retained_level = false;
     if !d.connected
         && let Some(r) = &mut d.reception
     {
@@ -1157,6 +1159,7 @@ impl LastReading {
     }
 
     fn restore(&self, d: &mut Device) {
+        d.charge_with_retained_level = self.time.is_some() && d.fresh_charge_only();
         d.percent = self.percent;
         d.level.clone_from(&self.level);
         d.cached_at = self.time;
@@ -1349,7 +1352,9 @@ impl Monitor {
     pub fn receive_power(&mut self, mut rows: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
         let known = Positions::new(&self.devices);
         rows.retain(|row| {
-            if !row.live() || Feed::of(&row.key) != Feed::Standard {
+            if (!row.current_battery_report() && !row.fresh_charge_only())
+                || Feed::of(&row.key) != Feed::Standard
+            {
                 return false;
             }
             if let Some(cutoff) = self.retired_at.get(&row.key)
@@ -1363,14 +1368,20 @@ impl Monitor {
                 .find(&self.devices, &row.key)
                 .map(|i| &self.devices[i])
             else {
-                return row.input_id.is_none()
+                return !row.fresh_charge_only()
+                    && row.input_id.is_none()
                     && row.library_id.is_some()
                     && row
                         .reception
                         .as_ref()
                         .is_some_and(|r| !r.samples.is_empty());
             };
-            if !old.live()
+            // A charge flag alone can update an established active route.
+            // Reconnection and pairing still require an actual gauge or scan.
+            if row.fresh_charge_only() && !old.live() && !old.fresh_charge_only() {
+                return false;
+            }
+            if !old.current_battery_report()
                 && let Some(new) = &row.reception
                 && !initial::confirms_low(row, self.initial_zeros.get(&row.key))
                 && old
@@ -1471,7 +1482,7 @@ impl Monitor {
             // Inventory workers can finish after the link was lost or forgotten.
             // A recent scan completion is not proof of a recent measurement.
             if feed == Feed::Standard
-                && d.live()
+                && d.current_battery_report()
                 && let Some(new) = &d.reception
                 && !new.samples.is_empty()
             {
@@ -1487,7 +1498,7 @@ impl Monitor {
                     return false;
                 }
                 if let Some(old) = old
-                    && !old.live()
+                    && !old.current_battery_report()
                     && same_route(old, d)
                     && !initial::confirms_low(d, self.initial_zeros.get(&d.key))
                     && old
@@ -1515,7 +1526,7 @@ impl Monitor {
                 // A fresh duplicate is not another sample, but a deferral
                 // in the same batch cannot demote it either.
                 if !d.replayed
-                    && old.live()
+                    && old.current_battery_report()
                     && d.reception
                         .as_ref()
                         .is_some_and(|new| new.samples.iter().any(|s| s.at == now))
@@ -1564,14 +1575,17 @@ impl Monitor {
                 && !observed.contains(old.key.as_str())
             {
                 replayed.insert(old.key.clone());
-                if old.live()
-                    && let Some(last) = self.last.get(&old.key)
-                {
+                if old.live() || old.current_battery_report() || old.fresh_charge_only() {
                     // This query supplied no gauge. Do not use the unobserved
                     // interval to estimate charge rate or invent an unplug.
                     self.history.interrupt_charge_rate(&old.key);
                     self.charge.interrupt(old);
-                    last.restore(old);
+                    if let Some(last) = self.last.get(&old.key) {
+                        last.restore(old);
+                    } else {
+                        old.percent = -1;
+                        old.level.clear();
+                    }
                     old.poll_deferred = true;
                     clear_deferred_telemetry(old);
                 }
@@ -1602,17 +1616,17 @@ impl Monitor {
         for d in &mut input {
             // Join complementary packets before removing their stale halves.
             if feed == Feed::Standard
-                && d.live()
+                && d.current_battery_report()
                 && let Some(&cutoff) = self.retired_at.get(&d.key)
             {
                 d.discard_retired_parts(cutoff);
             }
             // A worker failure may leave only the aggregate and reception
             // clocks. A new sibling does not remeasure the other cells.
-            if d.live()
+            if d.current_battery_report()
                 && d.batteries.len() > 1
                 && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
-                && !old.live()
+                && !old.current_battery_report()
                 && same_route(old, d)
             {
                 for previous in old.reception.iter().chain(self.interrupted.get(&d.key)) {
@@ -1661,6 +1675,7 @@ impl Monitor {
             if !waiting.is_empty() {
                 self.initial_zeros.insert(d.key.clone(), waiting);
                 if !d.live()
+                    && !d.current_battery_report()
                     && let Some(last) = self.last.get(&d.key)
                     && last.time.is_some_and(|t| t <= now)
                 {
@@ -1730,6 +1745,7 @@ impl Monitor {
             }
             if feed == Feed::Standard
                 && !current.live()
+                && !current.current_battery_report()
                 && let Some(r) = old.reception.as_ref().filter(|r| !r.samples.is_empty())
                 && self
                     .interrupted
@@ -1931,7 +1947,9 @@ impl Monitor {
                     && !d.charging
                     && !d.discharge_unconfirmed()
                     && d.percent > levels[0]
-                    && !hardware_warning(d)
+                    && !d.inferred_full
+                    && d.reported_full() != Some(true)
+                    && d.low_severity(levels) == Severity::Normal
                     && low_alerts
                     && self
                         .warned
@@ -2309,21 +2327,7 @@ impl Monitor {
     }
 
     pub fn low_reading(&self, d: &Device) -> bool {
-        let limits = self.settings.display_levels(&d.key);
-        let low = if d.batteries.is_empty() {
-            !d.charging
-                && !d.full
-                && Severity::measured(&d.level, d.percent, limits, d.low_signal) != Severity::Normal
-        } else {
-            d.batteries.iter().any(|part| {
-                part.reporting()
-                    && !part.charging
-                    && !part.full
-                    && Severity::measured(&part.level, part.percent, limits, part.low_signal)
-                        != Severity::Normal
-            })
-        };
-        d.live() && low
+        d.low_severity(self.settings.display_levels(&d.key)) != Severity::Normal
     }
     pub fn status(&self) -> serde_json::Value {
         let devices: Vec<_> = self

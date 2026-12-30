@@ -329,21 +329,29 @@ fn cached_setup(path: &Path, size: usize, expected: &[u8; 32]) -> Option<Vec<u8>
 /// Stage beside the destination so a partial write cannot replace good data.
 // A scanner can briefly open a freshly written file without FILE_SHARE_DELETE.
 // Retry only the atomic rename, never download or re-run an installation here.
+fn rename_delays() -> impl Iterator<Item = Duration> {
+    [15, 30, 60, 120, 240, 400]
+        .into_iter()
+        .map(Duration::from_millis)
+}
+fn busy(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
 fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
-    let mut delays = [15, 30, 60, 120, 240, 400].into_iter();
+    let mut delays = rename_delays();
     loop {
         match fs::rename(from, to) {
-            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
-                let Some(ms) = delays.next() else {
+            Err(e) if busy(&e) => {
+                let Some(delay) = delays.next() else {
                     return Err(e);
                 };
-                std::thread::sleep(Duration::from_millis(ms));
+                std::thread::sleep(delay);
             }
             other => return other,
         }
     }
 }
-fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn stage_replacement(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = path.parent().ok_or("无效的更新目录。")?;
     fs::create_dir_all(dir).map_err(io_error)?;
     let now = SystemTime::now()
@@ -359,7 +367,15 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(io_error)?;
     let written = f.write_all(bytes).and_then(|_| f.sync_all());
     drop(f);
-    if let Err(e) = written.and_then(|_| rename_retry(&temp, path)) {
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(io_error(e));
+    }
+    Ok(temp)
+}
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temp = stage_replacement(path, bytes)?;
+    if let Err(e) = rename_retry(&temp, path) {
         let _ = fs::remove_file(&temp);
         return Err(io_error(e));
     }

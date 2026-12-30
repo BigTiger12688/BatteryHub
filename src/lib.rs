@@ -132,6 +132,11 @@ pub struct Device {
     /// an observation time. Never infer freshness from the enumeration time.
     #[serde(skip)]
     pub cached_property: bool,
+    /// The latest report confirmed charging independently of a level
+    /// reattached from history. Never infer this from a cached row or
+    /// persist it across a restart.
+    #[serde(skip)]
+    pub charge_with_retained_level: bool,
     /// The scheduler returned an earlier poll, not another device response.
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
@@ -217,6 +222,7 @@ impl Default for Device {
             bluetooth_sources: None,
             cached_at: None,
             cached_property: false,
+            charge_with_retained_level: false,
             replayed: false,
             recheck_at: None,
             poll_deferred: false,
@@ -423,8 +429,9 @@ impl Device {
     /// A current charging signal with no numeric gauge. This is sufficient
     /// for status UI, never for a percentage, threshold or full-charge claim.
     pub fn fresh_charge_only(&self) -> bool {
-        self.percent == -1
-            && self.charging
+        self.charging
+            && !self.full
+            && !self.inferred_full
             && self.connected
             && !self.asleep
             && !self.radio_silent
@@ -432,23 +439,55 @@ impl Device {
             && !self.replayed
             && !self.poll_deferred
             && !self.cached_property
-            && self.cached_at.is_none()
+            && !self.inventory_incomplete
             && self.batteries.is_empty()
+            && match self.cached_at {
+                None => self.percent == -1,
+                Some(_) => self.charge_with_retained_level && (0..=100).contains(&self.percent),
+            }
     }
 
-    pub fn live(&self) -> bool {
+    fn live_source(&self) -> bool {
         self.connected
             && !self.radio_silent
             && !self.no_response
             && !self.cached_property
             && !self.asleep
             && self.cached_at.is_none()
-            && (0..=100).contains(&self.percent)
+    }
+
+    pub fn live(&self) -> bool {
+        self.live_source() && (0..=100).contains(&self.percent)
+    }
+
+    /// Evidence for an alert or a conditional surface can come from a
+    /// component even when the summary policy has no parent percentage.
+    /// A scheduling placeholder cannot supply that evidence.
+    pub fn current_battery_report(&self) -> bool {
+        self.live_source()
+            && !self.poll_deferred
+            && !self.inventory_incomplete
+            && !self.replayed
+            && if self.batteries.is_empty() {
+                (0..=100).contains(&self.percent)
+            } else {
+                self.batteries.iter().any(Component::reporting)
+            }
+    }
+
+    // Windows.Gaming.Input defines a ratio, not a physical pack size.
+    // Older snapshots may contain both capacity fields for these readings.
+    fn relative_capacity(&self) -> bool {
+        let id = self
+            .library_id
+            .as_deref()
+            .or_else(|| self.key.split_once(':').map(|(id, _)| id));
+        id.is_some() && id == hid::system::provider_id("gamingInput")
     }
 
     /// Reported full charge capacity relative to design, not an estimate from discharge speed.
     pub fn health(&self) -> Option<u32> {
-        (self.design_mwh > 0 && self.full_mwh > 0).then(|| {
+        (self.design_mwh > 0 && self.full_mwh > 0 && !self.relative_capacity()).then(|| {
             let design = u64::from(self.design_mwh);
             ((u64::from(self.full_mwh) * 100) / design).min(150) as u32
         })

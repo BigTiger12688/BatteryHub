@@ -238,14 +238,16 @@ pub(super) fn merge(supplied: Details, files: Files) -> Details {
     result
 }
 
-fn read_one(path: &Path) -> Option<Local> {
+fn read_one(path: &Path) -> std::io::Result<Option<Local>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
+    fs::File::open(path)?
         .take(MAX_IMPORT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let raw = std::str::from_utf8(&bytes).ok()?;
+        .read_to_end(&mut bytes)?;
+    Ok(decode_local(path, &bytes))
+}
+
+fn decode_local(path: &Path, bytes: &[u8]) -> Option<Local> {
+    let raw = std::str::from_utf8(bytes).ok()?;
     let file = native::read_input(&json!({"json":raw})).ok()?;
     let id = file["id"].as_str().or_else(|| file["product"].as_str())?;
     if path.file_name()?.to_str()? != filename(id).ok()? {
@@ -258,58 +260,126 @@ fn directory() -> PathBuf {
     crate::monitor::data_dir().join(DIRECTORY)
 }
 
-fn read_files(dir: &Path) -> Result<Files> {
-    let mut files = Files::new();
-    let entries = match fs::read_dir(dir) {
+type Mark = (u64, SystemTime);
+type Stamp = BTreeMap<String, Mark>;
+
+struct LocalIndex {
+    marks: Stamp,
+    retry: BTreeSet<String>,
+}
+
+static LOADED: Mutex<LocalIndex> = Mutex::new(LocalIndex {
+    marks: Stamp::new(),
+    retry: BTreeSet::new(),
+});
+
+fn mark(meta: fs::Metadata) -> std::io::Result<Mark> {
+    Ok((meta.len(), meta.modified()?))
+}
+
+fn current_mark(path: &Path) -> std::io::Result<Option<Mark>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => mark(meta).map(Some),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+// The timestamp of the directory misses in-place writes, and also changes
+// when a text editor creates temporary files. Index personal profiles only.
+// Windows supplies the file information in the directory enumeration itself.
+fn stamp() -> std::io::Result<Stamp> {
+    let mut files = Stamp::new();
+    let entries = match fs::read_dir(directory()) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(files),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(e),
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "json")
-            && entry.file_type().is_ok_and(|t| t.is_file())
-            && let Some(local) = read_one(&path)
-        {
-            files.insert(local.file.id.clone(), Arc::new(local));
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        let id = stem.replace('-', ":");
+        if stem.len() == 9 && filename(&id).is_ok() && entry.file_type()?.is_file() {
+            files.insert(id, mark(entry.metadata()?)?);
         }
     }
     Ok(files)
 }
 
-type Stamp = Option<SystemTime>;
-static LOADED: Mutex<Stamp> = Mutex::new(None);
-
-fn stamp() -> Result<Stamp> {
-    match fs::metadata(directory()) {
-        Ok(m) => m.modified().map(Some).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-// Also used by long-lived CLI clients. Making a directory entry visible is
-// the commit point, so no client needs to read files on every HID poll.
+// Called on catalog operations, never on the polling path. A sharing
+// violation or an incomplete in-place edit cannot silently remove a route.
 pub(crate) fn refresh_local() -> Result<()> {
     let mut loaded = LOADED.lock().map_err(|_| STALE)?;
-    let before = stamp()?;
-    if *loaded == before {
+    let marks = stamp().map_err(|e| e.to_string())?;
+    if loaded.marks == marks && loaded.retry.is_empty() {
         return Ok(());
     }
-    let files = read_files(&directory())?;
-    with_state(|state| {
-        locked(|lib| {
-            let _commit = native::COMMIT.lock().map_err(|_| STALE)?;
-            if stamp()? != before {
-                return Err(STALE.into());
+    let mut files = locked(|lib| Ok(lib.details.locals()))?;
+    let size = files.len();
+    files.retain(|id, _| marks.contains_key(id));
+    let mut changed = files.len() != size;
+    let mut retry = BTreeSet::new();
+    let dir = directory();
+    for (id, mark) in &marks {
+        if loaded.marks.get(id) == Some(mark) && !loaded.retry.contains(id) {
+            continue;
+        }
+        match read_one(&dir.join(filename(id)?)) {
+            Ok(Some(local)) => {
+                if files
+                    .get(id)
+                    .is_none_or(|old| old.override_key != local.override_key)
+                {
+                    files.insert(id.clone(), Arc::new(local));
+                    changed = true;
+                }
             }
-            let details = merge(lib.details.supplied(), files);
-            let records = rebind_records(state, &details)?;
-            lib.publish(state, records, details);
-            *loaded = before;
-            Ok(())
-        })
-    })
+            Ok(None) if !files.contains_key(id) => (),
+            _ => {
+                retry.insert(id.clone());
+            }
+        }
+    }
+    if changed {
+        with_state(|state| {
+            locked(|lib| {
+                let _commit = native::COMMIT.lock().map_err(|_| STALE)?;
+                if stamp().map_err(|e| e.to_string())? != marks {
+                    return Err(STALE.into());
+                }
+                let details = merge(lib.details.supplied(), files);
+                let records = rebind_records(state, &details)?;
+                lib.publish(state, records, details);
+                Ok(())
+            })
+        })?;
+    }
+    *loaded = LocalIndex { marks, retry };
+    Ok(())
+}
+
+// A direct export or edit can be the first operation after an external
+// replacement. Check just that file on the common, unchanged path.
+pub(in crate::hid::custom) fn refresh_target(id: &str) -> Result<()> {
+    let Ok(name) = filename(id) else {
+        return Ok(());
+    };
+    let loaded = LOADED.lock().map_err(|_| STALE)?;
+    if !loaded.retry.contains(id)
+        && current_mark(&directory().join(name)).is_ok_and(|m| loaded.marks.get(id).copied() == m)
+    {
+        return Ok(());
+    }
+    drop(loaded);
+    refresh_local()?;
+    if LOADED.lock().map_err(|_| STALE)?.retry.contains(id) {
+        return Err(STALE.into());
+    }
+    Ok(())
 }
 
 pub(in crate::hid::custom) fn preview(id: &str, input: &Value, version: u64) -> Result<Value> {
@@ -369,38 +439,37 @@ pub(in crate::hid::custom) fn change(action: &str, id: &str, data: &Value) -> Re
                 return Err(STALE.into());
             }
             let _writer = writer()?;
-            if stamp()? != *loaded {
+            if stamp().map_err(|e| e.to_string())? != loaded.marks || loaded.retry.contains(id) {
                 return Err(STALE.into());
             }
             let supplied = lib.details.supplied();
             let mut files = lib.details.locals();
+            if addition.is_some()
+                && lib.details.snapshot.configs.contains_key(id) != (data["replaceRoute"] == true)
+            {
+                return Err(STALE.into());
+            }
             let path = directory().join(&name);
+            // Check the file's content for both replacement and restore. A
+            // concurrent editor can keep the same length and timestamp.
+            let old = files.get(id);
+            if path.try_exists().map_err(|e| e.to_string())? {
+                let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+                if !metadata.is_file() || metadata.len() > MAX_IMPORT as u64 {
+                    return Err(STALE.into());
+                }
+                match (old, read_one(&path).map_err(|e| e.to_string())?) {
+                    (Some(saved), Some(disk)) if saved.override_key == disk.override_key => (),
+                    (None, None) if addition.is_some() => {
+                        fs::copy(&path, path.with_extension(format!("{}.bad", new_id())))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    _ => return Err(STALE.into()),
+                }
+            } else if old.is_some() {
+                return Err(STALE.into());
+            }
             let save = if let Some(local) = addition {
-                let current = &lib.details.snapshot;
-                let replacing = data["replaceRoute"] == true;
-                if current.configs.contains_key(id) != replacing {
-                    return Err(STALE.into());
-                }
-                // A second process may have replaced a file since preview.
-                // An unreadable or unrelated file must never be overwritten.
-                let old = files.get(id);
-                if path.try_exists().map_err(|e| e.to_string())? {
-                    let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-                    if !metadata.is_file() || metadata.len() > MAX_IMPORT as u64 {
-                        return Err(STALE.into());
-                    }
-                    match (old, read_one(&path)) {
-                        (Some(saved), Some(disk)) if saved.override_key == disk.override_key => (),
-                        (None, None) => {
-                            fs::copy(&path, path.with_extension(format!("{}.bad", new_id())))
-                                .map_err(|e| e.to_string())?;
-                            *loaded = stamp()?;
-                        }
-                        _ => return Err(STALE.into()),
-                    }
-                } else if old.is_some() {
-                    return Err(STALE.into());
-                }
                 let bytes = local.bytes()?;
                 files.insert(id.into(), local);
                 Some(bytes)
@@ -414,27 +483,27 @@ pub(in crate::hid::custom) fn change(action: &str, id: &str, data: &Value) -> Re
             // route or update the personal records, cache or displayed revision.
             let details = merge(supplied, files);
             let records = rebind_records(state, &details)?;
-            let write = || -> Result<()> {
-                if let Some(bytes) = save {
-                    fs::create_dir_all(directory()).map_err(|e| e.to_string())?;
-                    let key = details.snapshot.override_key(id);
-                    if key == lib.details.snapshot.override_key(id) {
-                        return Err(STALE.into());
-                    }
-                    native::forget_inactive(key)?;
-                    atomic_write(&format!("{DIRECTORY}/{name}"), &bytes)?;
-                } else {
-                    // Keep a recoverable copy separate from the active files.
-                    fs::rename(&path, path.with_extension("inactive"))
-                        .map_err(|e| e.to_string())?;
+            if let Some(bytes) = save {
+                fs::create_dir_all(directory()).map_err(|e| e.to_string())?;
+                let key = details.snapshot.override_key(id);
+                if key == lib.details.snapshot.override_key(id) {
+                    return Err(STALE.into());
                 }
-                Ok(())
-            };
-            let outcome = write();
-            // Even a failed first write can create the directory or remove a
-            // temp file. Do not lock the user out of retrying the same preview.
-            *loaded = stamp().ok().flatten();
-            outcome?;
+                native::forget_inactive(key)?;
+                atomic_write(&format!("{DIRECTORY}/{name}"), &bytes)?;
+            } else {
+                // Keep a recoverable copy separate from the active files.
+                fs::rename(&path, path.with_extension("inactive")).map_err(|e| e.to_string())?;
+            }
+            // Only acknowledge our own change. Another writer may have
+            // touched a different profile during the commit.
+            if action != "ruleInstall" {
+                loaded.marks.remove(id);
+            } else if let Ok(Some(now)) = current_mark(&path) {
+                loaded.marks.insert(id.into(), now);
+            } else {
+                loaded.retry.insert(id.into());
+            }
             lib.publish(state, records, details);
             Ok(())
         })

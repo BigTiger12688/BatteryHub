@@ -81,6 +81,39 @@ fn conditional_islands_ignore_old_values_and_prefer_an_eligible_battery() {
 }
 
 #[test]
+fn conditional_island_uses_an_available_part_without_inventing_a_parent_level() {
+    let mut m = Monitor::default();
+    m.settings.island.visibility = "low".into();
+    m.devices = vec![Device {
+        batteries: vec![
+            Component {
+                name: "A".into(),
+                online: false,
+                percent: 0,
+                ..Default::default()
+            },
+            Component {
+                name: "B".into(),
+                percent: 12,
+                ..Default::default()
+            },
+        ],
+        ..sample("group", -1)
+    }];
+    let c = Content::capture(&m, "en");
+    assert!(!c.transient());
+    assert_eq!(c.rows[0].value, "12%");
+    assert_eq!(m.devices[0].percent, -1);
+    m.devices[0].batteries[1].charging = true;
+    assert!(Content::capture(&m, "en").transient());
+    m.settings.island.visibility = "charging".into();
+    assert!(!Content::capture(&m, "en").transient());
+    m.devices[0].poll_deferred = true;
+    m.devices[0].percent = 12;
+    assert!(Content::capture(&m, "en").transient());
+}
+
+#[test]
 fn conditional_island_never_combines_different_cell_values_and_charge_flags() {
     let mut m = Monitor::default();
     m.devices = vec![Device {
@@ -108,6 +141,21 @@ fn conditional_island_never_combines_different_cell_values_and_charge_flags() {
     let c = Content::capture(&m, "en");
     assert!(!c.transient());
     assert!(!c.rows[0].charging && c.rows[0].value == "8%" && c.rows[0].subtitle.contains("Right"));
+    // A named level's sorting weight may be less than a measured
+    // percentage. Do not let a mild warning conceal an emergency.
+    m.devices[0].batteries[1].percent = 4;
+    m.devices[0].batteries.push(Component {
+        name: "Case".into(),
+        level: "Low".into(),
+        percent: 1,
+        ..Default::default()
+    });
+    let c = Content::capture(&m, "en");
+    assert!(
+        c.rows[0].severity == Severity::Emergency
+            && c.rows[0].value == "4%"
+            && c.rows[0].subtitle.contains("Right")
+    );
     m.devices[0].cached_at = Some(22);
     assert!(Content::capture(&m, "en").transient());
 }
@@ -281,6 +329,8 @@ fn every_edge_expands_in_bounds_and_all_rows_are_reachable_on_small_work_areas()
                         r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h,
                         "{r:?} {g:?}"
                     );
+                    assert!(g.panel.contains(r.x, r.y));
+                    assert!(g.panel.contains(r.x + r.w - 1, r.y + r.h - 1));
                     assert!(r.contains(g.compact.x, g.compact.y));
                     assert!(
                         r.contains(g.compact.x + g.compact.w - 1, g.compact.y + g.compact.h - 1)
@@ -663,6 +713,346 @@ fn island_respects_selection_and_independent_switches() {
             .changes_from(&baseline)
             .is_empty()
     );
+}
+
+#[test]
+fn expanded_list_reserves_space_for_a_live_cell_after_three_absent_slots() {
+    let mut d = sample("multi", -1);
+    d.batteries = (1..=4)
+        .map(|idx| Component {
+            name: format!("Slot {idx}"),
+            percent: 36,
+            online: idx == 4,
+            ..Default::default()
+        })
+        .collect();
+    let row = Row::capture(&d, &Settings::default(), "en");
+    assert!(row.subtitle.starts_with("Slot 4 36%"));
+    assert!(row.subtitle.ends_with("+1"));
+    assert!(row.value.is_empty() && row.gauge.is_none());
+}
+
+#[test]
+fn partial_reports_keep_their_own_labels_after_a_cached_aggregate() {
+    let mut m = Monitor::default();
+    let key = "custom:buds";
+    let report = |name: &str, n: i32, aggregate| Device {
+        kind: "headset".into(),
+        battery_summary: batteryhub::BatterySummary::Buds,
+        batteries: vec![Component {
+            name: name.into(),
+            percent: n,
+            ..Default::default()
+        }],
+        grace_sec: 120,
+        ..sample(key, aggregate)
+    };
+    let feed = batteryhub::monitor::Feed::of(key);
+    m.receive(feed, vec![report("Left", 72, 72)], 100);
+    m.receive(feed, vec![report("Case", 7, -1)], 106);
+    for &(locale, _) in batteryhub::localize::builtin_languages() {
+        m.settings.island.visibility = "always".into();
+        let shown = Content::capture(&m, locale);
+        assert_eq!(shown.featured, None);
+        let row = &shown.rows[0];
+        assert!(row.value.is_empty() && row.gauge.is_none());
+        assert!(row.parts && row.subtitle.contains("7%"), "{locale} {row:?}");
+        assert!(
+            row.subtitle
+                .contains(component_name(locale, "headset", "Case"))
+        );
+        m.settings.island.visibility = "low".into();
+        let c = Content::capture(&m, locale);
+        assert!(!c.transient());
+        assert_eq!(c.rows[c.featured.unwrap()].value, "7%");
+    }
+}
+
+#[test]
+fn component_transitions_continue_when_the_summary_excludes_the_only_reporting_cell() {
+    let mut m = Monitor::default();
+    m.devices = vec![Device {
+        kind: "headset".into(),
+        battery_summary: batteryhub::BatterySummary::Buds,
+        batteries: vec![
+            Component {
+                name: "Left".into(),
+                online: false,
+                percent: -1,
+                ..Default::default()
+            },
+            Component {
+                name: "Case".into(),
+                percent: 48,
+                ..Default::default()
+            },
+        ],
+        ..sample("headset", -1)
+    }];
+    let old = Content::capture(&m, "en");
+    m.devices[0].batteries[1].charging = true;
+    let mut charging = Content::capture(&m, "en");
+    let changes = charging.changes_from(&old);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0.subtitle, "Charging");
+    assert_eq!(changes[0].0.value, "48%");
+    assert!(changes[0].0.name.contains("Case"));
+    assert_eq!(m.devices[0].percent, -1);
+    m.devices[0].cached_at = Some(55);
+    m.devices[0].batteries[1].charging = false;
+    let mut gap = Content::capture(&m, "en");
+    assert!(gap.changes_from(&charging).is_empty());
+    m.devices[0].cached_at = None;
+    let mut stopped = Content::capture(&m, "en");
+    assert_eq!(stopped.changes_from(&gap)[0].0.subtitle, "Charging stopped");
+}
+
+#[test]
+fn mixed_cells_keep_only_confirmed_transitions_across_receiver_gaps() {
+    let mut m = Monitor::default();
+    let pair = Device {
+        batteries: vec![
+            Component {
+                name: "A".into(),
+                percent: 39,
+                charging: true,
+                ..Default::default()
+            },
+            Component {
+                name: "B".into(),
+                percent: 67,
+                ..Default::default()
+            },
+        ],
+        ..sample("pair", 39)
+    };
+    m.devices = vec![pair.clone()];
+    let mut last = Content::capture(&m, "en");
+    for gap in [
+        Device {
+            poll_deferred: true,
+            ..pair.clone()
+        },
+        Device {
+            inventory_incomplete: true,
+            connected: false,
+            ..sample("pair", -1)
+        },
+        Device {
+            replayed: true,
+            ..pair.clone()
+        },
+        Device {
+            cached_at: Some(45),
+            ..sample("pair", 39)
+        },
+    ] {
+        m.devices[0] = gap;
+        let mut next = Content::capture(&m, "en");
+        assert!(next.changes_from(&last).is_empty());
+        last = next;
+    }
+    m.devices[0] = pair.clone();
+    m.devices[0].batteries.reverse();
+    m.devices[0].batteries[0].status = "sleeping".into();
+    m.devices[0].batteries[1].charging = false;
+    m.devices[0].batteries[1].percent = 52;
+    let mut live = Content::capture(&m, "en");
+    let changes = live.changes_from(&last);
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].0.subtitle, "Charging stopped");
+    assert_eq!(changes[0].0.gauge, Some(52));
+    assert_eq!(changes[1].0.subtitle, "Asleep");
+    assert!(changes[1].0.gauge.is_none());
+    assert!(changes.iter().all(|p| p.refreshed(&last).is_none()));
+    assert!(Content::capture(&m, "en").changes_from(&live).is_empty());
+    m.devices[0].connected = false;
+    let mut unplugged = Content::capture(&m, "en");
+    assert_eq!(unplugged.changes_from(&live).len(), 1);
+    m.devices[0] = pair;
+    let resumed = Content::capture(&m, "en").changes_from(&unplugged);
+    assert_eq!(resumed.len(), 1);
+    assert_eq!(resumed[0].0.name, "pair");
+}
+
+#[test]
+fn component_visibility_requires_a_matching_cell_and_preserves_known_status() {
+    let mut m = Monitor::default();
+    m.devices = vec![Device {
+        batteries: vec![
+            Component {
+                name: "A".into(),
+                percent: 6,
+                charging: true,
+                ..Default::default()
+            },
+            Component {
+                name: "B".into(),
+                percent: 67,
+                ..Default::default()
+            },
+            Component {
+                name: "C".into(),
+                percent: 0,
+                online: false,
+                status: "error".into(),
+                ..Default::default()
+            },
+        ],
+        ..sample("pair", 6)
+    }];
+    m.settings.island.visibility = "low".into();
+    assert!(!m.low_reading(&m.devices[0]));
+    let c = Content::capture(&m, "en");
+    assert!(c.transient(), "only the charging cell is below threshold");
+    assert!(c.rows[0].subtitle.contains("C Device error"));
+    m.devices[0].batteries[2].status = "unknown".into();
+    m.devices[0].batteries[0].full = true;
+    m.devices[0].charging = true;
+    m.settings.island.visibility = "charging".into();
+    let c = Content::capture(&m, "en");
+    assert!(
+        c.transient(),
+        "a full cell and idle cell cannot prove charging"
+    );
+    assert!(c.rows[0].subtitle.contains("C Unknown"));
+    assert!(c.rows[0].live);
+    m.devices[0].batteries[1].charging = true;
+    let c = Content::capture(&m, "en");
+    assert!(!c.transient());
+    assert_eq!(c.rows[0].gauge, Some(67));
+}
+
+#[test]
+fn disabling_full_notifications_drops_active_and_queued_full_pulses() {
+    for inferred in [false, true] {
+        let mut m = Monitor::default();
+        m.settings.full = true;
+        m.devices = vec![sample("a", 98)];
+        let old = Content::capture(&m, "en");
+        m.devices[0] = Device {
+            full: !inferred,
+            inferred_full: inferred,
+            ..sample("a", 100)
+        };
+        let mut full = Content::capture(&m, "en");
+        let changes = full.changes_from(&old);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].refreshed(&full).is_some());
+        m.settings.full = false;
+        let mut muted = Content::capture(&m, "en");
+        assert!(muted.changes_from(&full).is_empty());
+        assert!(changes[0].refreshed(&muted).is_none());
+    }
+}
+
+#[test]
+fn independent_charge_can_reveal_a_charging_island_without_a_fabricated_gauge() {
+    for ttl in [0, 180] {
+        let mut m = Monitor::default();
+        m.settings.island.visibility = "charging".into();
+        let state = |percent, charging| Device {
+            charging,
+            grace_sec: ttl,
+            ..sample("link", percent)
+        };
+        m.accept(vec![state(47, false)], 100);
+        let old = Content::capture(&m, "en");
+        m.accept(vec![state(-1, true)], 105);
+        for &(locale, _) in batteryhub::localize::builtin_languages() {
+            let now = Content::capture(&m, locale);
+            assert!(!now.transient(), "{locale}, ttl={ttl}");
+            let charged = &now.rows[now.featured.unwrap()];
+            assert!(charged.charging && charged.gauge.is_none());
+            assert!(charged.value.is_empty());
+            assert_eq!(charged.compact_value(), charged.subtitle);
+            assert_eq!(charged.subtitle, translate(locale, "充电中", "Charging"));
+            assert_eq!(charged.severity, Severity::Normal);
+        }
+        let mut now = Content::capture(&m, "en");
+        let changes = now.changes_from(&old);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].0.value.is_empty() && changes[0].0.gauge.is_none());
+        assert!(changes[0].0.charging);
+        m.accept(vec![state(48, true)], 110);
+        let mut measured = Content::capture(&m, "en");
+        assert!(measured.changes_from(&now).is_empty());
+        assert_eq!(measured.rows[0].value, "48%");
+    }
+}
+
+#[test]
+fn independent_charge_does_not_win_lowest_or_survive_a_deferral() {
+    let mut m = Monitor::default();
+    let signal = Device {
+        charging: true,
+        ..sample("charge", -1)
+    };
+    let power = sample("meter", 67);
+    m.accept(vec![signal.clone(), power.clone()], 200);
+    let current = Content::capture(&m, "en");
+    assert_eq!(current.rows[current.featured.unwrap()].key, power.key);
+    m.settings.island.visibility = "charging".into();
+    let on = Content::capture(&m, "en");
+    assert_eq!(on.rows[on.featured.unwrap()].key, signal.key);
+    m.accept(
+        vec![
+            Device {
+                replayed: true,
+                poll_deferred: true,
+                ..signal.clone()
+            },
+            power.clone(),
+        ],
+        202,
+    );
+    assert!(Content::capture(&m, "en").transient());
+    for stale in [
+        Device {
+            cached_at: Some(45),
+            percent: 50,
+            ..signal.clone()
+        },
+        Device {
+            replayed: true,
+            ..signal.clone()
+        },
+        Device {
+            cached_property: true,
+            ..signal.clone()
+        },
+        Device {
+            inventory_incomplete: true,
+            ..signal.clone()
+        },
+        Device {
+            full: true,
+            ..signal.clone()
+        },
+        Device {
+            inferred_full: true,
+            ..signal.clone()
+        },
+        Device {
+            no_response: true,
+            ..signal.clone()
+        },
+        Device {
+            radio_silent: true,
+            ..signal.clone()
+        },
+        Device {
+            connected: false,
+            ..signal.clone()
+        },
+        Device {
+            asleep: true,
+            ..signal
+        },
+    ] {
+        m.devices = vec![stale];
+        assert!(Content::capture(&m, "en").transient());
+    }
 }
 
 #[test]

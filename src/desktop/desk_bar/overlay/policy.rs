@@ -11,14 +11,25 @@ pub(super) enum Action {
     Retry,
 }
 
+#[derive(Clone, Copy)]
+enum Release {
+    Pending(Instant),
+    Tapped,
+    Held,
+}
+
+#[derive(Clone, Copy)]
+struct Peek {
+    end: Instant,
+    release: Release,
+}
+
 #[derive(Default)]
 pub(super) struct Policy {
     manual: Option<(bool, Instant)>,
-    // Start and expiry belong to one key press. A concurrent settings
-    // change must not reclassify a tap as a hold or underflow an Instant.
-    peek: Option<(Instant, Instant)>,
+    // Both deadlines belong to the originating key press.
+    peek: Option<Peek>,
     sample_edge: Option<Severity>,
-    held: bool,
     pub suppressed: bool,
 }
 
@@ -41,8 +52,7 @@ impl Policy {
             || old.edge_backend != next.edge_backend
             || (next.backend == "gamebar" && self.sample_edge.is_none())
         {
-            self.manual = None;
-            self.sample_edge = None;
+            self.end_trial();
         }
     }
 
@@ -52,15 +62,30 @@ impl Policy {
     }
 
     pub fn key(&mut self, c: &GameOverlay, now: Instant) {
-        if self.manual.take().is_some() {
-            return;
+        // A queued hotkey may precede the next WM_TIMER / desktop tick.
+        self.expire(now);
+        if self.testing() {
+            let strip = self.testing_strip();
+            self.end_trial();
+            // During interactive placement the HUD key cancels placement.
+            // A strip trial has no claim on the HUD toggle.
+            if !strip {
+                return;
+            }
         }
         if c.mode == "always" {
             self.suppressed = !self.suppressed;
         } else if self.peek.take().is_none() {
-            self.held = false;
-            self.peek = Some((now, now + Duration::from_secs(c.seconds.into())));
+            self.peek = Some(Peek {
+                release: Release::Pending(now + Duration::from_millis(350)),
+                end: now + Duration::from_secs(c.seconds.into()),
+            });
         }
+    }
+
+    fn end_trial(&mut self) {
+        self.manual = None;
+        self.sample_edge = None;
     }
 
     pub fn request(&mut self, action: Action, now: Instant) {
@@ -78,7 +103,7 @@ impl Policy {
                 ));
                 self.peek = None;
             }
-            Action::Cancel => self.manual = None,
+            Action::Cancel => self.end_trial(),
             Action::Retry => {}
         }
     }
@@ -86,10 +111,10 @@ impl Policy {
     pub fn expire(&mut self, now: Instant) -> bool {
         let mut changed = false;
         if self.manual.is_some_and(|(_, end)| end <= now) {
-            self.manual = None;
+            self.end_trial();
             changed = true;
         }
-        if self.peek.is_some_and(|(_, end)| end <= now) {
+        if self.peek.is_some_and(|peek| peek.end <= now) {
             self.peek = None;
             changed = true;
         }
@@ -99,32 +124,51 @@ impl Policy {
     pub fn deadline_ms(&self, now: Instant) -> u32 {
         self.manual
             .map(|(_, end)| end)
-            .or(self.peek.map(|(_, end)| end))
+            .or(self.peek.map(|peek| peek.end))
             .map_or(u32::MAX, |end| {
                 end.saturating_duration_since(now).as_millis().max(1) as u32
             })
     }
 
-    // A tap peeks for the configured time. A deliberate hold can be released
-    // early. Only check the registered key while the peek is visible.
+    // A tap expires by deadline. Once released, an unrelated key state
+    // must not turn that completed tap into a new hold.
     pub fn poll_release(&mut self, now: Instant, down: impl FnOnce() -> bool) -> bool {
-        let Some((start, _)) = self.peek else {
+        let Some(peek) = self.peek.as_mut() else {
             return false;
         };
-        if now.saturating_duration_since(start) < Duration::from_millis(350) {
+        if now >= peek.end {
             return false;
         }
-        if down() {
-            self.held = true;
-        } else if self.held {
-            self.peek = None;
-            return true;
+        match peek.release {
+            Release::Pending(check) if now >= check => {
+                peek.release = if down() {
+                    Release::Held
+                } else {
+                    Release::Tapped
+                };
+            }
+            Release::Held if !down() => {
+                self.peek = None;
+                return true;
+            }
+            _ => {}
         }
         false
     }
 
-    pub fn peeking(&self) -> bool {
-        self.peek.is_some()
+    // Don't keep the desktop thread ticking every 40 ms for a completed
+    // tap. Only an actual hold or interactive placement needs that cadence.
+    pub fn input_wake_ms(&self, now: Instant) -> u32 {
+        if self.editing() {
+            return 40;
+        }
+        match self.peek.as_ref().map(|p| p.release) {
+            Some(Release::Pending(check)) => {
+                check.saturating_duration_since(now).as_millis().max(1) as u32
+            }
+            Some(Release::Held) => 40,
+            _ => u32::MAX,
+        }
     }
 
     pub fn editing(&self) -> bool {
@@ -138,7 +182,7 @@ impl Policy {
     // device event left to wake the thread after the empty HUD is hidden.
     pub fn cancel_empty_preview(&mut self, empty: bool) {
         if empty && self.sample_edge.is_none() {
-            self.manual = None;
+            self.end_trial();
         }
     }
 
@@ -307,10 +351,93 @@ mod tests {
         c.enabled = true;
         p.key(&c, now);
         assert!(!p.poll_release(now + Duration::from_millis(400), || false));
-        assert!(p.peeking());
+        assert_eq!(p.content(&c, true), Content::All);
+        assert_eq!(p.input_wake_ms(now + Duration::from_millis(400)), u32::MAX);
         assert!(!p.poll_release(now + Duration::from_millis(450), || true));
-        assert!(p.poll_release(now + Duration::from_millis(500), || false));
+        assert!(!p.poll_release(now + Duration::from_millis(500), || false));
+        assert_eq!(p.content(&c, true), Content::All);
+        // An explicit second tap dismisses the first. A fresh hold still
+        // hides on release, independently of the real edge alert.
+        p.key(&c, now + Duration::from_millis(550));
         assert_eq!(p.content(&c, true), Content::Edge);
+        let pressed = now + Duration::from_secs(1);
+        p.key(&c, pressed);
+        assert_eq!(p.input_wake_ms(pressed), 350);
+        assert_eq!(p.input_wake_ms(pressed + Duration::from_millis(330)), 20);
+        assert!(!p.poll_release(pressed + Duration::from_millis(350), || true));
+        assert_eq!(p.input_wake_ms(pressed + Duration::from_millis(350)), 40);
+        assert!(p.poll_release(pressed + Duration::from_millis(390), || false));
+        assert_eq!(
+            p.input_wake_ms(pressed + Duration::from_millis(390)),
+            u32::MAX
+        );
+        assert_eq!(p.content(&c, true), Content::Edge);
+    }
+
+    #[test]
+    fn a_finished_tap_never_polls_for_a_second_hold() {
+        let now = Instant::now();
+        let c = GameOverlay {
+            enabled: true,
+            mode: "shortcut".into(),
+            seconds: 30,
+            ..Default::default()
+        };
+        let mut p = Policy::default();
+        p.key(&c, now);
+        assert!(!p.poll_release(now + Duration::from_millis(350), || false));
+        for tick in 10..750 {
+            assert!(
+                !p.poll_release(now + Duration::from_millis(tick * 40), || panic!(
+                    "released tap sampled again"
+                ))
+            );
+        }
+        assert_eq!(p.content(&c, true), Content::All);
+        assert!(p.expire(now + Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_key_delivered_before_the_timer_can_start_a_new_peek() {
+        let c = GameOverlay {
+            enabled: true,
+            mode: "shortcut".into(),
+            seconds: 2,
+            ..Default::default()
+        };
+        let mut p = Policy::default();
+        let now = Instant::now();
+        p.key(&c, now);
+        p.key(&c, now + Duration::from_secs(2));
+        assert_eq!(p.content(&c, true), Content::All);
+        assert_eq!(p.deadline_ms(now + Duration::from_secs(2)), 2000);
+        p.request(Action::Preview, now);
+        p.key(&c, now + Duration::from_secs(9));
+        assert_eq!(p.content(&c, true), Content::All);
+        assert!(!p.testing());
+    }
+
+    #[test]
+    fn strip_trial_does_not_consume_the_hud_key_on_either_output() {
+        let now = Instant::now();
+        for backend in ["desktop", "gamebar"] {
+            for edge_backend in ["desktop", "gamebar"] {
+                let c = GameOverlay {
+                    enabled: true,
+                    edge: true,
+                    mode: "shortcut".into(),
+                    backend: backend.into(),
+                    edge_backend: edge_backend.into(),
+                    ..Default::default()
+                };
+                let mut p = Policy::default();
+                p.request(Action::TestEdge(Severity::Emergency), now);
+                p.key(&c, now + Duration::from_millis(5));
+                assert!(!p.testing());
+                assert_eq!(p.content(&c, true), Content::All);
+                assert_eq!(p.signal(&c, true, || Severity::Low), Severity::Low);
+            }
+        }
     }
 
     #[test]

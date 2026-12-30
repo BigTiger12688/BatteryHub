@@ -81,7 +81,10 @@ namespace Windows.UI.Xaml.Media.Imaging {
 namespace Microsoft.Gaming.XboxGameBar {
     public enum XboxGameBarDisplayMode { Open, PinnedOnly }
     public class XboxGameBarWidget {
-        public bool Visible = true, Pinned = true, ClickThroughEnabled = true;
+        bool visible = true;
+        public Action BeforeVisible;
+        public bool Visible { get { BeforeVisible?.Invoke(); return visible; } set => visible = value; }
+        public bool Pinned = true, ClickThroughEnabled = true;
         public Action<XboxGameBarWidget, object> VisibleChanged;
         public XboxGameBarDisplayMode GameBarDisplayMode;
         public Action BeforeOpacity;
@@ -130,6 +133,18 @@ namespace BatteryHubWidget {
                 a.Loaded(null, null);
                 Check(timer.Running && timer.Interval.TotalSeconds >= 1 && handles == 0, "failed mapping released, retry scheduled");
                 timer.Fire();
+                image.ActualWidth = 0;
+                timer.Fire();
+                Check(Marshal.ReadInt32(hud,60) == 2 && Marshal.ReadInt32(hud,44) == 0, "idle widget still reports click-through");
+                batteries.ClickThroughEnabled = false;
+                batteries.GameBarDisplayMode = XboxGameBarDisplayMode.PinnedOnly;
+                timer.Fire();
+                Check(Marshal.ReadInt32(hud,60) == 4, "pin immediately refreshes click-through without an image");
+                image.ActualWidth = 256;
+                batteries.GameBarDisplayMode = XboxGameBarDisplayMode.Open;
+                batteries.ClickThroughEnabled = true;
+                timer.Fire();
+                Check(Marshal.ReadInt32(hud,60) == 2, "empty image has no frame bit even with a layout size");
                 Check(handles == 1 && timer.Interval.TotalMilliseconds == 150, "retry opens channel");
                 Window.Current = new Window();
                 using (var b = new BatteryView(new XboxGameBarWidget(), true)) {
@@ -143,6 +158,10 @@ namespace BatteryHubWidget {
                     DisplayInformation.Current.RawPixelsPerViewPixel = 2;
                     timer.Fire();
                     Check(Marshal.ReadInt32(hud, 12) == 192 && image.MaxWidth == 8, "live DPI change");
+                    DisplayInformation.Current.RawPixelsPerViewPixel = double.NaN;
+                    timer.Fire();
+                    Check(Marshal.ReadInt32(hud, 12) == 192 && image.MaxWidth == 8, "invalid scale retains last valid DPI");
+                    DisplayInformation.Current.RawPixelsPerViewPixel = 2;
                     TickCount += 3001;
                     timer.Fire();
                     Check(image.Source == null && Marshal.ReadInt32(hud, 44) == 0, "stale frame cleared");
@@ -171,7 +190,21 @@ namespace BatteryHubWidget {
                     batteries.Visible = true;
                     batteries.VisibleChanged(batteries, null);
                     Check(handles == 2 && timer.Running, "reader reattached");
-                    first.Closed(null, null);
+                    batteries.BeforeOpacity = () => { throw new COMException("temporary"); };
+                    timer.Fire();
+                    Check(handles == 1 && timer.Running && timer.Interval.TotalSeconds >= 1 && other.Running,
+                        "temporary SDK failure releases only this channel");
+                    batteries.BeforeOpacity = null;
+                    timer.Fire();
+                    Check(handles == 2 && timer.Interval.TotalMilliseconds == 150, "SDK recovery reopens channel");
+                    batteries.Visible = false;
+                    timer.Fire();
+                    Check(handles == 1 && !timer.Running, "missed visibility event detected");
+                    batteries.Visible = true;
+                    batteries.VisibleChanged(batteries, null);
+                    Check(handles == 2 && timer.Running, "show after missed event");
+                    batteries.BeforeOpacity = () => first.Closed(null, null);
+                    timer.Fire();
                     Publish(strip, 8, 1);
                     other.Fire();
                     Check(handles == 1 && first.Closed == null && timer.Tick == null && batteries.VisibleChanged == null,
@@ -180,6 +213,13 @@ namespace BatteryHubWidget {
                 }
             }
             Check(handles == 0, "all mapping handles released");
+            var third = Window.Current = new Window();
+            var ending = new XboxGameBarWidget();
+            using (var c = new BatteryView(ending, true)) {
+                ending.BeforeVisible = () => third.Closed(null, null);
+                c.Loaded(null, null);
+                Check(handles == 0 && !DispatcherTimer.Latest.Running, "close during visibility check cannot reattach");
+            }
         }
     }
 }

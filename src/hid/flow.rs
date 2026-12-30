@@ -16,6 +16,8 @@ mod cache;
 #[cfg(test)]
 #[path = "flow_coverage_tests.rs"]
 mod coverage_tests;
+#[path = "flow_extensions.rs"]
+mod extensions;
 #[cfg(test)]
 #[path = "flow_headsets_tests.rs"]
 mod headsets_tests;
@@ -48,6 +50,9 @@ mod signature;
 #[path = "flow_windows.rs"]
 pub(crate) mod system;
 type AckThen = (Vec<Vec<Condition>>, u16, u8, u16, u8, u16);
+#[cfg(test)]
+#[path = "flow_fixture_tests.rs"]
+mod fixture_tests;
 #[path = "flow_packets.rs"]
 pub(super) mod packets;
 #[cfg(test)]
@@ -987,7 +992,7 @@ impl Field {
         ))
     }
 }
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Flow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1273,30 +1278,78 @@ impl Flow {
                 .iter()
                 .all(|&[s, i, _]| usize::from(s) < n && i < 1023)
     }
-    /// New IDs in signed snapshots may use bounded HID instructions on
-    /// private collections. System sources and wildcard discovery have
-    /// separate admission paths.
+    /// Explicit VID:PID extensions can use the same finite HID operations as
+    /// installed profiles. They cannot register system providers, discover
+    /// unrelated products, or point a write at a keyboard / mouse input TLC.
     pub(super) fn exact_hid(&self) -> bool {
-        self.valid()
-            && self.source().is_none()
-            && !self.key.trim().is_empty()
-            && self.key.len() <= 128
-            && !self.key.contains('*')
-            && !self.name.trim().is_empty()
-            && self.name.chars().count() <= 128
-            && (!self.pages.is_empty() || self.page.is_some())
-            && self
-                .page
-                .iter()
-                .chain(&self.pages)
-                .all(|page| *page >= 0xff00)
-            && !self.usages.is_empty()
-            && self.steps.iter().all(|s| {
-                matches!(
-                    s.op,
-                    Op::Input | Op::Output | Op::Get | Op::Send | Op::Feature
-                ) && s.send_on.is_none()
-            })
+        if !self.valid()
+            || self.source().is_some()
+            || !super::custom::valid_label(&self.key, 128)
+            || self.key.contains('*')
+            || !super::custom::valid_label(&self.name, 128)
+            || self.interface.is_some_and(|n| !(-1..=255).contains(&n))
+        {
+            return false;
+        }
+        let private = |p: u16| p >= 0xff00;
+        let sized = self.sizes.iter().any(|&[_, lo, hi]| lo > 0 && hi <= 4096);
+        let explicit = self.page.is_some() || !self.pages.is_empty();
+        // A wildcard usage is meaningful on a bounded vendor report. Never
+        // accept an unconstrained usage-page AND an unbounded report.
+        let vendor = self.page.iter().chain(&self.pages).copied().all(private)
+            && (explicit || private(self.min_page))
+            && self.extra_page.is_none_or(private);
+        if vendor {
+            if (!explicit || self.usages.is_empty()) && !sized {
+                return false;
+            }
+        } else {
+            // Public reports need a positive descriptor constraint plus
+            // either a bounded size or a response signature. Input-only
+            // devices can use the descriptor without sending any bytes.
+            let input_only = self.steps.iter().all(|s| {
+                s.op == Op::Input
+                    && s.enter.is_empty()
+                    && s.leave.is_empty()
+                    && s.output_on.is_none()
+            });
+            if !explicit
+                || self.extra_page.is_some()
+                || self.page.iter().chain(&self.pages).any(|&page| {
+                    matches!(page, 0 | 7 | 8)
+                        || (page == 1
+                            && (self.usages.is_empty()
+                                || self
+                                    .usages
+                                    .iter()
+                                    .any(|usage| matches!(usage, 1 | 2 | 6 | 7))))
+                })
+                || (self.usages.is_empty() && !input_only)
+                || !self.sizes.iter().any(|&[_, lo, _]| lo > 0)
+                || (!sized && !self.steps.iter().all(|s| !s.accept.is_empty()))
+            {
+                return false;
+            }
+        }
+        self.steps.iter().all(|s| {
+            matches!(
+                s.op,
+                Op::Input
+                    | Op::Output
+                    | Op::Get
+                    | Op::Send
+                    | Op::Feature
+                    | Op::SetOutput
+                    | Op::Property
+                    | Op::Control
+                    | Op::Slots
+                    | Op::Pipe
+            ) && s
+                .send_on
+                .is_none_or(|[page, _, _, lo, hi]| private(page) && lo > 0 && hi <= 1024)
+                && s.output_on
+                    .is_none_or(|[page, size]| private(page) && (1..=1024).contains(&size))
+        })
     }
     pub(super) fn inherit_records(&mut self, base: &Self) {
         for (s, b) in self.steps.iter_mut().zip(&base.steps) {

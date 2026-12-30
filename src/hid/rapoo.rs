@@ -36,6 +36,35 @@ impl Notification {
                 .iter()
                 .all(|[a, b]| *a > 0 && a <= b && *b <= 4096)
     }
+    pub(super) fn extension_route(
+        &self,
+        pid: u16,
+        pair: Option<&engine::Pairing>,
+        request_len: usize,
+    ) -> bool {
+        // A cable/receiver alias belongs to the same VID and must agree with
+        // the actual decoder. A pair need not be installed simultaneously.
+        let aligned = match pair {
+            None => self.receiver.is_none_or(|v| v == pid) && self.cable.is_none_or(|v| v == pid),
+            Some(p) => {
+                let (Some(rx), Some(usb)) = (self.receiver, self.cable) else {
+                    return false;
+                };
+                !matches!(rx, 0 | 65535)
+                    && !matches!(usb, 0 | 65535)
+                    && rx != usb
+                    && (pid == rx || pid == usb)
+                    && p.receiver == format!("{rx:04X}")
+                    && p.cable == format!("{usb:04X}")
+            }
+        };
+        aligned
+            && self.trigger.map_or(request_len == 0, |[page, _, size]| {
+                page >= 0xff00 && (1..=1024).contains(&size) && usize::from(size) == request_len
+            })
+            && super::custom::valid_label(&self.key, 128)
+            && super::custom::valid_label(&self.kind, 64)
+    }
     pub(super) fn compatible(&self, b: &Self) -> bool {
         self.trigger == b.trigger
             && self.lengths == b.lengths

@@ -24,7 +24,8 @@
 
 | 初审结果 | 下一步 |
 | --- | --- |
-| `needs-info` | 选择设备后用「复制信息」补充接口行。只提供软件版本无法识别接收器。 |
+| `needs-info` | 选择设备，点「复制信息」，更新原申请或用发帖账号回复完整接口表。 |
+| `info-received` | 已收到回复中的接口表，等待维护者核对。要重新自动匹配，请将信息补进原申请。 |
 | `standard` | 优先核对系统读数。存在电源接口也可能无法读取电量。 |
 | `bluetooth` | 提供 Windows 蓝牙设置与厂商软件的读数，说明是 BLE 还是经典蓝牙（如知道）。无需 USB 抓包。 |
 | `shared-id` | 同一接收器可能搭配不同设备。按回复补齐缺项即可。维护者会分别核对查询前的接口和产品名条件、回包中的配对型号及电量格式。 |
@@ -92,7 +93,8 @@ The bot checks the details in your issue against the device library. It checks t
 
 | Review label | What to check |
 | --- | --- |
-| `needs-info` | Select your device and use **Copy info** to include the interface table. |
+| `needs-info` | Choose the device, select **Copy info** and update the issue or reply with the full interface table from the same account. |
+| `info-received` | A maintainer will review the table in your reply. Update the original issue to run automatic matching again. |
 | `standard` | Check whether Windows shows a battery level for the device. |
 | `bluetooth` | Compare Windows and vendor readings. Include the Bluetooth mode if known. You can skip USB capture. |
 | `shared-id` | One receiver can pair with different devices. Add only missing details. Maintainers check the interface and name before a query, then the paired model and battery format in the reply. |

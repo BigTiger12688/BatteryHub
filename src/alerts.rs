@@ -75,6 +75,87 @@ pub enum Severity {
     Emergency,
 }
 
+impl Component {
+    /// A hardware low bit can stay asserted during charging or after a
+    /// full signal. Preserve it on the reading without raising an alert.
+    pub fn can_warn_low(&self) -> bool {
+        self.reporting()
+            && !self.charging
+            && self.level != "Charging"
+            && !self.full
+            && !self.inferred_full
+    }
+}
+
+/// A real battery in the current report, with its own charge and low flags.
+/// The index addresses the matching component in the same snapshot. Never
+/// combine a receiver's summary percentage with a different cell's state.
+#[derive(Clone, Copy)]
+pub struct BatteryReading<'a> {
+    pub component: Option<(usize, &'a Component)>,
+    pub level: &'a str,
+    pub percent: i32,
+    pub charging: bool,
+    pub hardware_low: bool,
+    can_warn: bool,
+}
+
+impl BatteryReading<'_> {
+    pub fn low_severity(&self, levels: [i32; 3]) -> Severity {
+        if self.can_warn {
+            Severity::measured(self.level, self.percent, levels, self.hardware_low)
+        } else {
+            Severity::Normal
+        }
+    }
+}
+
+impl Device {
+    /// Share freshness and component selection between alerts, the island,
+    /// the game preflight list and session summaries. No aggregate row is
+    /// synthesized when a receiver publishes several independent cells.
+    pub fn current_batteries(&self) -> impl Iterator<Item = BatteryReading<'_>> {
+        let current = self.current_battery_report();
+        let charging = self.charging || self.level == "Charging";
+        let can_warn = !charging && !self.full && !self.inferred_full;
+        (current && self.batteries.is_empty())
+            .then_some(BatteryReading {
+                component: None,
+                level: &self.level,
+                percent: self.percent,
+                charging,
+                hardware_low: can_warn && self.low_signal,
+                can_warn,
+            })
+            .into_iter()
+            .chain(
+                self.batteries
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, c)| current && c.reporting())
+                    .map(|(i, c)| {
+                        let can_warn = c.can_warn_low();
+                        BatteryReading {
+                            component: Some((i, c)),
+                            level: &c.level,
+                            percent: c.percent,
+                            charging: c.charging || c.level == "Charging",
+                            hardware_low: can_warn && c.low_signal,
+                            can_warn,
+                        }
+                    }),
+            )
+    }
+
+    /// Current severity, independent of each output's mute and selection.
+    pub fn low_severity(&self, levels: [i32; 3]) -> Severity {
+        self.current_batteries()
+            .map(|reading| reading.low_severity(levels))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
 impl Severity {
     /// For a named state the device already made the low-battery decision.
     /// Its internal sorting weight must not override that decision.
@@ -151,6 +232,12 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         cached_at: device.cached_at,
         cached_property: device.cached_property,
         replayed: device.replayed,
+        radio_silent: device.radio_silent,
+        no_response: device.no_response,
+        poll_deferred: device.poll_deferred,
+        inventory_incomplete: device.inventory_incomplete,
+        full: cell.full,
+        full_signal: cell.full_signal,
         percent: cell.percent,
         level: cell.level.clone(),
         charging: cell.charging,
@@ -203,22 +290,18 @@ impl Alerts {
         charge_limit: i32,
         hidden: bool,
     ) -> Option<(Device, Alert)> {
-        if device.key.is_empty() || device.replayed {
+        if device.key.is_empty()
+            || device.replayed
+            || device.poll_deferred
+            || device.inventory_incomplete
+        {
             return None;
         }
         self.observe_power(device);
         if !self.states.contains_key(&device.key) {
             // Restored offline rows have no transitions to remember. They
             // must not evict an active device's once-per-discharge latch.
-            let has_reading = if device.batteries.is_empty() {
-                device.live()
-            } else {
-                device.connected
-                    && !device.asleep
-                    && device.cached_at.is_none()
-                    && !device.cached_property
-                    && device.batteries.iter().any(Component::reporting)
-            };
+            let has_reading = device.current_battery_report();
             if !has_reading {
                 return None;
             }
@@ -289,7 +372,7 @@ impl State {
         // Hidden readings still establish physical charge transitions.
         // Suppress their notices without replaying them when unhidden.
         let charged = fully_charged(device);
-        if device.charging || charged || device.inferred_full {
+        if device.charging || device.level == "Charging" || charged || device.inferred_full {
             self.severity = Severity::Normal;
             if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
@@ -331,7 +414,7 @@ impl State {
 
         self.completion = Completion::None;
         self.notified_limit = None;
-        let severity = Severity::measured(&device.level, level, levels, device.low_signal);
+        let severity = device.low_severity(levels);
         // Estimates oscillate at the same thresholds as measured percentages.
         // A named hardware state can instead report recovery directly.
         let estimate = device.level.starts_with('~') && device.level.ends_with('%');
@@ -676,6 +759,76 @@ mod tests {
                 .evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn origin_of_a_component_cannot_rearm_or_trigger_a_warning() {
+        let low = multi(1, 70);
+        for stale in [
+            Device {
+                radio_silent: true,
+                ..low.clone()
+            },
+            Device {
+                no_response: true,
+                ..low.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..low.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..low.clone()
+            },
+            Device {
+                replayed: true,
+                ..low.clone()
+            },
+            Device {
+                cached_property: true,
+                ..low.clone()
+            },
+            Device {
+                cached_at: Some(10),
+                ..low.clone()
+            },
+        ] {
+            let mut alerts = Alerts::default();
+            let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 0, false);
+            assert_eq!(poll(&stale), None, "{stale:?}");
+            assert_eq!(poll(&low), Some(Alert::Emergency));
+            let mut plugged = stale;
+            plugged.batteries[0].charging = true;
+            assert_eq!(poll(&plugged), None);
+            assert_eq!(poll(&low), None);
+        }
+    }
+
+    #[test]
+    fn named_charging_and_independent_low_do_not_fire_at_the_same_time() {
+        for parts in [false, true] {
+            let mut d = if parts {
+                multi(50, 72)
+            } else {
+                reading(50, false)
+            };
+            let mut alerts = Alerts::default();
+            let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 0, false);
+            if parts {
+                d.batteries[0].level = "Charging".into();
+                d.batteries[0].low_signal = true;
+            } else {
+                d.level = "Charging".into();
+                d.low_signal = true;
+            }
+            assert_eq!(poll(&d), None);
+            d.level.clear();
+            if parts {
+                d.batteries[0].level.clear();
+            }
+            assert_eq!(poll(&d), Some(Alert::Low));
+        }
     }
 
     #[test]

@@ -377,6 +377,7 @@ export type NativeRule = {
   icon?: string | null
   baseName?: string
   serialModels?: string[]
+  hardwareModels?: string[]
   searchNames?: string[]
   vendorScope?: import("./librarySearch").VendorScope
   enabled?: boolean

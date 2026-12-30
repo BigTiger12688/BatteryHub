@@ -129,7 +129,7 @@ struct Record {
     profile: Profile,
 }
 
-fn valid_label(s: &str, limit: usize) -> bool {
+pub(super) fn valid_label(s: &str, limit: usize) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= limit
         && !s

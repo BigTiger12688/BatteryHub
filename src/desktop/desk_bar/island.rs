@@ -1,6 +1,10 @@
 //! The optional island shares the taskbar's message queue. Only display or
 //! monitor events capture a new view; animation never takes the monitor lock.
+mod alerts;
+#[cfg(test)]
+mod alerts_tests;
 mod interaction;
+use alerts::{Alert, Queued};
 #[cfg(test)]
 mod native_test;
 pub(super) mod quick;
@@ -75,8 +79,8 @@ pub(super) struct Island {
     surface: Option<Surface>,
     art: Option<Artwork>,
     pulse: Option<Pulse>,
-    changes: std::collections::VecDeque<Pulse>,
-    alert: Option<(u8, super::super::battery_alerts::Notice)>,
+    changes: std::collections::VecDeque<Queued>,
+    alert: Option<Alert>,
     panel: bool,
     phase: Option<f32>,
     animate: bool,
@@ -99,6 +103,11 @@ impl Island {
         self.changes.clear();
         self.alert = None;
         self.ui = Interaction::default();
+        self.reset_surface_interaction();
+    }
+
+    fn reset_surface_interaction(&mut self) {
+        self.ui.detach();
         self.pending = None;
         self.tracking = false;
         self.page = 0;
@@ -110,7 +119,16 @@ impl Island {
         self.screen = None;
         self.geometry = None;
         self.check = None;
-        self.close();
+        // Windows can briefly enumerate zero displays when a cable, dock or
+        // output mode changes. Lose the old HWND and every gesture, but keep
+        // real device notices against their original clock. Fullscreen
+        // suppression still calls close() and never defers a stale alert.
+        if self.ui.pulsing() && self.pulse.is_some() {
+            self.surface = None;
+            self.reset_surface_interaction();
+        } else {
+            self.close();
+        }
     }
 
     pub fn foreground_changed(&mut self) {
@@ -122,6 +140,7 @@ impl Island {
         // A press or queued activation belongs to the previous foreground
         // window. In particular it must not open BatteryHub over a new game.
         self.pending = None;
+        self.ui.reset_scroll();
         self.tracking = false;
         if self.ui.inside {
             self.hover(None);
@@ -198,14 +217,21 @@ impl Island {
                 }
             }
             WM_CANCELMODE | WM_CAPTURECHANGED | WM_MOUSELEAVE => {
+                if msg.message != WM_MOUSELEAVE {
+                    self.pending = None;
+                    self.ui.reset_scroll();
+                }
                 self.tracking = false;
                 self.hover(None);
                 self.ui.leave(now);
             }
             WM_MOUSEWHEEL if self.ui.open && self.phase == Some(1.) => {
-                let delta = (msg.wParam >> 16) as i16;
-                if delta != 0 {
-                    self.pending = Some(if delta > 0 { Hit::Previous } else { Hit::Next });
+                if self.pending.is_none()
+                    && s.rect.contains(msg.pt)
+                    && let Some(g) = self.geometry
+                {
+                    self.ui
+                        .scroll((msg.wParam >> 16) as i16, self.page, g.pages);
                 }
             }
             _ => return false,
@@ -218,7 +244,19 @@ impl Island {
         self.art = None;
     }
 
+    fn apply_scroll(&mut self) {
+        if let Some(page) = self.ui.wheel_page.take()
+            && self.ui.open
+            && self.geometry.is_some_and(|g| page < g.pages)
+            && self.page != page
+        {
+            self.page = page;
+            self.invalidate_page();
+        }
+    }
+
     fn activate(&mut self, app: &AppHandle, now: Instant) {
+        self.apply_scroll();
         let (Some(hit), Some(g), Some(view)) = (self.pending.take(), self.geometry, &self.view)
         else {
             return;
@@ -252,11 +290,8 @@ impl Island {
 
     fn refresh(&mut self, rt: &Runtime, bar: &super::Bar, now: Instant) {
         // Never wait for the monitor while holding the pending-event lock.
-        let pending = bar
-            .island_notice
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let pending =
+            std::mem::take(&mut *bar.island_notices.lock().unwrap_or_else(|e| e.into_inner()));
         let m = rt.guard();
         if !m.settings.island.enabled || game::hide_all_outputs(rt, &m.settings) {
             drop(m);
@@ -268,80 +303,23 @@ impl Island {
         }
         let locale = super::super::language(&m.settings);
         let mut next = Content::capture(&m, &locale);
-        let was = self.view.as_ref();
-        let duration = Duration::from_secs(u64::from(next.config.duration_sec));
-        let mut fresh = false;
-        let mut until = now + duration;
-        let mut pulse = None;
-        let mut active = None;
-        let mut restart = true;
-        if let Some(old) = was {
-            let changes = next.changes_from(old);
-            restart = old.config != next.config;
-            if !restart && !self.ui.open {
-                let from_notice = |n: &super::super::battery_alerts::Notice| {
-                    let (d, name, title) = n.island_reading(&m)?;
-                    Some(Pulse::notice(&m.settings, &locale, &d, &name, &title))
-                };
-                if self.ui.pulsing() {
-                    if let Some((priority, notice)) = &self.alert {
-                        pulse = from_notice(notice);
-                        if pulse.is_some() {
-                            active = Some((*priority, notice.clone()))
-                        }
-                    } else {
-                        pulse = self.pulse.as_ref().and_then(|p| p.refreshed(&next))
-                    }
-                }
-                if let Some((time, priority, notice)) = pending
-                    && time + duration > now
-                    && active
-                        .as_ref()
-                        .is_none_or(|(current, _)| priority <= *current)
-                    && let Some(p) = from_notice(&notice)
-                {
-                    fresh = true;
-                    pulse = Some(p);
-                    until = time + duration;
-                    active = Some((priority, notice));
-                }
-                // A burst of device changes must not replace the current warning.
-                // Keep only events which are still true and refresh their readings.
-                self.changes.retain_mut(|queued| {
-                    if let Some(current) = queued.refreshed(&next) {
-                        *queued = current;
-                        true
-                    } else {
-                        false
-                    }
-                });
-                self.changes.extend(changes);
-                if let Some(current) = &pulse {
-                    self.changes.retain(|queued| !queued.same_source(current));
-                } else if let Some(change) = self.changes.pop_front() {
-                    pulse = Some(change);
-                    fresh = true;
-                }
-            }
-        }
-        drop(m);
         self.initialized = true;
-        if restart {
-            self.close();
+        let reconfigure = self
+            .view
+            .as_ref()
+            .is_some_and(|old| old.config != next.config);
+        if reconfigure {
+            // Pointer state belongs to the old window. Battery warnings and
+            // their original deadlines belong to the monitored devices.
+            self.reset_surface_interaction();
+        }
+        self.refresh_alerts(&mut next, now, pending, &m, &locale);
+        drop(m);
+        if reconfigure {
+            self.surface = None;
             self.screen = None;
             self.geometry = None;
             self.check = None;
-        }
-        if fresh {
-            self.ui.show(now, until, self.animate)
-        }
-        if pulse.is_none() && self.ui.pulsing() {
-            self.ui.dismiss_pulse(now, self.animate)
-        }
-        self.alert = active;
-        if self.ui.pulsing() && self.pulse != pulse {
-            self.pulse = pulse;
-            self.art = None;
         }
         if self.view.as_ref() == Some(&next) {
             return;
@@ -356,6 +334,19 @@ impl Island {
             self.art = None;
         }
         self.view = Some(next);
+    }
+
+    fn covered_by_game(&self, client: Option<Bounds>, fallback: impl FnOnce() -> bool) -> bool {
+        let Some(client) = client else {
+            return fallback();
+        };
+        // A borderless game can extend a few pixels onto a second screen.
+        // Use the whole expanded panel, which encloses every animation
+        // frame. No part of an interactive island may cover the game.
+        match (&self.screen, self.geometry) {
+            (Some(screen), Some(g)) => absolute(screen.work, g.panel).overlaps(client),
+            _ => true,
+        }
     }
 
     fn position(&mut self) -> bool {
@@ -377,7 +368,9 @@ impl Island {
         };
         g.transient = view.transient();
         if self.geometry != Some(g) {
+            self.check = None;
             self.geometry = Some(g);
+            self.ui.reset_scroll();
             self.page = self.page.min(g.pages - 1);
             self.invalidate_page();
         }
@@ -438,26 +431,6 @@ impl Island {
         s.present(bounds, pixels.as_deref(), alpha)
     }
 
-    fn advance(&mut self, now: Instant) -> (f32, u32) {
-        let frame = self.ui.update(now, self.animate);
-        if self.ui.open {
-            self.changes.clear();
-        } else if !self.ui.pulsing()
-            && !self.changes.is_empty()
-            && let Some(view) = &self.view
-        {
-            let duration = Duration::from_secs(u64::from(view.config.duration_sec));
-            self.ui.show(now, now + duration, self.animate);
-            if self.ui.pulsing() {
-                self.pulse = self.changes.pop_front();
-                self.art = None;
-                self.alert = None;
-                return self.ui.update(now, self.animate);
-            }
-        }
-        frame
-    }
-
     pub fn tick(&mut self, app: &AppHandle, notified: bool, toggle: bool) -> u32 {
         let now = Instant::now();
         let rt = app.state::<Runtime>();
@@ -471,16 +444,25 @@ impl Island {
         if transient && !toggle && !self.ui.pulsing() && !self.ui.open && self.surface.is_none() {
             return u32::MAX;
         }
-        let due = self.check.is_none_or(|at| now >= at);
-        if due || self.pending.is_some() || toggle || (self.surface.is_none() && self.ui.pulsing())
-        {
-            if self.screen.is_none() {
-                self.screen = target(&screens::list(false), &view.config.monitor).cloned();
+        let duration = view.config.duration_sec;
+        if self.geometry.is_none() || self.screen.is_none() || notified {
+            self.animate = motion(&view.motion);
+            if !self.position() {
+                self.display_changed();
+                return 1000;
             }
-            self.fullscreen = match (game::fullscreen_bounds(), &self.screen) {
-                (Some(rect), Some(screen)) => screen.area.overlaps(Bounds::from(rect)),
-                _ => game::fullscreen(),
-            };
+        }
+        let due = self.check.is_none_or(|at| now >= at);
+        if due
+            || self.pending.is_some()
+            || self.ui.wheel_page.is_some()
+            || toggle
+            || (self.surface.is_none() && self.ui.pulsing())
+        {
+            self.fullscreen = self.covered_by_game(
+                game::fullscreen_bounds().map(Bounds::from),
+                game::d3d_fullscreen,
+            );
             self.check = Some(now + Duration::from_secs(1));
         }
         let delay = self.check.map_or(1000, |at| {
@@ -492,18 +474,9 @@ impl Island {
             }
             return delay;
         }
-        if self.geometry.is_none() || notified {
-            self.animate = motion(&view.motion);
-        }
         if toggle {
-            self.ui
-                .toggle_keyboard(now, view.config.duration_sec, self.animate);
+            self.ui.toggle_keyboard(now, duration, self.animate);
             self.art = None;
-        }
-        if !self.position() {
-            self.close();
-            self.screen = None;
-            return delay;
         }
         self.activate(app, now);
         if self.ui.inside
@@ -535,8 +508,7 @@ impl Island {
             }
         }
         if !self.paint(phase) {
-            self.close();
-            self.screen = None;
+            self.display_changed();
             return delay;
         }
         if transient && phase == 0. && !self.ui.pulsing() && !self.ui.open {
@@ -609,6 +581,72 @@ mod tests {
             (1., 4000)
         );
         assert_eq!(island.ui.update(now + Duration::from_secs(5), false).0, 0.);
+    }
+
+    #[test]
+    fn adjacent_fullscreen_only_blocks_the_island_where_it_can_actually_expand() {
+        let mut m = batteryhub::monitor::Monitor::default();
+        let work = Bounds {
+            x: -2560,
+            y: -180,
+            w: 2560,
+            h: 1392,
+        };
+        let mut screen = Screen {
+            id: "DP-left".into(),
+            name: "DISPLAY3".into(),
+            primary: false,
+            area: Bounds { h: 1440, ..work },
+            work,
+            dpi: 96,
+            host: None,
+        };
+        let adjacent = Bounds {
+            x: -1,
+            y: 0,
+            w: 3841,
+            h: 2160,
+        };
+        for dpi in [96, 120, 144, 168, 192, 240, 288] {
+            screen.dpi = dpi;
+            for edge in ["top", "bottom", "left", "right"] {
+                m.settings.island.edge = edge.into();
+                m.settings.island.offset = 50;
+                let mut bar = Island {
+                    view: Some(Content::capture(&m, "en")),
+                    screen: Some(screen.clone()),
+                    ..Default::default()
+                };
+                assert!(bar.position());
+                let g = bar.geometry.unwrap();
+                let overlap = |client| {
+                    bar.covered_by_game(Some(client), || {
+                        panic!("known geometry needs no second lookup")
+                    })
+                };
+                let touches = |region| {
+                    [g.compact, g.peek, g.panel]
+                        .iter()
+                        .any(|&p| absolute(work, p).overlaps(region))
+                };
+                assert_eq!(overlap(adjacent), touches(adjacent), "{edge} {dpi}");
+                assert!(overlap(work));
+                assert!(!overlap(Bounds { x: 0, ..adjacent }));
+                // Every point occupied in a transition is protected too.
+                for pct in 0..=100 {
+                    let rect = absolute(work, g.at(pct as f32 / 100.0));
+                    assert!(overlap(Bounds { w: 1, h: 1, ..rect }));
+                    assert!(overlap(Bounds {
+                        x: rect.x + rect.w - 1,
+                        y: rect.y + rect.h - 1,
+                        w: 1,
+                        h: 1
+                    }));
+                }
+                assert!(bar.covered_by_game(None, || true));
+                assert!(!bar.covered_by_game(None, || false));
+            }
+        }
     }
 
     #[test]

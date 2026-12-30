@@ -1,0 +1,55 @@
+{
+  "adapter": "Receiver",
+  "id": "0738:A0AF",
+  "name": "Panteon EOS V5",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:0738:A0AF",
+        "name": "Panteon EOS V5",
+        "kind": "mouse",
+        "release": 4097,
+        "aliases": [
+          ["Wireless Receiver", "Panteon EOS V5"]
+        ],
+        "interface": 2,
+        "page": 65280,
+        "usages": [65280],
+        "sizes": [
+          [0,33,33],
+          [1,33,33],
+          [2,9,9]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,10,170,255,221,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,111],
+            "min": 32,
+            "exact": true,
+            "stripId": 0,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,10,255],
+              [0,1,170,170,255],
+              [0,2,255,255,255],
+              [0,3,221,221,255],
+              [0,4,0,100,255],
+              [0,5,1,1,255],
+              [0,7,1,255,255],
+              [0,8,6,6,255],
+              [0,9,3,3,255],
+              [0,10,3,3,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4]
+          }
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

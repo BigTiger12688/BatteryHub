@@ -228,6 +228,7 @@ fn decode<'a>(
     };
     let mut rules = Vec::new();
     let mut ids = BTreeSet::new();
+    let mut paths = std::collections::HashSet::new();
     let mut targets = BTreeSet::new();
     let mut snapshot = engine::Snapshot::default();
     let mut models = models::Index::new();
@@ -307,6 +308,18 @@ fn decode<'a>(
             Ok(())
         };
         let entry: Entry = serde_json::from_str(row.get()).map_err(|_| "设备库格式无效")?;
+        // The packed download must also be installable as separate files.
+        // Never add a directory scan on the normal, indexed startup path.
+        if !embedded {
+            let id = match &entry {
+                Entry::Adapter(a) => &a.id,
+                Entry::Binding(b) => &b.product,
+                Entry::Profile(p) => &p.id,
+            };
+            if !paths.insert(crate::library_files::rule_filename(id)?.to_ascii_lowercase()) {
+                return Err("设备库规则文件名冲突".into());
+            }
+        }
         let mut rule = match entry {
             Entry::Adapter(mut a) => {
                 index_labels(&a.id, &a.name)?;
@@ -616,16 +629,23 @@ fn locked<T>(f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
 }
 
 /// Called only by the authenticated update path, never by a profile import.
-pub(crate) fn activate_library(prepared: Prepared) -> Result<usize> {
+pub(crate) fn activate_library(
+    prepared: &Prepared,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<usize> {
     let count = prepared.count();
     let Prepared((parsed, details)) = prepared;
     with_state(|state| {
         locked(|lib| {
             let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
-            let details = community::merge(details, lib.details.locals());
+            let details = community::merge(details.clone(), lib.details.locals());
             let records = rebind_records(state, &details)?;
+            // The caller has staged and verified all files. Atomically switch
+            // the version pointer only after the last personal rule check.
+            // No fallible operations may follow it inside this transaction.
+            commit()?;
             lib.publish(state, records, details);
-            lib.rules = parsed;
+            lib.rules.clone_from(parsed);
             lib.sessions.clear();
             lib.cache.clear();
             lib.attempted.clear();
@@ -750,13 +770,22 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
                 row["vendorScope"] = scope;
             }
             // System transports are in the routing index. No lazy per-HID
-            // files need to be opened just to search by serial model or PID.
+            // files need to be opened just to search by model or product ID.
             if a.adapter == "Windows"
                 && let Some(cfg) = lib.details.snapshot.configs.get(id)
             {
                 let models: Vec<_> = cfg.flows.iter().filter_map(|f| f.serial_model()).collect();
                 if !models.is_empty() {
                     row["serialModels"] = json!(models)
+                }
+                let mut hardware = Vec::new();
+                for flow in &cfg.flows {
+                    flow.hardware_models(&mut hardware);
+                }
+                if !hardware.is_empty() {
+                    hardware.sort_unstable();
+                    hardware.dedup();
+                    row["hardwareModels"] = json!(hardware);
                 }
             }
             row
@@ -1701,6 +1730,47 @@ mod tests {
         }
     }
     #[test]
+    fn windows_audio_search_finds_concrete_models_without_turning_filters_into_names() {
+        for (id, label) in [
+            ("huawei", "huawei freebuds 6"),
+            ("jbl", "jbl flip 7"),
+            ("beyerdynamic-bhp", "beyerdynamic blue byrd 2"),
+            ("soundcore", "Soundcore life q30"),
+        ] {
+            let info = info_for(Some(id)).unwrap();
+            assert!(
+                info["rows"][0]["searchNames"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == label)),
+                "{id}: {label}"
+            );
+        }
+        let cfg = json!({"flows":[{"name":"Sound","system":{
+            "transport":"rfcomm","audio":{"codec":"framed","exact":true,
+                "mustContain":"pods","excludeNames":["pro"]},
+            "names":["my pods","my pods pro","other","\u{0007}pods"]
+        }},{"system":{"transport":"rfcomm","audio":{"codec":"negotiated","prefixMatch":true},
+            "names":["wh-","scope 3"]}}]});
+        assert_eq!(
+            crate::library_files::files::search_names(&cfg, "Sound", "audio"),
+            ["my pods"]
+        );
+    }
+
+    #[test]
+    fn windows_products_are_searchable_without_listed_wildcards_or_exceptions() {
+        for (id, expected) in [
+            ("xbox", "2DC8:2072 8BitDo Ultimate 3 Controller for Xbox"),
+            ("gamesir", "3537:1015 GameSir Cyclone Pro"),
+            ("hidbatt", "3654:4A55 QCY H3 Pro"),
+            ("armorx", "045E:0B12 Armor X Pro"),
+        ] {
+            let info = info_for(Some(id)).unwrap();
+            assert_eq!(info["rows"][0]["hardwareModels"], json!([expected]), "{id}");
+        }
+    }
+
+    #[test]
     fn serial_products_are_searchable_under_their_installed_rule() {
         let data = info_for(Some("atk-serial")).unwrap();
         let models = data["rows"][0]["serialModels"].as_array().unwrap();
@@ -1708,6 +1778,22 @@ mod tests {
             assert!(models.iter().any(|v| v.as_str().unwrap().starts_with(pair)));
         }
     }
+    #[test]
+    fn downloadable_rules_must_split_to_distinct_files_on_windows() {
+        for id in ["nul", "COM1", "lpt3.name", "trailing."] {
+            let mut profile = rule();
+            profile["id"] = json!(id);
+            assert!(validate_library(&doc(json!([profile]))).is_err(), "{id}");
+        }
+        // The incoming rows have different IDs, but installation would try
+        // to create two copies of the same filename on NTFS.
+        let mut profile = rule();
+        profile["id"] = json!("3547-0411");
+        let mut duplicate: Value = serde_json::from_slice(bundled()).unwrap();
+        duplicate["rules"].as_array_mut().unwrap().push(profile);
+        assert!(Prepared::parse(&serde_json::to_vec(&duplicate).unwrap()).is_err());
+    }
+
     #[test]
     fn empty_library_and_exact_targets() {
         validate_library(bundled()).unwrap();

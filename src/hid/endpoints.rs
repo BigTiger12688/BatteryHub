@@ -276,6 +276,21 @@ fn routed_wire(
 }
 
 impl Endpoint {
+    /// Non-vendor endpoints may only select an independently checked flow.
+    /// Direct commands and directory queries stay on private collections.
+    pub(super) fn extension_route(&self, flows: &[super::flow::Flow]) -> bool {
+        let [page, usage] = self.collection;
+        if page >= 0xff00 {
+            return true;
+        }
+        self.flow
+            && self.reads.is_empty()
+            && self.branches.is_empty()
+            && self.probe.is_none()
+            && self.fallback.is_empty()
+            && self.directory.is_none()
+            && flows.iter().any(|f| f.declares_collection(page, usage))
+    }
     pub(super) fn valid(&self, reports: &[String]) -> bool {
         let packet = |p: &Packet| {
             !p.request.is_empty()

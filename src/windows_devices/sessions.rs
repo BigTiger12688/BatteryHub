@@ -549,7 +549,7 @@ impl Slot {
         }
         if let Key::Classic(id, addr) = key {
             if let Some(g) = groups.get_mut(id)
-                && g.classic_addr == Some(*addr)
+                && g.classic_addr() == Some(*addr)
             {
                 g.reception = report;
                 g.parts = self.audio_parts(g.parts, Instant::now());
@@ -608,15 +608,17 @@ impl Drop for Slot {
 // Don't attribute a nearby controller to a generic Switch or DS4 by PID alone.
 fn g8_host(groups: &Groups) -> Option<&String> {
     let mut hosts = groups.iter().filter(|(_, g)| {
-        g.classic_addr.is_some_and(|a| {
-            a >> 32 == 0xa05a || g.name.to_ascii_lowercase().starts_with("gamesir-g8+")
+        g.classic_endpoint().is_some_and(|(a, name)| {
+            a >> 32 == 0xa05a || name.to_ascii_lowercase().starts_with("gamesir-g8+")
         })
     });
-    let (id, _) = hosts.next()?;
-    hosts.next().is_none().then_some(id)
+    let (id, host) = hosts.next()?;
+    // An offline or ambiguous LE pairing does not turn into permission
+    // to scan for and query a nearby namesake.
+    (hosts.next().is_none() && !host.has_le_peer()).then_some(id)
 }
 fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
-    let mut jobs = BTreeMap::new();
+    let mut jobs = bluetooth_targets(groups, receivers);
     for r in &receivers.devices {
         if r.present && r.src.transport == "batteryService" {
             jobs.insert(Key::Scanned(r.id.clone()), Job::Scanned(r.id.clone()));
@@ -638,23 +640,23 @@ fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
             );
         }
     }
+    jobs
+}
+
+fn bluetooth_targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
+    let mut jobs = BTreeMap::new();
     for (id, group) in groups {
         if group.connected() == Some(false) {
             continue;
         }
-        if let Some(addr) = group.classic_addr
+        if let Some(addr) = group.classic_addr()
             && let Some(model) = rfcomm::identify(group)
             && !crate::hid::custom::native::deleted(model.rule())
         {
             jobs.insert(Key::Classic(id.clone(), addr), Job::Audio(model));
         }
-        if let Some(addr) = group.ble_addr
-            && let Some(r) = receivers.paired(&group.name)
-        {
-            jobs.insert(
-                Key::Paired(id.clone(), addr),
-                Job::Paired(r.id.clone(), r.present),
-            );
+        if let Some((addr, rule, present)) = receivers.paired(group) {
+            jobs.insert(Key::Paired(id.clone(), addr), Job::Paired(rule, present));
         }
     }
     if let Some(r) = receivers.devices.iter().find(|r| r.id == "gamesir-g8")
@@ -1367,17 +1369,46 @@ mod tests {
     #[test]
     fn unpaired_g8_requires_one_eligible_connected_host() {
         let mut groups = Groups::new();
-        let mut g = Group::default();
-        g.classic_addr = Some(0x1234abcd0000);
-        groups.insert("other".into(), g.clone());
+        let host = |addr| Group::audio_fixture("Pad", addr, 0);
+        groups.insert("other".into(), host(0x1234abcd0000));
         assert_eq!(g8_host(&groups), None);
-        g.classic_addr = Some(0xa05aabcd0000);
-        groups.insert("host".into(), g.clone());
+        groups.insert("host".into(), host(0xa05aabcd0000));
         assert_eq!(g8_host(&groups).map(String::as_str), Some("host"));
-        g.classic_addr = Some(0xa05aabcd0001);
-        groups.insert("second".into(), g);
+        groups.insert("second".into(), host(0xa05aabcd0001));
         assert!(g8_host(&groups).is_none());
     }
+    #[test]
+    fn paired_link_cannot_turn_into_an_unpaired_scan_after_disconnect() {
+        let id = "gamesir-g8";
+        let src = crate::hid::system::source(id).unwrap();
+        let host = Group::audio_fixture(&src.prefix, 7, 0);
+        let le = |online| host.clone().with_le_peer(&src.prefix, 8, online);
+        let receivers = Receivers {
+            devices: vec![super::super::bluetooth::Receiver {
+                id: id.to_owned(),
+                src: src.clone(),
+                present: false,
+            }],
+        };
+        let keys = |group| {
+            bluetooth_targets(&Groups::from([("host".into(), group)]), &receivers)
+                .into_keys()
+                .filter_map(|k| {
+                    if let Key::Paired(_, addr) = k {
+                        Some(addr)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(host.clone()), [0]);
+        assert_eq!(keys(le(true)), [8]);
+        assert!(keys(le(false)).is_empty());
+        assert_eq!(keys(le(true)), [8]);
+        assert!(keys(le(true).with_le_peer(&src.prefix, 9, true)).is_empty());
+    }
+
     #[test]
     fn monitoring_uses_emitted_device_keys_without_serial_or_address_fallbacks() {
         let paired = Job::Paired("gamesir".into(), false);

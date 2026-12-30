@@ -407,6 +407,21 @@ fn es_feature_status_does_not_accept_pending_or_other_properties() {
 }
 
 #[test]
+fn shared_pad_cable_requires_an_identified_controller_before_querying() {
+    let cable = route("3537:0575");
+    // The charging dock can expose the same report sizes and usage.
+    assert!(cable.matches_layout(-1, 0xfff0, 0x40, [64, 64, 0]));
+    assert!(cable.needs_product_identity());
+    for name in ["GameSir-Cyclone 2", "GAMESIR CYCLONE 2"] {
+        assert_eq!(cable.alias(name), Some("GameSir Cyclone 2"));
+    }
+    for name in ["", "Gamepad", "GameSir G7 Pro 8K", "GameSir-Cyclone 2 Dock"] {
+        assert_eq!(cable.alias(name), None);
+    }
+    assert!(route("3537:100B").aliases.is_empty());
+}
+
+#[test]
 fn pad_cable_requires_status_and_does_not_relabel_an_empty_reply() {
     let f = route("3537:0575");
     assert_eq!(f.key, route("3537:100B").key);

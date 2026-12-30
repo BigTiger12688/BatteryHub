@@ -630,6 +630,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         };
         (version, row)
     } else {
+        catalog::community::refresh_target(id)?;
         single_row(id)?
     };
     let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;

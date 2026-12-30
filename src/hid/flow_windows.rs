@@ -375,9 +375,8 @@ impl Audio {
             })
     }
 }
-// Windows transports are sealed by Config::compatible and Snapshot::extension.
-// Only their ID mapping is immutable. Always read the active configuration,
-// including personal overrides and disabled state, when using a provider.
+// Singleton providers keep their original identity. Additional signed
+// audio routes are selected through the active audio index by model.
 pub(crate) fn windows_sources() -> &'static [(&'static str, &'static str)] {
     static SOURCES: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
         engine::BASE
@@ -393,6 +392,15 @@ pub(crate) fn windows_sources() -> &'static [(&'static str, &'static str)] {
             .collect()
     });
     &SOURCES
+}
+pub(crate) fn active_windows_ids() -> std::collections::BTreeSet<String> {
+    let active = engine::snapshot();
+    windows_sources()
+        .iter()
+        .map(|&(_, id)| id.to_owned())
+        .chain(active.audio_index.values().cloned())
+        .chain(active.controller_names.values().cloned())
+        .collect()
 }
 pub(crate) fn provider_id(transport: &str) -> Option<&'static str> {
     let mut ids = windows_sources()
@@ -446,6 +454,11 @@ pub(crate) fn manufacturer_broadcast() -> Option<(String, Broadcast)> {
 pub(crate) fn revision() -> u64 {
     super::super::custom::native::revision()
 }
+pub(crate) fn named_controller(lower_name: &str) -> Option<String> {
+    let active = engine::snapshot();
+    let id = active.controller_names.get(lower_name)?;
+    (!super::super::custom::native::deleted(id)).then(|| id.clone())
+}
 pub(crate) fn controllers() -> Vec<(String, Source)> {
     windows_sources()
         .iter()
@@ -454,7 +467,7 @@ pub(crate) fn controllers() -> Vec<(String, Source)> {
                 return None;
             }
             let src = source(id)?;
-            src.audio.is_none().then(|| (id.to_owned(), src))
+            (src.audio.is_none() && !src.named_controller()).then(|| (id.to_owned(), src))
         })
         .collect()
 }
@@ -501,6 +514,24 @@ pub(crate) fn source(id: &str) -> Option<Source> {
     with_source(id, |src| Some(src.clone()))
 }
 impl Source {
+    pub(crate) fn named_controller(&self) -> bool {
+        self.transport == "gatt"
+            && self.audio.is_none()
+            && self.product.is_none()
+            && self.prefix.is_empty()
+            && !self.names.is_empty()
+    }
+    /// Recheck the WinRT endpoint after discovery. An empty prefix can
+    /// never authorize access to an arbitrary paired device.
+    pub(crate) fn matches_controller(&self, name: &str) -> bool {
+        self.transport == "gatt"
+            && self.audio.is_none()
+            && if self.named_controller() {
+                self.names.iter().any(|n| n == name)
+            } else {
+                !self.prefix.trim().is_empty() && name.starts_with(&self.prefix)
+            }
+    }
     pub(crate) fn hardware(&self) -> Option<String> {
         let [vid, pid] = self.product?;
         Some(format!("VID_{vid:04X}&PID_{pid:04X}"))
@@ -525,6 +556,37 @@ pub(crate) fn serial(pid: u16) -> Option<(String, Flow)> {
 impl Flow {
     pub(crate) fn source(&self) -> Option<&Source> {
         self.system.as_deref()
+    }
+    // Exact products only. A provider may also have vendor-wide routes or
+    // name filters, neither of which denotes an individual hardware ID.
+    pub(crate) fn hardware_models(&self, models: &mut Vec<String>) {
+        let Some(src) = self.source() else { return };
+        let mut add = |[v, p]: [u16; 2], model: &str| {
+            if [v, p].iter().any(|&n| n == 0 || n == u16::MAX) {
+                return;
+            }
+            let label = if model.trim().is_empty() {
+                &self.name
+            } else {
+                model
+            };
+            models.push(format!("{v:04X}:{p:04X} {label}"));
+        };
+        match src.transport.as_str() {
+            "gamingInput" => {
+                for (v, p, model) in &src.products {
+                    if !src.exclude.contains(&[*v, *p]) {
+                        add([*v, *p], model);
+                    }
+                }
+            }
+            "gatt" | "batteryClass" | "batteryService" => {
+                if let Some(product) = src.product {
+                    add(product, &self.name);
+                }
+            }
+            _ => {}
+        }
     }
     pub(crate) fn serial_model(&self) -> Option<String> {
         let [v, p] = self.serial_product()?;
@@ -577,6 +639,33 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hardware_labels_respect_provider_scope_and_exclusions() {
+        let mut flow = Flow {
+            name: "Controller".into(),
+            system: Some(Box::new(Source {
+                transport: "gamingInput".into(),
+                products: vec![
+                    (0x1234, 0, "Family".into()),
+                    (0x1234, 1, "Excluded".into()),
+                    (0x1234, 2, String::new()),
+                    (0x1234, u16::MAX, "Reserved".into()),
+                ],
+                exclude: vec![[0x1234, 1]],
+                product: Some([0x1234, 3]),
+                ..Source::default()
+            })),
+            ..Flow::default()
+        };
+        let mut labels = Vec::new();
+        flow.hardware_models(&mut labels);
+        assert_eq!(labels, ["1234:0002 Controller"]);
+        flow.system.as_mut().unwrap().transport = "xInput".into();
+        labels.clear();
+        flow.hardware_models(&mut labels);
+        assert!(labels.is_empty());
+    }
+
     #[test]
     fn rfcomm_battery_plans_require_exact_targets_and_read_commands() {
         let send = |request: &[u8]| -> Step {

@@ -68,8 +68,7 @@ pub(super) struct Group {
     classic: bool,
     ble: bool,
     pub(super) name: String,
-    pub(super) classic_addr: Option<u64>,
-    pub(super) ble_addr: Option<u64>,
+    radios: [Radio; 2],
     pub(super) vendor_rules: Vec<String>,
     pub(super) services: Vec<u128>,
     kind: Option<&'static str>,
@@ -82,6 +81,47 @@ pub(super) struct Group {
     container_online: Option<bool>,
     links: [Option<bool>; 2],
     readings: Vec<Reading>,
+}
+
+// SetupAPI may enumerate a disconnected address after the live one.
+// Choose an endpoint within its own transport. Two equally live addresses
+// are ambiguous and must not be resolved by enumeration order.
+#[derive(Clone, Default)]
+struct Radio {
+    known: bool,
+    online: Option<bool>,
+    peer: Option<(u64, String)>,
+}
+impl Radio {
+    fn observe(&mut self, address: u64, name: &str, online: Option<bool>) {
+        let first = !self.known;
+        self.known = true;
+        let rank = |link| match link {
+            Some(true) => 2,
+            None => 1,
+            Some(false) => 0,
+        };
+        if first || rank(online) > rank(self.online) {
+            self.online = online;
+            self.peer = (online != Some(false) && (1..0xffff_ffff_ffff).contains(&address))
+                .then(|| (address, name.to_owned()));
+        } else if online == self.online
+            && let Some((old, label)) = &mut self.peer
+        {
+            if *old != address
+                || (!label.is_empty() && !name.is_empty() && !label.eq_ignore_ascii_case(name))
+            {
+                self.peer = None;
+            } else if label.is_empty() {
+                name.clone_into(label);
+            }
+        }
+    }
+    fn endpoint(&self) -> Option<(u64, &str)> {
+        self.peer
+            .as_ref()
+            .map(|(addr, name)| (*addr, name.as_str()))
+    }
 }
 
 #[derive(Clone)]
@@ -152,6 +192,29 @@ impl Group {
         self.classic |= transport == Transport::Classic;
         self.ble |= transport == Transport::Ble;
         self.main(name, online, kind);
+    }
+
+    fn radio(&mut self, transport: Transport, addr: u64, name: &str, online: Option<bool>) {
+        self.addresses.push(addr);
+        self.radios[transport as usize].observe(addr, name, online);
+    }
+    pub(super) fn classic_endpoint(&self) -> Option<(u64, &str)> {
+        let radio = &self.radios[Transport::Classic as usize];
+        radio.endpoint().filter(|_| radio.online == Some(true))
+    }
+    pub(super) fn classic_addr(&self) -> Option<u64> {
+        self.classic_endpoint().map(|(a, _)| a)
+    }
+    pub(super) fn has_le_peer(&self) -> bool {
+        self.radios[Transport::Ble as usize].known
+    }
+    pub(super) fn controller(&self) -> Option<(u64, &str)> {
+        let radio = &self.radios[Transport::Ble as usize];
+        // Preserve discovery on LE-only stacks that do not expose a
+        // connection flag, without guessing across disconnected siblings.
+        radio
+            .endpoint()
+            .filter(|_| self.links[Transport::Ble as usize] != Some(false))
     }
 
     fn candidate(
@@ -264,10 +327,17 @@ impl Group {
             Some(true),
             Some("headset"),
         );
-        group.classic_addr = Some(addr);
+        group.radio(Transport::Classic, addr, name, Some(true));
         group.reading(name.to_owned(), Some(true), percent);
         group
     }
+    #[cfg(test)]
+    pub(super) fn with_le_peer(mut self, name: &str, addr: u64, online: bool) -> Self {
+        self.radio(Transport::Ble, addr, name, Some(online));
+        self.node(Transport::Ble, name.into(), Some(online), None);
+        self
+    }
+
     pub(super) fn audio_target(&self) -> bool {
         self.connected() == Some(true)
             && (self.broadcast_model.is_some()
@@ -432,11 +502,51 @@ pub(super) struct Receiver {
     pub present: bool,
 }
 impl Receivers {
-    pub fn paired(&self, name: &str) -> Option<&Receiver> {
-        let name = name.to_ascii_lowercase();
-        self.devices
+    pub fn paired(&self, group: &Group) -> Option<(u64, String, bool)> {
+        self.resolve(group, crate::hid::system::named_controller)
+    }
+    fn resolve(
+        &self,
+        group: &Group,
+        named: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<(u64, String, bool)> {
+        let (addr, name) = group.controller()?;
+        let lower = name.to_ascii_lowercase();
+        if let Some(id) = named(&lower) {
+            // A matching friendly name cannot take over a known audio
+            // service or a keyboard/mouse sharing the same container.
+            if group.kind.is_some_and(|kind| kind != "gamepad")
+                || group.broadcast_model.is_some()
+                || group.classic_addr().is_some() && super::rfcomm::identify(group).is_some()
+            {
+                return None;
+            }
+            return Some((addr, id, false));
+        }
+        self.prefix_controller(&lower)
+            .map(|r| (addr, r.id.clone(), r.present))
+    }
+    pub fn controller_rule(&self, group: &Group) -> Option<String> {
+        // Keep the old display fallback for legacy prefixes. Never infer
+        // an exact LE route from a classic-only or disconnected sibling.
+        self.paired(group).map(|(_, id, _)| id).or_else(|| {
+            self.prefix_controller(&group.name.to_ascii_lowercase())
+                .map(|r| r.id.clone())
+        })
+    }
+    fn prefix_controller(&self, name: &str) -> Option<&Receiver> {
+        let mut matches = self
+            .devices
             .iter()
-            .find(|r| r.src.transport == "gatt" && name.starts_with(&r.src.prefix))
+            .filter(|r| r.src.matches_controller(name));
+        // An exact name beats a prefix, independent of registry order.
+        // A tie at the best rank cannot identify the protocol.
+        let mut exact = matches.clone().filter(|r| r.src.prefix == name);
+        if let Some(hit) = exact.next() {
+            return exact.next().is_none().then_some(hit);
+        }
+        let hit = matches.next()?;
+        matches.next().is_none().then_some(hit)
     }
 }
 
@@ -533,18 +643,6 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
                     .map(|[x]| x != 0),
             );
         }
-        if main
-            && let Some((_, tail)) = instance.split_once("\\DEV_")
-            && let Some(addr) = tail.get(..12).and_then(|s| u64::from_str_radix(s, 16).ok())
-            && addr != 0
-        {
-            group.addresses.push(addr);
-            if classic && online == Some(true) && !node.has_problem() {
-                group.classic_addr = Some(addr);
-            } else if !classic && !node.has_problem() {
-                group.ble_addr = Some(addr);
-            }
-        }
         let name = node
             .string(DEVPKEY_Device_FriendlyName)
             .or_else(|| node.string(DEVPKEY_Device_DeviceDesc))
@@ -559,16 +657,18 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
                         .as_deref()
                         .and_then(category_kind)
                 });
-            group.node(
-                transport,
-                name.clone(),
-                if node.has_problem() {
-                    Some(false)
-                } else {
-                    online
-                },
-                kind,
-            );
+            let connected = if node.has_problem() {
+                Some(false)
+            } else {
+                online
+            };
+            if let Some((_, tail)) = instance.split_once("\\DEV_")
+                && let Some(addr) = tail.get(..12).and_then(|s| u64::from_str_radix(s, 16).ok())
+                && addr != 0
+            {
+                group.radio(transport, addr, &name, connected);
+            }
+            group.node(transport, name.clone(), connected, kind);
         }
         if let Some([pct]) = level.filter(|_| !node.has_problem()) {
             group.candidate(
@@ -586,6 +686,147 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn radio_group(nodes: &[(Transport, u64, &str, Option<bool>)]) -> Group {
+        let mut g = Group::default();
+        for &(side, addr, name, live) in nodes {
+            g.radio(side, addr, name, live);
+            g.node(side, name.into(), live, None);
+        }
+        g
+    }
+
+    #[test]
+    fn radio_targets_cannot_borrow_a_sibling_connection_or_name() {
+        use Transport::*;
+        let classic = (Classic, 11, "Pad", Some(true));
+        let idle = (Ble, 12, "Pad", Some(false));
+        let le = (Ble, 12, "Other", Some(true));
+        for pair in [[idle, classic], [classic, idle]] {
+            let g = radio_group(&pair);
+            assert_eq!(g.connected(), Some(true));
+            assert_eq!(g.classic_addr(), Some(11));
+            assert_eq!(g.controller(), None);
+        }
+        for pair in [[le, classic], [classic, le]] {
+            assert_eq!(radio_group(&pair).controller(), Some((12, "Other")));
+        }
+        assert_eq!(
+            radio_group(&[(Ble, 15, "Pad", None)]).controller(),
+            Some((15, "Pad"))
+        );
+    }
+
+    #[test]
+    fn radio_targets_are_independent_of_node_order_or_old_addresses() {
+        use Transport::*;
+        let live = (Ble, 22, "Live", Some(true));
+        let old = (Ble, 23, "Old", Some(false));
+        let unknown = (Ble, 24, "Unknown", None);
+        for order in [
+            [live, old, unknown],
+            [old, unknown, live],
+            [unknown, live, old],
+        ] {
+            let g = radio_group(&order);
+            assert_eq!(g.controller(), Some((22, "Live")));
+            assert_eq!(g.addresses.len(), 3);
+        }
+        let other = (Ble, 25, "Live", Some(true));
+        for order in [[live, other], [other, live]] {
+            assert_eq!(radio_group(&order).controller(), None);
+        }
+        assert_eq!(radio_group(&[live, live]).controller(), Some((22, "Live")));
+        let one = (Classic, 31, "Buds", Some(true));
+        let two = (Classic, 32, "Buds", Some(true));
+        assert_eq!(radio_group(&[one, two]).classic_addr(), None);
+        for addr in [0, 0xffff_ffff_ffff] {
+            assert_eq!(
+                radio_group(&[(Ble, addr, "Live", Some(true))]).controller(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn radio_targets_recheck_the_winrt_name_for_exact_le_routes() {
+        let mut rule = crate::hid::system::Source {
+            transport: "gatt".into(),
+            names: vec!["test pad".into(), "test pad mini".into()],
+            ..Default::default()
+        };
+        for name in ["test pad", "test pad mini"] {
+            assert!(rule.matches_controller(name));
+        }
+        for name in ["", "pad", "test", "test pad 2", "test pad mini pro"] {
+            assert!(!rule.matches_controller(name));
+        }
+        rule.names.clear();
+        assert!(!rule.matches_controller("test pad"));
+        rule.prefix = "test".into();
+        assert!(rule.matches_controller("test pad"));
+        rule.transport = "batteryService".into();
+        assert!(!rule.matches_controller("test pad"));
+    }
+
+    #[test]
+    fn radio_targets_need_one_unambiguous_controller_prefix() {
+        fn receiver(id: &str, prefix: &str) -> Receiver {
+            Receiver {
+                id: id.into(),
+                src: crate::hid::system::Source {
+                    transport: "gatt".into(),
+                    prefix: prefix.into(),
+                    ..Default::default()
+                },
+                present: false,
+            }
+        }
+        let mut r = Receivers::default();
+        let pad = radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(true))]);
+        let plus = radio_group(&[(Transport::Ble, 8, "Pad Pro Plus", Some(true))]);
+        r.devices.push(receiver("unrelated", ""));
+        assert!(r.paired(&pad).is_none());
+        r.devices.push(receiver("main", "pad"));
+        assert_eq!(r.paired(&pad), Some((7, "main".into(), false)));
+        r.devices.push(receiver("conflict", "pad"));
+        assert!(r.paired(&pad).is_none());
+        r.devices.pop();
+        r.devices.push(receiver("exact", "pad pro"));
+        for _ in 0..2 {
+            assert_eq!(r.paired(&pad), Some((7, "exact".into(), false)));
+            assert!(r.paired(&plus).is_none());
+            r.devices.reverse();
+        }
+    }
+
+    #[test]
+    fn radio_targets_only_bind_an_exact_rule_to_the_right_class_and_live_peer() {
+        let receivers = Receivers::default();
+        let resolve = |g: &Group| {
+            receivers.resolve(g, |name| (name == "pad pro").then(|| "custom".to_string()))
+        };
+        let mut group = radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(true))]);
+        for k in [None, Some("gamepad")] {
+            group.kind = k;
+            assert_eq!(resolve(&group), Some((7, "custom".into(), false)));
+        }
+        for k in ["phone", "mouse", "keyboard", "headset"] {
+            group.kind = Some(k);
+            assert!(resolve(&group).is_none());
+        }
+        for other in [
+            radio_group(&[(Transport::Classic, 13, "PAD Pro", Some(true))]),
+            radio_group(&[(Transport::Ble, 7, "PAD Pro", Some(false))]),
+            radio_group(&[(Transport::Ble, 7, "PAD Pro Plus", Some(true))]),
+            radio_group(&[
+                (Transport::Ble, 7, "PAD Pro", Some(true)),
+                (Transport::Ble, 9, "PAD Pro", Some(true)),
+            ]),
+        ] {
+            assert!(resolve(&other).is_none());
+        }
+    }
 
     #[test]
     fn bt_service_can_be_idle_while_audio_is_online() {

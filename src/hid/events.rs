@@ -77,7 +77,8 @@ impl Reports {
             return Ok(None);
         };
         if let Some(old) = known
-            && frame.value.live()
+            && (frame.value.current_battery_report()
+                || (frame.value.fresh_charge_only() && (old.live() || old.fresh_charge_only())))
             && !self.needs_peer
         {
             let mut row = frame.read(None);
@@ -406,7 +407,7 @@ fn start(
                     && !value.replayed
                     && worker.running()
                 {
-                    if value.live() {
+                    if value.current_battery_report() || value.fresh_charge_only() {
                         crate::energy::observe(&value.key, crate::energy::Event::Passive);
                     }
                     if let Ok(mut guard) = worker.sample.lock()
@@ -725,6 +726,125 @@ mod tests {
         assert!(reports.push(sample_row(57)));
         assert!(reports.partial(Some(&old), now).unwrap().is_some());
     }
+    #[test]
+    fn independent_charge_event_preserves_level_age_and_requires_a_live_owner() {
+        let old = Device {
+            usb_id: Some((1, 2)),
+            input_id: Some((1, 2)),
+            ..sample_row(47)
+        };
+        let mut reports = Reports {
+            ttl: 15,
+            ..Default::default()
+        };
+        let mut m = crate::monitor::Monitor::default();
+        m.accept(vec![old.clone()], 100);
+        let charge = Device {
+            charging: true,
+            ..sample_row(-1)
+        };
+        reports.push(charge.clone());
+        let event = reports
+            .partial(Some(&old), Instant::now())
+            .unwrap()
+            .unwrap();
+        assert!(reports.next_scan.is_none());
+        assert!(m.receive_power(vec![event.clone()], 105).is_empty());
+        let observed = &m.devices[0];
+        assert_eq!((observed.cached_at, observed.percent), (Some(100), 47));
+        assert!(observed.fresh_charge_only() && !observed.live());
+        assert!(!m.low_reading(observed));
+        assert_eq!(m.minimum(), None);
+        let restarted: Device = serde_json::from_value(serde_json::json!(observed)).unwrap();
+        assert!(!restarted.fresh_charge_only());
+        assert!(!restarted.current_battery_report());
+        for unavailable in [
+            Device {
+                connected: false,
+                ..old.clone()
+            },
+            Device {
+                asleep: true,
+                ..old.clone()
+            },
+            Device {
+                cached_at: Some(80),
+                ..old
+            },
+        ] {
+            let mut r = Reports {
+                ttl: 15,
+                ..Default::default()
+            };
+            r.push(charge.clone());
+            assert!(r.partial(Some(&unavailable), Instant::now()).is_err());
+            m.devices = vec![unavailable.clone()];
+            assert!(m.receive_power(vec![event.clone()], 110).is_empty());
+            assert_eq!(m.devices[0], unavailable);
+        }
+    }
+
+    #[test]
+    fn part_only_passive_event_updates_only_its_known_route() {
+        use crate::{BatterySummary, Component, monitor::Monitor};
+        let mut m = Monitor::default();
+        let base = Device {
+            usb_id: Some((1, 2)),
+            input_id: Some((1, 2)),
+            battery_summary: BatterySummary::Buds,
+            batteries: vec![Component {
+                name: "Left".into(),
+                percent: 65,
+                ..Default::default()
+            }],
+            grace_sec: 55,
+            ..sample_row(65)
+        };
+        let other = Device {
+            key: "other".into(),
+            percent: 78,
+            ..Default::default()
+        };
+        m.accept(vec![base.clone(), other.clone()], 100);
+        let update = Device {
+            percent: -1,
+            batteries: vec![Component {
+                name: "Case".into(),
+                percent: 8,
+                ..Default::default()
+            }],
+            ..base.clone()
+        };
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        reports.push(update);
+        let patch = reports
+            .partial(Some(&base), Instant::now())
+            .unwrap()
+            .unwrap();
+        assert!(reports.next_scan.is_none());
+        let notices = m.receive_power(vec![patch], 102);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].0.percent, 8);
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == base.key && !d.live() && m.low_reading(d))
+        );
+        assert_eq!(m.minimum(), Some(78));
+        assert!(
+            m.accept(vec![reports.full(None).unwrap(), other], 104)
+                .is_empty()
+        );
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == base.key && m.low_reading(d))
+        );
+    }
+
     #[test]
     fn a_partial_report_preserves_siblings_and_full_replay_preserves_its_age() {
         let mut monitor = crate::monitor::Monitor::default();

@@ -42,6 +42,10 @@ const advice = {
     "接口与现有键盘驱动相符，可评估新增接收器 ID。请核实准确型号、接收器版本及无线模式。候选补丁需要设备持有人试读，对照两次不同读数与充电状态后再确认。",
     "A keyboard driver is a possible match. Confirm the exact model, receiver revision and wireless mode. A candidate patch needs an owner to compare two different readings and charging states on real hardware."
   ],
+  "info-received": [
+    "已收到申请人在回复中补充的接口信息，等待维护者核对。无需重复提交。若希望重新自动分析，请在原申请中更新设备信息。",
+    "We received the interface details in your reply for manual review. No need to resubmit. To rerun automatic matching, update the device information in the original issue."
+  ],
   "needs-review": [
     "接口不明确、存在冲突或需特殊处理。请补充硬件版本、固件和厂商软件公开链接。先人工核对，不要重放未知指令。",
     "The interface is ambiguous or needs special handling. Add the hardware revision, firmware and a public vendor software link. Do not replay unknown commands."
@@ -424,6 +428,24 @@ export function trialFeedback(issue, comments, owner) {
 // Keep the exact trial list separate from issue data. Remove an entry once
 // its query is bundled so subsequent requests use the regular library path.
 const automaticTrials=Object.freeze({})
+// The form is authoritative for protocol detection, approval and every trial.
+// A reply can route an incomplete request to a maintainer. Extract only the
+// reporter's unquoted hardware ID, never combine layouts across comments.
+function supplementalInfo(issue, comments, original) {
+  if (!Number.isSafeInteger(issue.user?.id)) return
+  const keys=new Set()
+  for (const comment of comments) {
+    if (comment.user?.id!==issue.user.id || !comment.body) continue
+    const text=comment.body.replaceAll("\r","").split(/^[ \t]*(?:>|-{2,} *Original Message)/im,1)[0]
+    if (!/^HID: interface usagePage:usage input\/output\/feature[ \t]*$/im.test(text)) continue
+    const d=parse(text)
+    if (d.key && !d.ambiguous && !d.incomplete && !d.bluetooth && d.layouts.length) keys.add(d.key)
+  }
+  if (!keys.size) return
+  if (original) keys.add(original)
+  return {key:keys.size===1?[...keys][0]:"",status:"info-received",drivers:[]}
+}
+
 export async function triage({github,context,light=false,trials=false,store,templates=automaticTrials}) {
   const {owner,repo}=context.repo
   const issue_number=context.eventName==="workflow_dispatch" ? Number(context.payload.inputs.issue) : context.issue.number
@@ -434,17 +456,26 @@ export async function triage({github,context,light=false,trials=false,store,temp
   if (!has(issue,"device-request") || issue.pull_request || issue.state!=="open" || has(issue,"duplicate")) return
   const source=issue.body||""
   const data=parse(source)
-  const key=data.bluetooth ? "" : data.key
   const stage=lifecycle.find(x=>has(issue,"status:"+x))
   const feedback=context.eventName==="issue_comment"
   const automatic=has(issue,"trial:managed")
   if (has(issue,"trial:hold") || has(issue,"status:awaiting-release")) return
-  if (feedback && !automatic && stage!=="awaiting-hardware-test") return
-  if (light && trials && (automatic || (feedback && templates[key]))) return {native:true}
+  const previousInfo=has(issue,"status:info-received")
+  const missingLayout=!automatic && !data.bluetooth && !data.ambiguous && !data.layouts.length
+  const canComplete=missingLayout && !stage && (has(issue,"status:needs-info") || previousInfo)
+  if (feedback && !automatic && stage!=="awaiting-hardware-test" && !canComplete) return
+  if (light && trials && (automatic || (feedback && !missingLayout && templates[data.key] && !data.bluetooth))) return {native:true}
+  const listComments=()=>github.paginate(api.listComments,{...args,per_page:100})
+  const replies=missingLayout ? await listComments() : undefined
+  const supplement=replies && supplementalInfo(issue,replies,data.key)
+  if (feedback && canComplete && !supplement && !previousInfo) return
+  const key=data.bluetooth ? "" : data.key || supplement?.key || ""
   let result, links=[]
   if (stage || automatic) {
     // A maintainer has taken over. Never restore experimental or capture advice.
     result={key,status:stage,drivers:[],...preferences(source)}
+  } else if (supplement) {
+    result=supplement
   } else {
     if (key && issue.user?.id) {
       const previous=(await api.listForRepo({owner,repo,creator:issue.user.login,labels:"device-request",
@@ -460,7 +491,7 @@ export async function triage({github,context,light=false,trials=false,store,temp
         .map(item=>item.number)
     }
   }
-  const comments=await github.paginate(api.listComments,{...args,per_page:100})
+  const comments=replies ?? await listComments()
   let offered
   if ((stage==="awaiting-hardware-test" || automatic) && key && has(issue,hardwareLabel(key))) {
     offered=comments.filter(c=>c.user?.login===owner &&
@@ -472,11 +503,11 @@ export async function triage({github,context,light=false,trials=false,store,temp
     JSON.stringify(current.labels.map(l=>l.name).sort())===JSON.stringify(issue.labels.map(l=>l.name).sort())
   const fresh=async()=>{
     if (!sameIssue((await api.get(args)).data)) return false
-    const latest=await github.paginate(api.listComments,{...args,per_page:100})
+    const latest=await listComments()
     return comments.length===latest.length && comments.every((c,i)=>c.id===latest[i].id && c.body===latest[i].body)
   }
   let proposal
-  if (trials && !light && !result.duplicate && (!stage || automatic || offered)) {
+  if (trials && !light && !supplement && !result.duplicate && (!stage || automatic || offered)) {
     const approved=context.payload?.label?.name==="approve-trial" && has(issue,"approve-trial") &&
       context.payload.issue.body===source && context.payload.issue.updated_at===issue.updated_at &&
       ["admin","write","maintain"].includes((await github.rest.repos.getCollaboratorPermissionLevel({
@@ -488,7 +519,7 @@ export async function triage({github,context,light=false,trials=false,store,temp
   if (automatic && !proposal) return
   const {labels,body}=proposal??response(result,links)
   if (!proposal && stage==="awaiting-hardware-test" && trialFeedback(issue,comments,owner)) labels.push(feedbackLabel)
-  if (proposal ? !(await fresh()) : !sameIssue((await api.get(args)).data)) return
+  if (proposal || supplement || previousInfo ? !(await fresh()) : !sameIssue((await api.get(args)).data)) return
   // Write the bound receipt first so an interrupted label update can be retried.
   if (automatic && stage==="awaiting-merge" && proposal && !labels.includes("status:awaiting-merge")) {
     const {trialStore}=await import("./device-trial-git.mjs")
@@ -520,10 +551,10 @@ export async function triage({github,context,light=false,trials=false,store,temp
     const url=await shareTrial(github,context.repo,proposal.share)
     if (url) console.log("Profile discussion: "+url)
   }
-  if (feedback || proposal) return result
+  if ((feedback && !canComplete) || proposal) return result
   if (!old && !stage) await api.createComment({...args,body})
   else if (old && old.body!==body) await api.updateComment({owner,repo,comment_id:old.id,body})
-  if (result.key && ["[Device]","Device support request"].includes(issue.title.trim())) {
+  if (!supplement && result.key && ["[Device]","Device support request"].includes(issue.title.trim())) {
     await api.update({...args,title:"[Device] "+result.key})
   }
   return result

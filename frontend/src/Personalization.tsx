@@ -14,7 +14,7 @@ import { deviceIcon, status } from "./Devices"
 import { designNames } from "./designNames"
 import { deviceMatcher } from "./deviceMatcher"
 import { DeviceSearch } from "./DeviceSearch"
-import { formatReading, lowReading } from "./reading"
+import { cellName, cellReporting, formatReading } from "./reading"
 import { deviceLevels } from "./thresholds"
 import "./personalization.css"
 
@@ -166,12 +166,42 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
   </Tabs>
 }
 
+function gameReadings(devices: Device[], settings: Settings) {
+  const names = designNames(devices.filter(d => !d.pref.hidden))
+  const rows = []
+  for (const d of devices) {
+    if (d.pref.hidden) continue
+    const title = names.get(d.key)
+    for (const item of d.gameCheck ?? []) {
+      if ("chargeOnly" in item) {
+        rows.push({ d, title, key:JSON.stringify([d.key, null]), low:false, reading:t("充电中") })
+        continue
+      }
+      const cell = item.index == null ? undefined : d.batteries?.[item.index]
+      if (item.index != null && (!cell || !cellReporting(cell))) continue
+      const source: Device = cell ? {
+        ...d, live:true, pendingReading:false, percent:cell.percent, level:cell.level ?? "",
+        charging:cell.charging, full:cell.full, reportedFull:cell.full, inferredFull:cell.inferred_full,
+        hardwareLow:item.hardwareLow, batteries:[cell], systemPower:undefined,
+      } : d
+      rows.push({
+        d, title, key:JSON.stringify([d.key,item.index]), low:item.low,
+        part:cell && cellName(cell.name, d.kind), reading:formatReading(source),
+        label:status(source, deviceLevels(d, settings)),
+      })
+    }
+  }
+  // Keep the device order within each group. A low battery should not be
+  // hidden below the scroll boundary when many receivers are connected.
+  return rows.sort((a,b) => Number(b.low) - Number(a.low))
+}
+
 export function GameSettings({ snap, change, save, soundLink }: Props & {
   save: (p: Partial<Settings>) => Promise<void>
   soundLink: ReactNode
 }) {
   const s = snap.settings
-  const live = snap.devices.filter(d => d.live && !d.pref.hidden)
+  const live = gameReadings(snap.devices, s)
   return <>
     <Card className="personal-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -209,15 +239,11 @@ export function GameSettings({ snap, change, save, soundLink }: Props & {
           <RefreshCw size={14} className={snap.polling ? "animate-spin" : ""}/>{t("刷新")}
         </Button>
       </div>
-      {live.length > 0 ? <div className="game-devices">{live.map(d => {
+      {live.length > 0 ? <div className="game-devices">{live.map(({d, key, title, part, label, reading, low}) => {
         const Icon = deviceIcon(d)
-        const limits = deviceLevels(d, s)
-        const low = d.hardwareLow || (!d.charging && !(d.reportedFull ?? d.full) && lowReading(d, limits[0]))
-        const reading = formatReading(d)
-        const label = status(d, limits)
-        return <div key={d.key}>
+        return <div key={key}>
           <Icon size={18} aria-hidden />
-          <span className="min-w-0 flex-1">{d.title}</span>
+          <span className="min-w-0 flex-1"><bdi>{title}</bdi>{part && <> · <bdi>{part}</bdi></>}</span>
           <span className={low ? "text-danger" : "text-muted"}>{label !== reading && label !== t("已连接") && label}</span>
           <strong className={low ? "text-danger" : ""}>{reading}</strong>
         </div>

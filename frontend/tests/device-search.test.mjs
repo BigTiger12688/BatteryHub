@@ -124,6 +124,30 @@ test("show the matching original model when a personal or live name replaces it"
   assert.deepEqual(librarySearch("").labels(edited, "My device"), [])
 })
 
+test("a system provider matches only the specific device behind a product ID", () => {
+  const hardwareModels = ["2DC8:2072 8BitDo Ultimate 3 Controller for Xbox", "3537:1015 GameSir Cyclone Pro"]
+  const group = {id:"xbox", product:"Windows", engine:"Windows", name:"Xbox controller", hardwareModels}
+  for (const query of ["2DC8:2072", "VID_2dc8&PID_2072", "八位堂 Ultimate 3", "2dc8-2072 8bitdo"]) {
+    const search = librarySearch(query)
+    assert(search.direct(group), query)
+    assert.deepEqual(search.matchingModels(group), [hardwareModels[0]])
+  }
+  assert(!librarySearch("gamesir 2DC8:2072").direct(group))
+  assert(!librarySearch("8bitdo cyclone").direct(group))
+  assert(!librarySearch("8bitdo 7").direct(group))
+  assert(!librarySearch("ATK 7").direct({...group,serialModels:["373B:11CB ATK keyboard"]}))
+  assert(librarySearch("8bitdo ultimate 3").rank(group) < librarySearch("8bitdo ultimate 3")
+    .rank({...group,hardwareModels:["2DC8:3050 8BitDo Ultimate 30"]}))
+})
+
+test("an audio model in the search index remains separate from hardware IDs", () => {
+  const group = {id:"huawei", product:"Windows", engine:"Windows", name:"HUAWEI FreeBuds", searchNames:["huawei freebuds 6"]}
+  const lookup = librarySearch("华为FreeBuds6")
+  assert(lookup.direct(group))
+  assert.deepEqual(lookup.labels(group,group.name),group.searchNames)
+  assert(!librarySearch("1234:5678").direct(group))
+})
+
 test("model digits cannot be supplied by the receiver ID, revision, or issue number", () => {
   const rule = {...shared, name:"SteelSeries · 1038:1777", product:"1038:1777", id:"1038:1777",
     release:"0007", issue:7, searchNames:["SteelSeries Arctis Nova 3"]}
