@@ -70,6 +70,7 @@ export const describe = (m: Display) => [
 ].filter(Boolean).join(" · ")
 
 type PositionProps = {
+  auto?: boolean
   d: Device
   patch: (changes: Partial<Preference>) => void
   disabled?: boolean
@@ -189,7 +190,7 @@ function DisplayMap({ displays, d, saved, patch, disabled }: MapProps) {
   </div>
 }
 
-export function Position({ d, patch, disabled, positionDraft }: PositionProps) {
+export function Position({ d, patch, disabled, positionDraft, auto }: PositionProps) {
   const displays = useDisplays()
   const { dock_position, dock_floating } = d.pref
   const current = displays?.find(m => dock_position ? matches(m, dock_position.monitor) : m.primary)
@@ -202,7 +203,7 @@ export function Position({ d, patch, disabled, positionDraft }: PositionProps) {
       <div className="display-field">
         <span>{t("任务栏位置")}</span>
         <Button variant="ghost" size="sm" isDisabled={disabled}
-          onPress={() => patch({ dock_position: null, dock_floating: false })}>
+          onPress={() => patch({ dock_position: null, dock_floating: false, dock_auto: null })}>
           <RotateCcw size={14} />{t("重置到主屏")}
         </Button>
       </div>
@@ -215,7 +216,7 @@ export function Position({ d, patch, disabled, positionDraft }: PositionProps) {
             if (!next) return
             const along = dock_position && !dock_floating && current ?
               (vertical(current) ? dock_position.y : dock_position.x) : 7500
-            patch(dockAt(next, along))
+            patch({ ...dockAt(next, along), ...(auto && { dock_auto: true }) })
           }}>
           <Select.Trigger className="w-full"><Monitor size={15} /><Select.Value /><Select.Indicator /></Select.Trigger>
           <Select.Popover><ListBox>
@@ -250,6 +251,6 @@ export function Position({ d, patch, disabled, positionDraft }: PositionProps) {
         }}>{t(dock_floating ? "停靠任务栏" : "移到桌面")}</Button>}
       </div>
     </div>
-    {!!displays?.length && <DisplayMap displays={displays} d={d} patch={patch} disabled={disabled} saved={saved} />}
+    {!auto && !!displays?.length && <DisplayMap displays={displays} d={d} patch={patch} disabled={disabled} saved={saved} />}
   </>
 }

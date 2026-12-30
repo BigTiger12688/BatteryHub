@@ -4,7 +4,7 @@ mod game;
 mod pixels;
 use super::{
     Meter, Severity,
-    canvas::Composition,
+    canvas::{Composition, RingMetrics},
     composition::{reading, single_line},
     icons::{self, Face, symbol},
 };
@@ -36,6 +36,9 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Badge {
     face: Face,
+    ring: RingMetrics,
+    signal: icons::Signal,
+    icon_size: Option<i32>,
     game: Option<GamePalette>,
     gauge: game::Gauge,
     game_dock_light: bool,
@@ -103,16 +106,30 @@ impl Badge {
             .or_else(|| device.and_then(|p| p.display_icon))
             .or(d.icon)
             .unwrap_or_else(|| symbol(&d.kind));
+        let halo = game_label.is_none()
+            && s.dock_halo
+            && pref.is_none_or(|p| {
+                p.dock_style.is_none() && p.dock_image.is_none() && p.dock_layout.is_none()
+            });
         let style = pref
             .and_then(|p| p.dock_style.as_deref())
-            .unwrap_or("glyph");
+            .unwrap_or(if halo { "halo" } else { "glyph" });
         let color = pref
             .and_then(|p| p.dock_color.as_deref())
             .unwrap_or("#58a6ff");
         let label = game_label
             .or_else(|| pref.and_then(|p| p.dock_label.as_deref()))
-            .unwrap_or("value");
-        let height = if game_label.is_some() {
+            .unwrap_or(if halo { "icon" } else { "value" });
+        // Explicit device presets, custom canvases and game HUD sizes
+        // remain independent of the global taskbar diameter.
+        let icon_size = (game_label.is_none()
+            && composition.is_none()
+            && pref.is_none_or(|p| p.dock_size.is_none())
+            && s.dock_icon_size != 0)
+            .then_some(i32::from(s.dock_icon_size.clamp(16, 40)));
+        let height = if let Some(size) = icon_size {
+            (size + 6).max(24)
+        } else if game_label.is_some() {
             34
         } else {
             match pref
@@ -158,7 +175,8 @@ impl Badge {
                 .as_ref()
                 .map_or_else(|| reading(d, s), |c| c.reading.clone())
         };
-        let pixel = if composition.is_some()
+        let pixel = if halo
+            || composition.is_some()
             || pref.is_some_and(|p| {
                 p.dock_style.is_some()
                     || p.dock_color.is_some()
@@ -172,6 +190,17 @@ impl Badge {
         Self {
             pixel,
             face: Face::new(meter, style, color, named, Some(icon)),
+            icon_size,
+            signal: icons::Signal::of(d),
+            ring: if game_label.is_none() {
+                RingMetrics {
+                    weight: s.dock_ring_weight,
+                    symbol: s.dock_ring_symbol,
+                    track: s.dock_ring_track,
+                }
+            } else {
+                RingMetrics::default()
+            },
             game: None,
             gauge: game::Gauge::None,
             game_dock_light: false,
@@ -224,13 +253,22 @@ impl Badge {
 
     fn layout(&self, h: i32) -> Layout {
         let scale = |n: i32| ((n * h + self.height / 2) / self.height).max(1);
-        let (side, pad, gap, font) = match self.height {
-            _ if self.gauge == game::Gauge::Minimal => (21, 3, 4, 16),
-            _ if matches!(self.gauge, game::Gauge::Ring(_)) => (28, 4, 5, 14),
-            _ if self.gauge.span(h) > 0 => (22, 5, 6, 14),
-            26 => (20, 3, 4, 12),
-            42 => (31, 5, 7, 16),
-            _ => (26, 4, 5, 14),
+        let (side, pad, gap, font) = if let Some(size) = self.icon_size {
+            (
+                size,
+                (self.height - size) / 2,
+                5,
+                (size / 2 + 2).clamp(12, 18),
+            )
+        } else {
+            match self.height {
+                _ if self.gauge == game::Gauge::Minimal => (21, 3, 4, 16),
+                _ if matches!(self.gauge, game::Gauge::Ring(_)) => (28, 4, 5, 14),
+                _ if self.gauge.span(h) > 0 => (22, 5, 6, 14),
+                26 => (20, 3, 4, 12),
+                42 => (31, 5, 7, 16),
+                _ => (26, 4, 5, 14),
+            }
         };
         let side = scale(side);
         let pad = scale(pad);
@@ -377,6 +415,9 @@ impl Badge {
         let side = (slot - 2 * inset).max(1);
         let left = start + (slot - side) / 2;
         let top = (height - side) / 2;
+        let integrated = self.artwork.is_none()
+            && pixel.is_none()
+            && matches!(self.face, Face::Halo(..) | Face::Device(..));
         let icon = self
             .artwork
             .as_deref()
@@ -405,14 +446,29 @@ impl Badge {
                     None
                 }
             })
-            .unwrap_or_else(|| self.face.on_light(light).image(side as usize));
+            .unwrap_or_else(|| match self.face {
+                Face::Halo(meter, ink, kind) => super::canvas::halo(
+                    side as usize,
+                    meter,
+                    icons::visible_ink(ink, light),
+                    kind,
+                    light,
+                    self.signal,
+                    self.ring,
+                ),
+                _ => self
+                    .face
+                    .on_light(light)
+                    .with_signal(side as usize, self.signal),
+            });
         for (index, rgba) in icon.rgba().as_chunks::<4>().0.iter().enumerate() {
             let x = left + index as i32 % side;
             let y = top + index as i32 / side;
             let i = ((y * width + x) * 4) as usize;
             over(&mut image[i..i + 4], [rgba[0], rgba[1], rgba[2]], rgba[3]);
         }
-        if let Some(mark) = self.mark
+        if !integrated
+            && let Some(mark) = self.mark
             && (mark != Mark::Offline || self.value.is_empty())
         {
             indicator(
@@ -860,6 +916,56 @@ mod tests {
             percent,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn taskbar_ring_scales_in_physical_pixels_and_reflects_power_without_level_change() {
+        let mut d = mouse(65);
+        let mut s = Settings {
+            dock_halo: true,
+            dock_icon_size: 20,
+            ..Default::default()
+        };
+        for dpi in [96, 120, 144, 168, 192, 240, 288] {
+            let badge = Badge::new(&d, &s);
+            let (w, h) = badge.size(dpi, 512);
+            assert_eq!(w, h);
+            assert_eq!(badge.layout(h).side, (dpi as i32 * 20 + 48) / 96);
+            for light in [false, true] {
+                let image = badge.render(w, h, light, false, false);
+                assert_eq!(
+                    Badge::preview_pixels(w, h, &image),
+                    badge.preview(dpi, light, false)
+                );
+                d.charging = true;
+                let charging = Badge::new(&d, &s).render(w, h, light, false, false);
+                assert_ne!(image, charging);
+                d.charging = false;
+                for (weight, symbol, track) in [(150, 100, 25), (100, 75, 25), (100, 100, 65)] {
+                    let modified = Settings {
+                        dock_ring_weight: weight,
+                        dock_ring_symbol: symbol,
+                        dock_ring_track: track,
+                        ..s.clone()
+                    };
+                    assert_ne!(
+                        image,
+                        Badge::new(&d, &modified).render(w, h, light, false, false)
+                    );
+                }
+            }
+        }
+        for size in 16..=40 {
+            s.dock_icon_size = size;
+            let badge = Badge::new(&d, &s);
+            let (w, h) = badge.size(96, 48);
+            assert!((24..=48).contains(&w));
+            assert_eq!(badge.layout(h).side, i32::from(size));
+        }
+        s.edit(&d.key).dock_size = Some("large".into());
+        assert_eq!(Badge::new(&d, &s).size(144, 100), (63, 63));
+        s.edit(&d.key).dock_style = Some("number".into());
+        assert!(!Badge::new(&d, &s).value.is_empty());
     }
 
     #[test]

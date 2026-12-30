@@ -72,6 +72,23 @@ struct Canvas {
     light: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RingMetrics {
+    pub weight: u8,
+    pub symbol: u8,
+    pub track: u8,
+}
+
+impl Default for RingMetrics {
+    fn default() -> Self {
+        Self {
+            weight: 100,
+            symbol: 100,
+            track: 25,
+        }
+    }
+}
+
 // Use the same source-over compositing as two editable layers. At
 // fractional DPI the antialiased ring can enter a corner of the icon box.
 pub(super) fn halo(
@@ -81,6 +98,7 @@ pub(super) fn halo(
     kind: DeviceIcon,
     light: bool,
     signal: icons::Signal,
+    metrics: RingMetrics,
 ) -> super::Image<'static> {
     let mut canvas = Canvas {
         pixels: vec![0; side * side * 4],
@@ -97,10 +115,13 @@ pub(super) fn halo(
     canvas.paint(
         full,
         100,
-        gauge::device_ring(side, false, meter, ink, light),
+        gauge::device_ring(side, false, meter, ink, light, metrics),
     );
-    let start = (side * 10 + 32) / 64;
-    let size = (side * 54 + 32) / 64 - start;
+    // Round both edges in physical pixels. Keep the same centre even
+    // when an odd diameter is produced by fractional display scaling.
+    let margin = (6400 - 44 * usize::from(metrics.symbol.min(110))) / 2;
+    let start = (side * margin + 3200) / 6400;
+    let size = (side * (6400 - margin) + 3200) / 6400 - start;
     let main = if meter.pct.is_none() {
         icons::IDLE_SYMBOL
     } else {

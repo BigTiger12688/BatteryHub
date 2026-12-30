@@ -13,6 +13,7 @@ export function badgeData(d: Device, settings: Settings) {
   return [d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
     d.connected,d.live,d.asleep,d.holding,p.display_icon,p.dock_size ?? settings.dock_size,p.dock_label,
     p.dock_icon,p.dock_color,p.dock_style,p.dock_layout,p.dock_image,deviceLevels(d,settings),
+    settings.dock_halo,settings.dock_icon_size,settings.dock_ring_weight,settings.dock_ring_symbol,settings.dock_ring_track,
     d.reportedFull,settings.language,settings.dark,settings.theme_dark,settings.theme_light,
     layout?.items.some(l => l.kind === "history") && d.historyAt]
 }

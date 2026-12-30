@@ -131,6 +131,8 @@ struct Item {
     badge: Badge,
     anchor: Option<DockPosition>,
     floating: bool,
+    // Automatic badges pack backwards from the notification edge.
+    auto: Option<(i32, u8)>,
 }
 
 impl Item {
@@ -183,6 +185,11 @@ fn items(app: &AppHandle) -> Vec<Item> {
                 badge: Badge::from_monitor(d, &m),
                 anchor: pref.and_then(|p| p.dock_position.clone()),
                 floating: pref.is_some_and(|p| p.dock_floating),
+                auto: pref
+                    .and_then(|p| p.dock_auto)
+                    .unwrap_or(s.dock_auto && pref.is_none_or(|p| p.dock_position.is_none()))
+                    .then_some((pref.map_or(0, |p| p.order), s.dock_gap))
+                    .filter(|_| pref.is_none_or(|p| !p.dock_floating)),
             }
         })
         .collect()
@@ -650,7 +657,13 @@ impl Desktop {
                 .entries
                 .get(&item.key)
                 .map(|e| (&e.item, e.order, &e.placement));
-            item.priority(previous, &self.screens, &self.buttons)
+            let priority = item.priority(previous, &self.screens, &self.buttons);
+            // Reserve manual placements first. Battery/connection changes must
+            // not reorder a row. Resident devices precede display fallbacks.
+            let auto = item
+                .auto
+                .map(|(rank, _)| (priority.0, std::cmp::Reverse((rank, item.key.clone()))));
+            (auto, priority)
         });
         let mut previous = std::mem::take(&mut self.entries);
         let mut taken = Vec::new();
@@ -665,7 +678,10 @@ impl Desktop {
                 break;
             };
             let old = previous.remove(&item.key);
-            let prior = old.as_ref().and_then(|e| e.home.clone());
+            let prior = old
+                .as_ref()
+                .filter(|e| item.auto.is_none() && e.item.auto.is_none())
+                .and_then(|e| e.home.clone());
             let anchor = item.anchor.as_ref().or(prior.as_ref());
             let screen = anchor
                 .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
@@ -716,7 +732,7 @@ impl Desktop {
                     continue;
                 }
             }
-            let home = if item.anchor.is_none() && !item.floating {
+            let home = if item.auto.is_none() && item.anchor.is_none() && !item.floating {
                 prior.or_else(|| (place.parent != 0).then(|| place.saved.clone()))
             } else {
                 None
@@ -869,9 +885,13 @@ impl Desktop {
                 .any(|d| d.key == drag.key && m.settings.on_taskbar(d))
         {
             let pref = m.settings.edit(&drag.key);
-            if pref.dock_position.as_ref() == Some(&place.saved) && pref.dock_floating == floating {
+            if entry.item.auto.is_none()
+                && pref.dock_position.as_ref() == Some(&place.saved)
+                && pref.dock_floating == floating
+            {
                 return true;
             }
+            pref.dock_auto = None;
             pref.dock_position = Some(place.saved);
             pref.dock_floating = floating;
             m.persist(true);
@@ -1144,6 +1164,97 @@ fn run(app: AppHandle) {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "Briefly show non-interactive sample badges in free taskbar space"]
+    fn inspect_automatic_taskbar_badges_on_attached_displays() {
+        // SAFETY: on a dedicated test thread, keep ownership of every test HWND.
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        window::register();
+        let displays = screens::list(true);
+        let hosts = displays
+            .iter()
+            .filter_map(|s| s.host.as_ref().map(|h| h.hwnd))
+            .collect::<Vec<_>>();
+        let buttons = screens::buttons(&hosts);
+        let mut windows = Vec::new();
+        let s = batteryhub::monitor::Settings {
+            dock_halo: true,
+            dock_icon_size: 20,
+            dock_ring_weight: 85,
+            ..Default::default()
+        };
+        for screen in &displays {
+            let Some(host) = &screen.host else { continue };
+            let Some((_, areas)) = buttons.iter().find(|(id, _)| *id == host.hwnd) else {
+                continue;
+            };
+            let buttons = areas.iter().map(|&r| (host.hwnd, r)).collect::<Vec<_>>();
+            let mut taken = vec![];
+            for (kind, pct, charging) in [
+                ("keyboard", 81, false),
+                ("mouse", 32, false),
+                ("headset", 47, true),
+            ] {
+                let d = batteryhub::Device {
+                    key: kind.into(),
+                    kind: kind.into(),
+                    percent: pct,
+                    charging,
+                    ..Default::default()
+                };
+                let item = Item {
+                    key: kind.into(),
+                    title: "BatteryHub preview".into(),
+                    badge: Badge::new(&d, &s),
+                    anchor: None,
+                    floating: false,
+                    auto: Some((0, 4)),
+                };
+                let place = Target {
+                    screen,
+                    buttons: &buttons,
+                    taken: &taken,
+                }
+                .place(&item, None, None, false);
+                if place.parent == 0 {
+                    continue;
+                }
+                assert!(!place.displaced(&displays, &buttons));
+                let mut win = Window::create(place.parent, &item.title, true);
+                assert!(win.show(
+                    place.rect,
+                    &item.badge,
+                    crate::shell_tray::tray_light().unwrap_or(true),
+                    false
+                ));
+                let mut rect = windows_sys::Win32::Foundation::RECT::default();
+                // SAFETY: win remains alive on the owning thread.
+                assert_ne!(unsafe { GetWindowRect(win.hwnd, &mut rect) }, 0);
+                assert_eq!(Bounds::from(rect), place.rect);
+                eprintln!(
+                    "badge {} {} {} {} {} {}",
+                    screen.dpi, kind, place.rect.x, place.rect.y, place.rect.w, place.rect.h
+                );
+                taken.push(place.rect);
+                windows.push(win);
+            }
+        }
+        assert!(!windows.is_empty());
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(4) {
+            let mut msg = MSG::default();
+            // SAFETY: only pump this test thread's messages.
+            unsafe {
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+
     // Only called on isolated Win32 desktops. A queued DPI message would
     // exercise the pump, not the synchronous notification used by Windows.
     pub(super) fn expect_dpi_refresh(hwnd: windows_sys::Win32::Foundation::HWND) {
@@ -1372,6 +1483,7 @@ mod tests {
                     y: 10_000,
                 }),
                 floating: false,
+                auto: None,
             }
         };
         let small = make(0, 64, 2000, "main");

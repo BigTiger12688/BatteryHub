@@ -1247,6 +1247,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         || !s.game_overlay.valid()
         || !s.normal_sound.valid()
         || !s.game_sound.valid_game()
+        || !s.valid_dock_metrics()
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
@@ -1276,7 +1277,7 @@ fn preference_groups() -> [(&'static str, &'static str); 8] {
         ("theme", "dark theme_dark theme_light motion"),
         (
             "tray",
-            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
+            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_auto dock_gap dock_icon_size dock_halo dock_ring_weight dock_ring_symbol dock_ring_track dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
         ),
         ("game", "game_mode game_performance game_hide game_overlay"),
         ("island", "island"),
@@ -2636,6 +2637,11 @@ mod personalization_tests {
             json!({"card_layouts":"{}"}),
             json!({"game_mode":"on","tray_color":"yellow"}),
             json!({"dock_size":"tiny"}),
+            json!({"dock_gap":33}),
+            json!({"dock_icon_size":15}),
+            json!({"dock_ring_weight":151}),
+            json!({"dock_ring_symbol":120}),
+            json!({"dock_ring_track":0}),
         ] {
             assert!(patch_settings(&mut m, &invalid).is_err());
             assert_eq!(json!(m.settings), json!(stored));

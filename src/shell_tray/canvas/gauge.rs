@@ -82,13 +82,15 @@ pub(in crate::shell_tray) fn device_ring(
     meter: Meter,
     ink: Rgb,
     light: bool,
+    metrics: super::RingMetrics,
 ) -> impl Fn(usize, usize) -> [u8; 4] {
     let radius = side as f32 / 2.;
     let stroke = if thick {
         (radius / 4.).max(1.)
     } else {
-        (radius / 8.).max(1.2)
+        (radius / 8. * f32::from(metrics.weight) / 100.).max(1.2)
     };
+    let opacity = f32::from(metrics.track) / 100.;
     let mid = radius - stroke / 2.;
     let level = f32::from(meter.pct.unwrap_or_default()) / 100.;
     let tip = level_tip(meter, ink, level, light);
@@ -116,12 +118,12 @@ pub(in crate::shell_tray) fn device_ring(
             }
             Some(0) => {
                 let dot = stroke / 2. + 0.5 - dx.hypot(dy - mid);
-                gauge_pixel(track, 0.25, ink, dot, coverage)
+                gauge_pixel(track, opacity, ink, dot, coverage)
             }
             Some(_) => {
                 let t = dx.atan2(-dy).rem_euclid(TAU) / angle;
                 let color = mix(ink, tip, (t - 0.45) * 0.42);
-                gauge_pixel(track, 0.25, color, arc.coverage(dx, dy), coverage)
+                gauge_pixel(track, opacity, color, arc.coverage(dx, dy), coverage)
             }
         }
     }
@@ -164,19 +166,21 @@ pub(in crate::shell_tray) fn device_rail(
     }
 }
 
-// Recognise both the original 32/64 symbol and the larger 44/64
-// symbol. Keep saved layer bounds and stroke weights intact.
+// Match the original symbol and the adjustable preset after the editor
+// rounds both edges to logical units. Never move or scale a saved layer.
 pub(super) fn centred_icon(ring: &IconLayer, icon: &IconLayer) -> bool {
     if icon.kind != "icon" || icon.opacity == 0 || icon.w != icon.h || ring.w != ring.h {
         return false;
     }
-    let edge = |v| (u32::from(ring.w) * v + 32u32) / 64;
-    [10, 16].into_iter().any(|margin| {
-        let inset = edge(margin);
-        u32::from(icon.w) == edge(64 - margin) - inset
-            && u32::from(icon.x) == u32::from(ring.x) + inset
-            && u32::from(icon.y) == u32::from(ring.y) + inset
-    })
+    let edge = |v| (u32::from(ring.w) * v + 3200u32) / 6400;
+    std::iter::once(1600u32)
+        .chain((75..=110).step_by(5).map(|percent| 3200 - 22 * percent))
+        .any(|margin| {
+            let inset = edge(margin);
+            u32::from(icon.w) == edge(6400 - margin) - inset
+                && u32::from(icon.x) == u32::from(ring.x) + inset
+                && u32::from(icon.y) == u32::from(ring.y) + inset
+        })
 }
 
 impl Composition {
@@ -230,7 +234,14 @@ impl Composition {
             canvas.paint(
                 square,
                 item.opacity,
-                device_ring(square.w, thick, meter, ink, canvas.light),
+                device_ring(
+                    square.w,
+                    thick,
+                    meter,
+                    ink,
+                    canvas.light,
+                    Default::default(),
+                ),
             );
             return;
         }

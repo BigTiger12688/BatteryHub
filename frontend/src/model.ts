@@ -22,6 +22,7 @@ export type Preference = {
   dock_icon?: string | null
   dock_image?: string | null
   dock_layout?: IconLayout | null
+  dock_auto?: boolean | null
   dock_size?: Settings["dock_size"] | null
   dock_position?: Settings["dock_position"]
   dock_floating?: boolean
@@ -126,6 +127,13 @@ export type Settings = {
   device_tray_layout?: IconLayout | null
   device_tray_image?: string | null
   dock_enabled: boolean
+  dock_auto?: boolean
+  dock_gap?: number
+  dock_icon_size?: number
+  dock_halo?: boolean
+  dock_ring_weight?: number
+  dock_ring_symbol?: number
+  dock_ring_track?: number
   dock_size: "compact" | "normal" | "large"
   dock_position: { monitor: string; x: number; y: number } | null
   game_mode: "off" | "auto" | "on"

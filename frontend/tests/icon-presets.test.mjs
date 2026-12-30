@@ -133,3 +133,24 @@ test("a primary tray mark uses the whole slot, and fitting a layer respects prop
     assert(denseGauge({...l,gauge:{...l.gauge,segments:30,gap:20}}))
   }
 })
+
+test("taskbar defaults preserve explicit presets and custom canvas sizes", () => {
+  const globals = { ...settings, dock_halo: true, dock_icon_size: 23,
+    dock_ring_symbol: 85, dock_ring_weight: 140, dock_ring_track: 42 }
+  const build = pref => starter({ pref }, globals, true, color, null)
+  const design = build({})
+  for (let diameter = 16; diameter <= 40; diameter++) {
+    const small = starter({pref:{}},{...globals,dock_icon_size:diameter},true,color,null)
+    assert.ok(small.width >= 24 && small.height <= 48)
+    assert.equal(small.items[0].w,diameter)
+  }
+  assert.deepEqual([design.width,design.height], [29,29])
+  assert.deepEqual(design.items.map(i=>i.kind), ["ring","icon"])
+  assert.equal(design.items[0].trackOpacity, 42)
+  assert.equal(design.items[0].size, 2)
+  assert.ok(design.items[1].w < 16)
+  assert.equal(build({dock_size:"large"}).height,42)
+  assert.deepEqual(build({dock_style:"device"}).items.map(i=>i.kind), ["icon","bar","reading"])
+  assert.equal(build({dock_label:"value"}).items.at(-1).kind, "reading")
+  assert.deepEqual(starter({pref:{}},globals,false,color,null),make({}))
+})

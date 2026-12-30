@@ -229,14 +229,41 @@ impl Target<'_> {
             let horizontal = bar.w >= bar.h;
             let (w, h) = Surface::for_screen(screen, false).fit(&item.badge);
             let (x, y) = goal(w, h);
+            let auto = item.auto.filter(|_| drag.is_none());
+            let spacing = auto.map_or(gap, |(_, dip)| {
+                (i32::from(dip) * screen.dpi as i32 + 48) / 96
+            });
+            // Keep Explorer controls clear even when inter-badge spacing is zero.
             let busy = controls(host, self.buttons)
-                .chain(self.taken.iter().copied().filter(|r| bar.overlaps(*r)))
                 .map(|r| along(bar, r))
+                .map(|(a, b)| (a - gap, b + gap))
+                .chain(
+                    self.taken
+                        .iter()
+                        .copied()
+                        .filter(|r| bar.overlaps(*r))
+                        .map(|r| along(bar, r))
+                        .map(|(a, b)| (a - spacing, b + spacing)),
+                )
                 .collect();
             let along = if horizontal {
-                nearest(bar.x, bar.w, w, x, busy, gap)
+                nearest(
+                    bar.x,
+                    bar.w,
+                    w,
+                    if auto.is_some() { bar.x + bar.w } else { x },
+                    busy,
+                    0,
+                )
             } else {
-                nearest(bar.y, bar.h, h, y, busy, gap)
+                nearest(
+                    bar.y,
+                    bar.h,
+                    h,
+                    if auto.is_some() { bar.y + bar.h } else { y },
+                    busy,
+                    0,
+                )
             };
             if let Some(p) = along {
                 let rect = if horizontal {
@@ -290,7 +317,98 @@ mod tests {
             title: d.name.clone(),
             badge: Badge::new(d, &Default::default()),
             anchor: None,
+            auto: None,
             floating: false,
+        }
+    }
+
+    #[test]
+    fn automatic_row_follows_tray_resizes_and_preserves_user_positions() {
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            for vertical in [false, true] {
+                let span = 1600;
+                let cross = dpi as i32 / 2;
+                let area = Bounds {
+                    x: -1800,
+                    y: -1700,
+                    w: span,
+                    h: span,
+                };
+                let bar = if vertical {
+                    Bounds { w: cross, ..area }
+                } else {
+                    Bounds { h: cross, ..area }
+                };
+                let (start, end) = along(bar, bar);
+                let mut item = example();
+                item.auto = Some((0, 8));
+                for width in [190, 380, 60] {
+                    let tray = if vertical {
+                        Bounds {
+                            y: end - width,
+                            h: width,
+                            ..bar
+                        }
+                    } else {
+                        Bounds {
+                            x: end - width,
+                            w: width,
+                            ..bar
+                        }
+                    };
+                    let screen = Screen {
+                        id: "a".into(),
+                        name: "a".into(),
+                        primary: false,
+                        dpi,
+                        area,
+                        work: area,
+                        host: Some(Host {
+                            hwnd: 1,
+                            area: bar,
+                            controls: vec![tray],
+                        }),
+                    };
+                    let place = |i: &Item, taken: &[Bounds]| {
+                        Target {
+                            screen: &screen,
+                            buttons: &[],
+                            taken,
+                        }
+                        .place(i, None, None, false)
+                    };
+                    let last = place(&item, &[]);
+                    let first = place(&item, &[last.rect]);
+                    assert_eq!(last.parent, 1);
+                    assert_eq!(first.parent, 1);
+                    assert_eq!(along(bar, last.rect).1, end - width - cross / 24);
+                    assert_eq!(
+                        along(bar, first.rect).1,
+                        along(bar, last.rect).0 - (dpi as i32 * 8 + 48) / 96
+                    );
+                    let mut manual = item.clone();
+                    manual.auto = None;
+                    let saved = DockPosition {
+                        monitor: screen.id.clone(),
+                        x: 1000,
+                        y: 1000,
+                    };
+                    let reserved = Target {
+                        screen: &screen,
+                        buttons: &[],
+                        taken: &[],
+                    }
+                    .place(&manual, Some(&saved), None, false);
+                    assert!(along(bar, reserved.rect).0 < start + span / 2);
+                    assert_eq!(place(&item, &[reserved.rect]), last);
+                    item.auto = Some((0, 0));
+                    assert_eq!(
+                        along(bar, place(&item, &[last.rect]).rect).1,
+                        along(bar, last.rect).0
+                    );
+                    item.auto = Some((0, 8));
+                }
+            }
         }
     }
 

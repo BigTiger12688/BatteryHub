@@ -109,6 +109,7 @@ pub struct Preference {
     pub dock_label: Option<String>,
     pub dock_position: Option<DockPosition>,
     pub dock_floating: bool,
+    pub dock_auto: Option<bool>,
     pub hidden: bool,
     pub keep_connected: bool,
     pub query_mode: crate::energy::Interaction,
@@ -230,6 +231,13 @@ pub struct Settings {
     pub show_sleeping_icons: bool,
     pub dock_enabled: bool,
     pub dock_size: String,
+    pub dock_auto: bool,
+    pub dock_gap: u8,
+    pub dock_icon_size: u8,
+    pub dock_halo: bool,
+    pub dock_ring_weight: u8,
+    pub dock_ring_symbol: u8,
+    pub dock_ring_track: u8,
     pub dock_position: Option<DockPosition>,
     pub game_mode: String,
     pub game_performance: crate::idle::GamePerformance,
@@ -301,6 +309,13 @@ impl Default for Settings {
             show_sleeping_icons: true,
             dock_enabled: false,
             dock_size: "normal".into(),
+            dock_auto: false,
+            dock_gap: 4,
+            dock_icon_size: 0,
+            dock_halo: false,
+            dock_ring_weight: 100,
+            dock_ring_symbol: 100,
+            dock_ring_track: 25,
             dock_position: None,
             game_mode: "off".into(),
             game_performance: crate::idle::GamePerformance::default(),
@@ -448,6 +463,14 @@ impl Settings {
         Self::load_preferences(dir).map(|(settings, _)| settings)
     }
 
+    pub fn valid_dock_metrics(&self) -> bool {
+        matches!(self.dock_icon_size, 0 | 16..=40)
+            && self.dock_gap <= 32
+            && (65..=150).contains(&self.dock_ring_weight)
+            && (75..=110).contains(&self.dock_ring_symbol)
+            && (10..=75).contains(&self.dock_ring_track)
+    }
+
     fn load_preferences(dir: &Path) -> io::Result<(Self, bool)> {
         let mut initialize = false;
         let path = dir.join("settings.json");
@@ -480,6 +503,14 @@ impl Settings {
             }
             Err(e) => return Err(e),
         };
+        if !s.valid_dock_metrics() {
+            let defaults = Self::default();
+            s.dock_icon_size = defaults.dock_icon_size;
+            s.dock_gap = defaults.dock_gap;
+            s.dock_ring_weight = defaults.dock_ring_weight;
+            s.dock_ring_symbol = defaults.dock_ring_symbol;
+            s.dock_ring_track = defaults.dock_ring_track;
+        }
         if !s.normal_sound.valid() {
             s.normal_sound = Default::default();
         }

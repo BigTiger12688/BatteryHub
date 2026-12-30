@@ -224,9 +224,15 @@ impl Painted {
             Face::Device(meter, ink, kind) => {
                 device::image(side, meter, visible_ink(ink, light), kind, light, signal)
             }
-            Face::Halo(meter, ink, kind) => {
-                super::canvas::halo(side, meter, visible_ink(ink, light), kind, light, signal)
-            }
+            Face::Halo(meter, ink, kind) => super::canvas::halo(
+                side,
+                meter,
+                visible_ink(ink, light),
+                kind,
+                light,
+                signal,
+                Default::default(),
+            ),
             Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {
                 let ink = visible_ink(ink, light);

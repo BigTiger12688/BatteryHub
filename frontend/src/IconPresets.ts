@@ -10,6 +10,10 @@ export const symbolFaces = [["device", "图标＋电量条"], ["halo", "图标�
 export const maxItems = 24
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
 export const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
+export function defaultHalo(d: Device, s: Settings) {
+  const p = d.pref
+  return !!s.dock_halo && !p.dock_style && !p.dock_image && !p.dock_layout
+}
 export function iconColor(d: Device, settings: Settings, dock: boolean) {
   return dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
 }
@@ -21,7 +25,7 @@ export function readIconDesign(d: Device, settings: Settings, dock: boolean, pix
   const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
   if (saved) return { layout:saved, image }
   const layout = starter(d,settings,dock,iconColor(d,settings,dock),image)
-  if (pixel && dock && !image && !d.pref.dock_style && !d.pref.dock_color) {
+  if (pixel && dock && !settings.dock_halo && !image && !d.pref.dock_style && !d.pref.dock_color) {
     layout.items = layout.items.map(l=>l.kind === "icon" ? {...l,pixel:true} : l)
   }
   return { layout, image }
@@ -135,10 +139,13 @@ export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: Gauge
 export function starter(d: Device, settings: Settings, dock: boolean, color: string,
   image: string | null, preset?: Settings["tray_style"]): IconLayout {
   const p = d.pref
-  const label = p.dock_label ?? "value"
-  const style = preset ?? (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style ?? "device")
+  const halo = dock && defaultHalo(d, settings)
+  const label = p.dock_label ?? (halo ? "icon" : "value")
+  const style = preset ?? (dock ? p.dock_style ?? (halo ? "halo" : "glyph") : p.tray_style ?? settings.device_tray_style ?? "device")
   const scale = p.dock_size ?? settings.dock_size ?? "normal"
-  const [height, mark, font, gap] = scale === "compact" ? [26,20,12,4] : scale === "large" ? [42,31,16,7] : [34,26,14,5]
+  const custom = dock && !p.dock_size && settings.dock_icon_size
+  const [height, mark, font, gap] = custom ? [Math.max(24, custom + 6), custom, clamp(Math.floor(custom / 2) + 2, 12, 18), 5]
+    : scale === "compact" ? [26,20,12,4] : scale === "large" ? [42,31,16,7] : [34,26,14,5]
   const nameWidth = label === "name" ? font * 7 + gap : 0
   const valueWidth = label === "icon" ? 0 : font * 3 + gap
   const layout: IconLayout = { version: 1,
@@ -164,10 +171,15 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true })
       break
     }
-    case "halo":
-      put("ring", { ...full, size: size(4), tone: "adaptive", trackAuto: true })
-      put("icon", { ...box(10,10,44,44), icon: deviceIcon, tone: "foreground" })
+    case "halo": {
+      const symbol = 44 * (dock ? settings.dock_ring_symbol ?? 100 : 100) / 100
+      const margin = (64 - symbol) / 2
+      const track = dock ? settings.dock_ring_track ?? 25 : 25
+      put("ring", { ...full, size: size(4 * (dock ? settings.dock_ring_weight ?? 100 : 100) / 100),
+        tone: "adaptive", trackAuto: true, ...(track !== 25 && { trackOpacity: track }) })
+      put("icon", { ...box(margin,margin,symbol,symbol), icon: deviceIcon, tone: "foreground" })
       break
+    }
     case "ring":
       put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })
       break

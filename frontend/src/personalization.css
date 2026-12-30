@@ -155,6 +155,17 @@
 .tray-swatches input { background: conic-gradient(#e36e8d, #ffd364, #56bf87, #54acfc, #a47bea, #e36e8d) }
 .tray-swatches input::-webkit-color-swatch-wrapper { opacity: 0 }
 .personal-panel:is(.taskbar-defaults, .taskbar-devices) { gap: 8px; padding-block: 14px }
+.dock-tuning {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  align-items: center;
+  gap: 12px 22px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.dock-tuning .game-slider .label { white-space: normal }
+.dock-tuning .switch { flex: none }
 .taskbar-default-controls, .taskbar-device-tools {
   display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between;
 }

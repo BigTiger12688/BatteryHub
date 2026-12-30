@@ -8,7 +8,7 @@ import { t } from "./i18n"
 import { DeviceRow, IconVisibilityDefaults, Options, type DeviceFocus } from "./DeviceDisplay"
 import { TrayDefaults } from "./TrayDefaults"
 import { TaskbarDevices } from "./TaskbarDevices"
-import { GameOverlaySettings, SessionReadings } from "./GameOverlaySettings"
+import { GameOverlaySettings, SessionReadings, SliderControl } from "./GameOverlaySettings"
 import { call, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon, status } from "./Devices"
 import { designNames } from "./designNames"
@@ -127,14 +127,41 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
           </Switch>
           <div className="display-field">
             <span>{t("默认大小")}</span>
-            <Options label={t("任务栏图标大小")} value={s.dock_size ?? "normal"}
-              choices={[["compact", "紧凑"], ["normal", "标准"], ["large", "大号"]]}
-              select={dock_size => change({ dock_size })} />
+            <Options label={t("任务栏图标大小")} value={s.dock_icon_size ? "custom" : s.dock_size ?? "normal"}
+              choices={[["compact", "紧凑"], ["normal", "标准"], ["large", "大号"], ["custom", "自定义"]]}
+              select={size => change(size === "custom" ? { dock_icon_size: 20 } : { dock_size: size, dock_icon_size: 0 })} />
           </div>
         </div>
         <p className="display-caption">{snap.gameActive && s.game_hide
           ? t("游戏模式已暂时隐藏浮窗和任务栏图标。")
           : t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}</p>
+        <div className="dock-tuning">
+          <Setting label={t("自动排列")} hint={t("靠近通知区域排列，保留手动位置。")}
+            value={!!s.dock_auto} set={dock_auto => change({ dock_auto })} />
+          <Setting label={t("默认使用图标＋电量环")} value={!!s.dock_halo}
+            set={dock_halo => change({ dock_halo })} />
+          {!!s.dock_icon_size && <SliderControl label={t("任务栏图标大小")} value={s.dock_icon_size}
+            min={16} max={40} unit=" DIP" onCommit={dock_icon_size => change({ dock_icon_size })} />}
+          {(s.dock_auto || snap.devices.some(d => d.pref.dock_auto)) &&
+            <SliderControl label={t("图标间距")} min={0} max={32} unit=" DIP" value={s.dock_gap ?? 4}
+              onCommit={dock_gap => change({ dock_gap })} />}
+        </div>
+        {(s.dock_halo || snap.devices.some(d => d.pref.dock_style === "halo")) && <>
+          <div className="display-field">
+            <strong>{t("图标＋电量环")}</strong>
+            <Button size="sm" variant="ghost" onPress={() => change({
+              dock_ring_weight: 100, dock_ring_symbol: 100, dock_ring_track: 25,
+            })}>{t("恢复默认")}</Button>
+          </div>
+          <div className="dock-tuning">
+            <SliderControl label={t("线宽")} min={65} max={150} step={5} value={s.dock_ring_weight ?? 100}
+              onCommit={dock_ring_weight => change({ dock_ring_weight })} />
+            <SliderControl label={t("图案大小")} min={75} max={110} step={5} value={s.dock_ring_symbol ?? 100}
+              onCommit={dock_ring_symbol => change({ dock_ring_symbol })} />
+            <SliderControl label={t("轨道不透明度")} min={10} max={75} value={s.dock_ring_track ?? 25}
+              onCommit={dock_ring_track => change({ dock_ring_track })} />
+          </div>
+        </>}
         <Setting label={t("锁定任务栏和桌面图标位置")} value={!!s.dock_locked}
           set={dock_locked => change({ dock_locked })} />
       </Card>

@@ -13,7 +13,7 @@ import { activeRule } from "./batteryRules"
 import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { meterFaces, symbolFaces } from "./IconPresets"
+import { defaultHalo, meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter, presetSize, previewMeters, useMeterSide, type MeterImage } from "./Levels"
@@ -145,7 +145,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const icon = dock ? p.dock_icon : p.tray_icon
   const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
-  const style = (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style) || "device"
+  const style = (dock ? p.dock_style ?? (defaultHalo(d, settings) ? "halo" : "glyph") : p.tray_style ?? settings.device_tray_style) || "device"
   const baseColor = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
   const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
@@ -286,7 +286,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
 
 function DockControls(props: PanelProps) {
   const { d: { pref: p }, patch, disabled } = props
-  const label = p.dock_label ?? "value"
+  const label = p.dock_label ?? (defaultHalo(props.d, props.settings) ? "icon" : "value")
   return <div className="dock-controls" data-custom={!!p.dock_layout}>
       {!p.dock_layout && <>
       <div className="display-controls">
@@ -302,7 +302,14 @@ function DockControls(props: PanelProps) {
           select={v => patch({ dock_size: v === "default" ? null : v })} />
       </div>
       </>}
-      <Position {...props} />
+      {!p.dock_floating && <div className="display-controls">
+        <span>{t("自动排列")}</span>
+        <Options label={t("自动排列")} disabled={disabled}
+          value={p.dock_auto == null ? "default" : p.dock_auto ? "auto" : "manual"}
+          choices={[["default", "默认"], ["auto", "已启用"], ["manual", "已停用"]]}
+          select={v => patch({ dock_auto: v === "default" ? null : v === "auto" })} />
+      </div>}
+      <Position {...props} auto={!p.dock_floating && (p.dock_auto ?? (!!props.settings.dock_auto && !p.dock_position))} />
   </div>
 }
 
