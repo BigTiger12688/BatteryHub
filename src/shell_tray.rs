@@ -8,6 +8,7 @@ pub(crate) mod dock;
 mod icons;
 pub(crate) mod island;
 mod lettering;
+mod optical;
 mod overflow;
 mod slots;
 pub(crate) mod visibility;
@@ -194,6 +195,7 @@ pub(super) fn preview_meters(
     kind: Option<&str>,
 ) -> Vec<Vec<u8>> {
     preview_meters_at(
+        Default::default(),
         levels,
         style,
         color,
@@ -206,7 +208,9 @@ pub(super) fn preview_meters(
 
 // Only the actual shell preview uses tray_side(). The style chooser lives
 // in a different window and can be on a monitor with another scale factor.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn preview_meters_at(
+    metrics: canvas::RingMetrics,
     levels: [i32; 3],
     style: &str,
     color: &str,
@@ -221,7 +225,7 @@ pub(super) fn preview_meters_at(
         let meter = Meter::from_level(Some(pct), levels);
         icons::Face::new(meter, style, color, false, Some(symbol))
             .on_light(light)
-            .image(side)
+            .with_metrics(side, icons::Signal::Normal, metrics)
             .rgba()
             .to_vec()
     };
@@ -1610,6 +1614,7 @@ mod tests {
                 "device", "halo", "glyph", "number", "classic", "battery", "ring",
             ] {
                 let actual = preview_meters_at(
+                    Default::default(),
                     DEFAULT_LEVELS,
                     style,
                     "#7049cd",

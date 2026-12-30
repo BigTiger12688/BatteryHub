@@ -5,7 +5,7 @@ import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
-import { onNativeScaleChange } from "./pixelRatio"
+import { onNativeScaleChange, onTrayRasterChange } from "./pixelRatio"
 import { MotionContext, useAppMotion } from "./useMotion"
 import { selectedPalette } from "./palettes"
 import { PixelContext, PixelScene } from "./PixelMark"
@@ -286,6 +286,7 @@ function App() {
     document.addEventListener("visibilitychange", visibility)
     const hooks = [
       listen("changed", changed),
+      listen("tray-raster", () => { onTrayRasterChange(); changed() }),
       listen("display-layout", () => {
         onNativeScaleChange()
         window.dispatchEvent(new Event("batteryhub-display-layout"))

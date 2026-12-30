@@ -1,3 +1,4 @@
+import { OutlineChoice } from "./DeviceDisplay"
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
@@ -11,7 +12,7 @@ import { BatteryRuleEditor, ruleTitle } from "./BatteryRuleEditor"
 import { baseOnly, editVariant, withRules, type Rule } from "./batteryRules"
 import {
   clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, iconExample, maxItems, meterFaces, nextId,
-  readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
+  readIconDesign, rotatePresetBar, starter, symbolFaces, trackOpacity, words, type Frame,
 } from "./IconPresets"
 import { IconCopy } from "./IconCopy"
 import { iconDraftFile } from "./iconFile"
@@ -165,6 +166,9 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
       <IconPicker layer kind={baseIcon} value={item.icon ?? undefined}
         pixel={item.pixel} setPixel={pixel => update({ pixel: pixel || undefined })}
         disabled={false} change={icon => update({ icon: icon ?? null })} />
+      {!item.pixel && <OutlineChoice rounded={!!item.roundedIcon} set={roundedIcon => update({ roundedIcon })} />}
+      {!item.pixel && <Scale label={t("图标线宽") + " (%)"} min={70} max={150} value={item.iconWeight ?? 100}
+        set={weight => update({ iconWeight: weight === 100 ? undefined : weight })} />}
       <div className="icon-fit" role="group" aria-label={t("图案比例")}>
         {([["square", "方形"], ["wide", "横向"], ["stretch", "拉伸"]] as const).map(([id, label]) => {
           const active = (item.iconFit ?? "square") === id
@@ -228,7 +232,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
         </Switch.Content>
       </Switch>
       {!item.trackAuto && <Color label={t("轨道颜色")} value={item.track} set={track => update({ track })} />}
-      <Scale label={t("轨道不透明度")} min={0} max={100} value={item.trackOpacity ?? 100}
+      <Scale label={t("轨道不透明度")} min={0} max={100} value={trackOpacity(layout, item)}
         set={trackOpacity => update({ trackOpacity })} />
     </>}
     <Scale label={t("不透明度")} min={0} max={100} value={item.opacity} set={opacity => update({ opacity })} />
@@ -431,6 +435,7 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
   }
   function add(kind: IconKind, x?: number, y?: number, shape?: Shape) {
     const layer = fresh(layout, kind, dock, color)
+    if (layer.kind === "icon") layer.roundedIcon = (dock ? settings.dock_rounded_icons : settings.tray_rounded_icons) ?? true
     if (shape) {
       layer.geometry = changeShape(shape)
       layer.radius = 0
@@ -751,13 +756,13 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
                       </Dropdown.Menu>
                     </Dropdown.Popover>
                   </Dropdown>}
-                  {level === "sample" && state !== "full" && (!band || band.min !== band.max) ?
+                  {(level === "sample" || level === "charging") && (!band || band.min !== band.max) ?
                     <Slider aria-label={t("示例电量")} value={pct} minValue={band?.min ?? 0} maxValue={band?.max ?? 100}
                       onChange={n => typeof n === "number" && setPercent(n)}>
                       <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
                     </Slider> : <span className="truncate" title={d.title}>{d.title}</span>}
-                  <span>{level === "sample" ? pct + "%" : level === "device" ? iconReading(d) :
-                    level === "offline" ? "×" : level === "unknown" ? "—" : ""}</span>
+                  <span>{level === "sample" || level === "charging" || level === "full" ? pct + "%" : level === "device" ? iconReading(d) :
+                    level === "offline" ? "×" : level === "unknown" || level === "sleep" ? "—" : ""}</span>
                 </div>
               </section>
               <section className="icon-properties" ref={inspector}>

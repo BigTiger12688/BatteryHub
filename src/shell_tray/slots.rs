@@ -27,6 +27,7 @@ pub(crate) fn tray_light() -> Option<bool> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Slot {
+    ring: super::canvas::RingMetrics,
     key: Option<String>,
     composition: Option<Composition>,
     artwork: Option<(std::sync::Arc<str>, Meter)>,
@@ -404,6 +405,7 @@ impl Slot {
             String::from_utf16_lossy(&tip[..tip.iter().position(|&ch| ch == 0).unwrap_or(127)])
         };
         Self {
+            ring: super::canvas::RingMetrics::from_settings(s, false),
             key: Some(d.key.clone()),
             signal: Signal::of(d),
             composition: Composition::from_device(d, s, false),
@@ -468,6 +470,7 @@ impl Slot {
             // A click on the group opens the overview, even if a single
             // device remains. Only a dedicated slot opens a device's page.
             key: None,
+            ring: super::canvas::RingMetrics::from_settings(s, false),
             signal: selected.map(Signal::of).unwrap_or_default(),
             composition,
             artwork: None,
@@ -494,6 +497,7 @@ impl Slot {
     fn needs_icon(&self, old: Option<&Self>) -> bool {
         old.is_none_or(|s| {
             s.side != self.side
+                || s.ring != self.ring
                 || s.face != self.face
                 || s.signal != self.signal
                 || s.light != self.light
@@ -519,7 +523,7 @@ impl Slot {
             .unwrap_or_else(|| {
                 self.face
                     .on_light(self.light)
-                    .with_signal(side, self.signal)
+                    .with_metrics(side, self.signal, self.ring)
             })
     }
 
@@ -570,9 +574,31 @@ fn refresh_rasters(
     }
 }
 
+// Explorer may change scale while the editor stays on another monitor.
+// Notify previews on the actual raster transition, including a late
+// transition detected by a settle timer or a queued device frame.
+fn notify_surface(
+    app: &AppHandle,
+    previous: &BTreeMap<String, Slot>,
+    side: usize,
+    light: Option<bool>,
+) {
+    use tauri::Emitter;
+    if previous
+        .values()
+        .any(|slot| slot.side != side || light.is_some_and(|l| l != slot.light))
+        && let Some(main) = app.get_webview_window("main")
+    {
+        let _ = main.emit("tray-raster", ());
+    }
+}
+
 pub(crate) fn refresh_icons(app: &AppHandle) {
     let mut icons = ICONS.take();
-    refresh_rasters(&mut icons, super::tray_side(), tray_light(), |id, slot| {
+    let side = super::tray_side();
+    let light = tray_light();
+    notify_surface(app, &icons, side, light);
+    refresh_rasters(&mut icons, side, light, |id, slot| {
         app.tray_by_id(id)
             .is_some_and(|tray| tray.set_icon(Some(slot.image())).is_ok())
     });
@@ -723,6 +749,7 @@ impl TrayState {
             // out or live only on the taskbar. Never reuse a device tooltip.
             list_height = DEFAULT_ROW;
             slots.push(Slot {
+                ring: Default::default(),
                 key: None,
                 signal: Signal::Normal,
                 composition: None,
@@ -813,6 +840,7 @@ impl TrayState {
         // A queued frame may predate the latest Explorer DPI notification.
         let side = super::tray_side();
         let light = tray_light().unwrap_or_else(|| previous.get(ID).is_some_and(|s| s.light));
+        notify_surface(app, &previous, side, Some(light));
         let primary = previous.get(ID).and_then(|s| s.key.as_deref());
         let mut current = BTreeMap::new();
         for (id, mut slot) in self.assign(primary) {
@@ -852,6 +880,33 @@ mod tests {
     }
 
     #[test]
+    fn cached_appearance_changes_without_polling_or_modifying_the_device() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        m.settings.tray_style = "halo".into();
+        m.settings.device_tray_style = "halo".into();
+        for mode in ["single", "device"] {
+            m.settings.tray_mode = mode.into();
+            m.settings.tray_symbol_weight = 100;
+            let old = slots(&m, None);
+            m.settings.tray_symbol_weight = 75;
+            let new = slots(&m, None);
+            assert!(!new.is_empty());
+            for (id, slot) in &new {
+                assert!(slot.needs_icon(Some(&old[id])));
+                assert_eq!(slot.face, old[id].face);
+            }
+            m.settings.dock_symbol_weight = 135;
+            assert_eq!(new, slots(&m, None));
+            m.settings.tray_rounded_icons = !m.settings.tray_rounded_icons;
+            for (id, slot) in slots(&m, None) {
+                assert!(slot.needs_icon(Some(&new[&id])));
+            }
+            m.settings.tray_rounded_icons = true;
+        }
+    }
+
+    #[test]
     fn dpi_changes_redraw_cached_icons_without_waiting_for_another_reading() {
         let mut m = Monitor::default();
         m.devices = batteryhub::demo();
@@ -865,7 +920,7 @@ mod tests {
             let original = cache.clone();
             refresh_rasters(&mut cache, 24, None, |_, _| false);
             assert_eq!(cache, original);
-            for side in [24, 20, 32, 16] {
+            for side in [24, 20, 28, 32, 16] {
                 let mut count = 0;
                 refresh_rasters(&mut cache, side, None, |id, slot| {
                     let mut expected = original[id].clone();

@@ -260,6 +260,7 @@ pub(super) fn image(
     kind: DeviceIcon,
     light: bool,
     signal: super::Signal,
+    pen: (u8, bool),
 ) -> Image<'static> {
     let main = if meter.pct.is_none() {
         super::IDLE_SYMBOL
@@ -268,13 +269,17 @@ pub(super) fn image(
     };
     // Round the same 64-unit edges as the editable two-layer preset.
     let edge = |v: usize| (side * v + 32) / 64;
-    let body = super::emblem(side, edge(48), main, kind, signal, light);
+    let body = if super::super::optical::supported(side) && pen.1 {
+        super::small(side, (side, edge(48)), main, kind, signal, light, pen.0)
+    } else {
+        super::emblem(side, edge(48), main, kind, signal, light, pen)
+    };
     let mut pixels = vec![0; side * side * 4];
     pixels[..body.rgba().len()].copy_from_slice(body.rgba());
     let left = edge(4);
     let top = edge(56);
     let width = edge(60) - left;
-    let sample = super::super::canvas::device_rail(width, side - top, meter, ink, light);
+    let sample = super::super::canvas::device_rail(width, side - top, meter, ink, light, 25);
     for y in top..side {
         for x in left..left + width {
             let i = (y * side + x) * 4;

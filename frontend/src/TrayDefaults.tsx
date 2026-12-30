@@ -1,3 +1,5 @@
+import { useTrayVersion } from "./pixelRatio"
+import { SliderControl } from "./GameOverlaySettings"
 import { StyleFiles } from "./StyleFiles"
 import { trayFile } from "./styleDocument"
 import { useEffect, useState } from "react"
@@ -6,12 +8,12 @@ import { deviceMatcher } from "./deviceMatcher"
 import { DeviceSearch } from "./DeviceSearch"
 import { Battery, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, PencilRuler, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
 import { deviceIcon } from "./Devices"
-import { Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
+import { OutlineChoice, Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
 import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
 import { activeRule } from "./batteryRules"
 import { IconStudio } from "./IconStudio"
-import { Meter, presetSize, previewMeters, useMeterSide, type MeterImage } from "./Levels"
+import { Meter, presetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
 import { common, deviceId, template, useSavedDesigns, type Design } from "./useIconDesigns"
 import { localizeMessage, t } from "./i18n"
@@ -60,19 +62,20 @@ function Source({ devices, labels, focus, set }: {
   </div>
 }
 
-function Presets({ style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+  ringWidth?: number; symbolWeight?: number; rounded?: boolean
   levels: Settings["levels"]
   style: Face; color: string; kind?: string; dark: boolean
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
-  const side = useMeterSide(presetSize)
+  const { side, symbolSide } = usePresetSides()
   const [samples, setSamples] = useState<MeterImage[]>([])
   const [color, paint, flush] = useSwatch(committed, setColor)
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
       const sample = async (style: Face, symbol?: string, percent = 76) =>
-        (await previewMeters({ levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side }))[0]
+        (await previewMeters({ levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side: symbol ? symbolSide : side }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
         ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map((icon, i) =>
@@ -82,7 +85,7 @@ function Presets({ style, color: committed, kind, dark, levels: [low, critical, 
       })
     }, 45)
     return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark, kind, side, low, critical, emergency])
+  }, [color, dark, kind, side, symbolSide, low, critical, emergency, rounded, ringWidth, symbolWeight])
   const single = !!kind
   const colorTitle = t(style === "halo" ? "电量环颜色" : style === "device" ? "电量条颜色" : "图标颜色")
   return <>
@@ -96,7 +99,7 @@ function Presets({ style, color: committed, kind, dark, levels: [low, critical, 
         title={faceHint(face)} aria-pressed={style === face} onClick={() => setStyle(face)}>
         <span className="flex flex-wrap items-center justify-center gap-3" aria-hidden>
           {samples.length ? (kind ? [kind] : examples).map((name, i, list) =>
-            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={presetSize} />
+            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={symbolSide !== side ? 32 : presetSize} scale={symbolSide !== side ? 2 : 1} />
           ) : <Mouse size={24} />}
         </span>
         <span>{t(label)}</span>
@@ -139,6 +142,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const dark = snap.taskbarLight == null ? appDark : !snap.taskbarLight
   const [preview, show] = useState<Preview & { page: number }>()
   const [editing, edit] = useState<{ id: string; device: Device }>()
+  const trayVersion = useTrayVersion()
   const [large, enlarge] = useState(false)
   const [requested, go] = useState(0)
   const style = single ? s.tray_style || "classic" : s.device_tray_style || "device"
@@ -192,7 +196,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
       }).catch(() => { if (!disposed) show(undefined) })
     }, 60)
     return () => { clearTimeout(timer); disposed = true }
-  }, [snap, dark, page])
+  }, [snap, dark, page, trayVersion])
   return <>
     <div className="tray-logic">
       <Options label={t("托盘模式")} value={s.tray_mode ?? "single"}
@@ -307,10 +311,24 @@ function Profile({ snap, names: labels, change, save }: Props) {
             </div>
           })}
         </div>)}
-      </div> : <Presets style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
+      </div> : <Presets rounded={settings.tray_rounded_icons} ringWidth={settings.tray_ring_width} symbolWeight={settings.tray_symbol_weight} style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
+      {!layout && (style === "halo" || style === "device" || style === "glyph") && <>
+        <div className="display-field">
+          <OutlineChoice rounded={s.tray_rounded_icons ?? true} set={tray_rounded_icons => void choose({ tray_rounded_icons })} />
+          <Button variant="ghost" size="sm" onPress={() => void choose({ tray_rounded_icons: true, tray_symbol_weight: 100, ...(style === "halo" && { tray_ring_width: 4 }) })}>
+            <RotateCcw size={14} />{t("恢复默认")}
+          </Button>
+        </div>
+        <div className="dock-tuning">
+          {style === "halo" && <SliderControl label={t("电量环") + " · " + t("线宽")} min={3} max={10} unit="" value={s.tray_ring_width ?? 4}
+            onCommit={tray_ring_width => void choose({ tray_ring_width })} />}
+          <SliderControl label={t("图标线宽")} min={70} max={150} step={5} value={s.tray_symbol_weight ?? 100}
+            onCommit={tray_symbol_weight => void choose({ tray_symbol_weight })} />
+        </div>
+      </>}
     </div>
     {editing && live && <IconStudio key={editing.id} d={custom ? live : shared(live)}
       sources={selectable} scope={single ? "single" : individual ? "device" : "shared"}

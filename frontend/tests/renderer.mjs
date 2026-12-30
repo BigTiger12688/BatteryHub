@@ -142,7 +142,7 @@ function installMock() {
       }
       if (cmd==="preview_alert_icons") {
         window.levelSample=args
-        const stride=(args.side ?? 16)**2*4, image = new Uint8Array(8*stride)
+        const stride=(args.side ?? window.traySide ?? 16)**2*4, image = new Uint8Array(8*stride)
         for (let i=0;i<8;i++) {
           const color=[...args.levels,100][i%4]
           for(let j=i*stride;j<(i+1)*stride;j+=4) image.set([color,i,0,255],j)
@@ -159,7 +159,7 @@ function installMock() {
         const live=rows.filter(d=>d.live || d.holding)
         const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
         const slots=s.tray_mode==="device" ? rows.slice(args.offset,args.offset+8).map(d=>d.key) : [null]
-        return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array(16*16*4).fill(128)])}
+        return {source:source?.key??null,light:true,icons:slots.map(key=>[key,new Array((window.traySide ?? 16)**2*4).fill(128)])}
       }
       if (cmd==="game_bar_widget") {
         if (args.action!=="check") window.widgetAction=args.action
@@ -218,7 +218,7 @@ function installMock() {
         const dpi=args.surface?.dpi ?? args.dpi
         const naturalWidth=args.tray ? 16 : layout?.width ?? 81
         const naturalHeight=args.tray ? 16 : layout?.height ?? h
-        const scale=Math.min(dpi/96, (args.surface?.width ?? Infinity)/naturalWidth,
+        const scale=args.tray ? (window.traySide ?? 16)/16 : Math.min(dpi/96, (args.surface?.width ?? Infinity)/naturalWidth,
           (args.surface?.height ?? Infinity)/naturalHeight)
         const width=Math.round(naturalWidth*scale)
         const height=Math.round(naturalHeight*scale)
@@ -240,7 +240,7 @@ function installMock() {
         window.canvasRequests.push(s)
         if(s.nativeDpi) {
           const dpi=s.surface?.dpi ?? s.nativeDpi
-          const scale=!s.dock ? dpi/96 : Math.min(dpi/96,(s.surface?.height ?? Infinity)/s.layout.height,
+          const scale=!s.dock ? (window.traySide ?? 16)/16 : Math.min(dpi/96,(s.surface?.height ?? Infinity)/s.layout.height,
             (s.surface?.width ?? Infinity)/s.layout.width)
           const width=Math.round((!s.dock?16:s.layout.width)*scale)
           const height=Math.round((!s.dock?16:s.layout.height)*scale)
@@ -814,6 +814,7 @@ async function importIcons(page, device, tray, dock, pref) {
   })
   assert.deepEqual(await tray.locator(".channel-preview canvas").evaluate(c=>
     Array.from(c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data)),[255,0,0,128])
+  await changeTraySide(page, '[data-icon-channel="tray"] .channel-preview canvas', [24,32])
   const webp=await fixture("webp","#00ffff")
   await button(device,"任务栏外观").click()
   await choose(dock,webp)
@@ -869,6 +870,20 @@ async function checkInterruptedDrag(page, layer) {
   }
 }
 
+// Simulate a shell transition independently of the WebView scale. Do
+// not trigger the app's normal scan event or resize the editor.
+async function changeTraySide(page, selector, sides) {
+  const ratio = await page.evaluate(()=>devicePixelRatio)
+  for (const side of [...sides,16]) {
+    await page.evaluate(n=>{ window.traySide=n; window.fire("tray-raster") }, side)
+    await page.waitForFunction(([selector,n])=>{
+      const c = document.querySelector(selector)
+      return c?.width===n && c.height===n && Math.abs(c.getBoundingClientRect().width * devicePixelRatio - n)<0.1
+    },[selector,side])
+  }
+  assert.equal(await page.evaluate(()=>devicePixelRatio),ratio)
+}
+
 async function checkTrayModes(page) {
   const root = page.locator(".tray-defaults")
   const icon = page.locator(".icon-studio")
@@ -895,6 +910,7 @@ async function checkTrayModes(page) {
     const n=s===".tray-current"?16:Math.round(26*devicePixelRatio)
     return canvas?.width===n && canvas.height===n && canvas.getContext("2d").getImageData(15,15,1,1).data[3]===128
   }))
+  await changeTraySide(page, ".tray-current canvas", [20,24,28,32])
   const original=await tray.locator("canvas").evaluate(c=>c.toDataURL())
   await press("放大至两倍")
   assert.equal((await tray.locator("canvas").boundingBox()).width,32)
@@ -906,6 +922,7 @@ async function checkTrayModes(page) {
   await tray.getByRole("button",{name:/^设计合并图标 · Test 2/}).click()
   await icon.waitFor()
   assert.equal(await icon.locator(".icon-design-target").count(),0,"combined icon has no per-device targets")
+  await changeTraySide(page, ".icon-real canvas", [28,20])
   await press("取消设计",icon)
   await icon.waitFor({state:"detached"})
   await page.evaluate(()=>window.setDeviceState(2,{live:false,connected:false}))
@@ -1070,8 +1087,10 @@ async function checkTrayModes(page) {
   await icon.getByText("轨道跟随任务栏",{exact:true}).click()
   assert(!await icon.getByRole("switch",{name:"轨道跟随任务栏",exact:true}).isChecked())
   await icon.getByLabel("轨道颜色",{exact:true}).fill("#882244")
-  await icon.getByRole("slider",{name:"轨道不透明度",exact:true}).press("ArrowLeft")
-  await page.waitForFunction(()=>window.canvasRequests.some(s=>s.layout.items[1]?.trackOpacity===99
+  const trackSlider=icon.getByRole("slider",{name:"轨道不透明度",exact:true})
+  assert.equal(await trackSlider.inputValue(),"25")
+  await trackSlider.press("End")
+  await page.waitForFunction(()=>window.canvasRequests.some(s=>s.layout.items[1]?.trackOpacity===100
     && s.layout.items[1].track==="#882244" && !s.layout.items[1].trackAuto))
   await press("撤销",icon)
   await press("撤销",icon)
@@ -2506,6 +2525,7 @@ async function alertSounds(page,tab,button) {
   await page.waitForFunction(()=>window.levelSample?.key)
   await page.waitForFunction(()=>[...document.querySelectorAll(".level-row canvas")].every(c=>c.width===Math.round(28*devicePixelRatio))
     && [...document.querySelectorAll(".level-preview .tray-sample canvas")].every((c,i)=>c.width===(i%2?16:Math.round(44*devicePixelRatio))))
+  await changeTraySide(page, ".level-preview .tray-sample canvas:nth-of-type(2)", [20,32])
   await example.getByRole("button",{name:"已充满",exact:true}).click()
   await example.locator('[data-stage=full]').waitFor()
   assert.deepEqual(await previewReading(),[100,100,100,100])
@@ -2772,6 +2792,19 @@ async function personalization(page) {
   assert.equal(await page.locator('.tray-device-face[aria-pressed="true"] canvas').count(),5)
   await button("图标＋电量环").click()
   await page.waitForFunction(()=>window.preferences.device_tray_style==="halo")
+    await page.waitForFunction(()=>[...document.querySelectorAll(".tray-device-face canvas")].every(c=>
+      [1,1.25,1.5,1.75,2].includes(devicePixelRatio) ? c.width===16*devicePixelRatio && c.getBoundingClientRect().width===32 && c.style.imageRendering==="pixelated" : c.width===Math.round(26*devicePixelRatio)))
+  for (const [name,rounded] of [["经典线框",false],["圆润线框",true]]) {
+    await page.locator(".tray-defaults").getByRole("button",{name,exact:true}).click()
+    await page.waitForFunction(v=>window.preferences.tray_rounded_icons===v,rounded)
+  }
+  const strokeControl = name => page.locator(".tray-defaults").getByRole("slider",{name,exact:true})
+  await strokeControl("电量环 · 线宽").press("ArrowLeft")
+  await page.waitForFunction(()=>window.preferences.tray_ring_width===3)
+  await strokeControl("图标线宽").press("ArrowRight")
+  await page.waitForFunction(()=>window.preferences.tray_symbol_weight===105 && window.preferences.tray_ring_width===3)
+  await page.locator(".tray-design-profile").getByRole("button",{name:"恢复默认",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.tray_symbol_weight===100 && window.preferences.tray_ring_width===4)
   await button("仅彩色图标").click()
   await page.waitForFunction(()=>window.preferences.device_tray_style==="glyph")
   await tab("显示规则")
@@ -2914,7 +2947,11 @@ async function personalization(page) {
   await page.waitForFunction(()=>window.previewRequests.some(x=>x.kind==="gamepad"&&x.style==="device"&&x.color==="#9a16df"))
   await device.locator(".channel-faces canvas").nth(6).waitFor()
   assert.equal(await device.locator(".channel-faces canvas").count(),7)
-  await page.waitForFunction(()=>[...document.querySelectorAll(".channel-faces canvas")].every(c=>c.width===Math.round(26*devicePixelRatio)))
+  await page.waitForFunction(()=>[...document.querySelectorAll(".channel-faces")].every(group=>
+    [...group.querySelectorAll("canvas")].every((c,i)=>{
+      const native = i >= 4 && [1,1.25,1.5,1.75,2].includes(devicePixelRatio) && group.closest('[data-icon-channel="tray"]')
+      return native ? c.width===16*devicePixelRatio && c.getBoundingClientRect().width===32 : c.width===Math.round(26*devicePixelRatio)
+    })))
   await importIcons(page,device,tray,dock,pref)
   await click(device,"位置与大小")
   const position=device.locator(".display-position")
@@ -4107,7 +4144,7 @@ async function measure(folder, alert, check, previewScale=0) {
   return result
 }
 try {
-  for(const scale of [1,1.25,1.5,2]) await measure(outDir,false,true,scale)
+  for(const scale of [1,1.25,1.5,1.75,2]) await measure(outDir,false,true,scale)
   for (const alert of [false,true]) {
     const prior=process.argv[2] && await measure(resolve(process.argv[2]),alert,false)
     const now=await measure(outDir,alert,true)

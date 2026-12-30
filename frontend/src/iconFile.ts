@@ -33,7 +33,7 @@ const kinds: IconKind[] = ["icon", "reading", "bar", "ring", "name", "text", "sh
 const layerFields = [
   "id", "kind", "geometry", "chart", "gauge", "x", "y", "w", "h", "color", "tone", "track", "trackAuto",
   "trackOpacity", "font", "fitText", "size", "bold", "percent", "align", "radius", "opacity", "icon", "pixel",
-  "iconFit", "text", "warning",
+  "iconFit", "iconWeight", "roundedIcon", "text", "warning",
 ] satisfies (keyof IconLayer)[]
 
 function layer(item: IconLayer, { width, height }: IconLayout) {
@@ -49,6 +49,8 @@ function layer(item: IconLayer, { width, height }: IconLayout) {
   check([item.bold, item.percent, item.warning].every(b => typeof b === "boolean"))
   check(item.icon === null || (typeof item.icon === "string" && deviceSymbol(item.icon) === item.icon))
   if (item.pixel !== undefined) check(item.pixel === false || (item.pixel === true && item.kind === "icon"))
+  if (item.roundedIcon !== undefined) check(item.kind === "icon" && typeof item.roundedIcon === "boolean")
+  if (item.iconWeight !== undefined) check(item.kind === "icon" && integer(item.iconWeight, 70, 150))
   if (item.iconFit !== undefined) check(item.kind === "icon" && ["wide", "stretch"].includes(item.iconFit))
   if (item.fitText !== undefined) check(words(item.kind) && typeof item.fitText === "boolean")
   if (item.tone !== undefined)

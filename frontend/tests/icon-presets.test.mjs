@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { designNames } from "../src/designNames.ts"
-import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces } from "../src/IconPresets.ts"
+import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces, trackOpacity } from "../src/IconPresets.ts"
 
 const color = "#cc529a"
 const settings = { device_tray_style: "device", dock_size: "large" }
@@ -26,6 +26,21 @@ test("same-model editor targets remain distinguishable without changing aliases 
   assert.deepEqual(devices.map(d=>d.title),["Board","BOARD","Mouse"])
 })
 
+test("legacy gauge inspector reflects the rendered track without mutating saved layers", () => {
+  for (const style of ["device", "halo", "ring"]) {
+    const layout = make({tray_style:style})
+    const gauge = layout.items.find(i=>i.kind==="bar" || i.kind==="ring")
+    delete gauge.trackOpacity
+    const saved = structuredClone(layout)
+    assert.equal(trackOpacity(layout,gauge), style==="ring"?100:25)
+    assert.equal(trackOpacity(layout,{...gauge,trackOpacity:0}),0)
+    assert.equal(trackOpacity(layout,{...gauge,trackOpacity:100}),100)
+    assert.equal(trackOpacity(layout,{...gauge,trackAuto:false}),100)
+    assert.equal(trackOpacity(layout,{...gauge,gauge:{...gauge.gauge,segments:2}}),100)
+    assert.deepEqual(layout,saved)
+  }
+})
+
 test("each built-in tray design opens as matching editable layers", () => {
   for (const [style] of [...meterFaces,...symbolFaces]) {
     const { items, width, height } = make({tray_style:style, tray_icon:"keyboard"})
@@ -40,6 +55,8 @@ test("each built-in tray design opens as matching editable layers", () => {
   assert.equal(mark.tone,"foreground")
   assert.equal(bar.tone,"adaptive")
   assert.equal(bar.trackAuto,true)
+  assert.equal(bar.trackOpacity,25)
+  assert.equal(make({tray_style:'halo'}).items[0].trackOpacity,25)
   assert.equal(bar.warning,true)
   assert.equal(bar.y - (mark.y + mark.h),8)
   const [plate, value] = make({tray_style:"number"}).items
@@ -148,7 +165,8 @@ test("taskbar defaults preserve explicit presets and custom canvas sizes", () =>
   assert.deepEqual(design.items.map(i=>i.kind), ["ring","icon"])
   assert.equal(design.items[0].trackOpacity, 42)
   assert.equal(design.items[0].size, 4)
-  assert.equal(make({tray_style:"halo"}).items[0].size, 7)
+  assert.equal(make({tray_style:"halo"}).items[0].size, 4)
+  assert.equal(starter({pref:{tray_style:"halo"}},{...globals,tray_ring_width:7},false,color,null).items[0].size, 7)
   assert.ok(design.items[1].w < 16)
   assert.equal(build({dock_size:"large"}).height,42)
   assert.deepEqual(build({dock_style:"device"}).items.map(i=>i.kind), ["icon","bar","reading"])

@@ -34,8 +34,7 @@ export function readIconDesign(d: Device, settings: Settings, dock: boolean, pix
 export function iconExample(c?: Condition, reading:PreviewReading = "sample", percent?:number) {
   const state = c?.kind
   const band = c?.kind === "range" ? c : undefined
-  const level = !state ? reading : state === "sleep" ? "unknown" :
-    state === "range" || state === "charging" || state === "full" ? "sample" : state
+  const level = !state ? reading : state === "range" ? "sample" : state
   const pct = state === "full" ? 100 : band ?
     clamp(percent ?? (band.min+band.max)/2,band.min,band.max) : percent ?? 76
   return {state,band,level,pct} as const
@@ -112,6 +111,33 @@ function devicePair(box: ReturnType<typeof faceBox>, vertical: boolean) {
     : { icon: { ...box(0,0,64,48), iconFit: "wide" as const }, bar: box(4,56,56,8) }
 }
 
+// Older presets omitted the 25% track. Reflect the native default in
+// the inspector without rewriting a saved or imported layout.
+export function trackOpacity(layout: IconLayout, layer: IconLayer) {
+  if (layer.trackOpacity !== undefined) return layer.trackOpacity
+  const g = layer.gauge ?? baseGauge
+  if (!layer.trackAuto || layer.tone !== "adaptive" || !layer.warning ||
+      !g.markers || g.segments !== 1 || g.reverse) return 100
+  if (layer.kind === "bar") {
+    return !g.vertical && layer.w >= layer.h * 4 && layer.radius * 2 >= layer.h ? 25 : 100
+  }
+  if (layer.kind !== "ring" || layer.w !== layer.h || g.start !== 0 || g.span !== 360 ||
+      layer.size < Math.max(1, Math.round(layer.w * 3 / 64)) ||
+      layer.size > Math.max(1, Math.round(layer.w * 11 / 64))) return 100
+  const box = faceBox(layer.w, 0)
+  return layout.items.some(mark => {
+    if (mark.kind !== "icon" || !mark.opacity) return false
+    if (mark.w !== mark.h) return layer.x === 0 && layer.y === 0 && layer.w === 64 &&
+      mark.x === 10 && mark.y === 10 && mark.roundedIcon === true && !mark.pixel &&
+      !mark.iconFit && mark.tone === "foreground" && Math.abs(mark.w-44) + Math.abs(mark.h-44) === 1
+    return [32, ...[75,80,85,90,95,100,105,110].map(n=>44*n/100)].some(symbol => {
+      const margin = (64 - symbol) / 2
+      const rect = box(margin, margin, symbol, symbol)
+      return mark.x === layer.x + rect.x && mark.y === layer.y + rect.y && mark.w === rect.w
+    })
+  }) ? 25 : 100
+}
+
 // Only rearrange the original preset pair. A manually positioned layer, a second
 // icon or a different canvas must keep its independent geometry.
 export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: GaugeStyle, dock: boolean) {
@@ -160,24 +186,27 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
   const box = faceBox(side, inset)
   const size = (n: number) => Math.max(1, Math.round(side * n / 64))
   const full = box(0,0,64,64)
+  const weight = (dock ? settings.dock_symbol_weight : settings.tray_symbol_weight) ?? 100
+  const roundedIcon = (dock ? settings.dock_rounded_icons : settings.tray_rounded_icons) ?? true
+  const stroke = { roundedIcon, ...(weight === 100 ? {} : { iconWeight: weight }) }
   if (image && !preset) put("image", full)
   else switch (style) {
     case "glyph":
-      put("icon", { ...full, icon: deviceIcon, warning: true, tone: "adaptive" })
+      put("icon", { ...full, ...stroke, icon: deviceIcon, warning: true, tone: "adaptive" })
       break
     case "device": {
       const pair = devicePair(box, false)
-      put("icon", { ...pair.icon, icon: deviceIcon, tone: "foreground" })
-      put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true })
+      put("icon", { ...pair.icon, ...stroke, icon: deviceIcon, tone: "foreground" })
+      put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true, trackOpacity: 25 })
       break
     }
     case "halo": {
       const symbol = 44 * (dock ? settings.dock_ring_symbol ?? 100 : 100) / 100
       const margin = (64 - symbol) / 2
       const track = dock ? settings.dock_ring_track ?? 25 : 25
-      put("ring", { ...full, size: size(7 * (dock ? settings.dock_ring_weight ?? 100 : 100) / 100),
-        tone: "adaptive", trackAuto: true, ...(track !== 25 && { trackOpacity: track }) })
-      put("icon", { ...box(margin,margin,symbol,symbol), icon: deviceIcon, tone: "foreground" })
+      put("ring", { ...full, size: size(dock ? 7 * (settings.dock_ring_weight ?? 100) / 100 : settings.tray_ring_width ?? 4),
+        tone: "adaptive", trackAuto: true, trackOpacity: track })
+      put("icon", { ...box(margin,margin,symbol,symbol), ...stroke, icon: deviceIcon, tone: "foreground" })
       break
     }
     case "ring":

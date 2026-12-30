@@ -2,9 +2,9 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { t } from "./i18n"
 import { call, type Device, type Settings } from "./model"
 import { deviceLevels } from "./thresholds"
-import { observePixelRatio } from "./pixelRatio"
+import { observePixelRatio, useTrayVersion } from "./pixelRatio"
 import type { ChartStyle, GaugeStyle, Geometry } from "./StudioLayers"
-import type { Rule } from "./batteryRules"
+import type { Rule, State } from "./batteryRules"
 
 export type IconKind = "icon" | "reading" | "bar" | "ring" | "text" | "name" | "image" | "shape" | "history"
 export type IconLayer = {
@@ -32,12 +32,15 @@ export type IconLayer = {
   opacity: number
   icon: string | null
   pixel?: boolean
+  iconWeight?: number
+  roundedIcon?: boolean
   iconFit?: "wide" | "stretch"
   text: string
   warning: boolean
 }
 export type IconLayout = { version: 1; width: number; height: number; items: IconLayer[]; rules?: Rule<IconLayout>[] }
 
+export type IconReading = PreviewReading | State
 export type PreviewReading = "sample" | "device" | "offline" | "unknown"
 type Raster = { width: number; height: number; ratio: number }
 
@@ -57,7 +60,7 @@ type PreviewProps = {
   layout: IconLayout
   image?: string | null
   percent: number
-  reading?: PreviewReading | "low" | "medium" | "high"
+  reading?: IconReading
   light?: boolean
 }
 
@@ -74,6 +77,7 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
   const levels = settings && deviceLevels(d, settings)
   const request = { key: d.key, kind, name, dock, layout, percent, light, reading, surface, levels,
     image: layout.items.some(item => item.kind === "image") ? image : null }
+  const trayVersion = useTrayVersion(native && !dock)
   const live = reading === "device" ? d : undefined
   const latest = useRef(request)
   const notify = useRef(onRaster)
@@ -81,7 +85,7 @@ export function IconPreview({ d, dock, layout, image, percent, reading = "sample
   useLayoutEffect(() => {
     latest.current = request
     repaint.current()
-  }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt, reading,
+  }, [kind, name, d.key, dock, layout, percent, light, request.image, d.historyAt, reading, trayVersion,
     live?.connected, live?.live, live?.holding, live?.level, live?.percent, live?.charging, live?.full, live?.hardwareLow,
     live?.reportedFull, live?.asleep, settings?.language, surface?.dpi, surface?.width, surface?.height,
     levels?.[0], levels?.[1], levels?.[2]])

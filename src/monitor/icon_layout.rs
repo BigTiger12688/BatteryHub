@@ -153,6 +153,18 @@ pub struct IconLayer {
     pub icon: Option<DeviceIcon>,
     #[serde(rename = "iconFit", default, skip_serializing_if = "Option::is_none")]
     pub icon_fit: Option<String>,
+    #[serde(
+        rename = "iconWeight",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon_weight: Option<u8>,
+    #[serde(
+        rename = "roundedIcon",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rounded_icon: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pixel: bool,
     pub text: String,
@@ -242,6 +254,10 @@ impl IconLayout {
                             && matches!(tone, "adaptive" | "foreground" | "contrast")
                     })
                     && (!layer.pixel || layer.kind == "icon")
+                    && (layer.rounded_icon.is_none() || layer.kind == "icon")
+                    && layer
+                        .icon_weight
+                        .is_none_or(|w| layer.kind == "icon" && (70..=150).contains(&w))
                     && layer
                         .icon_fit
                         .as_deref()
@@ -300,6 +316,29 @@ pub(super) fn restore_artwork(
     }
 }
 
+// Legacy stock ring presets saved their colours and geometry, but had no
+// outline selection. Upgrade only the automatic device symbol, never a
+// manually positioned layer, custom artwork or an explicit classic choice.
+fn restore_stock_outline(layout: &mut IconLayout) {
+    if let [ring, mark] = layout.items.as_mut_slice()
+        && (layout.width, layout.height) == (64, 64)
+        && ring.kind == "ring"
+        && ring.track_auto == Some(true)
+        && ring.tone.as_deref() == Some("adaptive")
+        && (ring.x, ring.y, ring.w, ring.h) == (0, 0, 64, 64)
+        && mark.kind == "icon"
+        && mark.icon.is_none()
+        && !mark.pixel
+        && mark.tone.as_deref() == Some("foreground")
+        && mark.icon_fit.is_none()
+        && mark.icon_weight.is_none()
+        && (mark.x, mark.y, mark.w, mark.h) == (10, 10, 44, 44)
+        && mark.rounded_icon.is_none()
+    {
+        mark.rounded_icon = Some(true);
+    }
+}
+
 // Skip a broken or newer design on disk without losing the other channel,
 // devices or monitor settings. Images are checked separately with their canvas.
 fn load<'de, D: Deserializer<'de>>(de: D, dock: bool) -> Result<Option<Arc<IconLayout>>, D::Error> {
@@ -307,7 +346,13 @@ fn load<'de, D: Deserializer<'de>>(de: D, dock: bool) -> Result<Option<Arc<IconL
     Ok(raw
         .and_then(|value| serde_json::from_value::<IconLayout>(value).ok())
         .filter(|layout| layout.valid_structure(dock) && layout.items.iter().any(visible))
-        .map(Arc::new))
+        .map(|mut layout| {
+            restore_stock_outline(&mut layout);
+            for rule in &mut layout.rules {
+                restore_stock_outline(Arc::make_mut(&mut rule.design));
+            }
+            Arc::new(layout)
+        }))
 }
 
 pub(super) fn tray<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Arc<IconLayout>>, D::Error> {
@@ -357,6 +402,8 @@ mod tests {
                 opacity: 80,
                 icon: Some(DeviceIcon::Headset),
                 icon_fit: None,
+                icon_weight: None,
+                rounded_icon: None,
                 pixel: false,
                 text: "电量".into(),
                 warning: true,
@@ -368,6 +415,40 @@ mod tests {
             width,
             height,
             items,
+        }
+    }
+
+    #[test]
+    fn old_stock_halo_uses_round_marks_without_overriding_custom_layers() {
+        let mut old = layout(64, 64, &["ring", "icon"]);
+        old.items[0].tone = Some("adaptive".into());
+        old.items[0].track_auto = Some(true);
+        old.items[0].size = 7;
+        let mark = &mut old.items[1];
+        mark.tone = Some("foreground".into());
+        mark.icon = None;
+        (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
+        let restored = |design: &IconLayout| {
+            serde_json::from_value::<Preference>(json!({"tray_layout":design}))
+                .unwrap()
+                .tray_layout
+                .unwrap()
+        };
+        let new = restored(&old);
+        assert_eq!(new.items[1].rounded_icon, Some(true));
+        assert_eq!(new.items[0], old.items[0]);
+        assert_eq!(restored(&new), new);
+        for variant in 0..5 {
+            let mut edited = old.clone();
+            let mark = &mut edited.items[1];
+            match variant {
+                0 => mark.rounded_icon = Some(false),
+                1 => mark.x = 11,
+                2 => mark.icon = Some(DeviceIcon::Keyboard),
+                3 => mark.pixel = true,
+                _ => mark.icon_weight = Some(105),
+            }
+            assert_eq!(*restored(&edited), edited);
         }
     }
 
@@ -823,6 +904,9 @@ mod tests {
         for (idx, field, value) in [
             (0, "tone", json!("unknown")),
             (0, "iconFit", json!("raw")),
+            (0, "iconWeight", json!(69)),
+            (1, "iconWeight", json!(100)),
+            (1, "roundedIcon", json!(true)),
             (0, "trackAuto", json!(true)),
             (1, "iconFit", json!("wide")),
             (1, "trackOpacity", json!(101)),

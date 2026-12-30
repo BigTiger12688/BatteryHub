@@ -16,7 +16,7 @@ import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { defaultHalo, meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
-import { Meter, presetSize, previewMeters, useMeterSide, type MeterImage } from "./Levels"
+import { Meter, presetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
 import {
   call, defaultDockAppearance, followSharedTray, hasDockDesign, hasTrayDesign, iconsVisible,
   type Device, type Preference, type Settings,
@@ -62,6 +62,11 @@ export function Options<T extends string>({ value, choices, label, select, disab
     {choices.map(([id, text]) => <Button key={id} variant="ghost" size="sm" isDisabled={disabled}
       aria-pressed={id === value} onPress={() => select(id)}>{t(text)}</Button>)}
   </div>
+}
+
+export function OutlineChoice({ rounded, set }: { rounded: boolean; set: (value: boolean) => void }) {
+  return <Options label={t("设备图案")} value={rounded ? "round" : "classic"}
+    choices={[["round", "圆润线框"], ["classic", "经典线框"]]} select={key => set(key === "round")} />
 }
 
 export function Placement({ d, disabled, patch }: Pick<PanelProps, "d" | "disabled" | "patch">) {
@@ -111,8 +116,8 @@ function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
 
 // Render from the same native rasterizer as the Windows notification area.
 // Use one reference level so a low-battery alert never masks a color choice.
-function useSamples(kind: string, color: string, dark: boolean, enabled: boolean, [low, critical, emergency]: Settings["levels"]) {
-  const side = useMeterSide(presetSize)
+function useSamples(kind: string, color: string, dark: boolean, enabled: boolean, [low, critical, emergency]: Settings["levels"], dock: boolean, settings: Settings) {
+  const { side, symbolSide } = usePresetSides()
   const [samples, setSamples] = useState<Partial<Record<Face, MeterImage>>>({})
   useEffect(() => {
     if (!enabled) return
@@ -120,7 +125,8 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
     const timer = setTimeout(() => {
       void Promise.all(faces.map(async ([style]) => {
         const [pixels] = await previewMeters({
-          levels: [low, critical, emergency], kind, color, style, percent: 76, light: !dark, side,
+          levels: [low, critical, emergency], kind, color, style, dock, percent: 76, light: !dark,
+          side: !dock && usesSymbol(style) ? symbolSide : side,
         })
         return [style, pixels] as const
       })).then(data => {
@@ -128,8 +134,9 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
       }).catch(() => { if (!stopped) setSamples({}) })
     }, 60)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [kind, color, dark, enabled, side, low, critical, emergency])
-  return samples
+  }, [kind, color, dark, enabled, side, symbolSide, low, critical, emergency, dock, settings.tray_ring_width, settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,
+    settings.dock_ring_weight, settings.dock_symbol_weight, settings.dock_ring_symbol, settings.dock_ring_track])
+  return { samples, native: !dock && symbolSide !== side }
 }
 
 function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
@@ -171,12 +178,13 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
     : location !== "taskbar"
   const custom = dock ? hasDockDesign(p) : hasTrayDesign(p)
-  const samples = useSamples(kind, color, dark, !layout || inherited, p.levels ?? settings.levels)
+  const { samples, native } = useSamples(kind, color, dark, !layout || inherited, p.levels ?? settings.levels, dock, settings)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
   const SectionIcon = dock ? PanelBottom : Battery
   function preview(face: Face, side: number) {
     const pixels = samples[face]
+    if (pixels && native && usesSymbol(face)) return <Meter pixels={pixels} scale={2} />
     if (pixels) return <Meter pixels={pixels} size={side} />
     if (face === "number") return <b style={{ color }}>76</b>
     const Icon = usesSymbol(face) ? DeviceIcon : face === "ring" ? CircleGauge : Battery

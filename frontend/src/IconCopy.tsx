@@ -2,7 +2,7 @@ import { useContext } from "react"
 import { PixelContext } from "./PixelMark"
 import { DesignCopy, type CopySource } from "./DesignCopy"
 import { transferIcon } from "./DesignTransfer"
-import { IconPreview, type IconLayout, type PreviewReading } from "./IconLayout"
+import { IconPreview, type IconLayout, type IconReading } from "./IconLayout"
 import { iconExample, readIconDesign } from "./IconPresets"
 import { sameDesignData } from "./StudioLayers"
 import { designNames } from "./designNames"
@@ -15,7 +15,7 @@ type Draft = {layout:IconLayout; image:string|null}
 type Props = {
   d:Device; settings:Settings; devices?:Device[]; names?:Map<string,string>; dock:boolean; scope:Scope
   draft:Draft; saved:Draft; variant:number; height:number; percent:number; light:boolean
-  reading:PreviewReading | "low" | "medium" | "high"
+  reading:IconReading
   apply:(design:Draft,all:boolean)=>void
 }
 const titles = {dock:"任务栏图标", single:"合并图标", tray:"独立托盘图标"}

@@ -1,7 +1,7 @@
 //! Battery gauges for the Windows tray and taskbar. Measure gaps in the
 //! local coordinates of each track so reversing or scaling leaves the
 //! same number of segments and the same endpoints.
-use super::super::{Meter, Severity};
+use super::super::{Meter, Severity, optical};
 use super::{Canvas, Composition, Region, Rgb, gauge_pixel, icons, mix, pixel};
 use batteryhub::monitor::{GaugeStyle, IconLayer};
 use std::f32::consts::TAU;
@@ -76,7 +76,31 @@ fn progress_end(length: f32, level: f32) -> f32 {
 
 // Unlike the standalone ring, the centre belongs to a device symbol.
 // A broken track denotes no reading. Zero retains a warning dot at the bottom.
-pub(super) const HALO_WIDTH: u16 = 7;
+pub(in crate::shell_tray) const HALO_WIDTH: u8 = 4;
+
+// The tray atlas integrates each pixel's area once, including the two
+// ends of the arc. Rotate into the top-right quadrant for the lookup.
+fn ring_pixel(table: &[u8], side: usize, x: usize, y: usize, width: f32, pct: u8) -> (f32, f32) {
+    let half = side / 2;
+    let stride = half * half;
+    let (u, v, start) = match (x >= half, y >= half) {
+        (true, false) => (x - half, y, 0),
+        (true, true) => (y - half, side - 1 - x, 25),
+        (false, true) => (half - 1 - x, side - 1 - y, 50),
+        (false, false) => (half - 1 - y, x, 75),
+    };
+    let w = width.clamp(3., 11.) - 3.;
+    let row = (w as usize).min(7);
+    let t = w - row as f32;
+    let read = |n: usize| {
+        let pos = (row * 26 + n) * stride + v * half + u;
+        (f32::from(table[pos]) * (1. - t) + f32::from(table[pos + 26 * stride]) * t) / 255.
+    };
+    (
+        read(25),
+        read(usize::from(pct.saturating_sub(start).min(25))),
+    )
+}
 
 pub(in crate::shell_tray) fn device_ring(
     side: usize,
@@ -90,10 +114,22 @@ pub(in crate::shell_tray) fn device_ring(
     let stroke = (side as f32 * width / 64. * f32::from(metrics.weight) / 100.)
         .max(1.)
         .min(radius);
+    // A one-pixel arc can split across two rows at half opacity. Compensate
+    // only the painted arc, without changing its radius, sweep or empty track.
+    let fine = (2.75 - stroke).clamp(0., 1.);
+    let contrast = |rgb| {
+        if meter.severity != Severity::Normal {
+            return rgb;
+        }
+        let target = if light { [0; 3] } else { [255; 3] };
+        mix(rgb, target, fine * if light { 0.16 } else { 0.25 })
+    };
     let opacity = f32::from(metrics.track) / 100.;
     let mid = radius - stroke / 2.;
     let level = f32::from(meter.pct.unwrap_or_default()) / 100.;
     let tip = level_tip(meter, ink, level, light);
+    let active = contrast(ink);
+    let tip = contrast(tip);
     let track = icons::foreground(light);
     let angle = if level >= 1. {
         TAU
@@ -101,13 +137,42 @@ pub(in crate::shell_tray) fn device_ring(
         progress_end(TAU * mid, level) / mid
     };
     let arc = Sector::new(angle);
+    let units = width * f32::from(metrics.weight) / 100.;
+    let quadrant = optical::quadrant(side).filter(|_| (3.0..=11.0).contains(&units));
     move |x, y| {
         let dx = x as f32 + 0.5 - radius;
         let dy = y as f32 + 0.5 - radius;
+        if let Some(table) = quadrant {
+            let (coverage, fill) =
+                ring_pixel(table, side, x, y, units, meter.pct.unwrap_or_default());
+            if coverage == 0. {
+                return [0; 4];
+            }
+            return match meter.pct {
+                None => pixel(
+                    icons::warning_ink(meter.severity).map_or(icons::IDLE_SYMBOL, |_| ink),
+                    coverage
+                        .min(dx.abs().min(dy.abs()) - units * 0.1125 * (side as f32 / 16.) + 0.5),
+                ),
+                Some(0) => gauge_pixel(
+                    track,
+                    opacity,
+                    ink,
+                    stroke / 2. + 0.5 - dx.hypot(dy - mid),
+                    coverage,
+                ),
+                Some(_) => gauge_pixel(track, opacity, ink, fill / coverage, coverage),
+            };
+        }
         let coverage = stroke / 2. + 0.5 - (dx.hypot(dy) - mid).abs();
         if coverage <= 0. {
             return [0; 4];
         }
+        let paint = |color, fill: f32| {
+            let gain = fine * 0.72 * fill.clamp(0., 1.);
+            let coverage = coverage + gain * coverage * (1. - coverage).max(0.);
+            gauge_pixel(track, opacity, color, fill, coverage)
+        };
         match meter.pct {
             None => {
                 let gap = dx.abs().min(dy.abs()) - stroke * 0.45;
@@ -118,12 +183,12 @@ pub(in crate::shell_tray) fn device_ring(
             }
             Some(0) => {
                 let dot = stroke / 2. + 0.5 - dx.hypot(dy - mid);
-                gauge_pixel(track, opacity, ink, dot, coverage)
+                paint(ink, dot)
             }
             Some(_) => {
                 let t = dx.atan2(-dy).rem_euclid(TAU) / angle;
-                let color = mix(ink, tip, (t - 0.45) * 0.42);
-                gauge_pixel(track, opacity, color, arc.coverage(dx, dy), coverage)
+                let color = mix(active, tip, (t - 0.45) * 0.42);
+                paint(color, arc.coverage(dx, dy))
             }
         }
     }
@@ -138,7 +203,9 @@ pub(in crate::shell_tray) fn device_rail(
     meter: Meter,
     ink: Rgb,
     light: bool,
+    track_opacity: u8,
 ) -> impl Fn(usize, usize) -> [u8; 4] {
+    let opacity = f32::from(track_opacity) / 100.;
     let (length, r) = (width as f32, height as f32 / 2.);
     let pct = meter.pct.unwrap_or_default();
     let level = f32::from(pct) / 100.;
@@ -162,12 +229,29 @@ pub(in crate::shell_tray) fn device_rail(
         }
         let coverage = rounded_coverage(dx, dy, length / 2., r, r);
         let fill = mix(ink, tip, (pos / end - 0.45) * 0.42);
-        gauge_pixel(track, 0.25, fill, end - x as f32, coverage)
+        gauge_pixel(track, opacity, fill, end - x as f32, coverage)
     }
 }
 
-// Match the original symbol and the adjustable preset after the editor
-// rounds both edges to logical units. Never move or scale a saved layer.
+// A one-unit drag on the stock 64-unit canvas moves an edge by only
+// 1/4 px at 96 DPI. Recognise that layout without altering the saved box.
+pub(super) fn compact_pair(ring: &IconLayer, icon: &IconLayer) -> bool {
+    ring.kind == "ring"
+        && (ring.x, ring.y, ring.w, ring.h) == (0, 0, 64, 64)
+        && ring.track_auto == Some(true)
+        && ring.tone.as_deref() == Some("adaptive")
+        && ring.opacity > 0
+        && icon.kind == "icon"
+        && !icon.pixel
+        && icon.opacity > 0
+        && icon.rounded_icon == Some(true)
+        && icon.tone.as_deref() == Some("foreground")
+        && icon.icon_fit.is_none()
+        && icon.x == 10
+        && icon.y == 10
+        && icon.w.abs_diff(44) + icon.h.abs_diff(44) <= 1
+}
+
 pub(super) fn centred_icon(ring: &IconLayer, icon: &IconLayer) -> bool {
     if icon.kind != "icon" || icon.opacity == 0 || icon.w != icon.h || ring.w != ring.h {
         return false;
@@ -216,17 +300,17 @@ impl Composition {
             && !style.reverse
             && item.warning
             && item.track_auto == Some(true)
-            && item.track_opacity.unwrap_or(100) == 100
             && item.tone.as_deref() == Some("adaptive")
             && item.w == item.h
-            && [4, HALO_WIDTH, 8]
-                .iter()
-                .any(|&width| item.size == preset(width))
-            && self
-                .layout
-                .items
-                .iter()
-                .any(|other| centred_icon(item, other))
+            && (preset(3)..=preset(11)).contains(&item.size)
+            && self.layout.items.iter().any(|other| {
+                centred_icon(item, other)
+                    || (canvas.width == canvas.height
+                        && optical::supported(canvas.width)
+                        && self.layout.width == 64
+                        && self.layout.height == 64
+                        && compact_pair(item, other))
+            })
         {
             let meter = Meter {
                 pct: self.pct,
@@ -242,7 +326,10 @@ impl Composition {
                     meter,
                     ink,
                     canvas.light,
-                    Default::default(),
+                    super::RingMetrics {
+                        track: item.track_opacity.unwrap_or(25),
+                        ..Default::default()
+                    },
                 ),
             );
             return;
@@ -278,7 +365,6 @@ impl Composition {
             && !style.vertical
             && !style.reverse
             && area.w >= area.h * 4
-            && item.track_opacity.unwrap_or(100) == 100
             && f32::from(item.radius) * scale + 0.5 >= area.h as f32 / 2.
         {
             let meter = Meter {
@@ -288,7 +374,14 @@ impl Composition {
             canvas.paint(
                 area,
                 item.opacity,
-                device_rail(area.w, area.h, meter, ink, canvas.light),
+                device_rail(
+                    area.w,
+                    area.h,
+                    meter,
+                    ink,
+                    canvas.light,
+                    item.track_opacity.unwrap_or(25),
+                ),
             );
             return;
         }
@@ -481,5 +574,33 @@ impl Sector {
             x.max(end)
         };
         (inside + 0.5).clamp(0., 1.)
+    }
+}
+
+#[test]
+fn tray_arc_area_tracks_every_percentage_and_width() {
+    for side in optical::SIDES {
+        let table = optical::quadrant(side).unwrap();
+        for width in 3..=11 {
+            let mut previous = -1.;
+            for pct in 0..=100 {
+                let mut full_area = 0.;
+                let mut arc_area = 0.;
+                for y in 0..side {
+                    for x in 0..side {
+                        let (full, arc) = ring_pixel(table, side, x, y, width as f32, pct);
+                        assert!(arc <= full && full <= 1.);
+                        full_area += full;
+                        arc_area += arc;
+                    }
+                }
+                assert!(arc_area > previous);
+                assert!(
+                    (arc_area / full_area * 100. - f32::from(pct)).abs() < 0.2,
+                    "{pct} {width}"
+                );
+                previous = arc_area;
+            }
+        }
     }
 }

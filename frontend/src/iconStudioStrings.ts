@@ -37,6 +37,8 @@ export const iconStudioStrings: Record<string, string> = {
   "区分 0% 和“暂无读数”": "Distinguish 0% from no reading",
   "图案比例": "Icon fit",
   "跟随设备": "Follow device",
+  "圆润线框": "Rounded outline",
+  "经典线框": "Classic outline",
   "图标线宽": "Icon stroke",
   "方形": "Square",
   "横向": "Wide",

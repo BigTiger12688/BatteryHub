@@ -38,13 +38,24 @@ function artwork(layout:unknown, image:unknown, dock=false) {
 }
 export function trayFile(v:unknown,single:boolean):Partial<Settings> {
   object(v)
+  const strokes: Partial<Settings> = {}
+  if(v.tray_rounded_icons!==undefined){
+    expect(typeof v.tray_rounded_icons==="boolean")
+    strokes.tray_rounded_icons=v.tray_rounded_icons
+  }
+  for (const [key,min,max] of [["tray_ring_width",3,10],["tray_symbol_weight",70,150]] as const) {
+    const n=v[key]
+    if(n===undefined) continue
+    expect(typeof n==="number" && Number.isInteger(n) && n>=min && n<=max)
+    strokes[key]=n
+  }
   if(single) {
     const {layout,image}=artwork(v.single_tray_layout,v.single_tray_image)
-    return {tray_style:choice(v.tray_style,faces),tray_color:color(v.tray_color),
+    return {...strokes,tray_style:choice(v.tray_style,faces),tray_color:color(v.tray_color),
       single_tray_layout:layout,single_tray_image:image}
   }
   const {layout,image}=artwork(v.device_tray_layout,v.device_tray_image)
-  return {device_tray_style:choice(v.device_tray_style,faces),device_tray_color:color(v.device_tray_color),
+  return {...strokes,device_tray_style:choice(v.device_tray_style,faces),device_tray_color:color(v.device_tray_color),
     device_tray_layout:layout,device_tray_image:image}
 }
 

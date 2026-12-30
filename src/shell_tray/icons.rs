@@ -6,7 +6,7 @@ mod device;
 mod emblem;
 mod grid;
 pub(crate) use emblem::Signal;
-pub(super) use emblem::emblem;
+pub(super) use emblem::{emblem, small};
 pub(super) mod pixel;
 
 pub(crate) fn symbol(kind: &str) -> DeviceIcon {
@@ -213,18 +213,34 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
 }
 
 impl Painted {
+    #[cfg(test)]
     pub(super) fn image(self, side: usize) -> Image<'static> {
         self.with_signal(side, Signal::Normal)
     }
+    #[cfg(test)]
     pub(super) fn with_signal(self, side: usize, signal: Signal) -> Image<'static> {
+        self.with_metrics(side, signal, Default::default())
+    }
+    pub(super) fn with_metrics(
+        self,
+        side: usize,
+        signal: Signal,
+        metrics: super::canvas::RingMetrics,
+    ) -> Image<'static> {
         let Self(face, light) = self;
         let main = foreground(light);
         let track = rail(light);
         match face {
             Face::Classic(meter) => meter.image(side),
-            Face::Device(meter, ink, kind) => {
-                device::image(side, meter, visible_ink(ink, light), kind, light, signal)
-            }
+            Face::Device(meter, ink, kind) => device::image(
+                side,
+                meter,
+                visible_ink(ink, light),
+                kind,
+                light,
+                signal,
+                (metrics.stroke, metrics.rounded),
+            ),
             Face::Halo(meter, ink, kind) => super::canvas::halo(
                 side,
                 meter,
@@ -232,7 +248,25 @@ impl Painted {
                 kind,
                 light,
                 signal,
-                Default::default(),
+                metrics,
+            ),
+            Face::Glyph(ink, kind) if super::optical::supported(side) && metrics.rounded => small(
+                side,
+                (side, side),
+                visible_ink(ink, light),
+                kind,
+                Signal::Normal,
+                light,
+                metrics.stroke,
+            ),
+            Face::Glyph(ink, kind) if metrics.rounded || metrics.stroke != 100 => emblem(
+                side,
+                side,
+                visible_ink(ink, light),
+                kind,
+                Signal::Normal,
+                light,
+                (metrics.stroke, metrics.rounded),
             ),
             Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {

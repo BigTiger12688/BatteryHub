@@ -55,11 +55,6 @@ impl Composition {
         }
     }
 
-    pub(crate) fn preview_offline(&mut self) {
-        self.reading = "×".into();
-        self.signal = super::icons::Signal::Offline;
-    }
-
     pub(crate) fn use_device(&mut self, d: &Device, s: &Settings) {
         self.use_device_at_levels(d, s, s.display_levels(&d.key));
     }

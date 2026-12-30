@@ -4,6 +4,24 @@ import { layer, template, hoverTemplate } from "../src/CardStudioLayout.ts"
 import { starter } from "../src/IconPresets.ts"
 import { cardFile, decodeStyle, deviceFile, encodeStyle, trayFile } from "../src/styleDocument.ts"
 
+test("tray stroke settings survive sharing without affecting older designs",()=>{
+  const data={device_tray_style:"halo",device_tray_color:"#2156ab",tray_ring_width:4,tray_rounded_icons:false,tray_symbol_weight:115}
+  const layout=starter({pref:{}},data,false,data.device_tray_color,null)
+  assert.equal(layout.items[0].size,4)
+  assert.equal(layout.items[1].iconWeight,115)
+  assert.equal(layout.items[1].roundedIcon,false)
+  assert.equal(starter({pref:{}},{...data,tray_rounded_icons:undefined},false,data.device_tray_color,null).items[1].roundedIcon,true)
+  assert.throws(()=>trayFile({...data, device_tray_layout:{...layout,items:layout.items.map(i=>({...i,roundedIcon:true}))}}))
+  const parse=v=>trayFile(v,false)
+  roundTrip("tray-device",{...data,device_tray_layout:layout},parse)
+  assert.throws(()=>parse({...data,tray_symbol_weight:69}))
+  assert.throws(()=>parse({...data,tray_ring_width:11}))
+  assert.throws(()=>parse({...data,tray_rounded_icons:"true"}))
+  assert(!("tray_symbol_weight" in parse({...data,tray_symbol_weight:undefined})))
+  layout.items[1].iconWeight=151
+  assert.throws(()=>parse({...data,device_tray_layout:layout}))
+})
+
 function roundTrip(kind,data,parse) {
   const file=encodeStyle(kind,data,parse)
   const restored=decodeStyle(kind,file.json,parse)

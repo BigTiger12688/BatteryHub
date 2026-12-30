@@ -54,6 +54,22 @@ export function observePixelRatio(notify: () => void) {
   }
 }
 
+// The shell and WebView can have different DPIs. Only physical tray
+// previews need new pixels when Explorer changes independently.
+const trayListeners = new Set<() => void>()
+let trayVersion = 0
+export function onTrayRasterChange() {
+  trayVersion++
+  trayListeners.forEach(notify => notify())
+}
+function observeTray(notify: () => void) {
+  trayListeners.add(notify)
+  return () => { trayListeners.delete(notify) }
+}
+export function useTrayVersion(active = true) {
+  return useSyncExternalStore(active ? observeTray : ignore, active ? () => trayVersion : fixed)
+}
+
 const fixed = () => 1
 const ignore = () => () => {}
 export function usePixelRatio(track = true) {

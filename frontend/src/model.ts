@@ -131,6 +131,11 @@ export type Settings = {
   dock_gap?: number
   dock_icon_size?: number
   dock_halo?: boolean
+  tray_ring_width?: number
+  tray_rounded_icons?: boolean
+  dock_rounded_icons?: boolean
+  tray_symbol_weight?: number
+  dock_symbol_weight?: number
   dock_ring_weight?: number
   dock_ring_symbol?: number
   dock_ring_track?: number

@@ -878,6 +878,7 @@ async fn preview_alert_icons(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn preview_meters(
+    dock: Option<bool>,
     state: State<'_, Runtime>,
     levels: [i32; 3],
     style: Option<String>,
@@ -888,7 +889,7 @@ async fn preview_meters(
     side: usize,
 ) -> Result<tauri::ipc::Response, String> {
     batteryhub::alerts::validate_levels(levels)?;
-    let (style, color) = {
+    let (style, color, metrics) = {
         let m = state.guard();
         let s = &m.settings;
         let defaults = if s.tray_mode == "device" {
@@ -899,12 +900,14 @@ async fn preview_meters(
         (
             style.unwrap_or_else(|| defaults.0.clone()),
             color.unwrap_or_else(|| defaults.1.clone()),
+            crate::shell_tray::canvas::RingMetrics::from_settings(s, dock.unwrap_or(false)),
         )
     };
     // Several palettes are visible at once. Pass contiguous RGBA bytes
     // directly to WebView2 rather than serializing every pixel to JSON.
     let pixels = tauri::async_runtime::spawn_blocking(move || {
         crate::shell_tray::preview_meters_at(
+            metrics,
             levels,
             &style,
             &color,
@@ -1012,12 +1015,47 @@ async fn preview_taskbar_icon(
 enum IconReading {
     #[default]
     Sample,
+    Charging,
+    Full,
+    Sleep,
     Device,
     Offline,
     Unknown,
     Low,
     Medium,
     High,
+}
+
+impl IconReading {
+    // Reuse the live display policy for rule previews, including charge
+    // and sleep marks. Never feed a synthetic sample into the monitor.
+    fn example(&self, key: &str, percent: u8) -> batteryhub::Device {
+        let mut d = batteryhub::Device {
+            connected: true,
+            key: key.to_owned(),
+            percent: i32::from(percent),
+            ..Default::default()
+        };
+        match self {
+            Self::Charging => d.charging = true,
+            Self::Full => {
+                d.full = true;
+                d.percent = 100;
+            }
+            Self::Sleep => {
+                d.asleep = true;
+                d.percent = -1;
+            }
+            Self::Unknown => d.percent = -1,
+            Self::Offline => d.connected = false,
+            Self::Low => d.level = "Low".into(),
+            Self::Medium => d.level = "Medium".into(),
+            Self::High => d.level = "High".into(),
+            Self::Sample => {}
+            Self::Device => unreachable!("live preview uses the actual device"),
+        }
+        d
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1100,38 +1138,16 @@ async fn preview_icon_layout(
             .filter(|levels| batteryhub::alerts::validate_levels(*levels).is_ok())
             .unwrap_or_else(|| m.settings.display_levels(&sample.key));
         match sample.reading {
-            IconReading::Sample => {
-                composition.available = true;
-                composition.pct = Some(sample.percent);
-                composition.reading = format!("{}%", sample.percent);
-                composition.severity =
-                    batteryhub::alerts::Severity::at(i32::from(sample.percent), levels);
-            }
             IconReading::Device => {
                 if let Some(d) = device {
                     composition.use_device_at_levels(d, &m.settings, levels);
                 }
             }
-            IconReading::Offline => composition.preview_offline(),
-            IconReading::Unknown => {}
-            state @ (IconReading::Low | IconReading::Medium | IconReading::High) => {
-                let level = match state {
-                    IconReading::Low => "Low",
-                    IconReading::Medium => "Medium",
-                    _ => "High",
-                };
-                composition.use_device_at_levels(
-                    &batteryhub::Device {
-                        connected: true,
-                        key: sample.key.clone(),
-                        level: level.into(),
-                        percent: 0,
-                        ..Default::default()
-                    },
-                    &m.settings,
-                    levels,
-                );
-            }
+            example => composition.use_device_at_levels(
+                &example.example(&sample.key, sample.percent),
+                &m.settings,
+                levels,
+            ),
         }
         if device.is_some() {
             composition.load_charts(&m, &sample.key);
@@ -1277,7 +1293,7 @@ fn preference_groups() -> [(&'static str, &'static str); 8] {
         ("theme", "dark theme_dark theme_light motion"),
         (
             "tray",
-            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_auto dock_gap dock_icon_size dock_halo dock_ring_weight dock_ring_symbol dock_ring_track dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
+            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_auto dock_gap dock_icon_size dock_halo tray_ring_width tray_symbol_weight dock_symbol_weight tray_rounded_icons dock_rounded_icons dock_ring_weight dock_ring_symbol dock_ring_track dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
         ),
         ("game", "game_mode game_performance game_hide game_overlay"),
         ("island", "island"),
@@ -2107,6 +2123,52 @@ mod personalization_tests {
     use super::*;
 
     #[test]
+    fn rule_previews_keep_charge_sleep_and_unavailable_states_distinct() {
+        use crate::shell_tray::{canvas::Composition, dock::example_layout};
+        use batteryhub::DeviceIcon;
+        let settings = Settings::default();
+        let mut layout = example_layout(64, 64, "ring");
+        let layers = &mut std::sync::Arc::make_mut(&mut layout).items;
+        let ring = &mut layers[0];
+        (ring.x, ring.y, ring.w, ring.h) = (0, 0, 64, 64);
+        ring.track_auto = Some(true);
+        ring.tone = Some("adaptive".into());
+        ring.warning = true;
+        ring.opacity = 100;
+        ring.size = 4;
+        let mut mark = ring.clone();
+        mark.kind = "icon".into();
+        mark.tone = Some("foreground".into());
+        mark.rounded_icon = Some(true);
+        mark.track_auto = None;
+        (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
+        layers.push(mark);
+        for side in [16, 20, 24, 28, 32] {
+            for light in [true, false] {
+                let mut unique = std::collections::HashSet::new();
+                for (reading, pct, expected) in [
+                    (IconReading::Sample, 76, Some(76)),
+                    (IconReading::Charging, 76, Some(76)),
+                    (IconReading::Full, 76, Some(100)),
+                    (IconReading::Sample, 100, Some(100)),
+                    (IconReading::Sleep, 76, None),
+                    (IconReading::Unknown, 76, None),
+                    (IconReading::Offline, 76, None),
+                ] {
+                    let mut preview =
+                        Composition::draft(layout.clone(), None, DeviceIcon::Mouse, "");
+                    preview.use_device(&reading.example("preview", pct), &settings);
+                    assert_eq!(preview.pct, expected);
+                    assert!(
+                        unique.insert(preview.render_on(side, side, light)),
+                        "duplicate {side} {light}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn layered_preview_matches_native_pixels_for_both_channels_and_draft_levels() {
         use crate::shell_tray::{
             TrayState,
@@ -2137,7 +2199,13 @@ mod personalization_tests {
             draft.use_device_at_levels(&d, &Settings::default(), [60, 50, 40]);
             assert_eq!(draft.severity, batteryhub::alerts::Severity::Critical);
             for light in [true, false] {
-                for (dpi, width, height) in [(96, 1920, 30), (144, 160, 1080), (192, 1920, 1080)] {
+                for (dpi, width, height) in [
+                    (96, 1920, 30),
+                    (120, 1920, 40),
+                    (144, 160, 1080),
+                    (168, 2560, 60),
+                    (192, 1920, 1080),
+                ] {
                     let surface = serde_json::from_value::<desk_bar::Surface>(json!({
                         "dpi": dpi, "width": width, "height": height
                     }))
@@ -2640,6 +2708,9 @@ mod personalization_tests {
             json!({"dock_gap":33}),
             json!({"dock_icon_size":15}),
             json!({"dock_ring_weight":151}),
+            json!({"tray_ring_width":11}),
+            json!({"dock_symbol_weight":69}),
+            json!({"tray_symbol_weight":151}),
             json!({"dock_ring_symbol":120}),
             json!({"dock_ring_track":0}),
         ] {

@@ -193,11 +193,7 @@ impl Badge {
             icon_size,
             signal: icons::Signal::of(d),
             ring: if game_label.is_none() {
-                RingMetrics {
-                    weight: s.dock_ring_weight,
-                    symbol: s.dock_ring_symbol,
-                    track: s.dock_ring_track,
-                }
+                RingMetrics::from_settings(s, true)
             } else {
                 RingMetrics::default()
             },
@@ -446,20 +442,10 @@ impl Badge {
                     None
                 }
             })
-            .unwrap_or_else(|| match self.face {
-                Face::Halo(meter, ink, kind) => super::canvas::halo(
-                    side as usize,
-                    meter,
-                    icons::visible_ink(ink, light),
-                    kind,
-                    light,
-                    self.signal,
-                    self.ring,
-                ),
-                _ => self
-                    .face
+            .unwrap_or_else(|| {
+                self.face
                     .on_light(light)
-                    .with_signal(side as usize, self.signal),
+                    .with_metrics(side as usize, self.signal, self.ring)
             });
         for (index, rgba) in icon.rgba().as_chunks::<4>().0.iter().enumerate() {
             let x = left + index as i32 % side;
@@ -858,6 +844,8 @@ pub(crate) fn example_layout(
             opacity: 50,
             icon: None,
             icon_fit: None,
+            icon_weight: None,
+            rounded_icon: None,
             pixel: false,
             text: String::new(),
             warning: false,

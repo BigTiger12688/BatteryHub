@@ -1,3 +1,4 @@
+import { OutlineChoice } from "./DeviceDisplay"
 import type { ReactNode } from "react"
 import { Button, Card, Switch, Tabs } from "@heroui/react"
 import {
@@ -142,19 +143,22 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
             set={dock_halo => change({ dock_halo })} />
           {!!s.dock_icon_size && <SliderControl label={t("任务栏图标大小")} value={s.dock_icon_size}
             min={16} max={40} unit=" DIP" onCommit={dock_icon_size => change({ dock_icon_size })} />}
+          <SliderControl label={t("图标线宽")} min={70} max={150} step={5} value={s.dock_symbol_weight ?? 100}
+            onCommit={dock_symbol_weight => change({ dock_symbol_weight })} />
           {(s.dock_auto || snap.devices.some(d => d.pref.dock_auto)) &&
             <SliderControl label={t("图标间距")} min={0} max={32} unit=" DIP" value={s.dock_gap ?? 4}
               onCommit={dock_gap => change({ dock_gap })} />}
         </div>
+        <OutlineChoice rounded={s.dock_rounded_icons ?? true} set={dock_rounded_icons => change({ dock_rounded_icons })} />
         {(s.dock_halo || snap.devices.some(d => d.pref.dock_style === "halo")) && <>
           <div className="display-field">
             <strong>{t("图标＋电量环")}</strong>
             <Button size="sm" variant="ghost" onPress={() => change({
-              dock_ring_weight: 100, dock_ring_symbol: 100, dock_ring_track: 25,
+              dock_ring_weight: 100, dock_symbol_weight: 100, dock_ring_symbol: 100, dock_ring_track: 25,
             })}>{t("恢复默认")}</Button>
           </div>
           <div className="dock-tuning">
-            <SliderControl label={t("线宽")} min={65} max={150} step={5} value={s.dock_ring_weight ?? 100}
+            <SliderControl label={t("电量环") + " · " + t("线宽")} min={45} max={150} step={5} value={s.dock_ring_weight ?? 100}
               onCommit={dock_ring_weight => change({ dock_ring_weight })} />
             <SliderControl label={t("图案大小")} min={75} max={110} step={5} value={s.dock_ring_symbol ?? 100}
               onCommit={dock_ring_symbol => change({ dock_ring_symbol })} />

@@ -5,7 +5,7 @@ import { BatteryCard } from "./BatteryAlert"
 import { action, call, type Device, type Preference, type Levels, type Settings } from "./model"
 import { t } from "./i18n"
 import { stages } from "./thresholds"
-import { usePixelRatio } from "./pixelRatio"
+import { usePixelRatio, useTrayVersion } from "./pixelRatio"
 import { useDarkMode } from "./useAppTheme"
 export { deviceLevels, warningLabel } from "./thresholds"
 
@@ -18,6 +18,15 @@ function rasterSide(length: number) {
 export type MeterImage = Uint8ClampedArray<ArrayBuffer>
 
 export const presetSize = 26
+
+// Use the shell raster on the five standard scales. Other zoom levels
+// keep a high-resolution thumbnail instead of scaling a small bitmap.
+export function usePresetSides() {
+  const ratio = usePixelRatio()
+  const side = Math.min(128, Math.max(16, Math.round(presetSize * ratio)))
+  const native = ratio >= 1 && ratio <= 2 && Number.isInteger(ratio * 4)
+  return { side, symbolSide: native ? 16 * ratio : side }
+}
 export function useMeterSide(cssSize: number) {
   const ratio = usePixelRatio()
   return Math.min(128, Math.max(16, Math.round(cssSize * ratio)))
@@ -31,7 +40,7 @@ function rasters(bytes: ArrayBuffer, count: number, expected?: number): MeterIma
 }
 
 export async function previewMeters(args: {
-  levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean; side: number
+  dock?: boolean; levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean; side: number
 }): Promise<MeterImage[]> {
   const bytes = await call<ArrayBuffer>("preview_meters", args)
   return rasters(bytes, args.percent == null ? 3 : 1, args.side)
@@ -75,6 +84,7 @@ export function LevelEditor({ levels, onChange, deviceName, settings, deviceKey,
   const size = compact ? 28 : 44
   const side = useMeterSide(size)
   const listSide = useMeterSide(28)
+  const trayVersion = useTrayVersion(!compact)
   const [images, setImages] = useState<{ large: MeterImage[][]; list: MeterImage[][]; actual?: MeterImage[][] }>()
   const [failed, setFailed] = useState(false)
   const [active, setActive] = useState(0)
@@ -113,8 +123,9 @@ export function LevelEditor({ levels, onChange, deviceName, settings, deviceKey,
       if (!ignore) { setFailed(true); setImages(undefined) }
     })
     return () => { ignore=true }
-  }, [a, b, c, deviceKey, design, side, listSide, compact, settings.tray_mode, settings.tray_style, settings.tray_color,
-    settings.device_tray_style, settings.device_tray_color])
+  }, [a, b, c, deviceKey, design, side, listSide, compact, trayVersion, settings.tray_mode, settings.tray_style, settings.tray_color,
+    settings.device_tray_style, settings.device_tray_color, settings.tray_ring_width, settings.tray_rounded_icons, settings.tray_symbol_weight,
+    settings.single_tray_layout, settings.single_tray_image, settings.device_tray_layout, settings.device_tray_image])
   const fields = (
     <div className="level-fields">
       {stages.map((label, i) => {

@@ -3,10 +3,10 @@
 //! converts to premultiplied BGRA.
 mod chart;
 mod gauge;
-pub(super) use gauge::device_rail;
+pub(super) use gauge::{HALO_WIDTH, device_rail};
 mod vector;
 
-use super::{Severity, artwork, dock, icons};
+use super::{Severity, artwork, dock, icons, optical};
 use batteryhub::{
     DeviceIcon,
     monitor::{IconLayer, IconLayout},
@@ -73,7 +73,10 @@ struct Canvas {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RingMetrics {
+pub(crate) struct RingMetrics {
+    pub width: u8,
+    pub stroke: u8,
+    pub rounded: bool,
     pub weight: u8,
     pub symbol: u8,
     pub track: u8,
@@ -82,6 +85,9 @@ pub(super) struct RingMetrics {
 impl Default for RingMetrics {
     fn default() -> Self {
         Self {
+            width: HALO_WIDTH,
+            stroke: 100,
+            rounded: true,
             weight: 100,
             symbol: 100,
             track: 25,
@@ -89,11 +95,34 @@ impl Default for RingMetrics {
     }
 }
 
-// Snap the two margins together. The stock width leaves room for the
-// full stroke and a pixel of clear space, even on a 16px Windows tray.
+impl RingMetrics {
+    pub(crate) fn from_settings(s: &batteryhub::monitor::Settings, dock: bool) -> Self {
+        if dock {
+            Self {
+                weight: s.dock_ring_weight,
+                stroke: s.dock_symbol_weight,
+                rounded: s.dock_rounded_icons,
+                symbol: s.dock_ring_symbol,
+                track: s.dock_ring_track,
+                // The taskbar control is a percentage of its original 7-unit pen.
+                width: 7,
+            }
+        } else {
+            Self {
+                width: s.tray_ring_width,
+                stroke: s.tray_symbol_weight,
+                rounded: s.tray_rounded_icons,
+                ..Self::default()
+            }
+        }
+    }
+}
+
+// Keep the traditional 7-unit clearance for non-optical layouts.
+// Moving the pen control must not change the size of the symbol.
 pub(super) fn halo_inset(side: usize, margin: usize) -> usize {
     let inset = (side * margin + 3200) / 6400;
-    let clearance = (side * usize::from(gauge::HALO_WIDTH)).div_ceil(64) + 1;
+    let clearance = (side * 7).div_ceil(64) + 1;
     let inset = if margin >= 1000 {
         inset.max(clearance)
     } else {
@@ -128,26 +157,44 @@ pub(super) fn halo(
     canvas.paint(
         full,
         100,
-        gauge::device_ring(
-            side,
-            f32::from(gauge::HALO_WIDTH),
-            meter,
-            ink,
-            light,
-            metrics,
-        ),
+        gauge::device_ring(side, f32::from(metrics.width), meter, ink, light, metrics),
     );
     // A 16px ring has 2.5px nominal insets. Unequal rounding would
     // make an off-centre 11px symbol.
     let margin = (6400 - 44 * usize::from(metrics.symbol.min(110))) / 2;
-    let start = halo_inset(side, margin);
+    let compact = optical::supported(side) && metrics.rounded && metrics.symbol == 100;
+    let start = if compact {
+        optical::inset(side)
+    } else {
+        halo_inset(side, margin)
+    };
     let size = side - 2 * start;
     let main = if meter.pct.is_none() {
         icons::IDLE_SYMBOL
     } else {
         icons::foreground(light)
     };
-    let body = icons::emblem(size, size, main, kind, signal, light);
+    let body = if compact {
+        icons::small(
+            side,
+            (size, size),
+            main,
+            kind,
+            signal,
+            light,
+            metrics.stroke,
+        )
+    } else {
+        icons::emblem(
+            size,
+            size,
+            main,
+            kind,
+            signal,
+            light,
+            (metrics.stroke, metrics.rounded),
+        )
+    };
     canvas.paint(
         Region {
             x: start,
@@ -322,7 +369,62 @@ impl Composition {
                     Some("wide") => area.wide(),
                     _ => area.square(),
                 };
-                let image = if kind == "image" {
+                // Only snap recognised presets at exact physical sizes.
+                let compact = if kind == "icon"
+                    && !item.pixel
+                    && item.rounded_icon == Some(true)
+                    && canvas.width == canvas.height
+                    && optical::supported(canvas.width)
+                    && (self.layout.width, self.layout.height) == (64, 64)
+                {
+                    if self
+                        .layout
+                        .items
+                        .iter()
+                        .any(|ring| gauge::compact_pair(ring, item))
+                    {
+                        let inset = optical::inset(canvas.width);
+                        let inner = canvas.width - 2 * inset;
+                        area = Region {
+                            x: inset,
+                            y: inset,
+                            w: inner,
+                            h: inner,
+                        };
+                        Some(self.signal)
+                    } else if item.icon_fit.as_deref() == Some("wide")
+                        && item.tone.as_deref() == Some("foreground")
+                        && (item.x, item.y, item.w, item.h) == (0, 0, 64, 48)
+                        && self.layout.items.iter().any(|g| {
+                            g.kind == "bar"
+                                && g.track_auto == Some(true)
+                                && g.opacity > 0
+                                && g.tone.as_deref() == Some("adaptive")
+                        })
+                    {
+                        Some(self.signal)
+                    } else if (item.x, item.y, item.w, item.h) == (0, 0, 64, 64)
+                        && item.icon_fit.is_none()
+                        && item.tone.as_deref() == Some("adaptive")
+                    {
+                        Some(icons::Signal::Normal)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let image = if let Some(signal) = compact {
+                    icons::small(
+                        canvas.width,
+                        (area.w, area.h),
+                        ink,
+                        item.icon.unwrap_or(self.icon),
+                        signal,
+                        canvas.light,
+                        item.icon_weight.unwrap_or(100),
+                    )
+                } else if kind == "image" {
                     let Some(image) = self
                         .image
                         .as_deref()
@@ -374,6 +476,25 @@ impl Composition {
                         item.icon.unwrap_or(self.icon),
                         self.signal,
                         canvas.light,
+                        (
+                            item.icon_weight.unwrap_or(100),
+                            item.rounded_icon.unwrap_or(false),
+                        ),
+                    )
+                } else if item.rounded_icon == Some(true)
+                    || item.icon_weight.is_some_and(|w| w != 100)
+                {
+                    icons::emblem(
+                        area.w,
+                        area.h,
+                        ink,
+                        item.icon.unwrap_or(self.icon),
+                        icons::Signal::Normal,
+                        canvas.light,
+                        (
+                            item.icon_weight.unwrap_or(100),
+                            item.rounded_icon.unwrap_or(false),
+                        ),
                     )
                 } else {
                     icons::glyph(
@@ -867,6 +988,7 @@ mod tests {
         let mark = first(&mut c);
         mark.h = 48;
         mark.tone = Some("foreground".into());
+        mark.rounded_icon = Some(true);
         mark.icon_fit = Some("wide".into());
         let mut bar = sample("bar").layout.items[0].clone();
         bar.id = "rail".into();
@@ -924,10 +1046,52 @@ mod tests {
     }
 
     #[test]
+    fn explicit_track_alpha_survives_preset_fast_paths() {
+        for kind in ["ring", "bar"] {
+            let mut c = sample(kind);
+            c.pct = Some(25);
+            let layer = first(&mut c);
+            layer.size = 4;
+            layer.warning = true;
+            layer.track_auto = Some(true);
+            layer.tone = Some("adaptive".into());
+            if kind == "ring" {
+                let mut mark = sample("icon").layout.items[0].clone();
+                (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
+                mark.tone = Some("foreground".into());
+                mark.rounded_icon = Some(true);
+                Arc::make_mut(&mut c.layout).items.push(mark);
+            } else {
+                layer.h = 8;
+                layer.radius = 4;
+            }
+            for light in [false, true] {
+                for side in [16, 20, 24, 28, 32] {
+                    let mut render = |alpha| {
+                        first(&mut c).track_opacity = alpha;
+                        c.render_on(side, side, light)
+                    };
+                    let implicit = render(None);
+                    assert_eq!(implicit, render(Some(25)));
+                    let clear = render(Some(0));
+                    let opaque = render(Some(100));
+                    let alpha = |pixels: &[u8]| {
+                        pixels.chunks_exact(4).map(|p| u32::from(p[3])).sum::<u32>()
+                    };
+                    assert!(
+                        alpha(&clear) < alpha(&implicit) && alpha(&implicit) < alpha(&opaque),
+                        "{kind} {side}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn icon_and_ring_preset_matches_the_editable_layers() {
         let mut c = sample("ring");
         let ring = first(&mut c);
-        ring.size = gauge::HALO_WIDTH;
+        ring.size = u16::from(gauge::HALO_WIDTH);
         ring.warning = true;
         ring.track_auto = Some(true);
         ring.tone = Some("adaptive".into());
@@ -935,6 +1099,7 @@ mod tests {
         mark.id = "middle".into();
         (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
         mark.tone = Some("foreground".into());
+        mark.rounded_icon = Some(true);
         Arc::make_mut(&mut c.layout).items.push(mark);
         for side in [16, 18, 20, 22, 24, 26, 28, 32, 48, 64] {
             for light in [false, true] {
@@ -973,6 +1138,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn optical_sizes_match_rounded_layout_without_rewriting_user_layers() {
+        let mut c = sample("ring");
+        let ring = first(&mut c);
+        ring.warning = true;
+        ring.track_auto = Some(true);
+        ring.tone = Some("adaptive".into());
+        let mut mark = sample("icon").layout.items[0].clone();
+        mark.tone = Some("foreground".into());
+        mark.rounded_icon = Some(true);
+        (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
+        Arc::make_mut(&mut c.layout).items.push(mark);
+        use crate::shell_tray::{DEFAULT_LEVELS, Meter};
+        for name in [
+            "mouse",
+            "headset",
+            "keyboard",
+            "microphone",
+            "gamepad",
+            "phone",
+            "speaker",
+            "tablet",
+            "laptop",
+            "battery",
+        ] {
+            c.icon = icons::symbol(name);
+            for light in [true, false] {
+                for side in optical::SIDES {
+                    for width in [3, 4, 5, 7, 10] {
+                        first(&mut c).size = width;
+                        for (pct, signal) in [
+                            (Some(65), icons::Signal::Normal),
+                            (Some(5), icons::Signal::Charging),
+                            (None, icons::Signal::Offline),
+                        ] {
+                            c.signal = signal;
+                            let meter = Meter::from_level(pct, DEFAULT_LEVELS);
+                            c.pct = meter.pct;
+                            c.available = pct.is_some();
+                            c.severity = meter.severity;
+                            let live =
+                                icons::Face::new(meter, "halo", "#ff0000", false, Some(c.icon))
+                                    .on_light(light)
+                                    .with_metrics(
+                                        side,
+                                        signal,
+                                        RingMetrics {
+                                            width: width as u8,
+                                            ..Default::default()
+                                        },
+                                    );
+                            for (w, h) in [(44, 44), (45, 44), (44, 43)] {
+                                let mark = &mut Arc::make_mut(&mut c.layout).items[1];
+                                (mark.w, mark.h) = (w, h);
+                                assert!(
+                                    c.render_on(side as u32, side as u32, light) == live.rgba(),
+                                    "{side} {name} {w}x{h} {light} {width} {signal:?}"
+                                );
+                                assert_eq!((c.layout.items[1].w, c.layout.items[1].h), (w, h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut moved = c.clone();
+        Arc::make_mut(&mut moved.layout).items[1].x = 12;
+        assert_ne!(c.render(16, 16), moved.render(16, 16));
+        let mut stretched = c.clone();
+        Arc::make_mut(&mut stretched.layout).items[1].icon_fit = Some("stretch".into());
+        assert_ne!(c.render(16, 16), stretched.render(16, 16));
+    }
     fn gauge(segments: u8) -> batteryhub::monitor::GaugeStyle {
         batteryhub::monitor::GaugeStyle {
             vertical: false,

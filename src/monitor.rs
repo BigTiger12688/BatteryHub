@@ -235,6 +235,11 @@ pub struct Settings {
     pub dock_gap: u8,
     pub dock_icon_size: u8,
     pub dock_halo: bool,
+    pub tray_ring_width: u8,
+    pub tray_rounded_icons: bool,
+    pub dock_rounded_icons: bool,
+    pub tray_symbol_weight: u8,
+    pub dock_symbol_weight: u8,
     pub dock_ring_weight: u8,
     pub dock_ring_symbol: u8,
     pub dock_ring_track: u8,
@@ -313,6 +318,11 @@ impl Default for Settings {
             dock_gap: 4,
             dock_icon_size: 0,
             dock_halo: false,
+            tray_ring_width: 4,
+            tray_rounded_icons: true,
+            dock_rounded_icons: true,
+            tray_symbol_weight: 100,
+            dock_symbol_weight: 100,
             dock_ring_weight: 100,
             dock_ring_symbol: 100,
             dock_ring_track: 25,
@@ -466,7 +476,10 @@ impl Settings {
     pub fn valid_dock_metrics(&self) -> bool {
         matches!(self.dock_icon_size, 0 | 16..=40)
             && self.dock_gap <= 32
-            && (65..=150).contains(&self.dock_ring_weight)
+            && (45..=150).contains(&self.dock_ring_weight)
+            && (3..=10).contains(&self.tray_ring_width)
+            && (70..=150).contains(&self.tray_symbol_weight)
+            && (70..=150).contains(&self.dock_symbol_weight)
             && (75..=110).contains(&self.dock_ring_symbol)
             && (10..=75).contains(&self.dock_ring_track)
     }
@@ -503,6 +516,14 @@ impl Settings {
             }
             Err(e) => return Err(e),
         };
+        if !(3..=10).contains(&s.tray_ring_width) {
+            s.tray_ring_width = 4;
+        }
+        for weight in [&mut s.tray_symbol_weight, &mut s.dock_symbol_weight] {
+            if !(70..=150).contains(weight) {
+                *weight = 100;
+            }
+        }
         if !s.valid_dock_metrics() {
             let defaults = Self::default();
             s.dock_icon_size = defaults.dock_icon_size;
