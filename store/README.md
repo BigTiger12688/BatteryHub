@@ -21,6 +21,10 @@ Without a matching file the workflow retrieves the public, stable GitHub release
 
 ## Backup and publication audit
 
+Partner Center can leave localized titles unset when the package supplies the product name. The guard checks the product identity, package display names and language coverage. It accepts a null, absent or empty localized title only for a supported locale with the expected English product name. It never writes a fallback into the listing. Every explicit title and all media references must survive the draft and readback checks unchanged.
+
+Only transient GET failures are retried (three attempts total). A widget still in preprocessing can be read again if its listing is incomplete. Creation, uploads, updates and commits are never retried automatically. Check the job summary for affected fields and inspect Partner Center before retrying. Read-only jobs use the protected environment without creating a deployment.
+
 Keep the original PNGs, videos, subtitle files and self-contained Partner Center import folder in the private recovery repository. Archive new original files there when changing media by hand. The submission API returns references and does not expose every field from the Partner Center CSV. A snapshot cannot replace the original files.
 
 The protected workflow uses the existing R2 settings from release sync. It encrypts listing snapshots with the public certificate in `scripts/store-recovery.pem`, then verifies each upload by downloading and hashing it. The matching private certificate is held in the maintainer's Windows user certificate store. Keep a password-protected PFX backup offline before replacing that account or computer. Keep older private certificates after rotation. To recover, download the relevant CMS object from R2 and run `Unprotect-CmsMessage -LiteralPath ./snapshot.cms | Set-Content -Encoding utf8 ./snapshot.json` on the recovery machine. Keep decrypted files out of Git.

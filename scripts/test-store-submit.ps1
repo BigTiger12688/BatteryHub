@@ -2,6 +2,8 @@
 param([string]$Package)
 $ErrorActionPreference = 'Stop'
 $scratch = [IO.Directory]::CreateTempSubdirectory('batteryhub-test-')
+$originalSummary = $env:GITHUB_STEP_SUMMARY
+$env:GITHUB_STEP_SUMMARY = Join-Path $scratch.FullName 'summary.md'
 $originalArchive = $env:STORE_CHECK_ARCHIVE
 $env:STORE_CHECK_ARCHIVE = ''
 $old = $env:STORE_TENANT_ID, $env:STORE_CLIENT_ID, $env:ACTIONS_ID_TOKEN_REQUEST_URL, $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN
@@ -10,7 +12,9 @@ try {
         $Package = Join-Path $scratch.FullName 'BatteryHub-1.3.0.0-x64.msix'
         $archive = [IO.Compression.ZipFile]::Open($Package,'Create')
         $writer = [IO.StreamWriter]::new($archive.CreateEntry('AppxManifest.xml').Open())
-        $writer.Write('<Package><Identity Name="BigTiger.BatteryHubbyBigTiger" Publisher="CN=58B631CD-0857-48C6-8421-18B89975C5C3" ProcessorArchitecture="x64" Version="1.3.0.0"/></Package>')
+        $locales = (Get-Content "$PSScriptRoot/store-notes/V1.3.0.json" -Raw | ConvertFrom-Json -AsHashtable).Keys
+        $resources = ($locales -replace '^uz$', 'uz-Latn-UZ' | ForEach-Object { '<Resource Language="'+$_+'"/>' }) -join ''
+        $writer.Write('<Package><Identity Name="BigTiger.BatteryHubbyBigTiger" Publisher="CN=58B631CD-0857-48C6-8421-18B89975C5C3" ProcessorArchitecture="x64" Version="1.3.0.0"/><Properties><DisplayName>BatteryHub for Windows</DisplayName></Properties><Resources>'+$resources+'</Resources><Applications><Application><VisualElements DisplayName="BatteryHub for Windows"/></Application></Applications></Package>')
         $writer.Dispose()
         $archive.Dispose()
     }
@@ -19,16 +23,25 @@ try {
     $catalog = [ordered]@{}
     $media = @{}
     foreach ($lang in $bundle.Keys) {
-        $catalog[$lang] = @{baseListing=@{title='BatteryHub';shortDescription='test';description="Text $lang";features=@('one')
+        $catalog[$lang] = @{baseListing=@{title='BatteryHub for Windows';shortDescription='test';description="Text $lang";features=@('one')
             keywords=@('one','two');releaseNotes='old';images=@(1..5 | ForEach-Object {
                 @{id="$lang-$_";imageType='Screenshot';fileStatus='Uploaded';description="Caption $_"}
             })}}
         $media[$lang] = @{title="Video $lang";imageList=@(@{id='thumb'});closedCaption="$lang.vtt"}
     }
+    # Partner Center returns a mixture of omitted, null and empty inherited names.
+    foreach ($lang in $bundle.Keys) {
+        if ($lang -notmatch '-') { $catalog[$lang].baseListing.title=$null }
+    }
+    $catalog.ja.baseListing.Remove('title')
+    $catalog.de.baseListing.title=''
+    $catalog.'zh-cn'.baseListing.title='Localized title'
     $model = @{listings=$catalog;trailers=@(@{videoFileId='video';trailerAssets=$media})
         targetPublishMode='Immediate';visibility='Public';pricing=@{priceId='Free';marketSpecificPricings=@{US=@{priceId='Free'}}}
         notesForCertification='private';fileUploadUrl='https://test.blob.core.windows.net/fake?sig=private'} | ConvertTo-Json -Depth 50
     $store = @{}
+    function Start-Sleep($Seconds) { $delays.Add($Seconds) }
+    $delays=[Collections.Generic.List[int]]::new()
     function node {
         if ($args[0] -notlike '*store-notes.mjs' -or $args.Count -ne 28) { throw 'Unexpected notes call' }
         $bundle | ConvertTo-Json -Compress
@@ -98,6 +111,8 @@ try {
         if ($Uri -notlike 'https://manage.devcenter.microsoft.com/v1.0/my/applications/9NZNK4HHV1Z3*') { throw 'Unexpected target' }
         if ($Headers.Authorization -cne 'Bearer fake') { throw 'Wrong Store authorization' }
         if ($Uri -like '*/9NZNK4HHV1Z3') {
+            if ($case -eq 'transient' -and !$delays.Count) { throw [Net.Http.HttpRequestException]::new('test') }
+            if ($case -eq 'unavailable') { throw [Net.Http.HttpRequestException]::new('test') }
             if ($case -eq 'check') { return @{id='9NZNK4HHV1Z3';pendingApplicationSubmission=@{id='234'}} }
             if ($case -eq 'wrongProduct') { return @{id='unexpected'} }
             if ($case -eq 'first') { return @{id='9NZNK4HHV1Z3'} }
@@ -109,6 +124,10 @@ try {
             $item | Add-Member -NotePropertyName id -NotePropertyValue $(if($Method -eq 'POST'){'234'}else{'123'})
             $item | Add-Member -NotePropertyName applicationPackages -NotePropertyValue @(@{fileName='old.msix';architecture='X64';version=$prior;fileStatus='Uploaded'})
             if ($Method -eq 'POST' -and $case -eq 'clone') { $item.listings.PSObject.Properties.Remove('id') }
+            if ($case -eq 'missingDefault') { $item.listings.'en-us'.baseListing.title=$null }
+            if ($case -eq 'blankTitle') { $item.listings.ja.baseListing | Add-Member -NotePropertyName title -NotePropertyValue '  ' }
+            if ($case -eq 'badDefault') { $item.listings.'en-us'.baseListing.title='Other' }
+            if ($case -eq 'writeFailure' -and $Method -eq 'POST') { throw [Net.Http.HttpRequestException]::new('test') }
             if ($case -eq 'baseline') { $item.listings.PSObject.Properties.Remove('ja') }
             return $item
         }
@@ -117,7 +136,9 @@ try {
             if ($data.applicationPackages[0].fileStatus -ne 'PendingDelete' -or
                 $data.applicationPackages[1].fileName -ne $expectedName -or
                 $data.applicationPackages[1].fileStatus -ne 'PendingUpload' -or
-                $data.listings.'en-us'.baseListing.title -ne 'BatteryHub') { throw 'Draft modified incorrectly' }
+                $data.listings.'en-us'.baseListing.title -ne 'BatteryHub for Windows') { throw 'Draft modified incorrectly' }
+            if ($null -ne $data.listings.fr.baseListing.title -or $data.listings.ja.baseListing.PSObject.Properties['title'] -or
+                $data.listings.de.baseListing.title -cne '' -or $data.listings.'zh-cn'.baseListing.title -cne 'Localized title') { throw 'Changed inherited or localized title' }
             foreach ($code in $bundle.Keys) {
                 if ($data.listings.$code.baseListing.releaseNotes -cne $bundle[$code]) { throw 'Bad translation' }
             }
@@ -127,6 +148,7 @@ try {
         if ($Method -eq 'GET' -and $Uri -like '*/submissions/234') {
             $draftData=$store.draft | ConvertFrom-Json
             switch ($case) {
+                'lostTitle' { $draftData.listings.'zh-cn'.baseListing.title=$null }
                 'image' { $draftData.listings.de.baseListing.images[2].id='other' }
                 'subtitle' { $draftData.trailers[0].trailerAssets.fr.closedCaption=$null }
                 'price' { $draftData.pricing.marketSpecificPricings.US.priceId='new' }
@@ -167,22 +189,35 @@ try {
         }
         Write-Host "PASS $case"
     }
-    foreach ($case in 'first','pending','already','baseline','archive','clone','image','subtitle','price','mode',
+    foreach ($case in 'transient','unavailable') {
+        $delays.Clear()
+        $failure=''
+        try { & "$PSScriptRoot/store-submit.ps1" -CheckOnly } catch { $failure=$_.Exception.Message }
+        if (($case -eq 'transient' -and ($failure -or $delays.Count -ne 1)) -or
+            ($case -eq 'unavailable' -and ($failure -notlike 'Partner Center GET*' -or $delays.Count -ne 2))) { throw "Retry failed $failure" }
+        Write-Host "PASS $case"
+    }
+    $delays.Clear()
+    foreach ($case in 'missingDefault','badDefault','blankTitle','lostTitle','writeFailure','first','pending','already','baseline','archive','clone','image','subtitle','price','mode',
         'package','keywords','preview','video','caption','notes','upload','update') {
         $calls = [Collections.Generic.List[string]]::new()
         $errorText = ''
         try { & "$PSScriptRoot/store-submit.ps1" -Package $file.FullName } catch { $errorText = $_.Exception.Message }
-        $pattern = @{first='Publish the first';pending='Pending Store';already='^$';upload='upload failed';update='^$'
+        $pattern = @{missingDefault='en-us.title';badDefault='title';blankTitle='ja.title';lostTitle='zh-cn.baseListing.title';writeFailure='Partner Center POST'
+            first='Publish the first';pending='Pending Store';already='^$';upload='upload failed';update='^$'
             baseline='listings.ja';archive='archive readback';clone='listings.id';image='images';subtitle='closedCaption';price='priceId'
             keywords='keywords';preview='imageList';video='videoFileId';caption='description'
             mode='targetPublishMode';package='package changes';notes='releaseNotes'}[$case]
         if ($errorText -notmatch $pattern -or
             [bool]($calls -match '/commit$') -ne ($case -eq 'update') -or
-            [bool]($calls -match '/submissions$') -ne ($case -notin 'first','pending','already','baseline','archive')) {
+            [bool]($calls -match '/submissions$') -ne ($case -notin 'missingDefault','badDefault','blankTitle','first','pending','already','baseline','archive')) {
             throw "Unexpected $case outcome $errorText ($calls)"
         }
         Write-Host "PASS $case"
     }
+    if ($delays.Count) { throw 'Unexpected retry of write or validation failure' }
+    $summary=Get-Content $env:GITHUB_STEP_SUMMARY -Raw
+    if ($summary -notmatch 'ja.title' -or $summary -match 'private|https://|sig=') { throw 'Unsafe or missing job summary' }
     foreach($case in 'waiting','rejected','publishedMismatch','published','empty'){
         $calls.Clear()
         $errorText=''
@@ -193,6 +228,7 @@ try {
         Write-Host "PASS $case"
     }
 } finally {
+    $env:GITHUB_STEP_SUMMARY=$originalSummary
     $env:STORE_CHECK_ARCHIVE=$originalArchive
     if ($storageEnv) { foreach($key in $storageEnv.Keys){ [Environment]::SetEnvironmentVariable($key,$storageEnv[$key]) } }
     if ($scratch) { $scratch.Delete($true) }

@@ -14,6 +14,33 @@ $readOnly = $PSCmdlet.ParameterSetName -ne 'Publish'
 if ($Widget -and ($VerifyOnly -or $env:STORE_CHECK_ARCHIVE -eq 'yes')) { throw 'Main app archive only' }
 $productId = if ($Widget) { '9PH2K2WKGSBD' } else { '9NZNK4HHV1Z3' }
 $identityName = if ($Widget) { 'BigTiger.BatteryHubGameBarWidget' } else { 'BigTiger.BatteryHubbyBigTiger' }
+# Only report known diagnostics. Never copy HTTP payloads, SAS links or release notes to the summary.
+trap {
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $reason = $_.Exception.Message
+        $area = if ($Widget) { 'BatteryHub Game Bar Widget' } else { 'BatteryHub for Windows' }
+        $action = if ($readOnly) { 'verification' } else { 'submission' }
+        $detail = switch -Regex ($reason) {
+            '^(Incomplete|Missing widget|Invalid widget|Published Store metadata|Unexpected Store changes)' { 'Listing validation failed'; break }
+            '^(Partner Center|MSIX upload|Check Store submission)' { 'Partner Center request or submission failed'; break }
+            'OIDC|Entra' { 'Authentication failed'; break }
+            'archive|snapshot' { 'Store backup or readback failed'; break }
+            'package|MSIX|manifest' { 'Package verification failed'; break }
+            default { 'See the failed step for diagnostics' }
+        }
+        $fields = [regex]::Matches($reason,'(?i)(?:^|[ :,.])((?:[a-z]{2}(?:-[a-z]{2,4}){0,2}\.)?(?:title|description|shortDescription|features|keywords|images|screenshots|trailer|releaseNotes|invalidImage|baseListing))\b') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+        $locales = [regex]::Matches($reason,'(?i)(?:listings\.|screenshot: |languages. Missing: )([a-z]{2}(?:-[a-z]{2,4}){0,2})\b') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+        $lines = @("### $area — $action failed", $detail)
+        if ($fields) { $lines += "Affected fields — $($fields -join ', ')" }
+        if ($locales) { $lines += "Affected locales — $($locales -join ', ')" }
+        if ($reason -match 'HTTP ([0-9]{3})') { $lines += "HTTP $($Matches[1])" }
+        if (!$readOnly) { $lines += 'Inspect the existing submission in Partner Center before retrying.' }
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($lines -join "`n`n") -Encoding utf8
+    }
+    break
+}
 $prefix = if ($Widget) { 'BatteryHubWidget' } else { 'BatteryHub' }
 if (!$readOnly) {
     $Package = (Get-Item -LiteralPath $Package).FullName
@@ -41,10 +68,10 @@ if (!$readOnly) {
             $identity.ProcessorArchitecture -ne 'x64' -or $identity.Version -ne $version.ToString()) {
             throw 'Wrong package identity, architecture or version'
         }
+        Assert-StoreManifest $xml -ForWidget:$Widget
         if ($Widget) {
             $apps = @($xml.Package.Applications.Application)
             $executables = @($archive.Entries | Where-Object Name -like '*.exe')
-            Assert-WidgetLanguages -Manifest -Languages @($xml.Package.Resources.Resource.Language)
             if ($apps.Count -ne 1 -or $apps[0].Id -cne 'Widget' -or
                 $executables.Count -ne 1 -or $executables[0].FullName -cne 'BatteryHubWidget.exe' -or
                 !$archive.GetEntry('BatteryHubWidget.v2') -or !$archive.GetEntry('System.Runtime.dll') -or
@@ -103,9 +130,20 @@ function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
         MaximumRedirection = 0
     }
     if ($Payload) { $params.Body = ($Payload | ConvertTo-Json -Depth 100 -Compress -WarningAction Stop) }
-    try { Invoke-RestMethod @params } catch {
-        $statusCode = [int]$_.Exception.Response.StatusCode
-        throw "Partner Center $Method $Path failed (HTTP $statusCode). Check the existing submission before retrying."
+    for ($attempt=1; $attempt -le 3; $attempt++) {
+        try { return Invoke-RestMethod @params } catch {
+            $statusCode = [int]$_.Exception.Response.StatusCode
+            $transient = $statusCode -in 408,429,500,502,503,504 -or
+                (!$statusCode -and ($_.Exception -is [Net.Http.HttpRequestException] -or
+                    $_.Exception -is [OperationCanceledException]))
+            if ($Method -ne 'GET' -or !$transient -or $attempt -eq 3) {
+                throw "Partner Center $Method $Path failed (HTTP $statusCode). Check the existing submission before retrying."
+            }
+            $delay = [Math]::Max([double](2*$attempt), [double]$_.Exception.Response.Headers.RetryAfter.Delta.TotalSeconds)
+            if ($delay -gt 60) { throw "Partner Center GET throttled (HTTP $statusCode). Try again later." }
+            Write-Warning "Transient Store read failure (HTTP $statusCode). Retrying GET, attempt $($attempt+1)/3."
+            Start-Sleep -Seconds $delay
+        }
     }
 }
 function Get-CurrentVersion($submission) {
@@ -126,31 +164,48 @@ if ($CheckOnly) {
     if ($Widget -and $product.pendingApplicationSubmission) {
         $pending = $product.pendingApplicationSubmission.id
         if ($pending -notmatch '^[0-9]+$') { throw 'Invalid pending widget submission ID' }
-        $review = Invoke-StoreApi GET "/submissions/$pending"
-        $progress = Invoke-StoreApi GET "/submissions/$pending/status"
-        # Public CI logs must not include certification reports, reviewer notes or signed URLs.
-        $states = 'None','Canceled','PendingCommit','CommitStarted','CommitFailed','PendingPublication',
-            'Publishing','Published','PublishFailed','PreProcessing','PreProcessingFailed',
-            'Certification','CertificationFailed','Release','ReleaseFailed'
-        if ($review.id -ne $pending -or $review.status -notin $states -or $progress.status -notin $states) {
-            throw 'Invalid widget submission response'
+        for ($scan=1; $scan -le 3; $scan++) {
+            $review = Invoke-StoreApi GET "/submissions/$pending"
+            $progress = Invoke-StoreApi GET "/submissions/$pending/status"
+            # Public CI logs must not include certification reports, reviewer notes or signed URLs.
+            $states = 'None','Canceled','PendingCommit','CommitStarted','CommitFailed','PendingPublication',
+                'Publishing','Published','PublishFailed','PreProcessing','PreProcessingFailed',
+                'Certification','CertificationFailed','Release','ReleaseFailed'
+            if ($review.id -ne $pending -or $review.status -notin $states -or $progress.status -notin $states) {
+                throw 'Invalid widget submission response'
+            }
+            Write-Host "Widget submission status: $($progress.status)"
+            if ($progress.status -ne $review.status) {
+                Write-Warning "Submission details report $($review.status). Check Partner Center before acting."
+            }
+            Test-StoreStatus $progress
+            Test-StoreStatus $review
+            if ($review.targetPublishMode -ne 'Manual') { throw 'Widget publication is not on manual hold' }
+            Write-Host 'Widget publication mode: Manual'
+            if ($progress.status -in 'PreProcessing','Certification','PendingPublication') {
+                $snapshot = Get-StoreSnapshot $review
+                try { Assert-WidgetBaseline $snapshot }
+                catch {
+                    if ($scan -ge 3 -or $progress.status -ne 'PreProcessing' -or $review.status -ne 'PreProcessing') { throw }
+                    Write-Warning 'Widget listing still processing. Rechecking before reporting incomplete metadata.'
+                    Start-Sleep -Seconds (3*$scan)
+                    continue
+                }
+                Write-Host "Widget listings verified: $($snapshot.listings.Count)"
+            }
+            break
         }
-        Write-Host "Widget submission status: $($progress.status)"
-        if ($progress.status -ne $review.status) {
-            Write-Warning "Submission details report $($review.status). Check Partner Center before acting."
-        }
-        Test-StoreStatus $progress
-        Test-StoreStatus $review
-        if ($review.targetPublishMode -ne 'Manual') { throw 'Widget publication is not on manual hold' }
-        Write-Host 'Widget publication mode: Manual'
-        if ($progress.status -in 'PreProcessing','Certification','PendingPublication') {
-            $snapshot = Get-StoreSnapshot $review
-            Assert-WidgetBaseline $snapshot
-            Write-Host "Widget listings verified: $($snapshot.listings.Count)"
-        }
+    }
+    if ($Widget -and $published -match '^\d+$') {
+        $live = Invoke-StoreApi GET "/submissions/$published"
+        if ($live.id -ne $published) { throw 'Unexpected published widget submission' }
+        $snapshot = Get-StoreSnapshot $live
+        Assert-WidgetBaseline $snapshot
+        Write-Host "Published widget listings verified: $($snapshot.listings.Count)"
     }
     if ($env:STORE_CHECK_ARCHIVE -eq 'yes' -and $published -match '^\d+$') {
         $live = Invoke-StoreApi GET "/submissions/$published"
+        if ($live.id -ne $published) { throw 'Unexpected published submission' }
         $projection = Get-StoreSnapshot $live
         Save-StoreSnapshot $projection $published baseline (Get-CurrentVersion $live)
         Write-Host "Published listings: $($projection.listings.Count); trailers: $($projection.trailers.Count)"

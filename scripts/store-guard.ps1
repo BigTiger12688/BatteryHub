@@ -37,14 +37,57 @@ function Assert-WidgetLanguages([string[]]$Languages, [switch]$Manifest) {
     }
 }
 
+# A localized Store title can be omitted when the package supplies the name.
+# Validate the fallback, never materialize it in a snapshot or in the outgoing JSON.
+function Assert-StoreTitles($Snapshot, [switch]$ForWidget) {
+    $expectedName = if ($ForWidget) { 'BatteryHub Game Bar Widget' } else { 'BatteryHub for Windows' }
+    $reference = $Snapshot.listings['en-us'].baseListing.title
+    if ($reference -isnot [string] -or [string]::IsNullOrWhiteSpace($reference)) {
+        throw 'Incomplete Store listing: en-us.title'
+    }
+    $known = Get-Content -Raw "$PSScriptRoot/store-notes/V1.3.0.json" | ConvertFrom-Json -AsHashtable
+    $inherited = @()
+    foreach ($code in $Snapshot.listings.Keys) {
+        $listing = $Snapshot.listings[$code].baseListing
+        if (!$listing) { throw "Incomplete Store listing: $code.baseListing" }
+        $title = $listing.title
+        if ($title -is [string] -and ![string]::IsNullOrWhiteSpace($title)) { continue }
+        $locale = $code -replace '^uz-latn-uz$', 'uz'
+        if (($null -ne $title -and ($title -isnot [string] -or $title.Length)) -or
+            $reference -cne $expectedName -or $locale -notin $known.Keys) {
+            throw "Incomplete Store listing: $code.title"
+        }
+        $inherited += $code
+    }
+    if ($inherited.Count) { Write-Host "Package title fallback ($($inherited.Count)): $($inherited -join ', ')" }
+}
+
+function Assert-StoreManifest($Manifest, [switch]$ForWidget) {
+    $expected = if ($ForWidget) { 'BatteryHub Game Bar Widget' } else { 'BatteryHub for Windows' }
+    if ($Manifest.Package.Properties.DisplayName -cne $expected -or
+        $Manifest.Package.Applications.Application.VisualElements.DisplayName -cne $expected) {
+        throw 'Unexpected Store package display name'
+    }
+    $languages = @($Manifest.Package.Resources.Resource.Language)
+    if ($ForWidget) { Assert-WidgetLanguages -Manifest -Languages $languages }
+    else {
+        $required = Get-Content -Raw "$PSScriptRoot/store-notes/V1.3.0.json" | ConvertFrom-Json -AsHashtable
+        if (@($languages | Sort-Object -Unique).Count -ne $languages.Count -or
+            @($required.Keys -replace '^uz$', 'uz-Latn-UZ' | Where-Object { $_ -notin $languages }).Count) {
+            throw 'Incomplete Store package languages'
+        }
+    }
+}
+
 function Assert-WidgetBaseline($Snapshot) {
     if (!$Snapshot.listings -or !$Snapshot.pricing -or !$Snapshot.visibility -or !$Snapshot.targetPublishMode) {
         throw 'Incomplete widget listing'
     }
     Assert-WidgetLanguages -Languages @($Snapshot.listings.Keys)
+    Assert-StoreTitles $Snapshot -ForWidget
     foreach ($code in $Snapshot.listings.Keys) {
         $listing = $Snapshot.listings[$code].baseListing
-        foreach ($key in 'title','description','shortDescription','keywords','features','images') {
+        foreach ($key in 'description','shortDescription','keywords','features','images') {
             if (!$listing[$key]) { throw "Incomplete widget content: $code.$key" }
         }
         $shots = @($listing.images | Where-Object imageType -eq 'Screenshot')
@@ -68,9 +111,11 @@ function Assert-StoreBaseline($Snapshot) {
     foreach ($code in $original.Keys) {
         if ($code -notin $Snapshot.listings.Keys) { $missing.Add("listings.$code") }
     }
+    if ($missing.Count) { throw "Incomplete Store listing: $($missing -join ', ')" }
+    Assert-StoreTitles $Snapshot
     foreach ($code in $Snapshot.listings.Keys) {
         $base = $Snapshot.listings[$code].baseListing
-        foreach ($key in 'title','description','shortDescription','features','keywords','images') {
+        foreach ($key in 'description','shortDescription','features','keywords','images') {
             if (!$base[$key]) { $missing.Add("$code.$key") }
         }
         $shots = @($base.images | Where-Object imageType -eq 'Screenshot')

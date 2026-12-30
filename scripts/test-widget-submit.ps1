@@ -2,10 +2,11 @@
 param([Parameter(Mandatory)][string]$Package)
 $ErrorActionPreference = 'Stop'
 $vars = @{}
-foreach ($key in 'STORE_CHECK_ARCHIVE','STORE_TENANT_ID','STORE_CLIENT_ID','ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN') {
+foreach ($key in 'GITHUB_STEP_SUMMARY','STORE_CHECK_ARCHIVE','STORE_TENANT_ID','STORE_CLIENT_ID','ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN') {
     $vars[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 try {
+    $env:GITHUB_STEP_SUMMARY = ''
     $env:STORE_CHECK_ARCHIVE = ''
     $env:STORE_TENANT_ID = [guid]::NewGuid()
     $env:STORE_CLIENT_ID = [guid]::NewGuid()
@@ -26,13 +27,18 @@ try {
         $listings = @{}
         foreach ($locale in $locales) {
             $listings[$locale] = @{baseListing=@{
-                title='Widget';description='Widget description';shortDescription='Short';releaseNotes='original'
+                title='BatteryHub Game Bar Widget';description='Widget description';shortDescription='Short';releaseNotes='original'
                 keywords=@('battery','charge','wireless','overlay');features=@('Independent strip')
                 images=@(@{imageType='Screenshot';fileStatus='Uploaded';id='hud'},
                          @{imageType='Screenshot';fileStatus='Uploaded';id='strip'})
             }}
         }
+        $listings.ja.baseListing.title=$null
+        $listings.de.baseListing.Remove('title')
         switch ($case) {
+            'missingDefault' { $listings['en-us'].baseListing.title=$null }
+            'readRecover' { if (!$delays.Count) { $listings.ja.baseListing.shortDescription='' } }
+            'readIncomplete' { $listings.ja.baseListing.shortDescription='' }
             'missingLocale' { $listings.Remove('zh-tw') }
             'duplicateLocale' { $listings.uz = $listings['uz-latn-uz'] }
             'wrongLocale' { $listings.fi = $listings['zh-cn']; $listings.Remove('zh-cn') }
@@ -110,18 +116,23 @@ try {
         }
         throw 'unexpected request'
     }
+    function Start-Sleep($Seconds) { $delays.Add($Seconds) }
+    $delays=[Collections.Generic.List[int]]::new()
     $checks = @{
+        readRecover='PreProcessing';readIncomplete='PreProcessing'
         readProcessing='PreProcessing';readDisagree='PreProcessing'
         readReview='Certification';readHold='PendingPublication';readFailed='CertificationFailed'
         readImmediate='Certification';readInvalidId='Certification';readUnknown='private-report'
     }
     foreach ($case in $checks.Keys) {
+        $delays.Clear()
         $status = $checks[$case]
         $failure = $result = ''
         try { $result = (& "$PSScriptRoot/store-submit.ps1" -Widget -CheckOnly 6>&1 3>&1 | Out-String) }
         catch { $failure = $_.Exception.Message }
-        $expected = @{readFailed='CertificationFailed';readDisagree='CertificationFailed';readImmediate='not on manual hold'
+        $expected = @{readIncomplete='ja.shortDescription';readFailed='CertificationFailed';readDisagree='CertificationFailed';readImmediate='not on manual hold'
             readInvalidId='Invalid pending';readUnknown='Invalid widget submission response'}
+        if ($delays.Count -ne [int]@{readRecover=1;readIncomplete=2}[$case]) { throw "Unexpected widget retry $case" }
         if ($expected.ContainsKey($case)) {
             if ($failure -notmatch $expected[$case]) { throw "Unexpected result for ${case}: $failure" }
         } elseif ($failure -or $result -notmatch "status: $status" -or $result -notmatch 'listings verified: 26') {
@@ -130,6 +141,7 @@ try {
         if ("$result $failure" -match 'private-') { throw 'Private review material in output' }
     }
     $match = @{
+        missingDefault='en-us.title'
         first='Publish the first';pending='Pending Store';same='^$';changed='Unexpected Store changes'
         lostHold='Unexpected Store changes';lostShot='Unexpected Store changes';update='^$'
         missingLocale='Invalid widget languages';duplicateLocale='Invalid widget languages'
