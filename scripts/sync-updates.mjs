@@ -17,8 +17,8 @@ if (mode !== 'verify') {
 const tmp = mkdtempSync(join(tmpdir(),'batteryhub-sync-'))
 // Only record real package transfers. Local rechecks and manifests do not count.
 function receipt(channel,name,tag) {
-  const hit=name.match(/^BatteryHub-(\d+\.\d+\.\d+)-windows-x64(-Setup\.exe|\.zip)$/)
-  if (hit) console.log('Package read '+channel+' '+tag+' '+(hit[2]==='.zip'?'portable':'installer'))
+  const hit=name.match(/^BatteryHub-(\d+\.\d+\.\d+)-windows-x64(-Setup\.exe|\.zip|\.zstd\.zip)$/)
+  if (hit) console.log('Package read '+channel+' '+tag+' '+({'.zip':'portable','.zstd.zip':'zstd','-Setup.exe':'installer'})[hit[2]])
 }
 const run = (program,args,options={}) => execFileSync(program,args,{
   encoding:'utf8',maxBuffer:8*1024*1024,stdio:['pipe','pipe','pipe'],...options
@@ -120,8 +120,8 @@ function r2(tag) {
 
 try {
   const tag = env.RELEASE_TAG || api('releases/latest').tag_name
-  const spec = describe(tag)
-  const release = api('releases/tags/' + spec.tag)
+  const release = api('releases/tags/' + describe(tag).tag)
+  const spec = describe(tag, release.assets.map(asset => asset.name))
   assert(!release.draft && release.published_at && release.tag_name === tag,'Expected a published release')
   if (spec.product === 'software') assert.equal(release.prerelease,spec.preview,'Tag/channel mismatch')
   const keyName = spec.product === 'software' ? 'software' : 'library'

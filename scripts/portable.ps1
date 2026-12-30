@@ -42,6 +42,12 @@ if ($ZstdZip) {
     $small = [IO.Path]::ChangeExtension($zipPath, 'zstd.zip')
     & python "$PSScriptRoot/portable.py" $Bundle $small
     if ($LASTEXITCODE) { throw 'Zstandard ZIP requires Python 3.14+' }
+    if ((Get-Item -LiteralPath $small).Length -ge (Get-Item -LiteralPath $zipPath).Length) {
+        Remove-Item -LiteralPath $small
+        if (Test-Path -LiteralPath "$small.sha256") { Remove-Item -LiteralPath "$small.sha256" }
+        Write-Host 'Skipping Zstandard ZIP because it would not reduce the download size.'
+        return
+    }
     $digest = (Get-FileHash -LiteralPath $small).Hash.ToLowerInvariant()
     "$digest  $([IO.Path]::GetFileName($small))" | Set-Content -Encoding ascii -LiteralPath "$small.sha256"
 }

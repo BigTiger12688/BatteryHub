@@ -37,6 +37,32 @@ test('catalog size is bounded by bytes and the signed count must match the paylo
   for (const n of [-1, 4095, 4097, 0.5]) assert.throws(() => prepare(spec, files(n), key))
 })
 
+test('Zstandard pairs are optional, verified and mirrored without changing the installer feed', async () => {
+  const tag = 'V1.3.2'
+  const {files,entry} = fixture(tag)
+  const name = 'BatteryHub-1.3.2-windows-x64.zstd.zip'
+  const sum = name + '.sha256'
+  for (const missing of [[name],[sum]]) assert.throws(()=>describe(tag,missing))
+  assert.equal(describe(tag,['other.zstd.zip']).files.length,5)
+  const spec = describe(tag,[name,sum])
+  const bytes = Buffer.from('PKsmall')
+  files.set(name,bytes)
+  files.set(sum,Buffer.from(digest(bytes)+'  '+name+'\r\n'))
+  assert.deepEqual(prepare(spec,files,key),entry)
+  const uploaded = new Map()
+  assert(await publishMirror(spec,files,entry,key,{
+    read:async()=>null,
+    upload:async(path,data)=>uploaded.set(path,data),
+    check:async(path,data)=>assert.deepEqual(uploaded.get(path),data)
+  }))
+  for (const file of [name,sum]) assert.equal(uploaded.get('software/releases/v1.3.2/'+file),files.get(file))
+  files.set(name,Buffer.from('PKbad'))
+  assert.throws(()=>prepare(spec,files,key))
+  files.set(name,Buffer.from('PKlarger than standard'))
+  files.set(sum,Buffer.from(digest(files.get(name))+'  '+name))
+  assert.throws(()=>prepare(spec,files,key))
+})
+
 test('only canonical release tags may select files', () => {
   for (const tag of ['../file', 'v1.2.3-../../', 'v01.2.3','device-library-v0','device-library-v4294967296'])
     assert.throws(()=>describe(tag))

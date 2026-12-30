@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('software','library')][string]$Product,
     [Parameter(Mandatory)][ValidateSet('prepare','sign','verify')][string]$Action,
     [string]$Directory,
-    [string]$SignatureHex
+    [string]$SignatureHex,
+    [switch]$ZstdZip
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -84,17 +85,29 @@ if ($Action -eq 'prepare') {
 $assets = @($file, $metadata)
 # Portable downloads are separate from the signed installer used by the updater.
 if ($Product -eq 'software') {
-    $zipName = "BatteryHub-$version-windows-$arch.zip"
-    $zipFile = Join-Path $Directory $zipName
-    if ($Action -eq 'prepare') {
-        Copy-Item -LiteralPath (Join-Path $root "dist/$zipName") -Destination $zipFile
-        Copy-Item -LiteralPath (Join-Path $root "dist/$zipName.sha256") -Destination "$zipFile.sha256"
+    $base = "BatteryHub-$version-windows-$arch"
+    $source = if ($Action -eq 'prepare') { Join-Path $root 'dist' } else { $Directory }
+    foreach ($suffix in '.zip', '.zstd.zip') {
+        $zipName = "$base$suffix"
+        $inputZip = Join-Path $source $zipName
+        $zipFile = Join-Path $Directory $zipName
+        if ($suffix -eq '.zstd.zip') {
+            # Do not pick up a previous local build when preparing only a standard ZIP.
+            if ($Action -eq 'prepare' -and !$ZstdZip) { continue }
+            if (!(Test-Path -LiteralPath $inputZip) -and !(Test-Path -LiteralPath "$inputZip.sha256")) { continue }
+            if ((Get-Item -LiteralPath $inputZip).Length -ge $standardSize) { throw 'Zstandard ZIP must be smaller.' }
+        } else {
+            $standardSize = (Get-Item -LiteralPath $inputZip).Length
+        }
+        if ($Action -eq 'prepare') {
+            Copy-Item -LiteralPath $inputZip,"$inputZip.sha256" -Destination $Directory
+        }
+        $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipFile).Hash.ToLowerInvariant()
+        if ([IO.File]::ReadAllText("$zipFile.sha256", $utf8).TrimEnd() -cne "$zipHash  $zipName") {
+            throw 'Portable archive checksum or filename mismatch.'
+        }
+        $assets += @($zipFile, "$zipFile.sha256")
     }
-    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipFile).Hash.ToLowerInvariant()
-    if ([IO.File]::ReadAllText("$zipFile.sha256", $utf8).TrimEnd() -cne "$zipHash  $zipName") {
-        throw 'Portable archive checksum or filename mismatch.'
-    }
-    $assets += @($zipFile, "$zipFile.sha256")
 }
 if ($Action -ne 'prepare') {
     if ($Action -eq 'sign') {

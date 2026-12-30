@@ -7,7 +7,7 @@ export function publicKey(hex) {
   return createPublicKey({ key: Buffer.from('302a300506032b6570032100' + hex, 'hex'), format: 'der', type: 'spki' })
 }
 
-export function describe(tag) {
+export function describe(tag, assetNames = []) {
   const lib = /^device-library-v([1-9]\d{0,9})$/.exec(tag)
   if (lib && Number(lib[1]) <= 0xffffffff) {
     return { tag, product: 'device-library', branch: 'device-library', rank: [+lib[1]],
@@ -21,9 +21,15 @@ export function describe(tag) {
   assert(match, 'Unexpected release tag')
   const base = 'BatteryHub-' + tag.slice(1) + '-windows-x64'
   const exe = base + '-Setup.exe'
+  const compact = base + '.zstd.zip'
+  const files = [exe, exe + '.sha256', exe + '.sha256.sig', base + '.zip', base + '.zip.sha256']
+  if (assetNames.includes(compact) || assetNames.includes(compact + '.sha256')) {
+    assert(assetNames.includes(compact) && assetNames.includes(compact + '.sha256'), 'Incomplete Zstandard download')
+    files.push(compact, compact + '.sha256')
+  }
   return { tag, product: 'software', branch: 'update-feed', index: 'software/latest.json',
     preview: !!match[4], rank: [...match.slice(1,4).map(Number), match[4] === 'beta' ? 0 : match[4] === 'rc' ? 1 : 2, Number(match[5] ?? 0)],
-    files: [exe, exe + '.sha256', exe + '.sha256.sig', base + '.zip', base + '.zip.sha256'] }
+    files }
 }
 
 export function digest(bytes) {
@@ -54,7 +60,7 @@ function validateEntry(entry, key, library) {
 }
 
 export function prepare(spec, contents, key) {
-  const [data, metadata, signature, zip, sums] = spec.files.map(name => contents.get(name))
+  const [data, metadata, signature, zip, sums, compact, compactSum] = spec.files.map(name => contents.get(name))
   assert.equal(signature.length, 64)
   const sig = signature.toString('hex')
   if (spec.product === 'device-library') {
@@ -75,6 +81,11 @@ export function prepare(spec, contents, key) {
   assert.equal(digest(data),entry.checksum.slice(0,64).toLowerCase())
   assert.equal(zip.subarray(0,2).toString(),'PK')
   assert.equal(sums.toString().trimEnd(),digest(zip) + '  ' + spec.files[3])
+  if (spec.files.length > 5) {
+    assert(compact.length < zip.length)
+    assert.equal(compact.subarray(0,2).toString(),'PK')
+    assert.equal(compactSum.toString().trimEnd(),digest(compact) + '  ' + spec.files[5])
+  }
   return entry
 }
 

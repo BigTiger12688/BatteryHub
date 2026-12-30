@@ -9,6 +9,8 @@ const firstDay = '2026-12-22' // First public mirror sync, UTC.
 const day = 86400000
 const date = time => new Date(time).toISOString().slice(0,10)
 const empty = () => ({installer:0,portable:0})
+// Track each archive separately until its own verification reads are deducted.
+const category = kind => kind === 'zstd' ? 'portable' : kind
 const total = pair => pair.installer + pair.portable
 function add(pair, kind, n) {
   assert(Number.isSafeInteger(n) && n >= 0 && Number.isSafeInteger(pair[kind] + n))
@@ -18,14 +20,14 @@ function add(pair, kind, n) {
 export function packages(releases) {
   const github = empty(), paths = new Map(), assets = []
   for (const release of releases) {
-    for (const [kind,url] of Object.entries(downloads(release))) {
+    for (const [kind,url] of Object.entries(downloads(release,{includeZstd:true}))) {
       const asset = release.assets.find(a => a.browser_download_url === url)
       const path = '/software/releases/' + release.tag_name.toLowerCase() + '/' + asset.name
       assert(!paths.has(path),'Duplicate release asset')
       paths.set(path,{kind,tag:release.tag_name})
       assets.push({kind,tag:release.tag_name,id:asset.id,raw:asset.download_count,
         created:asset.created_at.slice(0,10),published:release.published_at.slice(0,10)})
-      add(github,kind,asset.download_count)
+      add(github,category(kind),asset.download_count)
     }
   }
   assert(paths.size,'No public Windows packages found')
@@ -79,7 +81,11 @@ export function snapshot(previous,range,inventory,rows,checks) {
   for (const {count,dimensions:{date:d,clientRequestPath:path}} of rows) {
     assert(d>=start && Object.hasOwn(cloud,d),'Unexpected analytics date')
     const asset=paths.get(path)
-    if (asset) add(cloud[d][asset.tag]??=empty(),asset.kind,count)
+    if (asset) {
+      const bucket = cloud[d][asset.tag] ??= empty()
+      bucket[asset.kind] ??= 0
+      add(bucket,asset.kind,count)
+    }
   }
   const github=empty(),r2=empty(),excluded={github:empty(),r2:empty()}
   const versions={},days={}, baseline=empty()
@@ -92,10 +98,11 @@ export function snapshot(previous,range,inventory,rows,checks) {
     const ghChecks=checks.filter(([d,c,v,k])=>c==='github' && v===tag && k===kind && d>=created && d<=today)
     const result=record(previous?.versions?.[tag]?.assets[kind],asset,ghChecks.length,today)
     version.assets[kind]=result
-    for (const pair of [github,version.github]) add(pair,kind,result.net)
-    add(excluded.github,kind,result.raw-result.net)
-    add(baseline,kind,result.baseline)
-    for (const [d,n] of Object.entries(result.byDate)) add(days[d].github,kind,n)
+    const group = category(kind)
+    for (const pair of [github,version.github]) add(pair,group,result.net)
+    add(excluded.github,group,result.raw-result.net)
+    add(baseline,group,result.baseline)
+    for (const [d,n] of Object.entries(result.byDate)) add(days[d].github,group,n)
   }
   // Subtract the mirror verifier at most once per observed response, always
   // in the same day's bucket for the exact version and file, never globally.
@@ -103,14 +110,14 @@ export function snapshot(previous,range,inventory,rows,checks) {
   for (const [d,c,tag,kind] of checks) {
     if (c!=='r2' || !cloud[d]?.[tag]?.[kind]) continue
     cloud[d][tag][kind]--
-    add(excluded.r2,kind,1)
+    add(excluded.r2,category(kind),1)
   }
   for (const [d,entries] of Object.entries(cloud)) {
     for (const [tag,pair] of Object.entries(entries)) {
       const version=versions[tag]
       if (!version) continue
       for (const target of [r2,version.r2,days[d].r2])
-        for (const k of Object.keys(r2)) add(target,k,pair[k])
+        for (const k of Object.keys(pair)) add(target,category(k),pair[k])
     }
   }
   const count=total(github)+total(r2)

@@ -1,15 +1,16 @@
 const repository = "BigTiger12688/BatteryHub"
 const packages = { installer: "-Setup.exe", portable: ".zip" }
 
-// Only construct links for the two Windows packages under the exact stable
+// Only construct links for Windows packages under the exact stable
 // release tag. Ignore checksums, signatures, source archives and other hosts.
-export function downloads(release) {
+export function downloads(release, { includeZstd = false } = {}) {
   const links = {}
   if (release?.draft !== false || release.prerelease !== false || !Array.isArray(release.assets)) return links
   const tag = release.tag_name
   if (typeof tag !== "string" || !/^[vV]?(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag)) return links
   const version = tag.replace(/^[vV]/, "")
-  for (const [id, suffix] of Object.entries(packages)) {
+  const variants = includeZstd ? { ...packages, zstd: ".zstd.zip" } : packages
+  for (const [id, suffix] of Object.entries(variants)) {
     const name = "BatteryHub-" + version + "-windows-x64" + suffix
     const url = "https://github.com/" + repository + "/releases/download/" + tag + "/" + name
     const matches = release.assets.filter(file => file?.name === name)

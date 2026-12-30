@@ -61,6 +61,10 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup component add clippy rustfmt
+      - uses: actions/setup-python@v5
+        if: inputs.product == 'software'
+        with:
+          python-version: '3.14'
       - name: Install NSIS and package Windows x64
         if: inputs.product == 'software'
         run: |
@@ -68,7 +72,7 @@ jobs:
             choco install nsis -y --no-progress
             if ($LASTEXITCODE) { throw 'NSIS installation failed' }
           }
-          ./scripts/package.ps1
+          ./scripts/package.ps1 -ZstdZip
       - name: Validate the bundled library with the runtime parser
         if: inputs.product == 'library'
         run: |
@@ -96,7 +100,7 @@ jobs:
       - name: Prepare files for offline signing
         env:
           PRODUCT: ${{ inputs.product }}
-        run: ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action prepare -Directory pending
+        run: ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action prepare -Directory pending -ZstdZip:($env:PRODUCT -eq 'software')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-${{ inputs.product }}
@@ -121,7 +125,7 @@ jobs:
         with:
           name: unsigned-software
           path: pending
-      - name: Attest the Windows installer, portable archive and checksums
+      - name: Attest the Windows installer, portable archives and checksums
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: 'pending/BatteryHub-*-windows-x64*'
@@ -173,7 +177,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = @(Get-ChildItem -LiteralPath pending -File -Force)
-          if ($files.Count -ne 4) { throw 'Expected two Windows assets and their checksums.' }
+          if ($files.Count -notin 4,6) { throw 'Expected Windows packages and matching checksums.' }
           foreach ($file in $files) {
             gh attestation verify $file.FullName --repo $env:GITHUB_REPOSITORY `
               --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/prepare-update.yml" `
@@ -186,6 +190,7 @@ jobs:
           SIG: ${{ inputs.signature }}
         run: |
           $verified = ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action verify -Directory pending -SignatureHex $env:SIG
+          if ($env:PRODUCT -eq 'software' -and $verified.Assets.Count -ne @(Get-ChildItem -LiteralPath pending -File -Force).Count) { throw 'Unexpected Windows assets.' }
           New-Item -ItemType Directory -Path verified | Out-Null
           Copy-Item -LiteralPath $verified.Assets -Destination verified
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

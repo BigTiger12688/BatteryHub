@@ -21,7 +21,7 @@ export function receipts(workflow, log) {
       if (store) result.push([day,'github','v'+store[1],'installer'])
     }
     if (workflow!=='sync-updates.yml' || job!=='synchronize') continue
-    const hit=message.match(/^Package read (github|r2) ([vV]\d+\.\d+\.\d+) (installer|portable)$/)
+    const hit=message.match(/^Package read (github|r2) ([vV]\d+\.\d+\.\d+) (installer|portable|zstd)$/)
     if (hit) result.push([day,...hit.slice(1)])
     // Pre-receipt versions downloaded both packages separately in each stage.
     const verified=message.match(/^Verified ([vV]\d+\.\d+\.\d+) including 5 published assets$/)

@@ -25,6 +25,23 @@ test('only exact published package URLs count, never signatures, extra ZIPs or c
   const stats=snapshot(null,range,inventory,[row('-Setup.exe',7),row('.zip',3),row('.zip.sha256',50),row('-Setup.exe.sha256.sig',18),row('.sig',55)],[])
   assert.equal(stats.total,13)
 })
+test('Zstandard downloads share portable totals but not counters or verification deductions',()=>{
+  const extra = ['.zstd.zip','.zstd.zip.sha256'].map((suffix,i)=>({
+    ...release.assets[1], id:20+i, name:base+suffix, download_count:5+i,
+    browser_download_url:release.assets[1].browser_download_url.replace(/\.zip$/,suffix)
+  }))
+  const both = packages([{...release,assets:[...release.assets,...extra]}])
+  assert.deepEqual(both.github,{installer:1,portable:7})
+  const checks = ['r2','github'].map(channel=>[range.today,channel,tag,'zstd'])
+  const rows=[row('.zip',2),row('.zstd.zip.sha256',99)]
+  const first=snapshot(null,range,both,rows,checks)
+  assert.equal(first.github.portable,6)
+  assert.equal(first.r2.portable,2)
+  const next=snapshot(first,range,both,[...rows,row('.zstd.zip',3)],checks)
+  assert.equal(next.github.portable,6)
+  assert.equal(next.r2.portable,4)
+  assert.equal(next.total,11)
+})
 test('refreshes replace overlapping UTC days and retain older totals once',()=>{
   const old=snapshot(null,range,inventory,[row('.zip',3,range.start),row('.zip',4)],[])
   const rows=[row('.zip',6)]
@@ -58,6 +75,7 @@ test('trusted release and Store steps produce receipts, not uploads or shell ech
   assert.equal(receipts('sync-updates.yml',log.join('\n')).length,6)
   log.push(line('Package read github v1.2.3 portable'),line('Package read r2 v1.2.3 installer'))
   assert.deepEqual(receipts('sync-updates.yml',log.join('\n')),[[range.today,'github',tag,'portable'],[range.today,'r2',tag,'installer']])
+  assert.deepEqual(receipts('sync-updates.yml',line('Package read github V1.2.3 zstd')),[[range.today,'github','V1.2.3','zstd']])
   const store=line('Verified store/1.2.3/'+base+'-Setup.exe').replace('synchronize','build')
   assert.equal(receipts('docs.yml',store).length,1)
   assert.equal(receipts('docs.yml',line('Verified cached installer for 1.2.3').replace('synchronize','build')).length,0)
