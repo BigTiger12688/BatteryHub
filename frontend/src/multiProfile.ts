@@ -1,6 +1,6 @@
 import earbuds from "../../docs/custom-device.earbuds.json"
 import microphones from "../../docs/custom-device.dual-mic.json"
-import { localeCode, t } from "./i18n"
+import { t } from "./i18n"
 import type { Device } from "./model"
 import { earsTitle, micsTitle } from "./ProfileLab"
 import { partName, type PartRole } from "./PartsPicker"
@@ -103,21 +103,17 @@ export function templateOf(r: Report) {
   })
 }
 
-export function local(cn: string, tw: string, en: string) {
-  const lang = document.documentElement.lang || localeCode()
-  return lang === "zh-CN" ? cn : lang === "zh-TW" ? tw : en
-}
 export function title(k: Template) {
   return k === "earbuds" ? earsTitle() : micsTitle()
 }
-export const multiTitle = () => local("多部件", "多部件", "Multiple batteries")
-export const rawLabel = () => local("原始值", "原始值", "Raw value")
-export const statusByte = () => local("状态字节", "狀態位元組", "Status byte")
+export const multiTitle = () => t("多部件")
+export const rawLabel = () => t("原始值")
+export const statusByte = () => t("状态字节")
 export const scaleNames = (): Record<Scale, string> => ({
-  percent: local("百分比", "百分比", "Percentage"),
-  bars: local("电量格数", "電量格數", "Battery bars"),
-  state: local("状态码", "狀態碼", "Status codes"),
-  estimate: local("估算百分比", "估算百分比", "Estimated percentage"),
+  percent: t("百分比"),
+  bars: t("电量格数"),
+  state: t("状态码"),
+  estimate: t("估算百分比"),
 })
 
 export function setScale(part: PartDraft, scale: Scale): PartDraft {
@@ -183,7 +179,7 @@ export function addPart(parts: PartDraft[], prefix: string, length: number): Par
     }
   }
   let index = 1
-  const label = local("部件", "部件", "Part") + " "
+  const label = t("部件") + " "
   while (parts.some((p) => p.name.trim().toLowerCase() === (label + index).toLowerCase())) index++
   let offset = 1 + Math.floor(prefix.replace(/\s/g, "").length / 2)
   while (used.has(offset)) offset++
@@ -248,7 +244,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
 
 export function flagLabel(key: (typeof flagKeys)[number]) {
   return {
-    online: local("在线", "在線", "Online"),
+    online: t("在线"),
     charge: t("充电中"),
     full: t("已充满"),
     mute: t("已静音"),
@@ -295,14 +291,14 @@ export function checkParts(source: MultiLayout) {
     names.add(name)
     function claim(index: number, mask: number, type: string, report = p.report ?? 0) {
       const r = reports[report]
-      if (!r) throw Error(label + " · " + local("请选择有效的报告", "請選擇有效的報告", "Select an available report"))
+      if (!r) throw Error(label + " · " + t("请选择有效的报告"))
       referenced.add(report)
       const field = label + " · " + type + (reports.length > 1 ? " · #" + report : "")
       if (index >= lengths[report] || index < (r.query?.stream?.payload ?? r.prefix.length + 1))
         throw Error(
           field +
             " · " +
-            local("可用位置", "可用位置", "Allowed positions") +
+            t("可用位置") +
             " " +
             (r.prefix.length + 1) +
             "–" +
@@ -313,7 +309,7 @@ export function checkParts(source: MultiLayout) {
         throw Error(
           field +
             " · " +
-            local("与此字段重叠", "與此欄位重疊", "Overlaps") +
+            t("与此字段重叠") +
             " " +
             conflict.field +
             " (" +
@@ -329,22 +325,14 @@ export function checkParts(source: MultiLayout) {
     if (p.mask > (wide ? 65535 : 255) || p.max > bits || bits & (bits + 1))
       throw Error(label + " · " + t("电量掩码需为连续位，且能表示整个量程"))
     if (p.scale === "bars" && p.max - p.min > 100)
-      throw Error(label + " · " + local("格数须为 1 到 100。", "格數須為 1 到 100。", "Use 1 to 100 bars."))
+      throw Error(label + " · " + t("格数须为 1 到 100。"))
     if (p.scale === "state") {
       if (!p.states?.length || p.states.length > statusLimit || p.inverted)
-        throw Error(label + " · " + local(
-          "状态码需要 1 到 32 条映射，不能反转量程。",
-          "狀態碼需要 1 到 32 筆對應設定，不可反轉量程。",
-          "Define 1 to 32 codes and turn off range inversion.",
-        ))
+        throw Error(label + " · " + t("状态码需要 1 到 32 条映射，不能反转量程。"))
       const seen = new Set<number>()
       for (const state of p.states) {
         if (state.raw < p.min || state.raw > p.max || seen.has(state.raw) || !statusKeys.includes(state.label))
-          throw Error(label + " · " + local(
-            "每个状态码都要在量程内，原始值不能重复。",
-            "每個狀態碼都要在量程內，原始值不可重複。",
-            "Use distinct raw codes within the specified range.",
-          ))
+          throw Error(label + " · " + t("每个状态码都要在量程内，原始值不能重复。"))
         seen.add(state.raw)
       }
     }
@@ -359,25 +347,13 @@ export function checkParts(source: MultiLayout) {
       const { offset, mask, states } = p.status
       const top = mask / (mask & -mask)
       if (p.online || p.charge || p.full)
-        throw Error(label + " · " + local(
-          "状态字节不能与独立的在线、充电或充满标志共用。",
-          "狀態位元組不可與獨立的在線、充電或充滿旗標共用。",
-          "A status byte replaces separate online, charging and full flags.",
-        ))
+        throw Error(label + " · " + t("状态字节不能与独立的在线、充电或充满标志共用。"))
       if (!mask || mask > 255 || top & (top + 1))
-        throw Error(label + " · " + local(
-          "状态字节掩码只能使用一个字节内的连续位。",
-          "狀態位元組遮罩只能使用一個位元組內的連續位元。",
-          "The status mask must select consecutive bits in one byte.",
-        ))
+        throw Error(label + " · " + t("状态字节掩码只能使用一个字节内的连续位。"))
       const seen = new Set(states.map((r) => r.raw))
       if (!states.length || states.length > statusLimit || seen.size !== states.length ||
           states.some((r) => r.raw < 0 || r.raw > top || !deviceStatuses.includes(r.label)))
-        throw Error(label + " · " + local(
-          "状态字节的原始值不能重复，且须在掩码允许的范围内。",
-          "狀態位元組的原始值不可重複，且須在遮罩允許的範圍內。",
-          "Use distinct status codes within the mask range.",
-        ))
+        throw Error(label + " · " + t("状态字节的原始值不能重复，且须在掩码允许的范围内。"))
       claim(offset, mask, statusByte(), p.status.report)
     }
     for (const key of flagKeys) {
@@ -389,18 +365,14 @@ export function checkParts(source: MultiLayout) {
     }
   }
   const unused = reports.findIndex((_, i) => !referenced.has(i))
-  if (unused !== -1) throw Error("#" + unused + " · " + local(
-    "请把此报告分配给电量或状态字段，或移除它。",
-    "請將此報告指定給電量或狀態欄位，或移除它。",
-    "Assign this report to a level or status field, or remove it.",
-  ))
+  if (unused !== -1) throw Error("#" + unused + " · " + t("请把此报告分配给电量或状态字段，或移除它。"))
 }
 
 export function replyPackets(source: Profile["source"], packet: string): string | string[] {
   if (!source.reports?.length) return packet
   const packets = packet.trim().split(/\r?\n/).map((s) => s.trim())
   if (packets.length !== source.reports.length + 1 || packets.some((s) => !s))
-    throw Error(local("每行填写一份报告，按编号从 0 开始。", "每行填寫一份報告，依編號從 0 開始。", "Enter one report per line, starting at #0."))
+    throw Error(t("每行填写一份报告，按编号从 0 开始。"))
   return packets
 }
 
@@ -492,11 +464,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
   return { batteries, percent: lowest?.percent ?? -1, level: lowest?.level, charging: lowest?.charging ?? false }
 }
 
-export const prefixHelp = () => local(
-  "从报告 ID 后开始。用 ?? 跳过计数器，例如 A1 ?? 02。至少保留一个完整字节。",
-  "從報告 ID 後開始。用 ?? 跳過計數器，例如 A1 ?? 02。至少保留一個完整位元組。",
-  "Start after the report ID. Skip a counter with ?? as in A1 ?? 02. Keep one full byte.",
-)
+export const prefixHelp = () => t("从报告 ID 后开始。用 ?? 跳过计数器，例如 A1 ?? 02。至少保留一个完整字节。")
 
 export function parsePrefix(text: string) {
   const digits = text.replace(/\s/g, "").toUpperCase()

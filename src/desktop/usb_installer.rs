@@ -1,6 +1,6 @@
 //! Interactive launch of the bundled, hash-pinned USBPcap installer. No CLI,
 //! MCP or webview input is ever interpreted as a path or installer argument.
-use batteryhub::localize::{is_chinese, is_traditional};
+use batteryhub::localize::translate_builtin;
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
@@ -73,14 +73,18 @@ fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
 
-fn confirmation(locale: &str) -> &'static str {
-    if is_traditional(locale) {
-        "要啟動由 Tomasz Moń 簽署的 USBPcap 安裝程式嗎？\n\n此第三方核心驅動程式需要系統管理員權限，安裝後可能需要重新啟動電腦。"
-    } else if is_chinese(locale) {
-        "要启动由 Tomasz Moń 签名的 USBPcap 安装程序吗？\n\n此第三方内核驱动需要管理员权限，安装后可能需要重启电脑。"
-    } else {
-        "Start the USBPcap installer signed by Tomasz Moń?\n\nThis third-party kernel driver requires administrator privileges and may require a restart."
-    }
+fn confirmation(locale: &str) -> String {
+    let question = translate_builtin(
+        locale,
+        "要启动由 Tomasz Moń 签名的 USBPcap 安装程序吗？",
+        "Start the USBPcap installer signed by Tomasz Moń?",
+    );
+    let warning = translate_builtin(
+        locale,
+        "USBPcap 是第三方内核驱动，安装需要管理员权限，可能要重启电脑。",
+        "USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart.",
+    );
+    format!("{question}\n\n{warning}")
 }
 
 fn single_instance() -> Result<OwnedHandle> {
@@ -363,7 +367,7 @@ mod tests {
         ] {
             assert_eq!(check_request("main", false, &args), Err(START_FAILED));
         }
-        for locale in ["zh-CN", "zh-TW", "en"] {
+        for &(locale, _) in batteryhub::localize::builtin_languages() {
             let text = confirmation(locale);
             assert!(text.contains("Tomasz Moń") && text.contains("USBPcap"));
         }
@@ -372,7 +376,16 @@ mod tests {
         assert!(confirmation("zh-CN").contains("重启"));
         assert!(confirmation("en").contains("restart"));
         assert!(confirmation("zh-CN").contains("内核驱动"));
-        assert_eq!(confirmation("de"), confirmation("en"));
+        let original = confirmation("en");
+        for &(locale, _) in batteryhub::localize::builtin_languages() {
+            if locale != "en" {
+                let translated = confirmation(locale);
+                assert_eq!(translated.lines().count(), 3);
+                for (a, b) in translated.split("\n\n").zip(original.split("\n\n")) {
+                    assert_ne!(a, b, "{locale}");
+                }
+            }
+        }
     }
 
     #[test]

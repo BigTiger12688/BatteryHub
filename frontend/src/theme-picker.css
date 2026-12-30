@@ -14,6 +14,12 @@
 @container (min-width: 40rem) and (max-width: 79.99rem) {
   .theme-swatches { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+.theme-swatches .radio,
+.theme-swatches .radio__content,
+.theme-swatches .radio__content > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .theme-swatches .radio__content {
   gap: .5rem;
   width: 100%;
@@ -36,6 +42,7 @@
   outline-offset: 2px;
 }
 .theme-swatches .radio__control {
+  flex: none;
   width: 1.25rem;
   height: 1.25rem;
   border-radius: 50%;
@@ -58,13 +65,10 @@
     inset 0 0 0 1px color-mix(in srgb, var(--sample-fg) 20%, transparent);
 }
 .pixel-swatches .radio__content > span:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .pixel-swatches .pixel-mark { width: 32px; height: 32px; flex: none }
 .pixel-swatches .radio__control {
-  flex: none;
   order: 1;
   margin-inline-start: auto;
   border-radius: 1px;

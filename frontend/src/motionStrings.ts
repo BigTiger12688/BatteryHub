@@ -1,6 +1,6 @@
 export const motionStrings = {
   "界面动效": "Interface motion",
-  "完整": "Full",
+  "完整": "Full motion",
   "减弱": "Reduced",
   "模拟电量变化": "Try a battery change",
   "游戏中已减弱动效，退出游戏后恢复选择。": "Motion is reduced during play. Your preference resumes afterwards.",

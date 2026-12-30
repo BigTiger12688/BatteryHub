@@ -65,7 +65,6 @@ import {
   checkParts,
   editParts,
   exampleProfile,
-  local,
   multiTitle,
   partName,
   replyPackets,
@@ -147,7 +146,7 @@ function example(type: Mode): Profile {
   if (type === "feature") return { ...exampleProfile(featureSample), name: t("示例接收器") }
   const preset = exampleProfile(inputSample)
   if (preset.source.batteries?.length === 1)
-    preset.source.batteries[0].name = local("电池", "電池", "Battery")
+    preset.source.batteries[0].name = t("电池")
   return {
     ...preset,
     name: t("示例手柄"),
@@ -478,7 +477,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
     // A single part also supports named states, bar counts and an independent
     // status byte. Keep the user's existing byte and charge flag when switching.
     const part = {
-      name: local("电池", "電池", "Battery"),
+      name: t("电池"),
       voltage:draft.voltage,low:draft.low,
       full:draft.full && {...draft.full,offset:String(draft.full.offset),mask:hex(draft.full.mask)},
       offset: draft.offset,
@@ -923,7 +922,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                     load(exampleProfile(combinedSample), "", true)
                     setPacket("02 A1 4B 21\n03 B1 03 02")
                   }}>
-                    {local("键鼠 · 跨报告", "鍵鼠 · 跨報告", "Keyboard + mouse · Multiple reports")}
+                    {t("键鼠 · 跨报告")}
                   </Button>
                   {types.map((mode) => (
                     <Button
@@ -975,17 +974,13 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                       <div className="flex items-start gap-2 rounded-xl bg-surface-secondary p-3 text-sm">
                         <FlaskConical size={17} className="shrink-0 mt-0.5" />
                         <span>
-                          {local(
-                            "当前使用示例标识，可保存为停用配置。实机测试前，请切换到自己的接收器并核对各部件位置。",
-                            "目前使用範例識別碼，可儲存為停用設定。實機測試前，請切換至自己的接收器並確認各部件位置。",
-                            "These are sample IDs. You can save a paused profile. Before testing, select your receiver and check each part’s byte position.",
-                          )}
+                          {t("当前使用示例标识，可保存为停用配置。实机测试前，请切换到自己的接收器并核对各部件位置。")}
                         </span>
                       </div>
                     )}
                     <details hidden={!!libraryRule} className="text-sm">
                       <summary className="cursor-pointer text-muted">
-                        {local("接收器与报告", "接收器與報告", "Receiver and report")} · {modelId(report)}
+                        {t("接收器与报告")} · {modelId(report)}
                       </summary>
                       <div className="mt-3 flex flex-col gap-3">
                         <SelectField
@@ -1001,16 +996,8 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                           ]}
                           hint={
                             sends || draft.plan.reports.length
-                              ? local(
-                                  "此配置绑定到指定接口。请先移除查询和附加报告，再更换接收器。",
-                                  "此設定已綁定指定介面。請先移除查詢和附加報告，再更換接收器。",
-                                  "This profile is bound to one interface. Remove queries and extra reports before switching receivers.",
-                                )
-                              : local(
-                                  "切换设备时只保留部件名称。请按实机协议填写位置和状态位。",
-                                  "切換裝置時只保留部件名稱。請依實機協定填寫位置及狀態位。",
-                                  "Only part names carry over to a different device. Check the offsets and flags against its reports.",
-                                )
+                              ? t("此配置绑定到指定接口。请先移除查询和附加报告，再更换接收器。")
+                              : t("切换设备时只保留部件名称。请按实机协议填写位置和状态位。")
                           }
                           change={(key) => {
                             const entry = availableReports.find((o) => keyOf(o.report) === key)
@@ -1029,11 +1016,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                                   name, role, offset: "", mask: "FF", min: "0", max: "100",
                                 })),
                               })
-                              setNote(local(
-                                "已保留部件名称。请根据当前设备的实际报告设置电量位置和状态。",
-                                "已保留部件名稱。請依目前裝置的實際報告設定電量位置和狀態。",
-                                "Part names kept. Set battery offsets and status fields from this device’s reports.",
-                              ))
+                              setNote(t("已保留部件名称。请根据当前设备的实际报告设置电量位置和状态。"))
                             } else {
                               change({})
                             }
@@ -1123,14 +1106,10 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                   />
                 </div>
                 <p className={"min-w-48 flex-[2] " + caption}>
-                  {local(
-                    "单块电池也可设置格数、状态码或估算值。要为在线、充电和休眠使用同一个状态字节，请打开电池设置。",
-                    "單顆電池也可設定格數、狀態碼或估算值。若在線、充電和休眠共用同一個狀態位元組，請開啟電池設定。",
-                    "A single battery can use bars, codes or an estimate. Open battery settings to configure a shared byte for online, charging and sleep.",
-                  )}
+                  {t("单块电池也可设置格数、状态码或估算值。要为在线、充电和休眠使用同一个状态字节，请打开电池设置。")}
                 </p>
                 <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => editBatteries("percent")}>
-                  {local("电池设置", "電池設定", "Battery settings")}
+                  {t("电池设置")}
                 </Button>
               </div>
             )}
@@ -1254,7 +1233,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                 <h3 className="flex items-center gap-2 text-sm font-medium">
                   <ShieldCheck size={16} />
                   {sends ? queryTitle() : t("只读监测")}
-                  {!!draft.plan.reports.length && " · " + (draft.plan.reports.length + 1) + " " + local("份报告", "份報告", "reports")}
+                  {!!draft.plan.reports.length && " · " + (draft.plan.reports.length + 1) + " " + t("份报告")}
                 </h3>
 
                 <p className={caption}>{sends ? queryHint() : t("测试读数与实际电量一致后，再启用自动读取。")}</p>
@@ -1264,17 +1243,13 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
             <div className={columns}>
               <SelectField
                 value={draft.connection ?? "usb"}
-                label={local("连接方式", "連線方式", "Connection")}
+                label={t("连接方式")}
                 options={[
                   ["usb", "USB HID"],
                   ["2.4g", "2.4 GHz"],
                 ]}
                 disabled={busy}
-                hint={local(
-                  "仅影响连接方式显示，读取始终通过所选 USB 接口。",
-                  "僅影響連線方式顯示，讀取一律透過所選 USB 介面。",
-                  "Changes the connection label. Readings still use the selected USB interface.",
-                )}
+                hint={t("仅影响连接方式显示，读取始终通过所选 USB 接口。")}
                 change={(key) => change({ connection: key === "2.4g" ? key : "usb" })}
               />
               {multi && (
@@ -1285,11 +1260,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                   <div className="text-sm break-words">{multi.map((c) => partName(c.name, draft.kind)).join(" · ")}</div>
                   {sampleId && !locked && (
                     <p>
-                      {local(
-                        "示例标识，仅支持停用保存。",
-                        "範例識別碼，僅支援停用儲存。",
-                        "Sample IDs. This profile stays paused.",
-                      )}
+                      {t("示例标识，仅支持停用保存。")}
                     </p>
                   )}
                 </div>
@@ -1298,11 +1269,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
             {!sampleId && !active && !locked && (
               <div className="flex flex-wrap items-center gap-2">
                 <p className="mr-auto">
-                  {local(
-                    "未找到对应接收器。可以先保存，连接后重新查找。",
-                    "找不到對應接收器。可先儲存，連接後重新尋找。",
-                    "Receiver not found. Save now or connect it and rescan.",
-                  )}
+                  {t("未找到对应接收器。可以先保存，连接后重新查找。")}
                 </p>
                 <Button
                   size="sm"
@@ -1414,7 +1381,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
                       onPress={() => ask("test")}
                     >
                       <ScanLine size={15} />
-                      {sends ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : dirty ? t("保存并测试") : t("读取一次")}
+                      {sends ? t("核对查询并试读") : dirty ? t("保存并测试") : t("读取一次")}
                     </Button>
                   )}
                   {verified && !dirty && !current?.enabled && (

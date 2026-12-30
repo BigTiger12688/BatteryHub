@@ -502,7 +502,7 @@ function ChargeLog({ sessions }: { sessions: Session[] }) {
       </ol>
       {sessions.length > limit && (
         <Button variant="ghost" size="sm" onPress={() => setLimit((n) => n + 10)}>
-          {t("再看")} {Math.min(sessions.length - limit, 10)} {t("条")}
+          {t("再看 {n} 条").replace("{n}", String(Math.min(sessions.length - limit, 10)))}
           <ChevronDown size={14} aria-hidden />
         </Button>
       )}

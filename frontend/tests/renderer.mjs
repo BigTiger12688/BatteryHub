@@ -2772,7 +2772,7 @@ async function checkMotion(page, tab) {
     await options.getByRole("button",{name:label,exact:true}).click()
     await page.locator('html[data-motion="' + mode + '"]').waitFor()
   }
-  await pick("关闭", "off")
+  await pick("不开启", "off")
   await page.getByRole("button",{name:"模拟电量变化"}).click()
   assert.equal(await page.locator(".motion-example output").textContent(), "43%")
   await pick("完整","full")
@@ -2826,6 +2826,7 @@ async function personalization(page) {
   assert.equal(await page.locator("html").getAttribute("data-palette"),"snow")
   await page.emulateMedia({colorScheme:"light"})
   const pixels = page.locator(".pixel-swatches")
+  assert.deepEqual(await page.locator(".theme-choices .theme-swatches").evaluateAll(rows => rows.map(row => row.classList.contains("pixel-swatches"))), [false, false, true])
   assert.equal(await pixels.locator(".pixel-mark").count(),10)
   for(const [label,id] of [["薄荷新芽","sprout"],["深空飞船","ship"]]) {
     await pixels.getByText(label,{exact:true}).click()
@@ -2842,7 +2843,7 @@ async function personalization(page) {
   await page.evaluate(()=>window.fire("route","settings"))
   await page.locator("html[data-pixel=ship]").waitFor()
   await tab("主题")
-  await page.locator(".theme-swatches").last().getByText("极光").click()
+  await page.locator(".theme-swatches").filter({has:page.locator('input[value="aurora"]')}).getByText("极光",{exact:true}).click()
   await page.locator('html[data-palette="aurora"]').waitFor()
   assert.equal(await page.locator("html[data-pixel]").count(),0)
   await tab("托盘")

@@ -25,11 +25,11 @@ import {
 } from "lucide-react"
 import { action, call, type Cell } from "./model"
 import { formatReading } from "./reading"
-import { local, type Profile, type Report } from "./multiProfile"
+import { type Profile, type Report } from "./multiProfile"
 import { ConfirmTaskQuery, hasQuery, queryHint } from "./ReportPlan"
 import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
-import { buildTitle, say, kindHint } from "./PartsPicker"
+import { buildTitle, kindHint } from "./PartsPicker"
 import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
 
@@ -310,11 +310,7 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
                 </strong>
                 <p>
                   {demo
-                    ? say(
-                        "展开下方「手动搭建与示例」体验添加流程。",
-                        "Try the samples below to walk through setup.",
-                        "用下方範例體驗新增流程。",
-                      )
+                    ? t("展开下方「手动搭建与示例」体验添加流程。")
                     : t("检查接收器是否插好。已识别的设备和不提供可用接口的设备不会列在这里。")}
                 </p>
               </div>
@@ -351,7 +347,7 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
             )}
           </Card>
           <details>
-            <summary className="cursor-pointer text-sm text-muted">{local("手动搭建与示例","手動建立與範例","Manual setup and examples")}</summary>
+            <summary className="cursor-pointer text-sm text-muted">{t("手动搭建与示例")}</summary>
             <div className="bh-bar mt-3">
               <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => startLab(true)}>
                 <LayoutGrid size={15} />
@@ -411,7 +407,7 @@ function Session({
     try {
       await task("revokeCapture")
       await sync()
-      tell(local("已断开 AI 客户端。","已中斷 AI 用戶端連線。","AI client disconnected."))
+      tell(t("已断开 AI 客户端。"))
     } catch (e) {
       tell(localizeMessage(e))
     } finally {
@@ -495,21 +491,13 @@ function Session({
         className="min-h-24 w-full resize-y shadow-none"
         variant="secondary"
         rows={4}
-        placeholder={local(
-          "可选。补充准确型号、协议依据或已去除隐私信息的回包样例。",
-          "選填。補充確切型號、協定依據或已去除隱私資訊的回報範例。",
-          "Optional. Include the exact model, protocol details or sanitized example replies.",
-        )}
+        placeholder={t("可选。补充准确型号、协议依据或已去除隐私信息的回包样例。")}
         value={notes}
         disabled={blocked}
         onChange={(e) => edit(e.target.value)}
       />
       <p id="device-note-hint" role={tooLong ? "alert" : undefined} className={tooLong ? "font-semibold" : ""}>
-        {tooLong ? t("设备备注不能超过 12,000 个字符，请精简后重试。") : local(
-          "本机 AI 客户端可读取保存后的内容，请勿填写密钥或个人信息。",
-          "本機 AI 用戶端可讀取儲存後的內容，請勿填入金鑰或個人資訊。",
-          "Your AI client can read saved notes. Leave out secrets and personal data.",
-        )}
+        {tooLong ? t("设备备注不能超过 12,000 个字符，请精简后重试。") : t("本机 AI 客户端可读取保存后的内容，请勿填写密钥或个人信息。")}
       </p>
     </div>
   )
@@ -584,7 +572,7 @@ function Session({
                   isDisabled={blocked}
                   onPress={() => request(false)}
                 >
-                  {querying ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : t("重新试读")}
+                  {querying ? t("核对查询并试读") : t("重新试读")}
                 </Button>
               )}
             </div>
@@ -603,17 +591,9 @@ function Session({
       <Card className="bh-panel">
           <div className="bh-bar"><Terminal size={18}/><h2>{t("我的 AI 客户端")}</h2></div>
           {job.usb && <UsbAccess capability={job.usb} session={job.live?.usb} refresh={sync} />}
-          <p>{usbReady ? local(
-            "将提示词交给本机 AI 客户端。由 AI 按需监听厂商软件与接收器的通信、分析协议、生成配置并验证。复制不会启动监听。",
-            "將提示詞交給本機 AI 用戶端。由 AI 按需監聽廠商軟體與接收器的通訊、分析協定、建立設定並驗證。複製不會啟動監聽。",
-            "Give the prompt to your local AI client. It decides when to observe vendor traffic, analyze the protocol, build a profile and test it. Copying does not start capture."
-          ) : local(
-            "USBPcap 可用于分析厂商请求和回复。驱动未就绪时，AI 仍可读取设备主动提供的报告。",
-            "USBPcap 可用於分析廠商請求與回覆。驅動程式未就緒時，AI 仍可讀取裝置主動提供的報告。",
-            "USBPcap makes vendor requests and replies available for analysis. While it is unavailable, AI can still read reports provided directly by the device."
-          )}</p>
+          <p>{usbReady ? t("将提示词交给本机 AI 客户端。由 AI 按需监听厂商软件与接收器的通信、分析协议、生成配置并验证。复制不会启动监听。") : t("USBPcap 可用于分析厂商请求和回复。驱动未就绪时，AI 仍可读取设备主动提供的报告。")}</p>
           <details className="text-sm">
-            <summary className="cursor-pointer">{t("设备备注")} · {local("可选","選用","Optional")}</summary>
+            <summary className="cursor-pointer">{t("设备备注")} · {t("可选")}</summary>
             <div className="mt-3">{notesField}</div>
           </details>
           <div className="bh-bar">
@@ -624,14 +604,10 @@ function Session({
               {t("复制 MCP 配置")}
             </Button>
           {job.live && <Button size="sm" variant="outline" isDisabled={revoking} onPress={() => void revoke()}>
-            {local("断开 AI","中斷 AI","Disconnect AI")}
+            {t("断开 AI")}
           </Button>}
           </div>
-          <p className="text-xs text-muted">{local(
-            "任务码仅交给可信客户端。客户端可读取此设备的完整厂商报告、试发有抓包依据的查询，并可能向模型服务商发送数据。暂停、断开或退出后失效。",
-            "工作碼只交給可信用戶端。用戶端可讀取此裝置的完整廠商報告、試送有擷取依據的查詢，並可能向模型服務商傳送資料。暫停、中斷或退出後失效。",
-            "Share the task code only with a trusted client. It can read full vendor reports, test captured queries and send data to its provider. Access ends on pause, disconnect or exit."
-          )}</p>
+          <p className="text-xs text-muted">{t("任务码仅交给可信客户端。客户端可读取此设备的完整厂商报告、试发有抓包依据的查询，并可能向模型服务商发送数据。暂停、断开或退出后失效。")}</p>
           {preview && (
             <details>
               <summary>{t("查看提示词")}</summary>
@@ -646,7 +622,7 @@ function Session({
       </Card>
       {job.live && (
         <details className="text-sm">
-          <summary className="cursor-pointer">{local("报告与通信记录","報告與通訊紀錄","Reports and traffic")}</summary>
+          <summary className="cursor-pointer">{t("报告与通信记录")}</summary>
           <CapturePanel
           device={job}
           busy={blocked}

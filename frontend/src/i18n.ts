@@ -1,3 +1,4 @@
+import { deviceEditorLabels } from "./deviceEditorLabels"
 import { gameStrings } from "./gameStrings"
 import { batteryRuleStrings } from "./batteryRuleStrings"
 import { motionStrings } from "./motionStrings"
@@ -41,7 +42,6 @@ const labels: Record<string, string> = {
   ...iconStudioStrings,
   "主题配色": "Colour themes",
   "像素风": "Pixel art",
-  "浅色和深色各记住一套配色。USB 抓包始终使用黑绿配色。": "Light and dark modes each remember a theme. USB capture stays black and green.",
   "完整枚举": "Full enumerations",
   "接口打开尝试": "Interface open attempts",
   "打开失败": "Open failures",
@@ -177,6 +177,7 @@ const labels: Record<string, string> = {
   ...assistLabels,
   ...extra,
   ...profileLabels,
+  ...deviceEditorLabels,
   "总览卡片显示预估时间": "Show time estimates on device cards",
   "浮窗显示预估时间": "Show time estimates in the tray popup",
   "约剩 %s": "~%s left",

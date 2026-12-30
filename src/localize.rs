@@ -16,7 +16,28 @@ use windows_sys::Win32::Globalization::{
     GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES,
 };
 
+#[cfg(test)]
 const DATA: &str = include_str!("lang/labels.tsv");
+const HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/labels.header"));
+const COLUMNS: &str = include_str!(concat!(env!("OUT_DIR"), "/labels.columns"));
+const OFFSETS: &[usize] = include!(concat!(env!("OUT_DIR"), "/labels.offsets"));
+
+// Index only English keys and languages actually selected. All strings
+// borrow from the embedded table. No language files are needed at runtime.
+fn builtin_label(index: usize, en: &str) -> Option<&'static str> {
+    static KEYS: OnceLock<BTreeMap<&str, usize>> = OnceLock::new();
+    static VALUES: [OnceLock<Vec<&str>>; OFFSETS.len() - 2] =
+        [const { OnceLock::new() }; OFFSETS.len() - 2];
+    let column = |i: usize| &COLUMNS[OFFSETS[i]..OFFSETS[i + 1]];
+    let values = VALUES.get(index.checked_sub(2)?)?;
+    let keys = KEYS.get_or_init(|| column(0).lines().zip(0..).collect());
+    let row = *keys.get(en)?;
+    values
+        .get_or_init(|| column(index - 1).lines().collect())
+        .get(row)
+        .copied()
+        .filter(|s| !s.is_empty())
+}
 // Traditional Chinese terms adapted from OpenCC's Taiwan conversion and
 // reviewed for the device names and terminology used in the interface.
 const TRADITIONAL: &str = include_str!("lang/zh-TW.tsv");
@@ -116,14 +137,7 @@ pub fn builtin_languages() -> &'static [(&'static str, &'static str)] {
     static LANGUAGES: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
     LANGUAGES.get_or_init(|| {
         let mut choices = vec![("zh-CN", "简体中文"), ("en", "English")];
-        choices.extend(
-            DATA.lines()
-                .next()
-                .unwrap_or_default()
-                .split('\t')
-                .skip(1)
-                .filter_map(|s| s.split_once('=')),
-        );
+        choices.extend(HEADER.split('\t').skip(1).filter_map(|s| s.split_once('=')));
         choices
     })
 }
@@ -238,6 +252,11 @@ pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
     translate_with_packs(locale, cn, en, local_packs())
 }
 
+/// Use bundled text for native permission prompts, never a user-editable pack.
+pub fn translate_builtin<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
+    translate_with_packs(locale, cn, en, &[])
+}
+
 /// Translate reserved headset roles only. Keep component identifiers and custom names intact.
 pub fn component_name<'a>(locale: &str, kind: &str, name: &'a str) -> &'a str {
     match (kind, name) {
@@ -249,7 +268,6 @@ pub fn component_name<'a>(locale: &str, kind: &str, name: &'a str) -> &'a str {
 }
 
 fn translate_with_packs<'a>(locale: &str, cn: &'a str, en: &'a str, packs: &'a [Pack]) -> &'a str {
-    static ROWS: OnceLock<BTreeMap<&str, Vec<&str>>> = OnceLock::new();
     static TW: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
     let index = resolve(locale);
     let language = languages()[index].0;
@@ -263,20 +281,7 @@ fn translate_with_packs<'a>(locale: &str, cn: &'a str, en: &'a str, packs: &'a [
     match index {
         0 => cn,
         1 => en,
-        _ => ROWS
-            .get_or_init(|| {
-                DATA.lines()
-                    .skip(1)
-                    .filter_map(|line| {
-                        let (key, values) = line.split_once('\t')?;
-                        Some((key, values.split('\t').collect()))
-                    })
-                    .collect()
-            })
-            .get(en)
-            .and_then(|row| row.get(index - 2))
-            .copied()
-            .filter(|s| !s.is_empty())
+        _ => builtin_label(index, en)
             .or_else(|| {
                 if !is_traditional(language) {
                     return None;
@@ -324,6 +329,19 @@ mod tests {
         );
     }
 
+    fn fields(source: &str) -> Vec<&str> {
+        let mut result = Vec::new();
+        let mut pieces = source.split('{');
+        assert!(!pieces.next().unwrap().contains('}'), "{source}");
+        for piece in pieces {
+            let (name, rest) = piece.split_once('}').expect("unterminated field");
+            assert!(!name.is_empty() && !rest.contains('}'), "{source}");
+            result.push(name);
+        }
+        result.sort_unstable();
+        result
+    }
+
     #[test]
     fn traditional_supplement_has_unique_keys_and_preserves_fields() {
         let mut seen = std::collections::BTreeSet::new();
@@ -338,12 +356,6 @@ mod tests {
                     "{key}"
                 );
             }
-            let fields = |s: &str| {
-                s.split('{')
-                    .skip(1)
-                    .map(|v| v.split('}').next().unwrap().to_owned())
-                    .collect::<Vec<_>>()
-            };
             assert_eq!(fields(key), fields(text), "{key}");
             assert_eq!(translate("zh-TW", key, "unused fallback"), text);
         }
@@ -471,9 +483,17 @@ mod tests {
                     translate(locale, "", cells[0]),
                     if cell.is_empty() { cells[0] } else { *cell }
                 );
-                assert!(
-                    !cell.contains('{'),
-                    "unresolved placeholder in {locale}: {}",
+                assert!(!cell.trim().is_empty(), "missing {locale}: {}", cells[0]);
+                assert_eq!(
+                    fields(cell),
+                    fields(cells[0]),
+                    "mismatched fields in {locale}: {}",
+                    cells[0]
+                );
+                assert_eq!(
+                    cell.matches("%s").count(),
+                    cells[0].matches("%s").count(),
+                    "mismatched substitutions in {locale}: {}",
                     cells[0]
                 );
             }

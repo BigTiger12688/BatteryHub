@@ -16,14 +16,12 @@ import {
   Shapes,
   BatteryPlus,
 } from "lucide-react"
-import { localeCode, t } from "./i18n"
+import { t } from "./i18n"
 import { cellName } from "./reading"
 import "./parts-picker.css"
 
-export const say = (zh: string, en: string, tw: string) =>
-  localeCode() === "zh-CN" ? zh : localeCode() === "zh-TW" ? tw : en
 export const partName = cellName
-export const buildTitle = () => say("自由组合", "Build your own", "自由組合")
+export const buildTitle = () => t("自由组合")
 export const micName = (name: string) => /^TX[1-8]$/i.test(name.trim())
 export const deviceKinds = () =>
   [
@@ -94,7 +92,7 @@ export function PartsPicker({
   const maxCount = partLimit - names.length + count
   const atLimit = names.length >= partLimit
   const full = disabled || atLimit
-  const micLabel = say("麦克风数量", "Microphone count", "麥克風數量")
+  const micLabel = t("麦克风数量")
   const find = (name: string) => names.findIndex((n) => key(n) === key(name))
   const raw = kind === "headset" ? earRole(custom) ?? custom.trim() : custom.trim()
   const duplicate =
@@ -104,7 +102,7 @@ export function PartsPicker({
   const invalid = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(raw)
   function addBattery() {
     if (full) return
-    const label = say("电池", "Battery", "電池")
+    const label = t("电池")
     let n = 1
     while (find(label + " " + n) >= 0) n++
     onChange([...indices, label + " " + n], names.length)
@@ -156,14 +154,14 @@ export function PartsPicker({
       </div>
       <div className="parts-top">
         <strong>
-          {say("电池部件", "Battery parts", "電池部件")}{" "}
+          {t("电池部件")}{" "}
           <span>
             {names.length} / {partLimit}
           </span>
         </strong>
         {atLimit && (
           <small role="status">
-            {say("已达上限，移除后可继续添加", "Remove a part to add another", "已達上限，移除後可繼續新增")}
+            {t("已达上限，移除后可继续添加")}
           </small>
         )}
       </div>
@@ -184,11 +182,11 @@ export function PartsPicker({
             >
               <NumberField.Group>
                 <NumberField.DecrementButton
-                  aria-label={say("减少麦克风", "Remove a microphone", "減少麥克風")}
+                  aria-label={t("减少麦克风")}
                 />
                 <NumberField.Input className="min-w-0 text-center tabular-nums" />
                 <NumberField.IncrementButton
-                  aria-label={say("增加麦克风", "Add a microphone", "增加麥克風")}
+                  aria-label={t("增加麦克风")}
                 />
               </NumberField.Group>
             </NumberField>
@@ -217,7 +215,7 @@ export function PartsPicker({
         )}
         <Button size="sm" variant="secondary" isDisabled={full} onPress={addBattery}>
           <BatteryPlus size={16} />
-          {say("添加电池", "Add battery", "新增電池")}
+          {t("添加电池")}
         </Button>
         <div className="parts-custom">
           <Input
@@ -232,12 +230,8 @@ export function PartsPicker({
                 addCustom()
               }
             }}
-            aria-label={say("自定义部件名称", "Custom part name", "自訂部件名稱")}
-            placeholder={say(
-              "部件名称，如鼠标、接收器",
-              "Part name, e.g. mouse or receiver",
-              "部件名稱，如滑鼠、接收器",
-            )}
+            aria-label={t("自定义部件名称")}
+            placeholder={t("部件名称，如鼠标、接收器")}
           />
           <Button
             size="sm"
@@ -246,13 +240,13 @@ export function PartsPicker({
             onPress={addCustom}
           >
             <Plus size={14} />
-            {say("添加部件", "Add part", "新增部件")}
+            {t("添加部件")}
           </Button>
         </div>
       </div>
       {(duplicate || invalid) && <p role="alert">{t("部件名称需为 1 至 24 个字符，不能含控制字符或重复")}</p>}
       {showOrder && names.length > 0 && (
-        <div className="parts-order" role="group" aria-label={say("部件顺序", "Part order", "部件順序")}>
+        <div className="parts-order" role="group" aria-label={t("部件顺序")}>
           {names.map((name, i) => {
             const label = partName(name, kind)
             return (
@@ -271,7 +265,7 @@ export function PartsPicker({
                   variant="ghost"
                   size="sm"
                   isIconOnly
-                  aria-label={say("移除", "Remove", "移除") + " " + label}
+                  aria-label={t("移除") + " " + label}
                   isDisabled={disabled}
                   onPress={() => remove(i)}
                 >
@@ -285,22 +279,10 @@ export function PartsPicker({
       {!names.length && (
         <p>
           {kind === "microphone"
-            ? say(
-                "设置麦克风数量，还可以单独添加接收器等部件。",
-                "Choose the number of microphones. You can add a receiver separately.",
-                "設定麥克風數量，還可單獨新增接收器等部件。",
-              )
+            ? t("设置麦克风数量，还可以单独添加接收器等部件。")
             : kind === "headset"
-              ? say(
-                  "只点选需要的部件。左右耳和充电盒均可单独添加。",
-                  "Choose only the parts you need. Each earbud and the case can be added separately.",
-                  "只點選需要的部件。左右耳和充電盒均可單獨新增。",
-                )
-              : say(
-                  "单电池设备点「添加电池」。多个部件共用一份报告时，可以分别输入名称添加。",
-                  "Choose Add battery for a single battery. If one report covers multiple parts, add them by name.",
-                  "單電池裝置點「新增電池」。多個部件共用一份報告時，可以分別輸入名稱新增。",
-                )}
+              ? t("只点选需要的部件。左右耳和充电盒均可单独添加。")
+              : t("单电池设备点「添加电池」。多个部件共用一份报告时，可以分别输入名称添加。")}
         </p>
       )}
     </div>
@@ -326,7 +308,7 @@ export function OrderButtons({
         variant="ghost"
         size="sm"
         isIconOnly
-        aria-label={say("前移", "Move earlier", "前移") + " " + name}
+        aria-label={t("前移") + " " + name}
         isDisabled={disabled || index === 0}
         onPress={() => onMove(index - 1)}
       >
@@ -336,7 +318,7 @@ export function OrderButtons({
         variant="ghost"
         size="sm"
         isIconOnly
-        aria-label={say("后移", "Move later", "後移") + " " + name}
+        aria-label={t("后移") + " " + name}
         isDisabled={disabled || index === length - 1}
         onPress={() => onMove(index + 1)}
       >

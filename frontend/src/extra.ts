@@ -183,8 +183,7 @@ export const extra: Record<string, string> = {
   这段时间没有充电记录: "No charging sessions in this period",
   上次记录: "Last known",
   已结束: "Ended",
-  再看: "Show",
-  条: "more",
+  "再看 {n} 条": "Show {n} more",
   电池健康: "Battery health",
   "设备没有上报满充容量和设计容量，暂时无法计算健康度。":
     "Battery health needs full and design capacities from the device.",

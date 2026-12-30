@@ -21,7 +21,7 @@ type Props = {
   change: (patch: Partial<Settings>) => void
 }
 
-const motionChoices = [["auto", "跟随系统"], ["full", "完整"], ["reduced", "减弱"], ["off", "关闭"]] as const
+const motionChoices = [["auto", "跟随系统"], ["full", "完整"], ["reduced", "减弱"], ["off", "不开启"]] as const
 
 function MotionOptions({ snap, change }: Props) {
   const [high, toggle] = useState(true)
@@ -70,7 +70,7 @@ export function ThemePicker({ snap, change }: Props) {
         <Radio.Control>
           <Radio.Indicator>{item === active && <Check size={14} strokeWidth={3} />}</Radio.Indicator>
         </Radio.Control>
-        <span title={item.name}>{name(item)}</span>
+        <span title={name(item)}>{name(item)}</span>
       </Radio.Content>
     </Radio>
   )
@@ -86,13 +86,6 @@ export function ThemePicker({ snap, change }: Props) {
       <MotionOptions snap={snap} change={change} />
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"
         value={settings.dark == null ? "" : active.id} onChange={id => change(palettePatch(id))}>
-        <div className="w-full min-w-0">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
-            <Blocks size={15} aria-hidden />{t("像素风")}
-            <span className="text-xs font-normal text-muted">{pixels.length}</span>
-          </h3>
-          <div className="theme-swatches pixel-swatches">{pixels.map(swatch)}</div>
-        </div>
         {groups.map(group => {
           const Icon = group.dark ? Moon : Sun
           return (
@@ -107,8 +100,14 @@ export function ThemePicker({ snap, change }: Props) {
             </div>
           )
         })}
+        <div className="w-full min-w-0">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-medium">
+            <Blocks size={15} aria-hidden />{t("像素风")}
+            <span className="text-xs font-normal text-muted">{pixels.length}</span>
+          </h3>
+          <div className="theme-swatches pixel-swatches">{pixels.map(swatch)}</div>
+        </div>
       </RadioGroup>
-      <Card.Description>{t("浅色和深色各记住一套配色。USB 抓包始终使用黑绿配色。")}</Card.Description>
     </Card>
   )
 }

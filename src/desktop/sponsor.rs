@@ -40,11 +40,10 @@ fn open_external(url: &Url) {
 }
 
 fn language(locale: &str) -> (&'static str, &'static str) {
-    if locale == "zh-CN" {
-        ("给 BatteryHub 捐赠", "zh-CN")
-    } else {
-        ("Donate to BatteryHub", "en")
-    }
+    let title =
+        batteryhub::localize::translate(locale, "给 BatteryHub 捐赠", "Donate to BatteryHub");
+    // The linked donation page has separate domestic and international versions.
+    (title, if locale == "zh-CN" { "zh-CN" } else { "en" })
 }
 
 pub(super) fn language_changed(app: &AppHandle, locale: &str) {
@@ -102,6 +101,7 @@ mod tests {
     #[test]
     fn only_simplified_chinese_defaults_to_the_domestic_page() {
         assert_eq!(language("zh-CN").1, "zh-CN");
+        assert_ne!(language("ja").0, language("en").0);
         for locale in ["zh-TW", "zh-HK", "zh", "en", "ja", "de"] {
             assert_eq!(language(locale).1, "en");
         }

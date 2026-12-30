@@ -123,6 +123,36 @@ fn prepare_library() -> std::io::Result<()> {
     }
     Ok(())
 }
+// Keep the editable table row-oriented. In the executable, keep related
+// strings close together so ZIP can reuse them within its 32 KiB window.
+fn prepare_labels() -> std::io::Result<()> {
+    use std::{fs, path::PathBuf};
+    println!("cargo:rerun-if-changed=src/lang/labels.tsv");
+    let source = fs::read_to_string("src/lang/labels.tsv")?;
+    let mut lines = source.lines();
+    let header = lines.next().expect("missing language header");
+    let mut columns = vec![String::new(); header.split('\t').count()];
+    for (row, line) in lines.enumerate() {
+        let mut cells = line.split('\t');
+        for column in &mut columns {
+            let cell = cells
+                .next()
+                .unwrap_or_else(|| panic!("missing field on line {}", row + 2));
+            column.push_str(cell);
+            column.push('\n');
+        }
+        assert!(cells.next().is_none(), "extra field on line {}", row + 2);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("labels.header"), header)?;
+    let mut offsets = vec![0];
+    for column in &columns {
+        offsets.push(offsets.last().unwrap() + column.len());
+    }
+    fs::write(out.join("labels.offsets"), format!("&{offsets:?}"))?;
+    fs::write(out.join("labels.columns"), columns.concat())
+}
+
 fn main() {
     assert_eq!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
@@ -149,6 +179,7 @@ fn main() {
             println!("cargo:rustc-env={name}={key}");
         }
     }
+    prepare_labels().expect("invalid language table");
     prepare_library().expect("invalid device library");
     println!("cargo:rerun-if-changed=windows-app.manifest");
     let windows =
