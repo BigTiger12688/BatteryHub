@@ -175,7 +175,7 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       const symbol = 44 * (dock ? settings.dock_ring_symbol ?? 100 : 100) / 100
       const margin = (64 - symbol) / 2
       const track = dock ? settings.dock_ring_track ?? 25 : 25
-      put("ring", { ...full, size: size(4 * (dock ? settings.dock_ring_weight ?? 100 : 100) / 100),
+      put("ring", { ...full, size: size(7 * (dock ? settings.dock_ring_weight ?? 100 : 100) / 100),
         tone: "adaptive", trackAuto: true, ...(track !== 25 && { trackOpacity: track }) })
       put("icon", { ...box(margin,margin,symbol,symbol), icon: deviceIcon, tone: "foreground" })
       break

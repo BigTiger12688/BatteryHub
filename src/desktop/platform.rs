@@ -98,6 +98,7 @@ const DEVICES_CHANGED: u32 = WM_APP + 6;
 const POWER_CHANGED: u32 = WM_APP + 7;
 const DISPLAY_TIMER: usize = 0x42484450;
 const TRAY_SETTLED_TIMER: usize = 0x42485452;
+const TRAY_VERIFY_TIMER: usize = 0x42485456;
 thread_local! {
     // One controller per GUI thread. Preserve an unplug/resume across the
     // work-area and DPI messages in the same Explorer notification burst.
@@ -597,7 +598,12 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     // Windows may send a generic setting change for a display other than
     // the controller's monitor. Explorer can finish changing DPI later.
     if reset || matches!(msg, WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED) {
-        unsafe { SetTimer(hwnd, TRAY_SETTLED_TIMER, 1000, None) };
+        // On mixed-scale displays Explorer may still be resizing at one
+        // second. Check once more after the transition, never poll at idle.
+        unsafe {
+            SetTimer(hwnd, TRAY_SETTLED_TIMER, 1000, None);
+            SetTimer(hwnd, TRAY_VERIFY_TIMER, 3000, None);
+        }
     }
     if msg == WM_POWERBROADCAST
         && matches!(
@@ -832,8 +838,11 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     break;
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
-                WM_TIMER if msg.hwnd == window && msg.wParam == TRAY_SETTLED_TIMER => {
-                    KillTimer(window, TRAY_SETTLED_TIMER);
+                WM_TIMER
+                    if msg.hwnd == window
+                        && matches!(msg.wParam, TRAY_SETTLED_TIMER | TRAY_VERIFY_TIMER) =>
+                {
+                    KillTimer(window, msg.wParam);
                     let handle = app.clone();
                     let _ =
                         app.run_on_main_thread(move || crate::shell_tray::refresh_icons(&handle));

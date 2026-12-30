@@ -1,6 +1,6 @@
 //! Optical-size device marks for the two live battery presets.
 //! Straight edges sit on the pixel grid. Curves keep subpixel coverage.
-use super::{DeviceIcon, Image, Rgb, rasterize_box, rounded};
+use super::{DeviceIcon, Image, Rgb, grid::Grid, rasterize_box};
 use batteryhub::Device;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,77 +43,6 @@ impl Signal {
     }
 }
 
-fn shape(kind: DeviceIcon, x: f32, y: f32, unit: f32, side: f32) -> bool {
-    let a = x.abs();
-    let snap = |v: f32| ((v * unit + side / 2.).round() - side / 2.) / unit;
-    let stroke = (1.38 * unit).max(if side > 12. && unit < 1. { 1.4 } else { 1.15 }) / unit;
-    let line = |x: f32, y: f32, w: f32, h: f32, r: f32| {
-        rounded(x, y, w, h, r) && !rounded(x, y, w - stroke, h - stroke, (r - stroke).max(0.))
-    };
-    match kind {
-        DeviceIcon::Mouse => {
-            // Give the wheel a solid pixel core. Even diameters straddle
-            // two columns, odd diameters have a single centre column.
-            let w = snap(5.75);
-            let wheel = snap(stroke * 0.56).max(0.5 / unit);
-            line(x, y, w, snap(7.7), w) || rounded(x, y + 2.7, wheel, 2.05, wheel.min(1.))
-        }
-        DeviceIcon::Keyboard => {
-            let w = snap(7.5);
-            let h = snap(5.);
-            let key = if side < 14. {
-                (a < 1. || (a - 3.).abs() < 0.9) && y < -0.5 && y > -2.3
-            } else {
-                ((snap(0.65)..snap(2.35)).contains(&a) || (snap(3.55)..snap(5.25)).contains(&a))
-                    && (-snap(2.45)..-snap(0.6)).contains(&y)
-            };
-            let space = if side < 14. {
-                rounded(x, y - 1.55, 3.55, stroke * 0.5, 0.55)
-            } else {
-                a < snap(3.55) && (snap(0.85)..snap(2.3)).contains(&y)
-            };
-            line(x, y, w, h, 2.05) || key || space
-        }
-        DeviceIcon::Microphone => {
-            line(x, y + 2.7, snap(3.), 5., 2.9)
-                || (y >= -1.9 && (x.hypot(y + 1.5) - 5.55).abs() < stroke / 2.)
-                || (a < stroke / 2. && y > 4. && y < 7.)
-                || rounded(x, y - 6.8, 3., stroke / 2., 0.6)
-        }
-        DeviceIcon::Headset => {
-            let w = snap(6.85);
-            (y <= 1.5 && (x.hypot(y - 0.35) - w + stroke / 2.).abs() < stroke / 2.)
-                || rounded(a - w + 1.6, y - 3.5, 1.6, 3., 1.2)
-        }
-        DeviceIcon::Speaker => {
-            line(x, y, snap(5.3), 7.25, 1.9)
-                || x.hypot(y + 3.55) < 1.
-                || (x.hypot(y - 1.7) - 2.55).abs() < stroke / 2.
-        }
-        DeviceIcon::Phone => {
-            line(x, y, snap(4.65), 7.55, 2.) || rounded(x, y - 4.6, 1.45, 0.62, 0.55)
-        }
-        DeviceIcon::Tablet => line(x, y, 7.6, snap(5.65), 1.9) || (x - 4.7).hypot(y) < 0.82,
-        DeviceIcon::Battery => {
-            line(x + 1., y, 6.6, snap(4.45), 1.75) || rounded(x - 7., y, 0.72, 1.86, 0.56)
-        }
-        DeviceIcon::Laptop => {
-            line(x, y + 1.2, snap(6.25), 4.9, 1.4) || rounded(x, y - 5.65, 7.85, stroke / 2., 0.6)
-        }
-        DeviceIcon::Gamepad => {
-            let grip = |pad: f32| {
-                rounded(x, y, 7.05 + y * 0.15 - pad, 5.35 - pad, 2.8 - pad)
-                    && y < 5.35 - (3.5 - a).max(0.) * 0.72 - pad
-            };
-            (grip(0.) && !grip(stroke))
-                || rounded(x + 3.15, y + 0.6, 1.86, 0.64, 0.5)
-                || rounded(x + 3.15, y + 0.6, 0.64, 1.86, 0.5)
-                || (x - 2.2).hypot(y) < 0.9
-                || (x - 4.1).hypot(y + 1.9) < 0.9
-        }
-    }
-}
-
 // Keep the battery scale independent of the symbol. A change of power
 // state does not change the length, angle or low-charge warning colour.
 pub(in crate::shell_tray) fn emblem(
@@ -127,19 +56,7 @@ pub(in crate::shell_tray) fn emblem(
     let w = width as f32;
     let h = height as f32;
     let wide = width > height;
-    let unit = if wide
-        && matches!(
-            kind,
-            DeviceIcon::Keyboard
-                | DeviceIcon::Gamepad
-                | DeviceIcon::Laptop
-                | DeviceIcon::Tablet
-                | DeviceIcon::Battery
-        ) {
-        w * 0.94 / 16.
-    } else {
-        h / 16.
-    };
+    let grid = Grid::new(width, height);
     let symbol = if matches!(signal, Signal::Charging | Signal::Full) {
         super::foreground(light)
     } else {
@@ -152,9 +69,9 @@ pub(in crate::shell_tray) fn emblem(
         // Clear a small area around the status mark instead of overprinting
         // a tiny outline or drawing over the power arc.
         if signal != Signal::Normal && signal != Signal::Waiting {
-            let center = if wide { 0.415 } else { 0.29 };
-            let (p, q) = ((u - center) * 16., (v - 0.23) * 16.);
-            if p.hypot(q) < if signal == Signal::Held { 4. } else { 4.6 } {
+            let center = if wide { 0.39 } else { 0.255 };
+            let (p, q) = ((u - center) * 16., (v - 0.21) * 16.);
+            if p.hypot(q) < if signal == Signal::Held { 4. } else { 4.55 } {
                 let hit = match signal {
                     Signal::Charging => {
                         let (px, py) = if q < 0. { (p, q) } else { (-p, -q) };
@@ -178,7 +95,7 @@ pub(in crate::shell_tray) fn emblem(
                 });
             }
         }
-        shape(kind, x / unit, y / unit, unit, w).then_some(symbol)
+        grid.hit(kind, x, y).then_some(symbol)
     })
 }
 

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>BatteryHub · Shell icon review</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:24px;color:#1d2331;background:#eef1f6}
+header{display:flex;align-items:center;flex-wrap:wrap;gap:16px;position:sticky;top:0;background:#eef1f6;padding:12px 0}
+h1{font-size:20px;margin:0 auto 0 0}select{font:inherit;padding:4px;border-radius:6px}
+section{overflow:auto;margin-bottom:16px;border-radius:10px}
+table{width:100%;text-align:center;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:7px;border:1px solid #8993a030}th{font-size:13px}canvas{image-rendering:pixelated;vertical-align:middle}
+</style>
+<header><h1>BatteryHub · Shell icons</h1>
+<label>Style <select id="style"><option>Ring</option><option>Rail</option></select></label>
+<label>Status <select id="signal"></select></label>
+<label>Pixels <select id="zoom"><option>1×</option><option>2×</option><option>4×</option></select></label></header>
+<main></main>
+<script>
+const kinds=__KINDS__, sizes=__SIZES__;
+const bytes=Uint8ClampedArray.from(atob("__PIXELS__"),x=>x.charCodeAt(0));
+const states=["65%","Charging","Full","Sleeping","Offline","Last known","Waiting","20%","10%","5%","0%"];
+const main=document.querySelector("main"), [face,statusBox,zoomBox]=document.querySelectorAll("select");
+for(const name of states) statusBox.add(new Option(name));
+function draw(){
+  main.replaceChildren();
+  for(const dark of [0,1]){
+    const panel=document.createElement("section"), table=document.createElement("table");
+    panel.style.cssText=dark?"color:white;background:#202124":"background:#fafbfc";
+    panel.append(table);main.append(panel);
+    const row=table.insertRow();
+    for(const label of ["DPI scale",...kinds])row.appendChild(document.createElement("th")).textContent=label;
+    let base=0;
+    for(const side of sizes){
+      const tr=table.insertRow(), size=side*side*4;
+      tr.insertCell().textContent=side*6.25+"% · "+side+"px";
+      for(let i=0;i<kinds.length;i++){
+        const start=base+(((2*dark+face.selectedIndex)*states.length+statusBox.selectedIndex)*kinds.length+i)*size;
+        const c=document.createElement("canvas");tr.insertCell().append(c);
+        c.width=c.height=side;
+        c.style.width=side*parseInt(zoomBox.value)/devicePixelRatio+"px";
+        c.getContext("2d").putImageData(new ImageData(bytes.slice(start,start+size),side,side),0,0);
+      }
+      base+=4*states.length*kinds.length*size;
+    }
+    if(base!==bytes.length) throw Error("Unexpected raster count");
+  }
+}
+window.addEventListener("resize",draw);document.addEventListener("change",draw);draw();
+</script></html>

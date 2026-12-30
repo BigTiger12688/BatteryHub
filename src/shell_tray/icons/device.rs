@@ -222,6 +222,13 @@ pub(in crate::shell_tray) fn glyph(
             small(kind, x / 2., y / 2.).then_some(ink)
         });
     }
+    if width == height && width <= 48 {
+        let grid = super::grid::Grid::new(width, height);
+        let factor = width as f32 / 16.;
+        return super::rasterize_box(width, height, 16., |x, y| {
+            grid.hit(kind, x * factor, y * factor).then_some(ink)
+        });
+    }
     super::rasterize_box(width, height, 16., |x, y| {
         scaled_mark(kind, x, y, false).then_some(ink)
     })

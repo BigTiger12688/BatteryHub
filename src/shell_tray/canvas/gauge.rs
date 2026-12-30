@@ -76,20 +76,20 @@ fn progress_end(length: f32, level: f32) -> f32 {
 
 // Unlike the standalone ring, the centre belongs to a device symbol.
 // A broken track denotes no reading. Zero retains a warning dot at the bottom.
+pub(super) const HALO_WIDTH: u16 = 7;
+
 pub(in crate::shell_tray) fn device_ring(
     side: usize,
-    thick: bool,
+    width: f32,
     meter: Meter,
     ink: Rgb,
     light: bool,
     metrics: super::RingMetrics,
 ) -> impl Fn(usize, usize) -> [u8; 4] {
     let radius = side as f32 / 2.;
-    let stroke = if thick {
-        (radius / 4.).max(1.)
-    } else {
-        (radius / 8. * f32::from(metrics.weight) / 100.).max(1.2)
-    };
+    let stroke = (side as f32 * width / 64. * f32::from(metrics.weight) / 100.)
+        .max(1.)
+        .min(radius);
     let opacity = f32::from(metrics.track) / 100.;
     let mid = radius - stroke / 2.;
     let level = f32::from(meter.pct.unwrap_or_default()) / 100.;
@@ -207,7 +207,7 @@ impl Composition {
             icons::accent(&item.track)
         };
         let mut ink = ink;
-        let thick = item.size == ((item.w + 4) / 8).max(1);
+        let preset = |units: u16| ((u32::from(item.w) * u32::from(units) + 32) / 64).max(1) as u16;
         if item.kind == "ring"
             && style.markers
             && style.segments == 1
@@ -219,7 +219,9 @@ impl Composition {
             && item.track_opacity.unwrap_or(100) == 100
             && item.tone.as_deref() == Some("adaptive")
             && item.w == item.h
-            && (thick || item.size == ((item.w + 8) / 16).max(1))
+            && [4, HALO_WIDTH, 8]
+                .iter()
+                .any(|&width| item.size == preset(width))
             && self
                 .layout
                 .items
@@ -236,7 +238,7 @@ impl Composition {
                 item.opacity,
                 device_ring(
                     square.w,
-                    thick,
+                    64. * f32::from(item.size) / f32::from(item.w.max(1)),
                     meter,
                     ink,
                     canvas.light,

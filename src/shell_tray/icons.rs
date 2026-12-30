@@ -4,6 +4,7 @@ use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
 mod device;
 mod emblem;
+mod grid;
 pub(crate) use emblem::Signal;
 pub(super) use emblem::emblem;
 pub(super) mod pixel;
@@ -198,7 +199,7 @@ impl Face {
 pub(super) struct Painted(Face, bool);
 
 pub(super) fn foreground(light: bool) -> Rgb {
-    if light { [34, 42, 54] } else { [246, 248, 252] }
+    if light { [20, 25, 33] } else { [250, 251, 254] }
 }
 
 pub(super) fn rail(light: bool) -> Rgb {
@@ -351,7 +352,12 @@ fn supersample<const N: usize>(
     let mut pixels = Vec::with_capacity(width * height * 4);
     let dx = 16. / (width * N) as f32;
     let dy = units_y / (height * N) as f32;
-    let axis = |coord: usize, scale: f32| (coord as f32 + 0.5) * scale - 8.;
+    // Subtract the centre before scaling. Opposite sample points must
+    // have precisely opposite signs even for e.g. 40px at 250% DPI.
+    let axis = |coord: usize, length: usize, scale: f32| {
+        (coord as f32 + 0.5 - (length * N) as f32 * 0.5) * scale
+    };
+    let offset_y = units_y * 0.5 - 8.;
     let count = (N * N) as u16;
     for row in 0..height {
         for col in 0..width {
@@ -359,7 +365,10 @@ fn supersample<const N: usize>(
             let mut hits = 0u16;
             for j in 0..N {
                 for i in 0..N {
-                    if let Some(rgb) = pixel(axis(col * N + i, dx), axis(row * N + j, dy)) {
+                    if let Some(rgb) = pixel(
+                        axis(col * N + i, width, dx),
+                        axis(row * N + j, height, dy) + offset_y,
+                    ) {
                         for k in 0..3 {
                             sum[k] += u16::from(rgb[k]);
                         }
@@ -373,6 +382,9 @@ fn supersample<const N: usize>(
     }
     Image::new_owned(pixels, width as u32, height as u32)
 }
+
+#[cfg(test)]
+mod quality;
 
 #[cfg(test)]
 mod tests {
@@ -580,7 +592,9 @@ mod tests {
     #[test]
     fn physical_device_status_samples() {
         let mut out = Vec::new();
-        for side in [16, 20, 24, 28, 32] {
+        let report = std::env::var_os("BATTERYHUB_ICON_REPORT");
+        let raw = std::env::var_os("BATTERYHUB_TEST_STATUS");
+        for side in quality::SIZES {
             for light in [true, false] {
                 for style in ["halo", "device"] {
                     for signal in [
@@ -598,18 +612,7 @@ mod tests {
                             _ => Some(65),
                         };
                         let mut icons = HashSet::new();
-                        for name in [
-                            "mouse",
-                            "keyboard",
-                            "microphone",
-                            "headset",
-                            "gamepad",
-                            "phone",
-                            "speaker",
-                            "laptop",
-                            "tablet",
-                            "battery",
-                        ] {
+                        for name in quality::KINDS {
                             let icon = Face::new(
                                 Meter::from_level(pct, DEFAULT_LEVELS),
                                 style,
@@ -623,13 +626,18 @@ mod tests {
                                 icons.insert(icon.rgba().to_vec()),
                                 "{name} {side} {style} {signal:?}"
                             );
-                            out.extend_from_slice(icon.rgba());
+                            if raw.is_some() || report.is_some() {
+                                out.extend_from_slice(icon.rgba());
+                            }
                         }
                     }
                 }
             }
         }
-        if let Some(path) = std::env::var_os("BATTERYHUB_TEST_STATUS") {
+        if let Some(path) = report {
+            quality::report(path, &out);
+        }
+        if let Some(path) = raw {
             std::fs::write(path, out).unwrap();
         }
     }

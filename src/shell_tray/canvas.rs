@@ -89,6 +89,19 @@ impl Default for RingMetrics {
     }
 }
 
+// Snap the two margins together. The stock width leaves room for the
+// full stroke and a pixel of clear space, even on a 16px Windows tray.
+pub(super) fn halo_inset(side: usize, margin: usize) -> usize {
+    let inset = (side * margin + 3200) / 6400;
+    let clearance = (side * usize::from(gauge::HALO_WIDTH)).div_ceil(64) + 1;
+    let inset = if margin >= 1000 {
+        inset.max(clearance)
+    } else {
+        inset
+    };
+    inset.min(side.saturating_sub(1) / 2)
+}
+
 // Use the same source-over compositing as two editable layers. At
 // fractional DPI the antialiased ring can enter a corner of the icon box.
 pub(super) fn halo(
@@ -115,13 +128,20 @@ pub(super) fn halo(
     canvas.paint(
         full,
         100,
-        gauge::device_ring(side, false, meter, ink, light, metrics),
+        gauge::device_ring(
+            side,
+            f32::from(gauge::HALO_WIDTH),
+            meter,
+            ink,
+            light,
+            metrics,
+        ),
     );
-    // Round both edges in physical pixels. Keep the same centre even
-    // when an odd diameter is produced by fractional display scaling.
+    // A 16px ring has 2.5px nominal insets. Unequal rounding would
+    // make an off-centre 11px symbol.
     let margin = (6400 - 44 * usize::from(metrics.symbol.min(110))) / 2;
-    let start = (side * margin + 3200) / 6400;
-    let size = (side * (6400 - margin) + 3200) / 6400 - start;
+    let start = halo_inset(side, margin);
+    let size = side - 2 * start;
     let main = if meter.pct.is_none() {
         icons::IDLE_SYMBOL
     } else {
@@ -297,7 +317,7 @@ impl Composition {
                 }
             }
             "icon" | "image" => {
-                let area = match item.icon_fit.as_deref() {
+                let mut area = match item.icon_fit.as_deref() {
                     Some("stretch") => area,
                     Some("wide") => area.wide(),
                     _ => area.square(),
@@ -322,6 +342,31 @@ impl Composition {
                                 || (g.kind == "ring" && gauge::centred_icon(g, item)))
                     })
                 {
+                    // Preserve the logical centre for the stock, full-canvas
+                    // ring. Independently placed layers keep their own edges.
+                    if self.layout.width == self.layout.height
+                        && canvas.width == canvas.height
+                        && item.w == item.h
+                        && u32::from(item.x) * 2 + u32::from(item.w) == u32::from(self.layout.width)
+                        && item.x == item.y
+                        && self.layout.items.iter().any(|ring| {
+                            ring.kind == "ring"
+                                && ring.w == self.layout.width
+                                && gauge::centred_icon(ring, item)
+                        })
+                    {
+                        let inset = halo_inset(
+                            canvas.width,
+                            usize::from(item.x) * 6400 / usize::from(self.layout.width).max(1),
+                        );
+                        let side = canvas.width - 2 * inset;
+                        area = Region {
+                            x: inset,
+                            y: inset,
+                            w: side,
+                            h: side,
+                        };
+                    }
                     icons::emblem(
                         area.w,
                         area.h,
@@ -882,7 +927,7 @@ mod tests {
     fn icon_and_ring_preset_matches_the_editable_layers() {
         let mut c = sample("ring");
         let ring = first(&mut c);
-        ring.size = 4;
+        ring.size = gauge::HALO_WIDTH;
         ring.warning = true;
         ring.track_auto = Some(true);
         ring.tone = Some("adaptive".into());
