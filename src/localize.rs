@@ -41,6 +41,8 @@ fn builtin_label(index: usize, en: &str) -> Option<&'static str> {
 // Traditional Chinese terms adapted from OpenCC's Taiwan conversion and
 // reviewed for the device names and terminology used in the interface.
 const TRADITIONAL: &str = include_str!("lang/zh-TW.tsv");
+// A small reviewed terminology layer for the existing Ukrainian locale.
+const UKRAINIAN_OVERRIDES: &str = include_str!("lang/uk.tsv");
 
 #[derive(Debug)]
 struct Pack {
@@ -90,6 +92,11 @@ impl Pack {
             entries,
         })
     }
+}
+
+fn ukrainian_overrides() -> &'static Pack {
+    static UKRAINIAN: OnceLock<Pack> = OnceLock::new();
+    UKRAINIAN.get_or_init(|| Pack::parse(UKRAINIAN_OVERRIDES).expect("invalid bundled Ukrainian overrides"))
 }
 
 fn local_packs() -> &'static [Pack] {
@@ -281,21 +288,29 @@ fn translate_with_packs<'a>(locale: &str, cn: &'a str, en: &'a str, packs: &'a [
     match index {
         0 => cn,
         1 => en,
-        _ => builtin_label(index, en)
-            .or_else(|| {
-                if !is_traditional(language) {
-                    return None;
-                }
-                TW.get_or_init(|| {
-                    TRADITIONAL
-                        .lines()
-                        .filter_map(|line| line.split_once('\t'))
-                        .collect()
+        _ => {
+            let corrected = if language == "uk" {
+                ukrainian_overrides().entries.get(en).map(String::as_str)
+            } else {
+                None
+            };
+            corrected
+                .or_else(|| builtin_label(index, en))
+                .or_else(|| {
+                    if !is_traditional(language) {
+                        return None;
+                    }
+                    TW.get_or_init(|| {
+                        TRADITIONAL
+                            .lines()
+                            .filter_map(|line| line.split_once('\t'))
+                            .collect()
+                    })
+                    .get(cn)
+                    .copied()
                 })
-                .get(cn)
-                .copied()
-            })
-            .unwrap_or(en),
+                .unwrap_or(en)
+        },
     }
 }
 
@@ -410,6 +425,23 @@ mod tests {
         assert!(builtin_languages().iter().any(|(tag, _)| *tag == locale));
         let prefs = preferred_languages();
         assert!(prefs.iter().all(|tag| !tag.is_empty()));
+    }
+
+    #[test]
+    fn ukrainian_wording_overrides_are_applied() {
+        for (english, expected) in [
+            ("Offline", "Не підключено"),
+            ("Disconnected", "Від’єднано"),
+            ("Show disconnected devices", "Показувати від’єднані пристрої"),
+            ("Full charge to disconnect", "Час від повного заряду до від’єднання"),
+            ("Connection and disconnection", "Підключення й від’єднання"),
+            ("Windows session disconnected", "Сеанс Windows від’єднано"),
+            ("No devices", "Немає доступних пристроїв"),
+            ("No devices found", "Пристроїв не знайдено"),
+        ] {
+            assert_eq!(translate("uk", "unused", english), expected, "{english}");
+        }
+        assert_eq!(translate("uk", "unused", "Unknown phrase"), "Unknown phrase");
     }
 
     #[test]
