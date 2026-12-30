@@ -37,9 +37,62 @@ pub(super) fn recheck_full(
     result
 }
 impl Flow {
-    pub(super) fn listen_wait_ms(&self, async_delivery: bool) -> u64 {
-        // One-shot scans have no event loop to deliver a later notification.
-        if self.wait_for_signal && async_delivery {
+    /// A dedicated input collection can identify a receiver, never a paired
+    /// child that needs a model byte, name, slot or serial from a real frame.
+    pub(super) fn receiver_layout(&self) -> bool {
+        let [step] = self.steps.as_slice() else {
+            return false;
+        };
+        self.listen
+            && step.op == Op::Input
+            && step.request.is_empty()
+            && !self.wired
+            && self.bluetooth != Some(true)
+            && self.page.is_some_and(|page| page >= 0xff00)
+            && !self.usages.is_empty()
+            && !self.needs_product_identity()
+            && !self.key.contains('*')
+            && self.sizes.iter().any(|&[i, lo, hi]| {
+                // A variable length alone is too weak. Require a dedicated
+                // snapshot report with its own explicit link predicate.
+                i == 0
+                    && lo > 0
+                    && (lo == hi
+                        || (lo >= step.min
+                            && hi <= 1024
+                            && self.initial_input.is_some()
+                            && !self.connected_if.is_empty()
+                            && self.retain_level))
+            })
+    }
+
+    pub(super) fn show_receiver(&self, cfg: &engine::Config) -> bool {
+        // Preserve the opportunity to try another decoder on a miss. Never
+        // materialize an alternate, a cable, or a generic system collection.
+        self.wait_for_signal != Some(false)
+            && cfg.flows.len() == 1
+            && cfg.reports.is_empty()
+            && cfg.wireless.is_none()
+            && cfg.radio.is_none()
+            && cfg.endpoints.is_empty()
+            && cfg.notification.is_none()
+            && !self.fallback
+            && !self.path
+            && !self.used_for_discovery()
+            && self.serial.is_none()
+            && self.cable_if.is_empty()
+            && self
+                .via
+                .as_deref()
+                .is_none_or(|v| v == super::super::WIRELESS)
+            && self.receiver_layout()
+    }
+
+    pub(super) fn listen_wait_ms(&self, show_receiver: bool, async_delivery: bool) -> u64 {
+        // One-shot scans have no event loop. A route that needs a separate
+        // charging peer must also keep its first window: late frames on that
+        // route would otherwise force a second full inventory at startup.
+        if show_receiver && async_delivery && self.power_peer.is_none() {
             0
         } else {
             self.listen_ms.unwrap_or(self.steps[0].timeout).into()
@@ -47,21 +100,25 @@ impl Flow {
     }
 
     /// A matching receiver alone cannot confirm a radio link, sleep or a level.
-    pub(super) fn silent_receiver(&self) -> Option<Device> {
-        self.wait_for_signal.then(|| Device {
+    pub(super) fn silent_receiver(&self) -> Device {
+        Device {
             key: self.key.clone(),
             name: self.name.clone(),
             kind: self.kind.clone(),
             via: self.via.as_deref().unwrap_or(super::super::WIRELESS).into(),
             connected: false,
             radio_silent: true,
+            receiver_only: true,
             grace_sec: self.grace.unwrap_or_default(),
             ..Device::default()
-        })
+        }
     }
 
     pub(super) fn listen_ttl(&self) -> u64 {
-        if self.initial_input.is_some() || self.wait_for_signal {
+        // Automatic visibility must never extend an existing report's TTL.
+        if self.initial_input.is_some()
+            || (self.wait_for_signal == Some(true) && self.grace.is_some())
+        {
             u64::from(self.grace.unwrap_or(3600))
         } else {
             u64::from(
@@ -260,6 +317,123 @@ pub(super) fn watch(d: &HidDevice, f: &Flow, [down, up]: &[Vec<Condition>; 2]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unambiguous_listeners_can_surface_a_receiver_before_the_first_report() {
+        let mut cfg = (*engine::BASE.configs.load("38A6:0021").unwrap()).clone();
+        let f = cfg.flows[0].clone();
+        assert_eq!(f.wait_for_signal, None);
+        assert!(f.show_receiver(&cfg));
+        let mut explicit = f.clone();
+        explicit.wait_for_signal = Some(true);
+        assert_eq!(explicit.listen_ttl(), f.listen_ttl());
+        let mut alternate = f.clone();
+        alternate.fallback = true;
+        cfg.flows.push(alternate);
+        assert!(!f.show_receiver(&cfg));
+        cfg.flows.pop();
+        cfg.reports.push("other".into());
+        assert!(!f.show_receiver(&cfg));
+        cfg.reports.clear();
+        for change in [
+            |x: &mut Flow| x.wait_for_signal = Some(false),
+            |x: &mut Flow| x.wired = true,
+            |x: &mut Flow| x.bluetooth = Some(true),
+            |x: &mut Flow| x.listen = false,
+            |x: &mut Flow| x.steps[0].op = Op::Feature,
+            |x: &mut Flow| x.steps[0].request.push(1),
+            |x: &mut Flow| x.serial = Some((0, 0, 1, "unit".into())),
+            |x: &mut Flow| x.model_at = Some([0, 1]),
+            |x: &mut Flow| x.page = Some(1),
+            |x: &mut Flow| x.usages.clear(),
+            |x: &mut Flow| x.sizes[0][2] += 1,
+        ] {
+            let mut other = f.clone();
+            change(&mut other);
+            assert!(!other.show_receiver(&cfg));
+        }
+    }
+
+    #[test]
+    fn catalog_receiver_silence_then_real_input_keeps_one_card_and_original_freshness() {
+        #[derive(Deserialize)]
+        struct Sample {
+            ids: Vec<String>,
+            prefix: Vec<u8>,
+            ttl: u64,
+        }
+        // These are synthetic inputs, never sent to a device. New receiver
+        // profiles get the silence checks even without a packet fixture.
+        let cases: Vec<Sample> =
+            serde_json::from_str(include_str!("../../tests/fixtures/passive-receivers.json"))
+                .unwrap();
+        let mut fixtures = BTreeMap::new();
+        for sample in &cases {
+            for id in &sample.ids {
+                assert!(fixtures.insert(id, sample).is_none());
+            }
+        }
+        for id in engine::BASE.configs.keys() {
+            let cfg = engine::BASE.configs.load(id).unwrap();
+            for f in &cfg.flows {
+                if !f.show_receiver(&cfg) || engine::BASE.shared.contains_key(id) {
+                    continue;
+                }
+                let pair = super::super::super::models::pair(id).unwrap();
+                let size = f.sizes.iter().find(|s| s[0] == 0).unwrap()[1];
+                if f.power_peer.is_some() {
+                    assert_eq!(f.listen_wait_ms(true, true), f.listen_wait_ms(false, true));
+                } else {
+                    assert_eq!(f.listen_wait_ms(true, true), 0);
+                }
+                assert_eq!(
+                    f.listen_wait_ms(true, false),
+                    f.listen_ms.unwrap_or(f.steps[0].timeout) as u64
+                );
+                assert!(f.simulate(&[]).is_none());
+                let mut m = crate::monitor::Monitor::default();
+                let waiting = f.silent_receiver().with_product(pair);
+                assert!(!waiting.live() && waiting.receiver_only && !waiting.connected);
+                assert!(m.accept(vec![waiting.clone()], 1000).is_empty());
+                let before = m.status();
+                let row = &before["devices"][0];
+                assert_eq!(row["readingState"], "unknown", "{id}");
+                assert!(row["lastReadingAt"].is_null());
+                assert_eq!(row["readingReason"], "radioSilent");
+                let Some(sample) = fixtures.remove(id) else {
+                    continue;
+                };
+                let ttl = sample.ttl;
+                assert_eq!(f.listen_ttl(), ttl, "{id}");
+                let mut frame = sample.prefix.clone();
+                frame.resize(size.into(), 0);
+                let (request, d) = f.simulate(&frame).unwrap_or_else(|| panic!("{id}"));
+                assert!(request.is_empty() && d.live(), "{id}");
+                assert_eq!(d.key, waiting.key);
+                assert_eq!(d.percent, 65, "{id}");
+                m.receive_power(vec![d.with_product(pair)], 1010);
+                let live = m.status();
+                assert_eq!(live["devices"].as_array().unwrap().len(), 1, "{id}");
+                assert_eq!(live["devices"][0]["percent"], 65, "{id}");
+                let expired = 1011 + ttl as i64;
+                m.accept(vec![waiting], expired);
+                let stale = m.status();
+                assert_eq!(stale["devices"][0]["readingState"], "lastKnown", "{id}");
+                assert_eq!(stale["devices"][0]["lastReadingAt"], 1010);
+                m.accept(vec![], expired + 1);
+                assert_ne!(
+                    m.status()["devices"][0]["readingReason"],
+                    "radioSilent",
+                    "{id}"
+                );
+            }
+        }
+        assert!(
+            fixtures.is_empty(),
+            "Receiver did not surface: {:?}",
+            fixtures.keys()
+        );
+    }
     #[test]
     fn old_candidates_and_other_layouts_cannot_confirm_a_new_sample() {
         let cfg = engine::config("1D57:FA60");

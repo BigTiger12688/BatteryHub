@@ -34,9 +34,10 @@ fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
     // This receiver rejects GET_INPUT. Never try a firmware transfer to
     // determine link state or block the scan waiting for an unsolicited event.
     assert!(f.listen && f.initial_input.is_none() && f.fixed_steps);
-    assert!(f.wait_for_signal);
-    assert_eq!(f.listen_wait_ms(true), 0);
-    assert_eq!(f.listen_wait_ms(false), 1500);
+    assert_eq!(f.wait_for_signal, Some(true));
+    assert!(f.show_receiver(&engine::BASE.configs.load("2E50:0035").unwrap()));
+    assert_eq!(f.listen_wait_ms(true, true), 0);
+    assert_eq!(f.listen_wait_ms(true, false), 1500);
     assert_eq!(f.listen_ttl(), 360);
     assert!(f.steps.len() == 1 && f.steps[0].op == Op::Input && f.steps[0].request.is_empty());
     assert!(f.matches_layout(3, 0xff07, 0x0212, [63, 61, 63]));
@@ -92,7 +93,7 @@ fn mmx150_waiting_receiver_is_not_a_connected_or_empty_battery() {
         d.usb_id = Some((0x2e50, 0x0035));
         d
     };
-    let waiting = attach(f.silent_receiver().unwrap());
+    let waiting = attach(f.silent_receiver());
     assert!(!waiting.connected && !waiting.asleep && !waiting.live());
     assert!(!waiting.charging && !waiting.full && !waiting.low_signal);
     assert_eq!(waiting.percent, -1);
@@ -122,12 +123,12 @@ fn mmx150_waiting_receiver_is_not_a_connected_or_empty_battery() {
 }
 
 #[test]
-fn waiting_for_signal_requires_an_opted_in_dedicated_input_collection() {
+fn waiting_for_signal_requires_a_dedicated_input_collection_and_respects_opt_out() {
     let mut f = route("2E50:0035");
     assert!(f.valid());
-    f.wait_for_signal = false;
-    assert!(f.valid() && f.silent_receiver().is_none());
-    f.wait_for_signal = true;
+    f.wait_for_signal = Some(false);
+    assert!(f.valid() && !f.show_receiver(&engine::BASE.configs.load("2E50:0035").unwrap()));
+    f.wait_for_signal = Some(true);
     f.listen = false;
     assert!(!f.valid());
     f.listen = true;

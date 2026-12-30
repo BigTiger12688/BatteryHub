@@ -1006,8 +1006,8 @@ pub(crate) struct Flow {
     buds: bool,
     #[serde(default)]
     listen: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    wait_for_signal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wait_for_signal: Option<bool>,
     #[serde(default)]
     symbols: Option<[u16; 10]>,
     #[serde(default)]
@@ -1240,21 +1240,7 @@ impl Flow {
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
-            && (!self.wait_for_signal
-                || (self.listen
-                    && !self.wired
-                    && self.bluetooth != Some(true)
-                    && self.page.is_some_and(|page| page >= 0xff00)
-                    && !self.usages.is_empty()
-                    && self
-                        .sizes
-                        .iter()
-                        .any(|&[i, lo, hi]| i == 0 && lo > 0 && lo == hi)
-                    && self.steps.len() == 1
-                    && self.steps[0].op == Op::Input
-                    && self.steps[0].request.is_empty()
-                    && !self.needs_product_identity()
-                    && !self.key.contains('*')))
+            && (self.wait_for_signal != Some(true) || self.receiver_layout())
             && self.valid_model_map()
             && (self.descriptor.is_none() || self.report_binding().is_some())
             && self.source().is_none_or(|s| s.valid(&self.steps))
@@ -2459,7 +2445,13 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         let mut confirm = sample::Confirm::default();
         let mut symbols = sessions::Symbols::default();
         let key = engine::key((info.vendor_id(), info.product_id()));
-        let index = engine::config(&key).flows.iter().position(|v| v == flow)?;
+        let (index, show_receiver) = engine::with_config(&key, |cfg| {
+            let index = cfg.flows.iter().position(|v| v == flow)?;
+            let show = flow.show_receiver(cfg)
+                && !matches!(info.bus_type(), hidapi::BusType::Bluetooth)
+                && !engine::snapshot().shared.contains_key(&key);
+            Some((index, show))
+        })?;
         let mut last: Option<RetainedLevel> = None;
         let ttl = flow.listen_ttl();
         let peer = flow.power_peer.map(|[v, p]| {
@@ -2470,38 +2462,39 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             api,
             info,
             super::events::ListenerOptions {
-                first_ms: flow.listen_wait_ms(super::power::async_delivery()),
+                first_ms: flow.listen_wait_ms(show_receiver, super::power::async_delivery()),
                 initial: flow.initial_input,
                 ttl,
                 peer,
             },
-            || flow.silent_receiver(),
+            || show_receiver.then(|| flow.silent_receiver()),
             move |r| {
-                let cfg = engine::config(&key);
-                let selected = cfg.flows.get(index).filter(|f| f.listen)?;
-                if selected.stable_input {
-                    return confirm.feed(selected, r);
-                }
-                let data;
-                let frame = if let Some(format) = selected.symbols {
-                    data = symbols.consume(format, r)?;
-                    &data[..]
-                } else {
-                    r
-                };
-                let mut d =
-                    selected.execute(|_, _, _, accept| accept(frame).then(|| frame.to_vec()))?;
-                if selected.retain_level {
-                    if !d.connected {
-                        last = None;
-                    } else if d.live() {
-                        last = Some(RetainedLevel::new(d.percent));
-                    } else if let Some(level) = &last {
-                        let grace = d.grace_sec;
-                        level.restore(&mut d, grace);
+                engine::with_config(&key, |cfg| {
+                    let selected = cfg.flows.get(index).filter(|f| f.listen)?;
+                    if selected.stable_input {
+                        return confirm.feed(selected, r);
                     }
-                }
-                Some(d)
+                    let data;
+                    let frame = if let Some(format) = selected.symbols {
+                        data = symbols.consume(format, r)?;
+                        &data[..]
+                    } else {
+                        r
+                    };
+                    let mut d = selected
+                        .execute(|_, _, _, accept| accept(frame).then(|| frame.to_vec()))?;
+                    if selected.retain_level {
+                        if !d.connected {
+                            last = None;
+                        } else if d.live() {
+                            last = Some(RetainedLevel::new(d.percent));
+                        } else if let Some(level) = &last {
+                            let grace = d.grace_sec;
+                            level.restore(&mut d, grace);
+                        }
+                    }
+                    Some(d)
+                })
             },
         )?;
         if flow.product_name {

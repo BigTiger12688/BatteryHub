@@ -474,6 +474,15 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
         Entry::Occupied(mut slot) => {
             let previous = slot.get_mut();
             let mut incoming = device;
+            // A listening handle is not a fresh observation. In particular it
+            // must not displace even a replayed cable reading or a link-down
+            // report from a sibling collection with the same logical key.
+            if previous.receiver_only != incoming.receiver_only {
+                if previous.receiver_only {
+                    *previous = incoming;
+                }
+                return;
+            }
             if identity::distinct(previous, &incoming) {
                 // Different physical units may share a logical model key.
                 // Never splice a charge flag from one onto another's level.
@@ -671,6 +680,44 @@ mod tests {
                 combine(&mut out, d);
             }
             assert_eq!(out[&active.key], active);
+        }
+    }
+
+    #[test]
+    fn receiver_presence_never_overrides_a_sibling_report() {
+        let waiting = Device {
+            key: "dual".into(),
+            via: WIRELESS.into(),
+            receiver_only: true,
+            radio_silent: true,
+            connected: false,
+            ..Default::default()
+        };
+        let real = Device {
+            key: waiting.key.clone(),
+            via: CABLE.into(),
+            ..Default::default()
+        };
+        for report in [
+            Device {
+                percent: 64,
+                replayed: true,
+                ..real.clone()
+            },
+            Device {
+                charging: true,
+                ..real.clone()
+            },
+            Device {
+                asleep: true,
+                ..real.clone()
+            },
+            Device {
+                connected: false,
+                ..real
+            },
+        ] {
+            assert_current_wins(report, waiting.clone());
         }
     }
 

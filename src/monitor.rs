@@ -952,6 +952,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
         if let Some(&i) = seen.get(&d.key) {
             let rank = |row: &Device| {
                 (
+                    !row.receiver_only,
                     !row.replayed,
                     row.current_battery_report(),
                     row.live(),
@@ -1256,6 +1257,10 @@ impl LastReading {
             return;
         }
         self.restore(d);
+        // An open listener says nothing about the radio link or sleep.
+        if d.receiver_only {
+            return;
+        }
         d.connected = true;
         d.asleep = true;
         d.charging = false;
@@ -1604,6 +1609,7 @@ impl Monitor {
                 }
                 let mut gone = disconnect(d.clone());
                 gone.radio_silent = false;
+                gone.receiver_only = false;
                 gone.detail.clear();
                 gone.millivolts = 0;
                 input.push(gone);
@@ -1895,6 +1901,7 @@ impl Monitor {
             } else {
                 self.initial_zeros.remove(&old.key);
                 let mut missing = disconnect(old.clone());
+                missing.receiver_only = false;
                 // The previous radio verdict belonged to a present receiver.
                 if missing.radio_silent {
                     missing.radio_silent = false;
@@ -1945,6 +1952,7 @@ impl Monitor {
             };
             if old.connected
                 && !old.asleep
+                && !current.receiver_only
                 && (!current.connected || current.asleep)
                 && prior.is_none_or(|since| now >= since && now - since < 2)
             {
@@ -2158,7 +2166,12 @@ impl Monitor {
                 }
                 continue;
             }
-            if Feed::of(&d.key) == Feed::Standard && self.link_retries.insert(d.key.clone()) {
+            // Input can confirm activity but re-polling an already armed
+            // listener cannot produce a report. Handle its next event directly.
+            if !d.receiver_only
+                && Feed::of(&d.key) == Feed::Standard
+                && self.link_retries.insert(d.key.clone())
+            {
                 self.link_wakes.insert(d.key.clone());
             }
             d.connected = true;
@@ -2271,7 +2284,10 @@ impl Monitor {
             self.confirming(Feed::Standard, &d.key)
                 || (self.settings.visible(d)
                     && (self.link_retries.contains(&d.key)
-                        || wake && !d.live() && self.observed_inputs.contains(&d.key)))
+                        || wake
+                            && !d.receiver_only
+                            && !d.live()
+                            && self.observed_inputs.contains(&d.key)))
         })
     }
 
@@ -2330,7 +2346,7 @@ impl Monitor {
     /// scans. Only watch inputs seen by the standard poller this session.
     pub fn needs_wake_scan(&self) -> bool {
         self.visible()
-            .any(|d| !d.live() && self.observed_inputs.contains(&d.key))
+            .any(|d| !d.receiver_only && !d.live() && self.observed_inputs.contains(&d.key))
     }
 
     pub fn needs_link_retry(&self) -> bool {
@@ -3858,6 +3874,61 @@ mod tests {
         saved.remember_levels(&muted);
         assert_eq!(saved.levels, original.levels);
         assert!(saved.previous_levels.is_none());
+    }
+
+    #[test]
+    fn waiting_listener_uses_input_without_triggering_another_scan() {
+        let pair = (0x1234, 0x1235);
+        let waiting = Device {
+            key: "passive-mouse".into(),
+            kind: "mouse".into(),
+            usb_id: Some(pair),
+            input_id: Some(pair),
+            connected: false,
+            receiver_only: true,
+            radio_silent: true,
+            ..Default::default()
+        };
+        let actual = Device {
+            percent: 52,
+            connected: true,
+            radio_silent: false,
+            receiver_only: false,
+            ..waiting.clone()
+        };
+        let mut m = Monitor::default();
+        let active = HashSet::from([waiting.key.clone()]);
+        for t in [100, 160, 220] {
+            assert!(m.accept(vec![waiting.clone()], t).is_empty());
+            assert!(m.apply_activity(&active));
+            assert!(!m.devices[0].live() && m.devices[0].connected);
+            assert!(!m.needs_link_retry() && !m.take_link_wake() && !m.needs_wake_scan());
+            assert!(!m.needs_confirmation(Feed::Standard));
+            assert!(m.follow_up(true).hid.pairs.is_empty());
+            assert!(
+                m.follow_up_links(false, &[pair].into())
+                    .hid
+                    .pairs
+                    .contains(&pair)
+            );
+            assert_eq!(m.minimum(), None);
+        }
+        m.receive_power(vec![actual.clone()], 221);
+        assert_eq!(m.minimum(), Some(52));
+        m.accept(vec![waiting], 260);
+        assert!(!m.needs_confirmation(Feed::Standard));
+        assert!(!m.devices[0].connected && !m.devices[0].asleep);
+        assert_eq!(m.devices[0].cached_at, Some(221));
+        assert_eq!(m.minimum(), None);
+        m.receive_power(
+            vec![Device {
+                percent: 51,
+                ..actual
+            }],
+            261,
+        );
+        assert_eq!(m.minimum(), Some(51));
+        assert_eq!(m.devices.len(), 1);
     }
 
     #[test]

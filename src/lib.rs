@@ -170,7 +170,11 @@ pub struct Device {
     pub library_base: Option<(String, Option<DeviceIcon>)>,
     #[serde(skip)]
     pub library_grace_base: Option<u32>,
-    /// Receiver replied but cannot distinguish sleeping from powered off.
+    /// A live receiver listener with no usable frame. This is weaker than
+    /// any real status from a sibling collection during the same scan.
+    #[serde(skip)]
+    pub receiver_only: bool,
+    /// The receiver cannot distinguish sleeping from powered off.
     #[serde(skip)]
     pub radio_silent: bool,
     /// The inventory supplied no response. Do not present grace as reported sleep.
@@ -234,6 +238,7 @@ impl Default for Device {
             library_id: None,
             library_base: None,
             library_grace_base: None,
+            receiver_only: false,
             radio_silent: false,
             no_response: false,
             sleep_hold_until: None,
