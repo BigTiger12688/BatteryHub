@@ -49,7 +49,7 @@ Missing a model? Import a community profile or build one and share it with other
 https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 <!-- intro:end -->
 
-[📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 Device requests & fixes](https://github.com/users/BigTiger12688/projects/3) · [🔎 Find a device](docs/devices.en.md) · [💡 FAQ](docs/faq.en.md)
+[📚 Tutorials](docs/guides/index.en.md) · [📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 Device requests & fixes](https://github.com/users/BigTiger12688/projects/3) · [🔎 Find a device](docs/devices.en.md) · [💡 FAQ](docs/faq.en.md)
 
 ![Tray popup with component readings](docs/social.png)
 

@@ -49,7 +49,7 @@
 https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 <!-- intro:end -->
 
-[📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 适配与修复进度](https://github.com/users/BigTiger12688/projects/3) · [🔎 查型号](docs/devices.md) · [💡 常见问题](docs/faq.md)
+[📚 分步教程](docs/guides/index.md) · [📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 适配与修复进度](https://github.com/users/BigTiger12688/projects/3) · [🔎 查型号](docs/devices.md) · [💡 常见问题](docs/faq.md)
 
 ![托盘浮窗与分电池读数](docs/social.zh.png)
 

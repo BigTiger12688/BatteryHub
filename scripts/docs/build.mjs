@@ -3,8 +3,9 @@ import fs from "node:fs"
 import path from "node:path"
 import { marked } from "marked"
 import Slugger from "github-slugger"
-import { canonical, entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
+import { canonical, entrySummary, metadata, preview, route, sitemap, trail, tutorials } from "./seo.mjs"
 import { checkDownloads } from "./check-downloads.mjs"
+import { checkTutorials } from "./check-tutorials.mjs"
 import { writeDrafts } from "./share.mjs"
 import { buildSponsor } from "./sponsor/build.mjs"
 
@@ -55,6 +56,8 @@ const pages = [
   ["index", "README", "首页", "Home"],
   ["download", "scripts/docs/download", "下载", "Download"],
   ["help", "docs/help", "使用帮助", "User guide"],
+  ["guides", "docs/guides/index", "分步教程", "Tutorials"],
+  ...Object.entries(tutorials).map(([id, {zh, en}]) => [id, "docs/guides/" + id, zh[0], en[0]]),
   ["devices", "docs/devices", "设备索引", "Device index"],
   ["custom-devices", "docs/custom-devices", "自定义设备", "Custom devices"],
   ["privacy", "docs/privacy", "隐私政策", "Privacy policy"],
@@ -246,6 +249,7 @@ for (const lang of locales) {
   const zh = lang === "zh"
   const groups = [
     [zh ? "开始使用" : "Get started", ["index", "download", "help", "faq", "privacy"]],
+    [zh ? "分步教程" : "Tutorials", ["guides", ...Object.keys(tutorials)]],
     [zh ? "设备支持" : "Device support", ["devices", "custom-devices", "ai", "skill", "lark-a2"]],
     [zh ? "项目资料" : "Project resources", ["update", "development", "drivers", "languages"]],
   ]
@@ -313,6 +317,15 @@ function link(doc, href) {
   return repo + (fs.statSync(local).isDirectory() ? "/tree/main/" : "/blob/main/") + local + (anchor ? "#"+anchor : "")
 }
 const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+// Reserve space for local Markdown screenshots before the browser fetches them.
+// Leave the hero, video poster, badges and manually sized images alone.
+function screenshot(tag, asset) {
+  if (!assets.has(asset)) throw Error("Unknown screenshot " + asset)
+  const header = fs.readFileSync(asset).subarray(0, 24)
+  if (header.toString("ascii", 1, 4) !== "PNG" || header.toString("ascii", 12, 16) !== "IHDR")
+    throw Error("Invalid PNG header in " + asset)
+  return tag.slice(0, -1) + ` width="${header.readUInt32BE(16)}" height="${header.readUInt32BE(20)}" loading="lazy" decoding="async">`
+}
 const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim()
 if (verification && !/^[A-Za-z0-9_-]{16,128}$/.test(verification)) throw Error("Invalid verification tag")
 const verifyTag = verification ? `<meta name="google-site-verification" content="${verification}">` : ""
@@ -325,7 +338,7 @@ write("sitemap.xml", sitemap(base, docs.values()))
 for (const [id] of pages) {
   if (id === "index") continue
   const file = id+".html"
-  write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en")}
+  write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en", true)}
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
 <body><main class="choose">${entrySummary(id)}<a href="${route("en", id)}">English</a> · <a lang="zh-Hans" href="${route("zh", id)}">简体中文</a> · <a href="${id === "download" ? repo + "/releases/latest" : repo}">GitHub</a></main></body></html>`)
 }
@@ -338,9 +351,10 @@ for (const doc of docs.values()) {
     throw Error("Section order differs in " + doc.source)
   const content = id === "sitemap" ? doc.html : doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
     attr+'="'+link(doc,value)+'"')
+    .replace(/<img src="\.\.\/(docs\/[\w./-]+\.png)" alt="[^"]*">/g, screenshot)
     .replace(/<p align="center">\s*<a href="download\.html">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
     .replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
-  const nav = pages.map(([page,,cn,en])=>`<a href="${route("", page) || "./"}"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
+  const nav = pages.filter(([key]) => !Object.hasOwn(tutorials, key)).map(([page,,cn,en])=>`<a href="${route("", page) || "./"}"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
   const home = id === "index"
   const guide = zh ? "文档目录" : "All guides"
   const locale = zh ? "zh-Hans" : "en"
@@ -361,7 +375,7 @@ ${home ? '<script type="module" src="../intro.js"></script>' : ""}
 </div></header>
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
-<main>${id === "help" ? helpContents(doc, content) : content}
+<main>${trail(base, lang, id)}${id === "help" ? helpContents(doc, content) : content}
 <footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="privacy.html">${zh?"隐私政策":"Privacy policy"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`
   write(doc.url, page)
@@ -382,6 +396,7 @@ for (const {lang, id} of docs.values()) {
     throw Error("Missing canonical or repository link on " + url)
   fingerprints[base + url] = createHash("sha256").update(content).digest("hex")
 }
+checkTutorials(output, base, fingerprints)
 write("page-hashes.json", JSON.stringify(fingerprints))
 // Plain-text equivalent for consumers that cannot process the multilingual XML.
 write("sitemap.txt", Object.keys(fingerprints).join("\n")+"\n")

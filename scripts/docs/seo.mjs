@@ -1,5 +1,45 @@
 // Keep page titles specific enough to stand on their own outside the sidebar.
+export const tutorials = {
+  "wireless-mouse-battery": {
+    zh: ["Windows 怎么查看 2.4 GHz 无线鼠标电量", "用 USB 接收器连接无线鼠标，按型号或 VID:PID 查找设备规则，区分接收器在线、鼠标休眠和上次电量，排查连接后没有百分比的情况。"],
+    en: ["How to check a 2.4 GHz wireless mouse battery on Windows", "Find your USB receiver by model or VID:PID, wake the mouse and tell a live battery reading from a cached value or an idle receiver."],
+  },
+  "bluetooth-keyboard": {
+    zh: ["蓝牙键盘已连接，为什么 Windows 看不到电量？", "检查键盘的蓝牙通道、Windows 连接状态和最近上报时间。重配对后出现同名设备时，先分清新旧记录，再处理重复卡片。"],
+    en: ["Bluetooth keyboard connected but no battery level in Windows", "Check the active Bluetooth slot and latest report. Identify duplicate keyboard entries after pairing again without losing the wrong device’s history."],
+  },
+  "airpods-battery": {
+    zh: ["Windows 怎么看 AirPods 左耳、右耳和充电盒电量", "了解为什么 AirPods 在电脑上只显示整十的电量、开盖后怎样读取充电盒，以及在哪里查看 BLE 广播和 AAP 通知的来源。"],
+    en: ["Check left, right and case battery levels for AirPods on Windows", "See which AirPods components reported a value, why the case can disappear and when Windows can show finer readings through an AAP bridge."],
+  },
+  "game-overlay": {
+    zh: ["全屏游戏怎么看电量？用 Xbox Game Bar 固定电量浮窗和低电指示条", "普通浮窗被独占全屏游戏遮挡时，分别固定 BatteryHub 和 BatteryHub Strip，开启鼠标穿透，或只保留手柄和耳机的低电提醒。"],
+    en: ["Show battery levels in fullscreen games with Xbox Game Bar", "Pin BatteryHub and BatteryHub Strip independently, enable click-through and set up low-battery warnings for selected devices in exclusive fullscreen."],
+  },
+  "taskbar-battery": {
+    zh: ["在 Windows 任务栏和副屏显示鼠标、键盘电量", "把不同设备分别放到系统托盘、主屏和副屏任务栏，选择合并图标的电量来源，解决图标被折叠或变成悬浮图标的问题。"],
+    en: ["Show mouse and keyboard batteries on the Windows taskbar", "Put devices on different monitors, pick the battery behind a shared tray icon and fix a taskbar icon that floats or disappears."],
+  },
+  "battery-alerts": {
+    zh: ["为不同设备设置低电量提醒和充电目标", "给鼠标提前提醒、让键盘跟随全局阈值、将次要设备静音。试发通知并检查游戏中适用的提醒方式。"],
+    en: ["Set per-device low-battery alerts and charging targets", "Get an earlier warning for your mouse, mute a spare device, test notifications and distinguish a charge target from a hardware charging limit."],
+  },
+  "battery-readings": {
+    zh: ["电量与官方软件不同，怎么查原始读数和校准结果？", "对齐采样时间，排查未充电却涨电、旧读数和电压校准偏差，了解续航预测显示样本不足时该看哪些证据。"],
+    en: ["Why battery readings differ from the manufacturer’s app", "Compare raw readings, voltage estimates and displayed values. Check a rise without charging and find out why a runtime estimate may be unavailable."],
+  },
+  "import-profiles": {
+    zh: ["如何导入、替换和还原 BatteryHub 设备库 JSON 配置", "导入社区分享的设备规则前，核对硬件编号、接口和查询差异。遇到同编号冲突时保留回退路径，并用新读数检查效果。"],
+    en: ["Import and restore a BatteryHub device profile from JSON", "Check the receiver ID, interface and commands in a community profile, handle an existing rule with the same ID and switch back if readings look wrong."],
+  },
+}
+
 const summaries = {
+  ...tutorials,
+  guides: {
+    zh: ["Windows 外设电量分步教程", "从无线鼠标、蓝牙键盘和 AirPods 开始，按场景查找任务栏显示、全屏游戏提醒、电量分析和设备库配置的操作步骤。"],
+    en: ["Windows peripheral battery tutorials", "Step-by-step help for wireless mice, Bluetooth keyboards and AirPods. Set up taskbar icons, in-game overlays and alerts or troubleshoot device profiles."],
+  },
   privacy: {
     en: ["Privacy policy", "Learn what BatteryHub stores on your PC, what optional features share with other services and how to control or delete your data."],
     zh: ["隐私政策", "了解 BatteryHub 在本机保存哪些信息、哪些功能会向第三方发送数据，以及如何查看、控制和删除数据。"],
@@ -79,7 +119,25 @@ export function entrySummary(id) {
   return `<h1>${escape(heading)}</h1><p>${escape(description)}</p>`
 }
 
-export function metadata(base, repo, id, lang) {
+export function breadcrumbs(base, lang, id) {
+  if (!Object.hasOwn(tutorials, id) && id !== "guides") return []
+  const zh = lang === "zh"
+  const items = [["index", zh ? "首页" : "Home"], ["guides", zh ? "分步教程" : "Tutorials"]]
+  if (id !== "guides") items.push([id, summaries[id][lang][0]])
+  return items.map(([key, name], i) => ({
+    "@type": "ListItem", position: i + 1, name, item: base + canonical(lang, key),
+  }))
+}
+
+export function trail(base, lang, id) {
+  const items = breadcrumbs(base, lang, id)
+  if (!items.length) return ""
+  return '<div class="trail" role="navigation" aria-label="' + (lang === "zh" ? "当前位置" : "Breadcrumb") + '">' +
+    items.map(({name, item}, i) => i === items.length - 1 ? '<span aria-current="page">' + escape(name) + '</span>' :
+      '<a href="' + item + '">' + escape(name) + '</a>').join(' <span aria-hidden="true">›</span> ') + '</div>'
+}
+
+export function metadata(base, repo, id, lang, selector = false) {
   const [heading, description] = summaries[id][lang]
   const home = id === "index"
   const zh = lang === "zh"
@@ -95,9 +153,10 @@ export function metadata(base, repo, id, lang) {
     "twitter:card": "summary_large_image", "twitter:title": title, "twitter:description": description,
     "twitter:image": image, "twitter:image:alt": alt,
   }
+  const items = selector ? [] : breadcrumbs(base, lang, id)
   const data = {
     "@context": "https://schema.org",
-    "@type": home ? "SoftwareApplication" : "TechArticle",
+    "@type": home ? "SoftwareApplication" : id === "guides" ? "CollectionPage" : "TechArticle",
     url, description, image,
     author: { "@type": "Person", name: "BigTiger", url: "https://ibigtiger.com/" },
     ...(home ? {
@@ -105,9 +164,10 @@ export function metadata(base, repo, id, lang) {
       downloadUrl: repo + "/releases/latest", sameAs: repo, isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       license: repo + "/blob/main/LICENSE",
-    } : { headline: heading, inLanguage: zh ? "zh-Hans" : "en" }),
+    } : { headline: heading, mainEntityOfPage: url, inLanguage: zh ? "zh-Hans" : "en" }),
   }
   return [
+    ...(items.length ? [`<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items }).replaceAll("<","\\u003c")}</script>`] : []),
     `<title>${escape(title)}</title>`,
     `<meta name="description" content="${escape(description)}">`,
     `<link rel="canonical" href="${url}">`,

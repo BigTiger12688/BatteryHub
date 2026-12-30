@@ -22,6 +22,7 @@ a { color:inherit; text-decoration:underline; text-decoration-color:#929292; tex
 a:hover { text-decoration-color:currentColor }
 a:focus-visible, summary:focus-visible { outline:2px solid currentColor; outline-offset:3px }
 img { max-width:100%; vertical-align:middle }
+main img[loading="lazy"][width][height] { height:auto }
 p { margin:.75em 0 }
 main p > img[src*="tray"], main p > img[src*="notifications"] { display:block; width:100%; max-width:800px; margin:1.25em auto; border-radius:14px }
 li { margin-bottom:.45em }
@@ -177,3 +178,6 @@ main .directory { display:grid; grid-template-columns:repeat(auto-fit,minmax(min
 main .directory li { margin:0 }
 .directory a { display:flex; height:100%; align-items:center; justify-content:space-between; gap:1rem; background:var(--soft); padding:.8rem 1rem; border-radius:.65rem; text-decoration:none }
 .directory a:hover, .directory a:focus-visible { background:var(--ink); color:var(--bg) }
+
+.trail { margin:0 0 1rem; font-size:.9rem; color:var(--muted); line-height:1.7 }
+.trail [aria-hidden] { margin:0 .3rem }
