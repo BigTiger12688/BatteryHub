@@ -22,6 +22,7 @@ test('choose the least expensive sufficient checks', () => {
       'scripts/store-notes.mjs','scripts/store-recovery.pem','scripts/store-notes.test.mjs',
       'scripts/docs/download.js','scripts/docs/package.json','scripts/docs/package-lock.json',
       '.github/workflows/winget.yml','scripts/download-stats.mjs',
+      '.github/workflows/library-package.yml','scripts/packages/library.mjs','scripts/packages/library.test.mjs',
       'scripts/winget.test.mjs','scripts/update-index.mjs','scripts/sync-updates.mjs'],
     web:['docs/help.en.md','docs/help.md','docs/faq.zh-TW.md','docs/tray-dark.png',
       'docs/screenshots-en/notifications.png','scripts/docs/sponsor/index.html','frontend/src/App.tsx',

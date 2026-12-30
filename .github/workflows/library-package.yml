@@ -1,0 +1,88 @@
+name: Publish signed device library to GitHub Packages
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published device library tag (device-library-v9, etc.)
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/library-package.yml'
+      - 'scripts/packages/**'
+      - 'scripts/update-index.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'BigTiger12688/BatteryHub' &&
+      ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'device-library-v')) ||
+       (github.event_name != 'release' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            keys
+            scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: node --test scripts/update-index.test.mjs scripts/packages/library.test.mjs
+      - id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+
+  publish:
+    needs: check
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: device-library-ghcr
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /keys/library.pub
+            /scripts/packages/library.mjs
+            /scripts/update-index.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Install pinned ORAS client
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o oras.tar.gz https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6  oras.tar.gz" | sha256sum -c -
+          mkdir -p bin "$RUNNER_TEMP/batteryhub-docker"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/batteryhub-docker" >> "$GITHUB_ENV"
+          tar -xzf oras.tar.gz -C bin oras
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Verify signed release, publish OCI package and read back all layers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          node scripts/packages/library.mjs publish "$TAG"
+      - name: Clear temporary registry login
+        if: always()
+        run: rm -f "$RUNNER_TEMP/batteryhub-docker/config.json"
