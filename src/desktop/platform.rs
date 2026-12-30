@@ -97,6 +97,7 @@ const ACTIVATE: u32 = WM_APP + 2;
 const DEVICES_CHANGED: u32 = WM_APP + 6;
 const POWER_CHANGED: u32 = WM_APP + 7;
 const DISPLAY_TIMER: usize = 0x42484450;
+const TRAY_SETTLED_TIMER: usize = 0x42485452;
 thread_local! {
     // One controller per GUI thread. Preserve an unplug/resume across the
     // work-area and DPI messages in the same Explorer notification burst.
@@ -579,12 +580,24 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     // is rebuilding taskbars. Coalesce them on our existing control window.
     let reset = msg == WM_DISPLAYCHANGE
         || (msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize);
-    if reset || msg == WM_DPICHANGED || (msg == WM_SETTINGCHANGE && w == SPI_SETWORKAREA as usize) {
+    if reset
+        || msg == WM_DPICHANGED
+        || (msg == WM_SETTINGCHANGE
+            && matches!(
+                w as u32,
+                SPI_SETWORKAREA | SPI_SETLOGICALDPIOVERRIDE | SPI_SETNONCLIENTMETRICS
+            ))
+    {
         if reset {
             RESET_DISPLAYS.set(true);
         }
         // SAFETY: an HWND-scoped timer carries no borrowed pointer or callback.
         unsafe { SetTimer(hwnd, DISPLAY_TIMER, 180, None) };
+    }
+    // Windows may send a generic setting change for a display other than
+    // the controller's monitor. Explorer can finish changing DPI later.
+    if reset || matches!(msg, WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED) {
+        unsafe { SetTimer(hwnd, TRAY_SETTLED_TIMER, 1000, None) };
     }
     if msg == WM_POWERBROADCAST
         && matches!(
@@ -819,6 +832,12 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     break;
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
+                WM_TIMER if msg.hwnd == window && msg.wParam == TRAY_SETTLED_TIMER => {
+                    KillTimer(window, TRAY_SETTLED_TIMER);
+                    let handle = app.clone();
+                    let _ =
+                        app.run_on_main_thread(move || crate::shell_tray::refresh_icons(&handle));
+                }
                 WM_TIMER if msg.hwnd == window && msg.wParam == DISPLAY_TIMER => {
                     KillTimer(window, DISPLAY_TIMER);
                     // Recalculate only presentation. No HID scan or window creation.

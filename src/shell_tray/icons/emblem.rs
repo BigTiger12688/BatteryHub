@@ -52,8 +52,11 @@ fn shape(kind: DeviceIcon, x: f32, y: f32, unit: f32, side: f32) -> bool {
     };
     match kind {
         DeviceIcon::Mouse => {
-            let w = snap(5.45);
-            line(x, y, w, 7.65, w) || rounded(x, y + 2.7, stroke * 0.56, 2.05, stroke * 0.55)
+            // Give the wheel a solid pixel core. Even diameters straddle
+            // two columns, odd diameters have a single centre column.
+            let w = snap(5.75);
+            let wheel = snap(stroke * 0.56).max(0.5 / unit);
+            line(x, y, w, snap(7.7), w) || rounded(x, y + 2.7, wheel, 2.05, wheel.min(1.))
         }
         DeviceIcon::Keyboard => {
             let w = snap(7.5);
@@ -61,9 +64,15 @@ fn shape(kind: DeviceIcon, x: f32, y: f32, unit: f32, side: f32) -> bool {
             let key = if side < 14. {
                 (a < 1. || (a - 3.).abs() < 0.9) && y < -0.5 && y > -2.3
             } else {
-                ((a - 1.45).abs() < 0.84 || (a - 4.35).abs() < 0.84) && y < -0.6 && y > -2.3
+                ((snap(0.65)..snap(2.35)).contains(&a) || (snap(3.55)..snap(5.25)).contains(&a))
+                    && (-snap(2.45)..-snap(0.6)).contains(&y)
             };
-            line(x, y, w, h, 2.05) || key || rounded(x, y - 1.55, 3.55, stroke * 0.5, 0.55)
+            let space = if side < 14. {
+                rounded(x, y - 1.55, 3.55, stroke * 0.5, 0.55)
+            } else {
+                a < snap(3.55) && (snap(0.85)..snap(2.3)).contains(&y)
+            };
+            line(x, y, w, h, 2.05) || key || space
         }
         DeviceIcon::Microphone => {
             line(x, y + 2.7, snap(3.), 5., 2.9)

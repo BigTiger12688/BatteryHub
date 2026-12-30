@@ -14,6 +14,7 @@ pub(crate) mod visibility;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
 pub(crate) use icons::symbol as device_symbol;
+pub(crate) use slots::refresh_icons;
 pub(super) use slots::{TrayState, hover_target, popup_layouts};
 use std::{
     cell::{Cell, RefCell},
@@ -762,6 +763,7 @@ fn recovered_panel(old: Bounds, work: Bounds, target: Bounds, pinned: bool) -> B
 
 // UI thread only. Reflow existing panels without creating, raising or showing one.
 pub(super) fn display_changed(app: &AppHandle) {
+    refresh_icons(app);
     reflow(app, false);
 }
 

@@ -549,6 +549,36 @@ impl Slot {
     }
 }
 
+// Repaint the existing notification icons in place. A scale change can
+// happen between two readings, including while devices are asleep.
+fn refresh_rasters(
+    icons: &mut BTreeMap<String, Slot>,
+    side: usize,
+    light: Option<bool>,
+    mut submit: impl FnMut(&str, &Slot) -> bool,
+) {
+    for (id, slot) in icons {
+        let palette = light.unwrap_or(slot.light);
+        if (slot.side, slot.light) == (side, palette) {
+            continue;
+        }
+        let old = (slot.side, slot.light);
+        (slot.side, slot.light) = (side, palette);
+        if !submit(id, slot) {
+            (slot.side, slot.light) = old;
+        }
+    }
+}
+
+pub(crate) fn refresh_icons(app: &AppHandle) {
+    let mut icons = ICONS.take();
+    refresh_rasters(&mut icons, super::tray_side(), tray_light(), |id, slot| {
+        app.tray_by_id(id)
+            .is_some_and(|tray| tray.set_icon(Some(slot.image())).is_ok())
+    });
+    ICONS.set(icons);
+}
+
 impl TrayState {
     // Simulate only the four readings. Reuse the installed artwork, conditional
     // layers, symbol and chart paths, without changing a real reading or alert.
@@ -780,10 +810,13 @@ impl TrayState {
         BADGES.set(std::mem::take(&mut self.badges));
         // Avoid holding any RefCell borrow while interacting with Explorer.
         let mut previous = ICONS.take();
+        // A queued frame may predate the latest Explorer DPI notification.
+        let side = super::tray_side();
         let light = tray_light().unwrap_or_else(|| previous.get(ID).is_some_and(|s| s.light));
         let primary = previous.get(ID).and_then(|s| s.key.as_deref());
         let mut current = BTreeMap::new();
         for (id, mut slot) in self.assign(primary) {
+            slot.side = side;
             slot.light = light;
             let old = previous.remove(&id);
             changed |= old.as_ref().is_none_or(|s| s.key != slot.key);
@@ -816,6 +849,37 @@ mod tests {
 
     fn slots(m: &Monitor, primary: Option<&str>) -> BTreeMap<String, Slot> {
         TrayState::from_monitor(m).assign(primary).collect()
+    }
+
+    #[test]
+    fn dpi_changes_redraw_cached_icons_without_waiting_for_another_reading() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        for mode in ["single", "device"] {
+            m.settings.tray_mode = mode.into();
+            let mut cache = slots(&m, None);
+            assert!(!cache.is_empty());
+            for slot in cache.values_mut() {
+                slot.side = 16;
+            }
+            let original = cache.clone();
+            refresh_rasters(&mut cache, 24, None, |_, _| false);
+            assert_eq!(cache, original);
+            for side in [24, 20, 32, 16] {
+                let mut count = 0;
+                refresh_rasters(&mut cache, side, None, |id, slot| {
+                    let mut expected = original[id].clone();
+                    expected.side = side;
+                    assert_eq!(&expected, slot);
+                    assert_eq!(slot.image().rgba(), expected.raster(side).rgba());
+                    count += 1;
+                    true
+                });
+                assert_eq!(count, original.len());
+                refresh_rasters(&mut cache, side, None, |_, _| panic!("duplicate redraw"));
+            }
+            assert_eq!(cache, original);
+        }
     }
 
     #[test]
