@@ -1,6 +1,6 @@
 //! Keep the permanent notification icon and reconcile additional device
 //! icons by identity, never by battery level, connection state or list order.
-use super::icons::{Face, symbol};
+use super::icons::{Face, Signal, symbol};
 use super::{
     AppHandle, ID, Image, Manager, Meter, PopupSize, PopupSize::Framed, RefCell, Severity,
     TrayIconBuilder, TrayItems, canvas::Composition, on_tray, wide,
@@ -32,6 +32,7 @@ struct Slot {
     artwork: Option<(std::sync::Arc<str>, Meter)>,
     tooltip: String,
     face: Face,
+    signal: Signal,
     side: usize,
     light: bool,
     hover_size: PopupSize,
@@ -404,6 +405,7 @@ impl Slot {
         };
         Self {
             key: Some(d.key.clone()),
+            signal: Signal::of(d),
             composition: Composition::from_device(d, s, false),
             artwork: pref
                 .and_then(|p| p.tray_image.clone())
@@ -425,7 +427,17 @@ impl Slot {
     fn aggregate(m: &Monitor, list_height: i32, side: usize) -> Self {
         let s = &m.settings;
         let source = m.tray_source();
-        let selected = source.map(|(d, _)| d);
+        // A fresh charge-only report has no percentage to sort by. Keep
+        // the normal selection whenever a real reading exists.
+        let selected = source.map(|(d, _)| d).or_else(|| {
+            if !matches!(s.tray_style.as_str(), "device" | "halo") && s.single_tray_layout.is_none()
+            {
+                return None;
+            }
+            m.visible()
+                .filter(|d| s.in_tray(d) && d.fresh_charge_only())
+                .min_by_key(|d| s.tray_focus.as_deref() != Some(d.key.as_str()))
+        });
         let composition = s.single_tray_layout.as_ref().and_then(|_| {
             selected
                 .or_else(|| m.visible().find(|d| s.in_tray(d)))
@@ -438,7 +450,7 @@ impl Slot {
                 })
         });
         let meter = Meter {
-            pct: selected.map(|d| d.percent as u8),
+            pct: source.map(|(d, _)| d.percent as u8),
             severity: source.map_or(Severity::Normal, |(_, severity)| severity),
         };
         Self::group(s, selected, composition, meter, list_height, side)
@@ -456,6 +468,7 @@ impl Slot {
             // A click on the group opens the overview, even if a single
             // device remains. Only a dedicated slot opens a device's page.
             key: None,
+            signal: selected.map(Signal::of).unwrap_or_default(),
             composition,
             artwork: None,
             tooltip: String::new(),
@@ -482,6 +495,7 @@ impl Slot {
         old.is_none_or(|s| {
             s.side != self.side
                 || s.face != self.face
+                || s.signal != self.signal
                 || s.light != self.light
                 || s.artwork != self.artwork
                 || s.composition != self.composition
@@ -502,7 +516,11 @@ impl Slot {
         self.artwork
             .as_ref()
             .and_then(|(source, meter)| super::artwork::image(source, side, *meter, self.light))
-            .unwrap_or_else(|| self.face.on_light(self.light).image(side))
+            .unwrap_or_else(|| {
+                self.face
+                    .on_light(self.light)
+                    .with_signal(side, self.signal)
+            })
     }
 
     fn install(&self, app: &AppHandle, id: &str, old: Option<&Self>) -> tauri::Result<()> {
@@ -561,8 +579,9 @@ impl TrayState {
         pref.levels = Some(levels);
         *s.edit(&d.key) = pref;
         let side = preview_side.map_or_else(super::tray_side, |size| size.clamp(16, 128));
-        let mut slots = [levels[0], levels[1], levels[2], 100].map(|percent| {
-            d.percent = percent;
+        let mut slots = [0, 1, 2, 3].map(|index| {
+            d.percent = levels.get(index).copied().unwrap_or(100);
+            d.full = index == 3;
             let mut slot = if s.tray_mode == "device" {
                 Slot::device(&d, &s, side)
             } else {
@@ -675,6 +694,7 @@ impl TrayState {
             list_height = DEFAULT_ROW;
             slots.push(Slot {
                 key: None,
+                signal: Signal::Normal,
                 composition: None,
                 artwork: None,
                 tooltip: String::new(),
@@ -824,6 +844,54 @@ mod tests {
     }
 
     #[test]
+    fn icon_updates_on_power_edges_even_at_the_same_percentage() {
+        for style in ["halo", "device"] {
+            for mode in ["single", "device"] {
+                let mut m = Monitor::default();
+                m.settings.tray_mode = mode.into();
+                m.settings.device_tray_style = style.into();
+                m.settings.tray_style = style.into();
+                m.settings.hover = true;
+                m.devices = vec![Device {
+                    key: "battery".into(),
+                    kind: "mouse".into(),
+                    connected: true,
+                    percent: 100,
+                    ..Device::default()
+                }];
+                let slot = |m: &Monitor| slots(m, None).remove(ID).unwrap();
+                let hundred = slot(&m);
+                assert_eq!(hundred.signal, Signal::Normal);
+                m.devices[0].charging = true;
+                let charging = slot(&m);
+                assert_eq!(charging.signal, Signal::Charging);
+                m.devices[0].full = true;
+                let full = slot(&m);
+                assert_eq!(full.signal, Signal::Full);
+                for (a, b) in [(&hundred, &charging), (&charging, &full), (&full, &hundred)] {
+                    assert!(a.needs_icon(Some(b)));
+                    assert!(!a.needs_icon(Some(a)));
+                    for size in [16, 20, 24, 32] {
+                        assert!(a.raster(size).rgba() != b.raster(size).rgba());
+                    }
+                }
+                m.devices[0].full = false;
+                m.devices[0].percent = -1;
+                let unknown = slot(&m);
+                assert_eq!(unknown.signal, Signal::Charging);
+                assert!(matches!(
+                    unknown.face,
+                    Face::Device(Meter { pct: None, .. }, ..)
+                        | Face::Halo(Meter { pct: None, .. }, ..)
+                ));
+                m.devices[0].charging = false;
+                m.devices[0].percent = 100;
+                assert_eq!(slot(&m), hundred);
+            }
+        }
+    }
+
+    #[test]
     fn threshold_and_full_charge_previews_match_the_live_slot_in_both_palettes() {
         use crate::shell_tray::dock::example_layout;
         let mut m = Monitor::default();
@@ -845,6 +913,7 @@ mod tests {
                 for light in [true, false] {
                     for pct in [26, 14, 6, 100] {
                         m.devices[0].percent = pct;
+                        m.devices[0].full = pct == 100;
                         expected.extend(TrayState::from_monitor(&m).samples(light, 0).remove(0).1);
                     }
                 }

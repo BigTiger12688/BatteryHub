@@ -252,6 +252,7 @@ pub(super) fn image(
     ink: Rgb,
     kind: DeviceIcon,
     light: bool,
+    signal: super::Signal,
 ) -> Image<'static> {
     let main = if meter.pct.is_none() {
         super::IDLE_SYMBOL
@@ -260,7 +261,7 @@ pub(super) fn image(
     };
     // Round the same 64-unit edges as the editable two-layer preset.
     let edge = |v: usize| (side * v + 32) / 64;
-    let body = glyph(side, edge(48), main, kind, true);
+    let body = super::emblem(side, edge(48), main, kind, signal, light);
     let mut pixels = vec![0; side * side * 4];
     pixels[..body.rgba().len()].copy_from_slice(body.rgba());
     let left = edge(4);

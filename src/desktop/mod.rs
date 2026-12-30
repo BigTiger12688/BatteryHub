@@ -1112,7 +1112,7 @@ async fn preview_icon_layout(
                     composition.use_device_at_levels(d, &m.settings, levels);
                 }
             }
-            IconReading::Offline => composition.reading = "×".into(),
+            IconReading::Offline => composition.preview_offline(),
             IconReading::Unknown => {}
             state @ (IconReading::Low | IconReading::Medium | IconReading::High) => {
                 let level = match state {

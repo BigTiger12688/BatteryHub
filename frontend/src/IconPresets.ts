@@ -165,8 +165,8 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       break
     }
     case "halo":
-      put("ring", { ...full, size: size(8), tone: "adaptive", trackAuto: true })
-      put("icon", { ...box(16,16,32,32), icon: deviceIcon, tone: "foreground" })
+      put("ring", { ...full, size: size(4), tone: "adaptive", trackAuto: true })
+      put("icon", { ...box(10,10,44,44), icon: deviceIcon, tone: "foreground" })
       break
     case "ring":
       put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })

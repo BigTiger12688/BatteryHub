@@ -48,10 +48,16 @@ impl Composition {
             name: single_line(name),
             reading: "—".into(),
             available: false,
+            signal: super::icons::Signal::Normal,
             pct: None,
             severity: Severity::Normal,
             charts: Default::default(),
         }
+    }
+
+    pub(crate) fn preview_offline(&mut self) {
+        self.reading = "×".into();
+        self.signal = super::icons::Signal::Offline;
     }
 
     pub(crate) fn use_device(&mut self, d: &Device, s: &Settings) {
@@ -60,6 +66,7 @@ impl Composition {
 
     pub(crate) fn use_device_at_levels(&mut self, d: &Device, s: &Settings, levels: [i32; 3]) {
         self.available = d.live() || d.holding();
+        self.signal = super::icons::Signal::of(d);
         self.reading = reading(d, s);
         // A named level can be a current, meaningful reading but its sort
         // weight is never a measurable percentage for bars or numbers.

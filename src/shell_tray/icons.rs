@@ -3,6 +3,9 @@
 use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
 mod device;
+mod emblem;
+pub(crate) use emblem::Signal;
+pub(super) use emblem::emblem;
 pub(super) mod pixel;
 
 pub(crate) fn symbol(kind: &str) -> DeviceIcon {
@@ -210,16 +213,19 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
 
 impl Painted {
     pub(super) fn image(self, side: usize) -> Image<'static> {
+        self.with_signal(side, Signal::Normal)
+    }
+    pub(super) fn with_signal(self, side: usize, signal: Signal) -> Image<'static> {
         let Self(face, light) = self;
         let main = foreground(light);
         let track = rail(light);
         match face {
             Face::Classic(meter) => meter.image(side),
             Face::Device(meter, ink, kind) => {
-                device::image(side, meter, visible_ink(ink, light), kind, light)
+                device::image(side, meter, visible_ink(ink, light), kind, light, signal)
             }
             Face::Halo(meter, ink, kind) => {
-                super::canvas::halo(side, meter, visible_ink(ink, light), kind, light)
+                super::canvas::halo(side, meter, visible_ink(ink, light), kind, light, signal)
             }
             Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {
@@ -498,7 +504,7 @@ mod tests {
                     }
                     if let Some(warning) = warning_ink(meter.severity) {
                         let ink = visible_ink(warning, light);
-                        let track = super::rail(light);
+                        let track = super::foreground(light);
                         for p in rail.chunks_exact(4).filter(|p| p[3] != 0) {
                             for i in 0..3 {
                                 assert!(
@@ -562,6 +568,63 @@ mod tests {
         }
         if let Some(path) = path {
             std::fs::write(path, sheet).unwrap();
+        }
+    }
+
+    #[test]
+    fn physical_device_status_samples() {
+        let mut out = Vec::new();
+        for side in [16, 20, 24, 28, 32] {
+            for light in [true, false] {
+                for style in ["halo", "device"] {
+                    for signal in [
+                        Signal::Normal,
+                        Signal::Charging,
+                        Signal::Full,
+                        Signal::Sleeping,
+                        Signal::Offline,
+                        Signal::Held,
+                        Signal::Waiting,
+                    ] {
+                        let pct = match signal {
+                            Signal::Sleeping | Signal::Offline | Signal::Waiting => None,
+                            Signal::Full => Some(100),
+                            _ => Some(65),
+                        };
+                        let mut icons = HashSet::new();
+                        for name in [
+                            "mouse",
+                            "keyboard",
+                            "microphone",
+                            "headset",
+                            "gamepad",
+                            "phone",
+                            "speaker",
+                            "laptop",
+                            "tablet",
+                            "battery",
+                        ] {
+                            let icon = Face::new(
+                                Meter::from_level(pct, DEFAULT_LEVELS),
+                                style,
+                                "#22c55e",
+                                false,
+                                Some(symbol(name)),
+                            )
+                            .on_light(light)
+                            .with_signal(side, signal);
+                            assert!(
+                                icons.insert(icon.rgba().to_vec()),
+                                "{name} {side} {style} {signal:?}"
+                            );
+                            out.extend_from_slice(icon.rgba());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(path) = std::env::var_os("BATTERYHUB_TEST_STATUS") {
+            std::fs::write(path, out).unwrap();
         }
     }
 

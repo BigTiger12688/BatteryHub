@@ -146,7 +146,7 @@ impl Badge {
             Some(Mark::Offline)
         } else if d.live() && d.reported_full() == Some(true) {
             Some(Mark::Full)
-        } else if d.live() && (d.charging || d.level == "Charging") {
+        } else if d.fresh_charge_only() || (d.live() && (d.charging || d.level == "Charging")) {
             Some(Mark::Charging)
         } else {
             None

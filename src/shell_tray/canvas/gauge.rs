@@ -78,16 +78,21 @@ fn progress_end(length: f32, level: f32) -> f32 {
 // A broken track denotes no reading. Zero retains a warning dot at the bottom.
 pub(in crate::shell_tray) fn device_ring(
     side: usize,
+    thick: bool,
     meter: Meter,
     ink: Rgb,
     light: bool,
 ) -> impl Fn(usize, usize) -> [u8; 4] {
     let radius = side as f32 / 2.;
-    let stroke = (radius / 4.).max(1.);
+    let stroke = if thick {
+        (radius / 4.).max(1.)
+    } else {
+        (radius / 8.).max(1.2)
+    };
     let mid = radius - stroke / 2.;
     let level = f32::from(meter.pct.unwrap_or_default()) / 100.;
     let tip = level_tip(meter, ink, level, light);
-    let track = icons::rail(light);
+    let track = icons::foreground(light);
     let angle = if level >= 1. {
         TAU
     } else {
@@ -111,12 +116,12 @@ pub(in crate::shell_tray) fn device_ring(
             }
             Some(0) => {
                 let dot = stroke / 2. + 0.5 - dx.hypot(dy - mid);
-                gauge_pixel(track, 1., ink, dot, coverage)
+                gauge_pixel(track, 0.25, ink, dot, coverage)
             }
             Some(_) => {
                 let t = dx.atan2(-dy).rem_euclid(TAU) / angle;
-                let color = mix(ink, tip, (t - 0.45) / 0.5);
-                gauge_pixel(track, 1., color, arc.coverage(dx, dy), coverage)
+                let color = mix(ink, tip, (t - 0.45) * 0.42);
+                gauge_pixel(track, 0.25, color, arc.coverage(dx, dy), coverage)
             }
         }
     }
@@ -135,7 +140,7 @@ pub(in crate::shell_tray) fn device_rail(
     let (length, r) = (width as f32, height as f32 / 2.);
     let pct = meter.pct.unwrap_or_default();
     let level = f32::from(pct) / 100.;
-    let track = icons::rail(light);
+    let track = icons::foreground(light);
     let tip = level_tip(meter, ink, level, light);
     let end = progress_end(length, level);
     move |x, y| {
@@ -154,9 +159,24 @@ pub(in crate::shell_tray) fn device_rail(
             return pixel(color, r + 0.5 - a.hypot(dy));
         }
         let coverage = rounded_coverage(dx, dy, length / 2., r, r);
-        let fill = mix(ink, tip, (pos / end - 0.45) / 0.5);
-        gauge_pixel(track, 1., fill, end - x as f32, coverage)
+        let fill = mix(ink, tip, (pos / end - 0.45) * 0.42);
+        gauge_pixel(track, 0.25, fill, end - x as f32, coverage)
     }
+}
+
+// Recognise both the original 32/64 symbol and the larger 44/64
+// symbol. Keep saved layer bounds and stroke weights intact.
+pub(super) fn centred_icon(ring: &IconLayer, icon: &IconLayer) -> bool {
+    if icon.kind != "icon" || icon.opacity == 0 || icon.w != icon.h || ring.w != ring.h {
+        return false;
+    }
+    let edge = |v| (u32::from(ring.w) * v + 32u32) / 64;
+    [10, 16].into_iter().any(|margin| {
+        let inset = edge(margin);
+        u32::from(icon.w) == edge(64 - margin) - inset
+            && u32::from(icon.x) == u32::from(ring.x) + inset
+            && u32::from(icon.y) == u32::from(ring.y) + inset
+    })
 }
 
 impl Composition {
@@ -183,6 +203,7 @@ impl Composition {
             icons::accent(&item.track)
         };
         let mut ink = ink;
+        let thick = item.size == ((item.w + 4) / 8).max(1);
         if item.kind == "ring"
             && style.markers
             && style.segments == 1
@@ -194,15 +215,12 @@ impl Composition {
             && item.track_opacity.unwrap_or(100) == 100
             && item.tone.as_deref() == Some("adaptive")
             && item.w == item.h
-            && item.size == (item.w + 4) / 8
-            && self.layout.items.iter().any(|other| {
-                other.kind == "icon"
-                    && other.opacity > 0
-                    && other.w.abs_diff(item.w / 2) <= 1
-                    && other.h.abs_diff(item.h / 2) <= 1
-                    && other.x == item.x + (item.w + 2) / 4
-                    && other.y == item.y + (item.h + 2) / 4
-            })
+            && (thick || item.size == ((item.w + 8) / 16).max(1))
+            && self
+                .layout
+                .items
+                .iter()
+                .any(|other| centred_icon(item, other))
         {
             let meter = Meter {
                 pct: self.pct,
@@ -212,7 +230,7 @@ impl Composition {
             canvas.paint(
                 square,
                 item.opacity,
-                device_ring(square.w, meter, ink, canvas.light),
+                device_ring(square.w, thick, meter, ink, canvas.light),
             );
             return;
         }

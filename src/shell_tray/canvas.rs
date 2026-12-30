@@ -23,6 +23,7 @@ pub(crate) struct Composition {
     pub name: String,
     pub reading: String,
     pub available: bool,
+    pub(crate) signal: icons::Signal,
     pub pct: Option<u8>,
     pub severity: Severity,
     pub charts: std::collections::BTreeMap<u16, Vec<batteryhub::history::ChartPoint>>,
@@ -79,6 +80,7 @@ pub(super) fn halo(
     ink: Rgb,
     kind: DeviceIcon,
     light: bool,
+    signal: icons::Signal,
 ) -> super::Image<'static> {
     let mut canvas = Canvas {
         pixels: vec![0; side * side * 4],
@@ -92,15 +94,19 @@ pub(super) fn halo(
         w: side,
         h: side,
     };
-    canvas.paint(full, 100, gauge::device_ring(side, meter, ink, light));
-    let start = (side + 2) / 4;
-    let size = (3 * side + 2) / 4 - start;
+    canvas.paint(
+        full,
+        100,
+        gauge::device_ring(side, false, meter, ink, light),
+    );
+    let start = (side * 10 + 32) / 64;
+    let size = (side * 54 + 32) / 64 - start;
     let main = if meter.pct.is_none() {
         icons::IDLE_SYMBOL
     } else {
         icons::foreground(light)
     };
-    let body = icons::glyph(size, size, main, kind, false);
+    let body = icons::emblem(size, size, main, kind, signal, light);
     canvas.paint(
         Region {
             x: start,
@@ -286,6 +292,23 @@ impl Composition {
                     image
                 } else if item.pixel {
                     icons::pixel::tinted(area.w, area.h, item.icon.unwrap_or(self.icon), ink)
+                } else if item.tone.as_deref() == Some("foreground")
+                    && self.layout.items.iter().any(|g| {
+                        g.track_auto == Some(true)
+                            && g.tone.as_deref() == Some("adaptive")
+                            && g.opacity > 0
+                            && ((g.kind == "bar" && item.icon_fit.as_deref() == Some("wide"))
+                                || (g.kind == "ring" && gauge::centred_icon(g, item)))
+                    })
+                {
+                    icons::emblem(
+                        area.w,
+                        area.h,
+                        ink,
+                        item.icon.unwrap_or(self.icon),
+                        self.signal,
+                        canvas.light,
+                    )
                 } else {
                     icons::glyph(
                         area.w,
@@ -391,6 +414,7 @@ mod tests {
             name: "Desk".into(),
             reading: "25%".into(),
             available: true,
+            signal: icons::Signal::Normal,
             pct: Some(25),
             severity: Severity::Normal,
             charts: Default::default(),
@@ -837,18 +861,29 @@ mod tests {
     fn icon_and_ring_preset_matches_the_editable_layers() {
         let mut c = sample("ring");
         let ring = first(&mut c);
-        ring.size = 8;
+        ring.size = 4;
         ring.warning = true;
         ring.track_auto = Some(true);
         ring.tone = Some("adaptive".into());
         let mut mark = sample("icon").layout.items[0].clone();
         mark.id = "middle".into();
-        (mark.x, mark.y, mark.w, mark.h) = (16, 16, 32, 32);
+        (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
         mark.tone = Some("foreground".into());
         Arc::make_mut(&mut c.layout).items.push(mark);
         for side in [16, 18, 20, 22, 24, 26, 28, 32, 48, 64] {
             for light in [false, true] {
-                for pct in [None, Some(0), Some(5), Some(62), Some(100)] {
+                use icons::Signal;
+                for (pct, signal) in [
+                    (None, Signal::Offline),
+                    (None, Signal::Sleeping),
+                    (None, Signal::Charging),
+                    (Some(0), Signal::Normal),
+                    (Some(5), Signal::Charging),
+                    (Some(62), Signal::Held),
+                    (Some(62), Signal::Normal),
+                    (Some(100), Signal::Full),
+                ] {
+                    c.signal = signal;
                     let meter = crate::shell_tray::Meter::from_level(
                         pct,
                         crate::shell_tray::DEFAULT_LEVELS,
@@ -858,7 +893,7 @@ mod tests {
                     c.severity = meter.severity;
                     let live = icons::Face::new(meter, "halo", "#ff0000", false, Some(c.icon))
                         .on_light(light)
-                        .image(side);
+                        .with_signal(side, signal);
                     let split = c.render_on(side as u32, side as u32, light);
                     assert!(
                         split
