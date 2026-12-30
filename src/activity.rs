@@ -261,6 +261,7 @@ impl Sources {
             _ => return,
         };
         let now = Instant::now();
+        crate::screen::human_input();
         let handle = header.hDevice as usize;
         let Some(path) = self.sampled_path(handle, now, || {
             let mut buf = [0u16; 1024];

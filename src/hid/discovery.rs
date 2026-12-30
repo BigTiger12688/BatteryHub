@@ -216,6 +216,10 @@ impl From<bool> for Refresh {
     }
 }
 impl Refresh {
+    pub fn with_retries(mut self, pairs: BTreeSet<Product>) -> Self {
+        self.products.extend(pairs);
+        self
+    }
     pub fn since(force: bool, before: u64, after: u64) -> Self {
         if force || before == after {
             return force.into();

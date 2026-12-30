@@ -918,7 +918,7 @@ impl PollBudget {
     }
 }
 
-fn input_stamp() -> Option<u32> {
+pub(crate) fn input_stamp() -> Option<u32> {
     let mut session = 0;
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -1026,6 +1026,10 @@ fn watch_peripheral(id: &str, kind: Kind, interval: Duration, cancel: &AtomicBoo
     };
     loop {
         thread::sleep(Duration::from_secs(2));
+        if crate::screen::paused() && !cancel.load(Ordering::Acquire) {
+            period.since = Instant::now();
+            continue;
+        }
         if cancel.load(Ordering::Acquire) {
             return None;
         }
@@ -1054,7 +1058,7 @@ fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
         let active = reader.read(500)? == PadInput::Active;
         let now = Instant::now();
         // Do not count sleep, resume or a long scheduling pause as idle time.
-        if active || now.duration_since(tick) > Duration::from_secs(2) {
+        if active || crate::screen::paused() || now.duration_since(tick) > Duration::from_secs(2) {
             last = now;
         }
         tick = now;
@@ -1082,7 +1086,7 @@ fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
 }
 
 fn disconnect(address: u64, cancel: &AtomicBool) {
-    if cfg!(test) || cancel.load(Ordering::Acquire) {
+    if cfg!(test) || crate::screen::paused() || cancel.load(Ordering::Acquire) {
         return;
     }
     // WDK IOCTL_BTH_DISCONNECT_DEVICE: close this link, preserve pairing.
@@ -1101,6 +1105,7 @@ fn disconnect(address: u64, cancel: &AtomicBool) {
         loop {
             let mut returned = 0;
             let done = cancel.load(Ordering::Acquire)
+                || crate::screen::paused()
                 || DeviceIoControl(
                     radio,
                     IOCTL_BTH_DISCONNECT_DEVICE,

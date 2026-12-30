@@ -3,6 +3,7 @@
 use batteryhub::{
     Device, energy,
     monitor::{Feed, Monitor},
+    screen,
 };
 use serde_json::Value;
 use std::{
@@ -46,7 +47,21 @@ fn isolated_worker() {
     monitor.settings.record = true;
     monitor.settings.configure_drivers();
     energy::start(true);
-    let readings = if std::env::var("BATTERYHUB_TEST_HARDWARE").unwrap() == "1" {
+    // Drive only the isolated process gate. Never change the user's desktop.
+    let hardware = std::env::var("BATTERYHUB_TEST_HARDWARE").unwrap() == "1";
+    screen::set(screen::START, screen::START);
+    screen::set(screen::LOCK, screen::LOCK);
+    screen::set(screen::START, 0);
+    screen::set(screen::OFF, screen::OFF);
+    screen::set(screen::LOCK, 0);
+    assert!(screen::paused());
+    if !hardware {
+        screen::paused_cycle("opaque-local-path");
+        energy::observe("opaque-local-path", energy::Event::Failed);
+    }
+    screen::set(screen::OFF, 0);
+    assert!(!screen::paused());
+    let readings = if hardware {
         batteryhub::hid::scan()
     } else {
         let key = "opaque-local-path";
@@ -54,6 +69,7 @@ fn isolated_worker() {
         vec![Device {
             key: key.into(),
             percent: 80,
+            connected: true,
             name: "private-alias".into(),
             ..Default::default()
         }]
@@ -98,6 +114,12 @@ fn isolated_worker() {
         .map(|r| r["active"].as_u64().unwrap())
         .sum::<u64>();
     assert!(total >= active);
+    if !hardware {
+        assert_eq!(rows[0]["screen"]["lastReason"], "displayOff");
+        assert_eq!(rows[0]["screen"]["pausedCycles"], 1);
+        assert!(rows[0]["screen"]["firstLiveMs"].is_u64());
+        assert_eq!(rows[0]["failed"], 0);
+    }
     println!("visible queries={active}, checkpoint queries={total}, client hardwareRead=false");
     for s in ["opaque-local-path", "private-alias"] {
         assert!(!diagnostics.to_string().contains(s));

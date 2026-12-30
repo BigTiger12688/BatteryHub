@@ -271,6 +271,14 @@ export type Energy = {
   failed: number
   skipped: number
   wakeRisk: number
+  screen?: {
+    quietQueries: number
+    inputMatches: number
+    pausedCycles: number
+    deferred: number
+    firstLiveMs: number | null
+    lastReason: string | null
+  } | null
   lastQuery: number | null
   baseIntervalSec?: number | null
   intervalSec: number | null

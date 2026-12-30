@@ -174,10 +174,45 @@ function Timeline({ link }: { link: Transport }) {
 
 // Copy only counters, modes and typed outcomes. Never serialize a snapshot, device,
 // path, timestamp, arbitrary rule ID, or raw HID payload into a support report.
+export function DisplaySleep({ stats }: { stats: NonNullable<Energy["screen"]> }) {
+  const reasons: Record<string, string> = {
+    locked: t("屏幕锁定"), displayOff: t("屏幕已关闭"), disconnected: t("Windows 会话断开"),
+    suspend: t("系统挂起"), inputCorrelation: t("疑似重置空闲计时"),
+  }
+  const counts = [
+    ["quietQueries", t("空闲时的主动查询")], ["inputMatches", t("疑似重置空闲计时")],
+    ["pausedCycles", t("暂停轮次")], ["deferred", t("推迟次数")],
+    ["firstLiveMs", t("恢复后首次读数用时")],
+  ] as const
+  return <section className="border-t border-separator pt-3 space-y-2 wrap-anywhere">
+    <div className="flex flex-wrap justify-between gap-x-3">
+      <strong>{t("屏幕休眠保护")}</strong>
+      <span className="text-muted">{t("仅本次运行")}</span>
+    </div>
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-x-5 gap-y-1">
+      {counts.map(([key, label]) => (
+        <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <dt className="text-muted">{label}</dt>
+          <dd className="font-medium">{stats[key] == null ? "—" :
+            <bdi>{stats[key].toLocaleString(dateLocale())}{key === "firstLiveMs" && " ms"}</bdi>}</dd>
+        </div>
+      ))}
+      {stats.lastReason && Object.hasOwn(reasons, stats.lastReason) && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <dt className="text-muted">{t("上次暂停或推迟")}</dt>
+          <dd>{reasons[stats.lastReason]}</dd>
+        </div>
+      )}
+    </dl>
+    {stats.inputMatches > 0 && <p className="text-muted">{t("查询后系统记录了输入，无法确认来源。")}</p>}
+  </section>
+}
+
 function diagnostics(data: Energy, saved: Interaction) {
   const link = data.transport
   return JSON.stringify({
     type: "BatteryHub.communication",
+    screen: data.screen,
     last24h: {
       active: data.active, passive: data.passive, cached: data.cached,
       failed: data.failed, skipped: data.skipped, wakeRisk: data.wakeRisk,
@@ -300,6 +335,7 @@ function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
       </div>}
       {data.wakeRisk > 0 && <p className="text-muted">{t("休眠设备在查询后回复，无法确认是否由查询唤醒。")}</p>}
       {data.hidAccess && <AccessCounts counts={data.hidAccess} />}
+      {data.screen && <DisplaySleep stats={data.screen} />}
       {data.transport && <Session link={data.transport} />}
       <Button variant="secondary" size="sm" className="w-full whitespace-normal h-auto min-h-8 py-1.5"
         onPress={() => void copyReport()}>

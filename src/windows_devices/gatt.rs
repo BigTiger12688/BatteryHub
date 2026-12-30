@@ -66,7 +66,7 @@ fn wait_with_grace<T: RuntimeType + 'static>(
     grace: Duration,
 ) -> Option<T> {
     let stopped = || feed.is_some_and(Feed::stopped);
-    if stopped() || Instant::now() >= deadline {
+    if stopped() || feed.is_some_and(Feed::suspended) || Instant::now() >= deadline {
         return None;
     }
     let op = begin().ok()?;

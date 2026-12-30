@@ -46,6 +46,7 @@ const transport = {
 }
 const energy = {
   hidAccess: p.has("bt") ? undefined : {enumerations:1,opens:4,openFailures:2,slowOpens:1,reads:2,writes:0,path:"PRIVATE"},
+  screen:{quietQueries:3,inputMatches:1,pausedCycles:7,deferred:0,firstLiveMs:null,lastReason:"locked"},
   active:43, passive:11, cached:52, failed:0, skipped:10, wakeRisk:0, intervalSec:30,
   conserving:true, lastQuery:1761234567, rule:"PRIVATE",
   comparison:{normalHours:20, idleHours:15, normalRate:0.9, idleRate:0.5},
@@ -210,6 +211,7 @@ try {
   const text = await page.evaluate(() => window.copied)
   assert.doesNotMatch(text,/PRIVATE|1761234567/)
   assert.equal(JSON.parse(text).session.deviceMode,"normal")
+  assert.equal(JSON.parse(text).screen.inputMatches,1)
   assert.equal(JSON.parse(text).session.sends,120)
   assert.deepEqual(JSON.parse(text).hidAccess,{enumerations:1,opens:4,openFailures:2,slowOpens:1,reads:2,writes:0})
   assert.equal(JSON.parse(text).session.timeouts,16)
@@ -236,7 +238,10 @@ try {
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => "session" in JSON.parse(window.copied)),false)
   await details("pending")
-  await page.getByRole("definition",{name:""}).filter({hasText:"—"}).waitFor()
+  for (const metric of ["上次耗时","恢复后首次读数用时"]) {
+    await page.locator("dt").filter({hasText:metric}).waitFor()
+    assert.equal(await page.locator("dt").filter({hasText:metric}).evaluate(dt=>dt.nextElementSibling.textContent),"—")
+  }
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => JSON.parse(window.copied).session.lastDurationMs),null)
   await details("oldStats")

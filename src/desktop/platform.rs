@@ -521,6 +521,8 @@ fn probe_local_windows_power_registration() {
         assert!(!hwnd.is_null());
         let guards = super::host_power::Notifications::register(hwnd);
         assert!(guards.complete());
+        let session = super::session_power::Notifications::register(hwnd);
+        assert!(session.complete());
         let mut msg = MSG::default();
         for kind in [PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE] {
             assert_eq!(controller(hwnd, WM_POWERBROADCAST, kind as usize, 0), 1);
@@ -528,6 +530,40 @@ fn probe_local_windows_power_registration() {
             assert_eq!(msg.message, POWER_CHANGED);
             assert_eq!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
         }
+        use windows_sys::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
+        #[repr(C)]
+        struct Status {
+            guid: windows_sys::core::GUID,
+            len: u32,
+            value: u32,
+        }
+        let dispatch = |value| {
+            let status = Status {
+                guid: GUID_SESSION_DISPLAY_STATUS,
+                len: 4,
+                value,
+            };
+            assert_eq!(
+                controller(
+                    hwnd,
+                    WM_POWERBROADCAST,
+                    PBT_POWERSETTINGCHANGE as usize,
+                    (&raw const status) as isize
+                ),
+                1
+            );
+        };
+        dispatch(0);
+        assert!(batteryhub::screen::paused());
+        controller(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0);
+        dispatch(1);
+        assert!(batteryhub::screen::paused());
+        controller(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK as usize, 0);
+        assert!(!batteryhub::screen::paused());
+        dispatch(2);
+        assert!(!batteryhub::screen::paused());
+        assert_eq!(PeekMessageW(&mut msg, hwnd, WM_APP, 0xBFFF, PM_REMOVE), 0);
+        drop(session);
         drop(guards);
         assert_ne!(DestroyWindow(hwnd), 0);
     }
@@ -535,6 +571,10 @@ fn probe_local_windows_power_registration() {
 
 /// Window activation, --quit and device arrival work even with the UI hidden.
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: use the borrowed payload only for this synchronous dispatch.
+    if unsafe { super::session_power::handle(msg, w as u32, l) } {
+        return 1;
+    }
     // Display broadcasts arrive synchronously, often in a burst while Explorer
     // is rebuilding taskbars. Coalesce them on our existing control window.
     let reset = msg == WM_DISPLAYCHANGE
@@ -711,6 +751,9 @@ fn physical_mouse_activity_restores_only_a_cached_link() {
 }
 
 pub(super) fn listen(app: AppHandle, demo: bool) {
+    if !demo {
+        batteryhub::screen::set(batteryhub::screen::START, batteryhub::screen::START);
+    }
     thread::spawn(move || unsafe {
         let name = wide(class(demo));
         let wc = WNDCLASSW {
@@ -720,6 +763,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
             ..Default::default()
         };
         if RegisterClassW(&wc) == 0 {
+            batteryhub::screen::set(batteryhub::screen::START, 0);
             return;
         }
         let window = CreateWindowExW(
@@ -737,6 +781,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
             null(),
         );
         if window.is_null() {
+            batteryhub::screen::set(batteryhub::screen::START, 0);
             return;
         }
         // A normal shortcut and the per-user uninstaller must still be
@@ -748,6 +793,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, null_mut());
             }
         }
+        let _session = (!demo).then(|| super::session_power::Notifications::register(window));
         let mut sources = batteryhub::activity::Sources::default();
         let _inventory = (!demo).then(batteryhub::hid::watch_inventory);
         let notifications = (!demo).then(|| host_power::Notifications::register(window));

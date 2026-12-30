@@ -387,6 +387,7 @@ struct Batch {
     key: Option<String>,
     policy: PowerPolicy,
     started: Option<Instant>,
+    session: u64,
     transferred: bool,
     retry_pending: bool,
     decision: Option<Admission>,
@@ -410,6 +411,7 @@ impl Batch {
             key,
             policy,
             started: None,
+            session: crate::screen::epoch(),
             transferred: false,
             retry_pending: false,
             decision: None,
@@ -446,6 +448,12 @@ impl Batch {
                     wait = m.defer_ms(mode, self.policy);
                 }
             }
+        }
+        if !manual_active(now, st.manual)
+            && !st.stats.get(k).is_some_and(|m| m.urgent)
+            && crate::screen::defer(k, (!self.remote).then_some(self.pair))
+        {
+            return (Admission::Hold, 0);
         }
         if !st.in_flight.insert((self.remote, self.pair)) {
             return (Admission::Busy, 0);
@@ -515,6 +523,9 @@ impl Batch {
         false
     }
     fn io(&mut self, transfer: Option<bool>) -> bool {
+        if !self.current_session() {
+            return false;
+        }
         let reserved = self.decision == Some(Admission::Ready);
         if self.decision.is_none() {
             let (decision, wait) = self.enter(&mut state(), Instant::now());
@@ -567,11 +578,37 @@ impl Batch {
             if reserved && self.cancelled_before_io(false) {
                 return false;
             }
+            if !self.current_session() {
+                return false;
+            }
+            if !self.transferred {
+                crate::screen::begin(self.key.as_deref().unwrap_or(""));
+            }
             self.transferred = true;
             self.retries += u64::from(std::mem::take(&mut self.retry_pending));
             self.sends += u64::from(write);
         }
         true
+    }
+    fn current_session(&mut self) -> bool {
+        if !crate::screen::paused() && self.session == crate::screen::epoch() {
+            return true;
+        }
+        if self.decision == Some(Admission::Ready) {
+            let mut st = state();
+            st.in_flight.remove(&(self.remote, self.pair));
+            if !self.done
+                && let Some(m) = self.key.as_deref().and_then(|key| st.meter(key))
+            {
+                m.sends += self.sends;
+                m.retries += self.retries;
+                m.deferred += 1;
+                m.record(Kind::Pause, None);
+            }
+        }
+        self.decision = Some(Admission::Pause);
+        self.started = None;
+        false
     }
     fn cancel_supplement(&mut self, st: &mut State) {
         if !self.supplement || self.started.is_none() || self.done {
@@ -590,6 +627,9 @@ impl Batch {
         }
     }
     fn finish(&mut self, key: Option<&str>, report: Report) {
+        if !self.current_session() {
+            return;
+        }
         let Some(start) = self.started else { return };
         if self.done {
             return;
@@ -605,6 +645,9 @@ impl Batch {
             return;
         };
         self.done = true;
+        if self.transferred && matches!(report, Report::Gauge | Report::Status) {
+            crate::screen::completed(k, start.elapsed().as_millis());
+        }
         let mut st = state();
         if !self.route.is_empty() && st.routes.len() < LIMIT * 8 {
             st.routes.insert(self.route.clone(), k.to_owned());
@@ -687,6 +730,14 @@ pub(super) fn wait_for_retry(ms: u64) -> Option<()> {
     check_deadline()
 }
 pub(super) fn may_transfer() -> bool {
+    if crate::screen::paused()
+        || CURRENT.with_borrow(|b| {
+            b.as_ref()
+                .is_some_and(|b| b.session != crate::screen::epoch())
+        })
+    {
+        return false;
+    }
     inventory_live() || CURRENT.with_borrow_mut(|b| b.as_mut().is_some_and(Batch::allow_completion))
 }
 fn available_gap(limit: u32, start: Instant) -> Duration {
@@ -786,9 +837,10 @@ pub(super) fn current_endpoint() -> Option<(String, u8)> {
 pub(crate) fn backing_off(key: &str) -> bool {
     let st = state();
     let now = Instant::now();
-    st.stats
-        .get(key)
-        .is_some_and(|m| m.can_delay(now, st.manual) && !m.waiting(now).is_zero())
+    st.stats.get(key).is_some_and(|m| {
+        m.can_delay(now, st.manual)
+            && (!m.waiting(now).is_zero() || crate::screen::defer(key, None))
+    })
 }
 pub(super) fn is_passive(key: &str, policy: PowerPolicy) -> bool {
     effective(
@@ -922,11 +974,13 @@ fn admit(transfer: Option<bool>) -> bool {
     })
 }
 pub(crate) fn denied() -> bool {
-    CURRENT.with_borrow(|b| {
-        b.as_ref()
-            .and_then(|x| x.decision)
-            .is_some_and(|v| v != Admission::Ready)
-    })
+    crate::screen::paused()
+        || CURRENT.with_borrow(|b| {
+            b.as_ref().is_some_and(|x| {
+                x.session != crate::screen::epoch()
+                    || x.decision.is_some_and(|v| v != Admission::Ready)
+            })
+        })
 }
 pub(super) fn timeout() {
     super::access::abnormal();

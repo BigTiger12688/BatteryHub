@@ -70,6 +70,7 @@ pub(super) fn start(app: AppHandle) {
             let rt = app.state::<Runtime>();
             let mut known = false;
             while !rt.stopped.load(Ordering::Acquire) {
+                super::session_power::read_timeout();
                 let wait = match batteryhub::windows_devices::host::read() {
                     Some(rows) => {
                         let present = !rows.is_empty();

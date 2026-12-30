@@ -163,6 +163,7 @@ struct Mail {
     deferred: bool,
 }
 pub(super) struct Feed {
+    session: u64,
     revision: u64,
     pub listen: bool,
     pub idle: Duration,
@@ -177,6 +178,7 @@ impl Feed {
     fn new(revision: u64, policy: &Polling, source: &'static str) -> Self {
         Self {
             revision,
+            session: crate::screen::epoch(),
             listen: policy.listen,
             idle: Duration::from_secs(policy.interval.min(policy.expiry).into()),
             cancelled: AtomicBool::new(false),
@@ -187,7 +189,14 @@ impl Feed {
             retry: false,
         }
     }
+    pub(super) fn suspended(&self) -> bool {
+        crate::screen::paused() || self.session != crate::screen::epoch()
+    }
     pub(super) fn query(&self, write: bool) -> Option<()> {
+        if self.suspended() {
+            self.mail.lock().unwrap_or_else(|e| e.into_inner()).deferred = true;
+            return None;
+        }
         if self.stopped() {
             return None;
         }
@@ -210,7 +219,7 @@ impl Feed {
     /// Do not reopen a second service, bridge or address after this worker's
     /// request was deferred. Explicit probes have no monitoring scope.
     pub(super) fn can_attempt(&self) -> bool {
-        !self.stopped() && (self.energy_key.is_none() || !traffic::denied())
+        !self.suspended() && !self.stopped() && (self.energy_key.is_none() || !traffic::denied())
     }
     pub fn stopped(&self) -> bool {
         STOP.load(Ordering::Acquire)
@@ -818,7 +827,8 @@ pub fn collect(
                 e.insert(Slot::new(policy, revision))
             }
         };
-        if slot.pending.is_some()
+        if crate::screen::paused()
+            || slot.pending.is_some()
             || slot.next > Instant::now()
             || active >= 8
             || slot.revision != revision
@@ -857,7 +867,19 @@ pub fn collect(
                     .energy_key
                     .as_deref()
                     .map(|k| traffic::named(k, power));
-                let result = request.run(target, &worker);
+                let result = if worker.suspended() {
+                    None
+                } else {
+                    request.run(target, &worker)
+                };
+                if worker.suspended() {
+                    worker
+                        .mail
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .deferred = true;
+                    return (Instant::now(), None);
+                }
                 if let Some(k) = &worker.energy_key
                     && worker.attempted.load(Ordering::Relaxed)
                     && !worker

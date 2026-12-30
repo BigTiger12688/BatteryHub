@@ -680,6 +680,13 @@ fn watch(
                     }
                 }
                 let passive = worker.passive.load(Ordering::Acquire);
+                if crate::screen::paused() {
+                    state.waiting = None;
+                    pending_query = None;
+                    super::traffic::cancel_supplement();
+                    drop(batch.take());
+                    continue;
+                }
                 if passive && state.waiting.take().is_some() && pending_query.take().is_some() {
                     // A policy change cancelled the second command. Retain
                     // the first send, but do not report a hardware failure.

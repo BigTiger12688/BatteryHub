@@ -117,6 +117,12 @@ fn initialize_and_list_match_local_tool_contract() {
                     ])
                 );
             }
+            if item["name"] == "monitorPolicy" {
+                let diagnostics = &schema["properties"]["diagnostics"];
+                assert_eq!(diagnostics["type"], "boolean");
+                let help = diagnostics["description"].as_str().unwrap();
+                assert!(help.contains("devices[].screen") && help.contains("firstLiveMs"));
+            }
             if item["name"] == "template" {
                 assert_eq!(schema["properties"]["components"]["maxItems"], 8);
                 assert_eq!(schema["properties"]["offsets"]["maxItems"], 8);
@@ -141,6 +147,7 @@ fn initialize_and_list_match_local_tool_contract() {
         BTreeSet::from([
             "inspect",
             "monitorPolicy",
+            "deviceLibrary",
             "sample",
             "capture",
             "selectReports",

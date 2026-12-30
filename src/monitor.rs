@@ -828,7 +828,7 @@ pub fn battery_study() -> serde_json::Value {
 /// A failed response is never a fresh reading. Keep stale levels only until the
 /// relevant driver's grace interval expires, even across multiple missed polls.
 #[derive(Default)]
-pub struct Cache(BTreeMap<String, (i64, Device)>);
+pub struct Cache(BTreeMap<String, (i64, Device, i64)>);
 
 pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
     normalize_rows(devices, false)
@@ -978,14 +978,39 @@ fn gauge_time(d: &Device, now: i64, previous: Option<i64>) -> Option<i64> {
     retained.or(if d.status_only() { previous } else { Some(now) })
 }
 
+#[test]
+fn paused_monitor_keeps_only_remaining_grace_without_redating_a_reading() {
+    let mut cache = Cache::default();
+    let d = Device {
+        key: "battery".into(),
+        grace_sec: 60,
+        ..Default::default()
+    };
+    cache.0.insert(d.key.clone(), (100, d, 10));
+    cache.retain_with_grace(3760, 3610);
+    assert_eq!(cache.0["battery"].0, 100);
+    cache.retain_with_grace(3761, 3610);
+    assert!(cache.0.is_empty());
+}
+
 impl Cache {
+    fn retain_with_grace(&mut self, now: i64, paused: i64) {
+        self.0.retain(|_, (at, d, baseline)| {
+            let credit = if d.key == crate::windows_devices::host::KEY {
+                0
+            } else {
+                paused.saturating_sub(*baseline).max(0)
+            };
+            now >= *at
+                && now.saturating_sub(*at).saturating_sub(credit)
+                    <= i64::from(d.grace_sec.min(86400))
+        });
+    }
     pub fn update(&mut self, devices: Vec<Device>, now: i64) -> Vec<Device> {
         self.update_normalized(normalize(devices), now)
     }
     fn update_normalized(&mut self, mut out: Vec<Device>, now: i64) -> Vec<Device> {
-        self.0.retain(|_, (t, d)| {
-            now >= *t && now.saturating_sub(*t) <= i64::from(d.grace_sec.min(86400))
-        });
+        self.retain_with_grace(now, crate::screen::paused_seconds());
         for d in &mut out {
             if d.live() && d.grace_sec > 0 {
                 let measured = gauge_time(
@@ -993,13 +1018,16 @@ impl Cache {
                     now,
                     self.0
                         .get(&d.key)
-                        .filter(|(_, old)| same_single_gauge(old, d))
-                        .map(|(at, _)| *at),
+                        .filter(|(_, old, _)| same_single_gauge(old, d))
+                        .map(|(at, ..)| *at),
                 );
                 if let Some(at) = measured.filter(|&at| {
                     (0..=i64::from(d.grace_sec.min(86400))).contains(&now.saturating_sub(at))
                 }) {
-                    self.0.insert(d.key.clone(), (at, d.clone()));
+                    self.0.insert(
+                        d.key.clone(),
+                        (at, d.clone(), crate::screen::paused_seconds()),
+                    );
                 } else {
                     self.0.remove(&d.key);
                 }
@@ -1009,12 +1037,12 @@ impl Cache {
                 || self
                     .0
                     .get(&d.key)
-                    .is_some_and(|(_, old)| crate::hid::distinct_identity(old, d))
+                    .is_some_and(|(_, old, _)| crate::hid::distinct_identity(old, d))
             {
                 // A summary can exclude the only responding part. A previous
                 // aggregate must never overwrite or disconnect that live cell.
                 self.0.remove(&d.key);
-            } else if let Some((time, old)) = self.0.get(&d.key) {
+            } else if let Some((time, old, _)) = self.0.get(&d.key) {
                 // Preserve the driver's link state. In particular, a Keychron
                 // B2 online reply is authoritative even when A4 times out.
                 // A fresh power-source report can carry its own dated level.
@@ -1038,7 +1066,7 @@ impl Cache {
         }
         let present: HashSet<_> = out.iter().map(|d| d.key.as_str()).collect();
         let mut absent = Vec::new();
-        for (key, (time, old)) in &self.0 {
+        for (key, (time, old, _)) in &self.0 {
             if !present.contains(key.as_str()) {
                 let mut stale = old.clone();
                 stale.cached_at = Some(*time);

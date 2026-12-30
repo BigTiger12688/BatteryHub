@@ -55,6 +55,8 @@ Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule �
 
 先用 monitorPolicy，task=local:system，diagnostics=true 查看本机通信统计。按 diagnostics.devices[].rule 对照设备库 ID（如 VID:PID）或个人规则 custom:<id>。硬件 ID 共用时核对具体规则。统计按操作分类，不代表数据包数量或实际耗电。wakeRisk 表示向静默设备查询后短时间内收到新读数，也可能是用户活动造成的。仅在使用条件相近时对照 normalRate 和 idleRate（每小时下降的百分点），null 表示证据不足。不要据此断言节省了多少电或反复试读。 intervalSec 是计划扫描间隔，supplementalMs 是额外查询的最短间隔，单位毫秒。先看 supplementalPaused 判断额外查询是否暂停。不要用配置间隔推算实际次数。
 
+diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独归因的空闲查询次数，inputMatches 是时间相近的系统空闲计时重置次数，无法据此确认输入来源。pausedCycles 记录调度暂停轮次，不能换算为发包量。deferred 记录设备级推迟次数。lastReason 可能是 locked、displayOff、disconnected（Windows 会话断开）、suspend 或 inputCorrelation。firstLiveMs 为恢复后首次有效读数耗时，空值表示尚无测量。不能由暂停推断离线或电量，不要用探测绕开暂停。
+
 若有 diagnostics.devices[].transport，先核对最近一次保存时的后台 HID 或蓝牙状态 paused 和 interaction。lastDurationMs 是上次耗时，backoffMs 是当时剩余退避时间，单位均为毫秒。sends、retries、failures、slow、deferred、conflicts 只累计该次运行中的发送、重试、失败、慢响应、推迟和冲突。发送次数无法证明设备实际收到多少次。缺失表示未计量。对照 current.powerPolicy 和设备本机设置后再提出修改。 检查 lastSuccessMs、pending（在线但无电量）、timeouts（单次等待超时）和 recent（最近 12 条事件，由新到旧）。一次成功查询可能包含超时重试。慢响应本身不代表失败。
 
 用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}} 生成导入文件，未指定的字段保留原值。只导入返回的 json，不分享个人诊断记录。完整个人配置在根级写 powerPolicy，必须有 mode 和 idleIntervalSec（3–120 秒）。normal 保持常规空闲间隔，fixed 设定最小间隔，adaptive 可依据独立、稳定的上报延长间隔。设备原有更长间隔仍有效。

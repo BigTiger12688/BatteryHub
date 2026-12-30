@@ -157,6 +157,8 @@ struct Trace {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Meter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen: Option<crate::screen::Summary>,
     bins: BTreeMap<i64, [u32; 6]>,
     days: BTreeMap<i64, Day>,
     query: Option<i64>,
@@ -424,7 +426,7 @@ impl Meter {
             "active":totals[0],"failed":totals[1],"passive":totals[2],
             "cached":totals[3],"skipped":totals[4],"wakeRisk":totals[5],
             "lastQuery":self.query.filter(|q| *q <= t),
-            "transport":self.transport,
+            "transport":self.transport,"screen":self.screen,
             "baseIntervalSec":self.base_interval.filter(|_|totals[0]>0),
             "intervalSec":self.interval.filter(|_|totals[0]>0),
             "supplementalMs":self.supplement.map(|v|v.0),
@@ -449,6 +451,9 @@ impl Book {
     }
 }
 pub fn observe(key: &str, event: Event) {
+    if crate::screen::paused() && matches!(event, Event::Failed | Event::Query) {
+        return;
+    }
     if matches!(event, Event::Passive) {
         crate::hid::traffic::passive(key);
     }
@@ -476,6 +481,9 @@ fn source(d: &Device) -> GaugeKind {
     }
 }
 pub(crate) fn sample(d: &Device, t: i64) {
+    if d.current_battery_report() && !d.replayed && d.key != crate::windows_devices::host::KEY {
+        crate::screen::live(&d.key);
+    }
     let rule = crate::hid::custom::power_rule(d);
     let source = source(d);
     let mut b = book();
@@ -553,6 +561,7 @@ pub fn report(key: &str) -> Option<Value> {
     if let Some(v) = crate::hid::traffic::snapshot(key) {
         summary["transport"] = json!(v);
     }
+    summary["screen"] = json!(crate::screen::summary(key));
     Some(summary)
 }
 fn read(dir: &Path) -> BTreeMap<String, Meter> {
@@ -582,6 +591,7 @@ pub fn start(record: bool) {
         b.meters = read(&crate::monitor::data_dir());
         for m in b.meters.values_mut() {
             m.transport = None;
+            m.screen = None;
             m.conserving = false;
             m.supplement = None;
             m.interval = None;
@@ -622,6 +632,7 @@ pub(crate) fn reconnect(old: &str, new: &str) {
 }
 
 pub(crate) fn forget(key: Option<&str>) {
+    crate::screen::forget(key);
     let mut b = book();
     if let Some(k) = key {
         b.meters.remove(k);
@@ -668,6 +679,7 @@ pub(crate) fn persist(dir: &Path, record: bool, force: bool) -> std::io::Result<
         drop(b);
         for (k, m) in &mut entries {
             m.transport = crate::hid::traffic::snapshot(k);
+            m.screen = crate::screen::summary(k);
         }
         entries
     };
@@ -696,6 +708,7 @@ pub fn all() -> Value {
         .filter_map(|(k, m)| {
             let mut item = m.report(t)?;
             if running {
+                item["screen"] = json!(crate::screen::summary(k));
                 item["transport"] = json!(crate::hid::traffic::snapshot(k));
             }
             use sha2::{Digest, Sha256};

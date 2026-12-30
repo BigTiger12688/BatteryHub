@@ -112,6 +112,8 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 [通信统计](../src/energy.rs)按设备记录近 24 小时的 5 分钟汇总和近 30 天的逐日放电统计。仅有时间相关性时标记可能唤醒，不推断耗电因果关系。完整通信内容、输入事件和学习中的原始样本不会写入该统计文件。用 `monitorPolicy` 的 `diagnostics:true` 读取最近一次保存的汇总，或传入 `rule` 与 `patch.powerPolicy` 生成可导入的规则。
 
+diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独归因的空闲查询次数，inputMatches 是时间相近的系统空闲计时重置次数，无法据此确认输入来源。pausedCycles 记录调度暂停轮次，不能换算为发包量。deferred 记录设备级推迟次数。lastReason 可能是 locked、displayOff、disconnected（Windows 会话断开）、suspend 或 inputCorrelation。firstLiveMs 为恢复后首次有效读数耗时，空值表示尚无测量。不能由暂停推断离线或电量，不要用探测绕开暂停。
+
 用 [MCP 工具](../src/windows_devices/policy.rs) `monitorPolicy` 先列出规则和已保存的统计。若有 `diagnostics.devices[].transport`，其中的 `sends`、`retries`、`failures`、`slow`、`deferred` 和 `conflicts` 只累计保存时该次运行的操作。`lastDurationMs` 是上次耗时，`backoffMs` 是当时剩余的退避时间。`paused` 和 `interaction` 可与规则的 `current.powerPolicy` 对照。缺失表示未计量，发送调用无法证明设备成功接收。
 
 每行都是独立请求。第二行只修改指定字段并保留其余设置，可将 `rule` 换成已安装的设备库 ID 或 `custom:<id>`。最后两行仅用于 Windows 会话。请先确认规则已启用且支持相应操作，避免在监测时循环试读。

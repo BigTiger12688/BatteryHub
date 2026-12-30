@@ -13,6 +13,7 @@ mod host_power;
 pub(crate) mod login;
 mod platform;
 mod profile_export;
+mod session_power;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod setup;
 mod sounds;
@@ -200,6 +201,9 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
         if rt.stopped.load(Ordering::Acquire) {
             return;
         }
+        if feed != Feed::SystemPower && batteryhub::screen::paused() {
+            return;
+        }
         let before = m.reading_revision();
         let now = Utc::now().timestamp();
         let events = if partial {
@@ -215,7 +219,10 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
             .into_iter()
             .map(|(d, event)| battery_alerts::Notice::new(&locale, &m.settings, &d, event))
             .collect::<Vec<_>>();
-        if !alerts.is_empty() && m.settings.island.enabled && !game::hide_overlays(&rt, &m.settings)
+        if !batteryhub::screen::paused()
+            && !alerts.is_empty()
+            && m.settings.island.enabled
+            && !game::hide_overlays(&rt, &m.settings)
         {
             desk_bar::notify_island(app, &m.settings, &alerts);
         }
@@ -223,6 +230,9 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
     };
     if (feed == Feed::Standard && !partial) || changed {
         present(app)
+    }
+    if batteryhub::screen::paused() {
+        return;
     }
     battery_alerts::play_new(app, &alerts);
     for notice in alerts {
@@ -283,8 +293,44 @@ fn poller(app: AppHandle, feed: Feed) {
             batteryhub::hid::enable_power_events();
             batteryhub::windows_devices::enable_broadcasts()
         });
+        let mut session = batteryhub::screen::epoch();
+        let mut paused_due = None;
         while !rt.stopped.load(Ordering::Acquire) {
             let now = Instant::now();
+            let generation = batteryhub::screen::epoch();
+            if batteryhub::screen::paused() {
+                // Leave incoming data and hotplug revisions queued. Do not
+                // reconcile an empty inventory or advance missing-device timers.
+                if now >= *paused_due.get_or_insert(next) {
+                    let m = rt.guard();
+                    for d in m
+                        .devices
+                        .iter()
+                        .filter(|d| d.connected && Feed::of(&d.key) == feed)
+                    {
+                        batteryhub::screen::paused_cycle(&d.key);
+                    }
+                    paused_due = Some(now + Duration::from_secs(m.settings.interval.max(1)));
+                }
+                batteryhub::screen::wait_for_resume(Duration::from_secs(5));
+                continue;
+            }
+            let returned = session != generation;
+            if returned {
+                session = generation;
+                paused_due = None;
+                next = now;
+                inventory_due = now;
+                normal_deadline = now;
+                standard_anchor = None;
+                budget = Default::default();
+                check_budget = now;
+                wake = Default::default();
+                watch_input = false;
+            }
+            if feed == Feed::Standard {
+                batteryhub::screen::service(rt.game_active.load(Ordering::Acquire));
+            }
             let current_revision = rt.budget_revision.load(Ordering::Acquire);
             let reschedule = budget_revision != current_revision;
             if reschedule || now >= check_budget {
@@ -327,7 +373,8 @@ fn poller(app: AppHandle, feed: Feed) {
             // Reconsider offline rules immediately on hotplug, but do not
             // grant manual-refresh priority to an automatic background scan.
             let manual_refresh = requested != manual;
-            let force = manual_refresh || hardware != attached;
+            let retry = batteryhub::screen::retries(feed);
+            let force = returned || manual_refresh || hardware != attached || !retry.is_empty();
             // Consume coalesced device events even when a refresh or a timer
             // already requires a scan. A short circuit here runs it twice.
             let device_changed = feed == Feed::Standard && batteryhub::hid::take_change();
@@ -377,7 +424,9 @@ fn poller(app: AppHandle, feed: Feed) {
             // Settings and rule edits invalidate selection, not every
             // receiver's physical query deadline. Only the refresh button
             // gives all devices immediate priority.
-            let triggers = batteryhub::hid::Refresh::since(manual_refresh, hardware, attached);
+            let triggers =
+                batteryhub::hid::Refresh::since(manual_refresh || returned, hardware, attached)
+                    .with_retries(retry);
             manual = requested;
             hardware = attached;
             let reconfigured = tick != revision;
@@ -454,6 +503,9 @@ fn poller(app: AppHandle, feed: Feed) {
             }));
             if feed == Feed::Standard {
                 rt.polling.store(false, Ordering::Relaxed);
+            }
+            if generation != batteryhub::screen::epoch() {
+                continue;
             }
             if let Ok(rows) = result {
                 handle_readings(&app, feed, rows, false)
