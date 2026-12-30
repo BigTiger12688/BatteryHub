@@ -428,15 +428,16 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 
 <!-- ALL-CONTRIBUTORS-BADGE:START -->
 <p align="center">
-   <a href="https://github.com/wadezyj" title="wadezyj · 💻"><img src="https://avatars.githubusercontent.com/u/3404985?v=4" width="56" height="56" alt="@wadezyj" /></a>
-  <a href="https://github.com/tjsky" title="tjsky · 🐛 🤔"><img src="https://avatars.githubusercontent.com/u/7272911?v=4" width="56" height="56" alt="@tjsky" /></a>
+  <a href="https://github.com/BigTiger12688" title="BigTiger12688 · 💻"><img src="https://avatars.githubusercontent.com/u/39852987?v=4" width="56" height="56" alt="@BigTiger12688" /></a>
   <a href="https://github.com/krisgfx9" title="krisgfx9 · 💻"><img src="https://avatars.githubusercontent.com/u/85200472?v=4" width="56" height="56" alt="@krisgfx9" /></a>
+  <a href="https://github.com/wadezyj" title="wadezyj · 💻"><img src="https://avatars.githubusercontent.com/u/3404985?v=4" width="56" height="56" alt="@wadezyj" /></a>
+  <a href="https://github.com/tjsky" title="tjsky · 🐛 🤔"><img src="https://avatars.githubusercontent.com/u/7272911?v=4" width="56" height="56" alt="@tjsky" /></a>
   <a href="https://github.com/starship2018" title="starship2018 · 🤔"><img src="https://avatars.githubusercontent.com/u/42833383?v=4" width="56" height="56" alt="@starship2018" /></a>
   <a href="https://github.com/execbbbr" title="execbbbr · 🤔"><img src="https://avatars.githubusercontent.com/u/93364843?v=4" width="56" height="56" alt="@execbbbr" /></a>
   <a href="https://github.com/OpenDeernet" title="OpenDeernet · 💻"><img src="https://avatars.githubusercontent.com/u/241758973?v=4" width="56" height="56" alt="@OpenDeernet" /></a>
   <a href="https://github.com/pledgerliu" title="pledgerliu · 🤔"><img src="https://avatars.githubusercontent.com/u/76522153?v=4" width="56" height="56" alt="@pledgerliu" /></a>
-  <a href="https://github.com/mengshui111" title="mengshui111 · 🤔"><img src="https://avatars.githubusercontent.com/u/216831302?v=4" width="56" height="56" alt="@mengshui111" /></a>
   <br />
+  <a href="https://github.com/mengshui111" title="mengshui111 · 🤔"><img src="https://avatars.githubusercontent.com/u/216831302?v=4" width="56" height="56" alt="@mengshui111" /></a>
   <a href="https://github.com/WEbokk" title="WEbokk · 🤔"><img src="https://avatars.githubusercontent.com/u/99729605?v=4" width="56" height="56" alt="@WEbokk" /></a>
   <a href="https://github.com/evgen662rzn-dotcom" title="evgen662rzn-dotcom · 🤔"><img src="https://avatars.githubusercontent.com/u/269773010?v=4" width="56" height="56" alt="@evgen662rzn-dotcom" /></a>
   <a href="https://github.com/hmh247147133" title="hmh247147133 · 🤔"><img src="https://avatars.githubusercontent.com/u/65748643?v=4" width="56" height="56" alt="@hmh247147133" /></a>
@@ -444,8 +445,8 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
   <a href="https://github.com/rampageX" title="rampageX · 🤔"><img src="https://avatars.githubusercontent.com/u/994081?v=4" width="56" height="56" alt="@rampageX" /></a>
   <a href="https://github.com/ogalntatsumi-wq" title="ogalntatsumi-wq · 🤔"><img src="https://avatars.githubusercontent.com/u/374833342?v=4" width="56" height="56" alt="@ogalntatsumi-wq" /></a>
   <a href="https://github.com/QiyuanZu1234" title="QiyuanZu1234 · 🤔"><img src="https://avatars.githubusercontent.com/u/54874163?v=4" width="56" height="56" alt="@QiyuanZu1234" /></a>
-  <a href="https://github.com/MaksimXue" title="MaksimXue · 💡"><img src="https://avatars.githubusercontent.com/u/108639874?v=4" width="56" height="56" alt="@MaksimXue" /></a>
   <br />
+  <a href="https://github.com/MaksimXue" title="MaksimXue · 💡"><img src="https://avatars.githubusercontent.com/u/108639874?v=4" width="56" height="56" alt="@MaksimXue" /></a>
   <a href="https://github.com/Umbrakon" title="Umbrakon · 🤔"><img src="https://avatars.githubusercontent.com/u/31027336?v=4" width="56" height="56" alt="@Umbrakon" /></a>
   <a href="https://github.com/Annnnh1010" title="Annnnh1010 · 🤔"><img src="https://avatars.githubusercontent.com/u/76246787?v=4" width="56" height="56" alt="@Annnnh1010" /></a>
   <a href="https://github.com/VoronUA1" title="VoronUA1 · 🌍 ⚠️"><img src="https://avatars.githubusercontent.com/u/66647299?v=4" width="56" height="56" alt="@VoronUA1" /></a>
