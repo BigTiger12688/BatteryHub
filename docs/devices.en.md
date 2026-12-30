@@ -2,6 +2,8 @@
 
 <p align="center"><a href="devices.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/devices.html">🌐 Online docs</a></p>
 
+**[Find a battery guide by model or VID:PID →](https://bigtiger12688.github.io/BatteryHub/en/models.html)**　Look up rules, connection steps, readings and troubleshooting tips.
+
 **Looking up a hardware ID? Start in Device library.** Enter the four-digit hexadecimal vendor and product IDs with a colon, for example `3547:0411`. The brand table is a named subset. The [full rules directory](../device-library/rules) also includes shared receivers and matches known only by ID. Check the interface, model and firmware before testing.
 
 **Search by brand and model.** Try “Inphic IN6” or “Keychron Q10 Max”. Several brands can share a receiver ID, so check the matching model in the results. Search aliases have no effect on hardware detection or the protocol used to read a battery.

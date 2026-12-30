@@ -15,7 +15,7 @@ if (page) {
   const anchors = JSON.parse(link.dataset.anchors)
   const headings = [...document.querySelectorAll("main [data-index]")]
   const changeTarget = () => {
-    const option = document.querySelector(".download-options section:target")
+    const option = document.querySelector(".download-options section:target, .model-rules tr:target")
     if (option) {
       link.hash = option.id
       return

@@ -181,3 +181,23 @@ main .directory li { margin:0 }
 
 .trail { margin:0 0 1rem; font-size:.9rem; color:var(--muted); line-height:1.7 }
 .trail [aria-hidden] { margin:0 .3rem }
+#lookup input { display:block; margin-top:.4rem; width:100%; background:var(--bg); color:var(--ink); font:inherit; border:1px solid var(--muted); padding:.7rem 1rem; border-radius:.6rem }
+#models details { border-top:1px solid var(--line) }
+#models summary { cursor:pointer; padding:.8em .35em; font-weight:650 }
+#models ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.65rem; list-style:none; padding:0 }
+#models li { margin:0 }
+#models a { display:block; height:100%; padding:.8rem; background:var(--soft); border-radius:.65rem; line-height:1.45; text-decoration:none; font-weight:600 }
+#models a:hover { outline:1px solid var(--muted) }
+#models small { display:block; margin-top:.25rem; font-weight:400; color:var(--muted) }
+.model-tags { display:flex; flex-wrap:wrap; gap:.5em }
+.model-tags span { border:1px solid var(--line); padding:.1rem .65rem; border-radius:1rem; font-size:.9rem }
+.model-rules tr:target { scroll-margin-top:6rem; outline:2px solid var(--ink); outline-offset:-2px }
+.model-rules code { white-space:nowrap }
+@media(max-width:620px) {
+  .scroll table.model-rules, .model-rules :is(tbody,tr,td) { display:block; min-width:0; overflow-wrap:anywhere }
+  .model-rules thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .model-rules td { border:0; padding:.35em 1em }
+  .model-rules td::before { content:attr(data-label); display:block; font-weight:650; font-size:.9em; color:var(--muted) }
+  .model-rules tr { padding:.6em 0; border-bottom:1px solid var(--line) }
+  .model-rules tr:last-child { border:0 }
+}

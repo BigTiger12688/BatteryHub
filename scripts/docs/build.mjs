@@ -6,6 +6,7 @@ import Slugger from "github-slugger"
 import { canonical, entrySummary, metadata, preview, route, sitemap, trail, tutorials } from "./seo.mjs"
 import { checkDownloads } from "./check-downloads.mjs"
 import { checkTutorials } from "./check-tutorials.mjs"
+import { addModelPages } from "./model-pages.mjs"
 import { writeDrafts } from "./share.mjs"
 import { buildSponsor } from "./sponsor/build.mjs"
 
@@ -243,6 +244,8 @@ for (const item of pages) {
 }
 if (sharePlatforms.get("zh") !== sharePlatforms.get("en")) throw Error("Share platforms differ across languages")
 checkDownloads(docs, base, repo)
+addModelPages(docs, repo)
+pages.splice(pages.findIndex(([id]) => id === "devices"), 0, ["models", null, "型号教程", "Model guides"])
 
 // Use the same page inventory for visitor navigation and crawler sitemaps.
 for (const lang of locales) {
@@ -250,7 +253,7 @@ for (const lang of locales) {
   const groups = [
     [zh ? "开始使用" : "Get started", ["index", "download", "help", "faq", "privacy"]],
     [zh ? "分步教程" : "Tutorials", ["guides", ...Object.keys(tutorials)]],
-    [zh ? "设备支持" : "Device support", ["devices", "custom-devices", "ai", "skill", "lark-a2"]],
+    [zh ? "设备支持" : "Device support", ["models", "devices", "custom-devices", "ai", "skill", "lark-a2"]],
     [zh ? "项目资料" : "Project resources", ["update", "development", "drivers", "languages"]],
   ]
   const remaining = new Map(pages.map(([id,,cn,en]) => [id, zh ? cn : en]))
@@ -292,6 +295,7 @@ function helpContents(doc, content) {
 }
 
 function link(doc, href) {
+  if (href === base + doc.lang + "/models.html") return "models.html"
   if (href === "mailto:qq331607639@gmail.com") return href
   // Keep GitHub README links absolute in Markdown and local on the docs site.
   if (href.startsWith(base) && href.includes("download.html")) {
@@ -336,20 +340,22 @@ if (key) {
 }
 write("sitemap.xml", sitemap(base, docs.values()))
 for (const [id] of pages) {
-  if (id === "index") continue
+  if (id === "index" || id === "models") continue
   const file = id+".html"
   write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en", true)}
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
 <body><main class="choose">${entrySummary(id)}<a href="${route("en", id)}">English</a> · <a lang="zh-Hans" href="${route("zh", id)}">简体中文</a> · <a href="${id === "download" ? repo + "/releases/latest" : repo}">GitHub</a></main></body></html>`)
 }
+const byUrl = new Map(Array.from(docs.values(), d => [d.url, d]))
+if (byUrl.size !== docs.size) throw Error("Duplicate document URL")
 for (const doc of docs.values()) {
   const {lang, id} = doc
   const zh = lang === "zh"
   const other = zh ? "en" : "zh"
-  const alt = [...docs.values()].find(d => d.id === id && d.lang === other)
+  const alt = byUrl.get(other + "/" + id + ".html")
   if (doc.headings.map(h=>h.level).join() !== alt.headings.map(h=>h.level).join())
     throw Error("Section order differs in " + doc.source)
-  const content = id === "sitemap" ? doc.html : doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
+  const content = id === "sitemap" || doc.generated ? doc.html : doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
     attr+'="'+link(doc,value)+'"')
     .replace(/<img src="\.\.\/(docs\/[\w./-]+\.png)" alt="[^"]*">/g, screenshot)
     .replace(/<p align="center">\s*<a href="download\.html">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
@@ -361,11 +367,12 @@ for (const doc of docs.values()) {
   const page = `<!doctype html>
 <html lang="${locale}">
 <head>${meta}${home ? verifyTag : ""}
-${metadata(base, repo, id, lang)}
+${metadata(base, repo, id, lang, false, doc.summary)}
 <link rel="icon" href="../icons/128x128.png">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../language.js"></script>${id === "download" ? '<script type="module" src="../download.js"></script>' : ""}
 ${home ? '<script type="module" src="../intro.js"></script>' : ""}
+${id === "models" ? '<script defer src="../model-search.js"></script>' : ""}
 </head>
 <body id="top">
 <header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
@@ -375,8 +382,8 @@ ${home ? '<script type="module" src="../intro.js"></script>' : ""}
 </div></header>
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
-<main>${trail(base, lang, id)}${id === "help" ? helpContents(doc, content) : content}
-<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="privacy.html">${zh?"隐私政策":"Privacy policy"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+<main>${trail(base, lang, id, doc.summary)}${id === "help" ? helpContents(doc, content) : content}
+<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/${id==="models"?"tree":"blob"}/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="privacy.html">${zh?"隐私政策":"Privacy policy"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`
   write(doc.url, page)
   if (home && !zh) {
@@ -404,5 +411,5 @@ for (const name of assets) write(name, fs.readFileSync(name))
 // The desktop window and GitHub Pages share the same self-contained page.
 buildSponsor(new URL("../../target/docs-site/sponsor/", import.meta.url))
 for (const file of ["batteryhub.svg", "bigtiger.webp"]) write(file, fs.readFileSync("frontend/public/" + file))
-for (const name of ["style.css","sitemap.css","language.js","download.js","share.js","intro.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
-console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")
+for (const name of ["style.css","sitemap.css","language.js","model-search.js","download.js","share.js","intro.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+console.log("Built",docs.size,"localized pages")

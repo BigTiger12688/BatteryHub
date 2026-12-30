@@ -6,6 +6,9 @@ on:
       - 'README.md'
       - 'README.zh-CN.md'
       - 'docs/**'
+      - 'device-library/rules/*.json'
+      - 'src/hid/custom/catalog/model_names.tsv'
+      - 'frontend/src/libraryNames.ts'
       # Offline audit reports are not site sources. Keep linked assets and
       # device examples covered for the site's link and file checks.
       - '!docs/audits/**/*.md'
@@ -50,6 +53,7 @@ jobs:
         env:
           GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
           INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+      - run: node --test scripts/docs/models.test.mjs
       - name: Compare public documentation with the previous deployment
         id: changes
         continue-on-error: true

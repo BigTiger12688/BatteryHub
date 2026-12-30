@@ -111,7 +111,8 @@ export function canonical(lang, id) {
 }
 
 function alternates(base, id) {
-  return ["en", "zh", ""].map(lang => ({ lang: lang || "x-default", url: base + canonical(lang, id) }))
+  const generated = /^(models$|model-|hardware-)/.test(id)
+  return ["en", "zh", ""].map(lang => ({ lang: lang || "x-default", url: base + canonical(lang || (generated ? "en" : ""), id) }))
 }
 
 export function entrySummary(id) {
@@ -119,26 +120,26 @@ export function entrySummary(id) {
   return `<h1>${escape(heading)}</h1><p>${escape(description)}</p>`
 }
 
-export function breadcrumbs(base, lang, id) {
-  if (!Object.hasOwn(tutorials, id) && id !== "guides") return []
+export function breadcrumbs(base, lang, id, summary) {
+  if (!summary && !Object.hasOwn(tutorials, id) && id !== "guides") return []
   const zh = lang === "zh"
-  const items = [["index", zh ? "首页" : "Home"], ["guides", zh ? "分步教程" : "Tutorials"]]
-  if (id !== "guides") items.push([id, summaries[id][lang][0]])
+  const items = [["index", zh ? "首页" : "Home"], summary ? ["models", zh ? "型号教程" : "Model guides"] : ["guides", zh ? "分步教程" : "Tutorials"]]
+  if (id !== items[1][0]) items.push([id, summary?.[0] ?? summaries[id][lang][0]])
   return items.map(([key, name], i) => ({
     "@type": "ListItem", position: i + 1, name, item: base + canonical(lang, key),
   }))
 }
 
-export function trail(base, lang, id) {
-  const items = breadcrumbs(base, lang, id)
+export function trail(base, lang, id, summary) {
+  const items = breadcrumbs(base, lang, id, summary)
   if (!items.length) return ""
   return '<div class="trail" role="navigation" aria-label="' + (lang === "zh" ? "当前位置" : "Breadcrumb") + '">' +
     items.map(({name, item}, i) => i === items.length - 1 ? '<span aria-current="page">' + escape(name) + '</span>' :
       '<a href="' + item + '">' + escape(name) + '</a>').join(' <span aria-hidden="true">›</span> ') + '</div>'
 }
 
-export function metadata(base, repo, id, lang, selector = false) {
-  const [heading, description] = summaries[id][lang]
+export function metadata(base, repo, id, lang, selector = false, summary) {
+  const [heading, description] = summary ?? summaries[id][lang]
   const home = id === "index"
   const zh = lang === "zh"
   const title = home ? heading : heading + " · BatteryHub"
@@ -153,10 +154,10 @@ export function metadata(base, repo, id, lang, selector = false) {
     "twitter:card": "summary_large_image", "twitter:title": title, "twitter:description": description,
     "twitter:image": image, "twitter:image:alt": alt,
   }
-  const items = selector ? [] : breadcrumbs(base, lang, id)
+  const items = selector ? [] : breadcrumbs(base, lang, id, summary)
   const data = {
     "@context": "https://schema.org",
-    "@type": home ? "SoftwareApplication" : id === "guides" ? "CollectionPage" : "TechArticle",
+    "@type": home ? "SoftwareApplication" : ["guides","models"].includes(id) ? "CollectionPage" : "TechArticle",
     url, description, image,
     author: { "@type": "Person", name: "BigTiger", url: "https://ibigtiger.com/" },
     ...(home ? {

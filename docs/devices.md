@@ -2,6 +2,8 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="devices.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/devices.html">🌐 在线文档</a></p>
 
+**[按型号或 VID:PID 搜索电量教程 →](https://bigtiger12688.github.io/BatteryHub/zh/models.html)**　查找当前规则、连接步骤、读数含义和排查建议。
+
 **查硬件编号，请先打开软件的「设备库」。** 输入四位十六进制厂商号和产品号，中间用冒号分隔，例如 `3547:0411`。下方品牌表只列具名示例。[完整规则目录](../device-library/rules)中还有共用接收器和只知道编号的配置。找到编号后还要核对接口、型号和固件。
 
 **也可以用品牌加型号搜索。** 例如输入「英菲克 IN6」「Inphic IN6」或「渴创 Q10 Max」。相同接收器编号可能对应多个品牌，请核对搜索结果里匹配的型号。搜索别名只用于查找，设备仍按原有的接口和协议匹配。

@@ -273,7 +273,7 @@ GitHub and Cloudflare R2 distribute updates. Verified library rules can take eff
 
 ## 🔎 How do I check compatibility?
 
-The model index lists **[82 brands and 547 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
+**[Search battery guides by model or hardware ID →](https://bigtiger12688.github.io/BatteryHub/en/models.html)** or [browse examples by brand](docs/devices.en.md). Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
 
 | Connection | How to check the battery |
 | --- | --- |
