@@ -425,24 +425,62 @@ fn profile_lab(input: Value) -> Value {
 }
 
 #[test]
-fn zaopin_trial_roundtrips_without_fabricating_empty_or_unknown_readings() {
-    let profile: Value =
-        serde_json::from_str(include_str!("fixtures/device-trials/3554-F524.json")).unwrap();
-    let frames =
-        [(67u8, 0u8), (89, 1), (0, 0), (100, 0), (110, 0), (95, 7)].map(|(pct, status)| {
-            let mut bytes = [8u8, 4, 0, 0, 0, 2, pct, status, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            bytes[16] = bytes.iter().fold(0x55u8, |v, b| v.wrapping_sub(*b));
-            bytes
-                .iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-    let data =
-        profile_lab(json!({"profile":profile,"packets":frames,"expected":[67,89,0,100,-1,-1]}));
-    assert_eq!(data["enabled"], true);
-    assert_eq!(data["readings"][0]["charging"], false);
-    assert_eq!(data["readings"][1]["charging"], true);
+fn zaopin_trials_keep_usb_and_receiver_separate_and_read_the_charge_byte_at_100() {
+    // #30. OpenMouse-Project/mouse-protocol @ 9076d4c, src/drivers/zaopin/hid.test.ts
+    // has the full 40% F524 reply. docs/zaopin-testing.md gives only the first
+    // ten bytes for F526 at 95%. Its padding/checksum and all other cases are synthetic.
+    let frames = [
+        "08 04 00 00 00 02 28 00 0F 06 00 00 00 00 00 00 0A",
+        "08 04 00 00 00 02 5F 01 10 65 00 00 00 00 00 00 72",
+        "08 04 00 00 00 02 64 01 00 00 00 00 00 00 00 00 E2",
+        "08 04 00 00 00 02 64 00 00 00 00 00 00 00 00 00 E3",
+        "08 04 00 00 00 02 00 00 00 00 00 00 00 00 00 00 47",
+        "08 04 00 00 00 02 65 00 00 00 00 00 00 00 00 00 E2",
+        "08 04 00 00 00 02 5F 02 00 00 00 00 00 00 00 00 E6",
+        "08 04 00 00 00 02 5F 07 00 00 00 00 00 00 00 00 E1",
+    ];
+    for (pid, mode, raw) in [
+        (
+            "F524",
+            "2.4g",
+            include_str!("fixtures/device-trials/3554-F524.json"),
+        ),
+        (
+            "F526",
+            "usb",
+            include_str!("fixtures/device-trials/3554-F526.json"),
+        ),
+    ] {
+        let data = profile_lab(json!({
+            "json":raw, "packets":frames, "expected":[40,95,100,100,0,-1,-1,-1]
+        }));
+        assert_eq!(data["isolated"], true);
+        assert_eq!(data["enabled"], true);
+        let source = &data["profile"]["source"];
+        assert_eq!(source["connection"], mode);
+        assert_eq!(source["usagePage"], 0xff02);
+        assert_eq!(source["usage"], 2);
+        assert_eq!(source["query"]["type"], "output");
+        assert_eq!(
+            source["query"]["bytes"],
+            json!([8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 73])
+        );
+        for (i, reading) in data["readings"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(reading["detail"], format!("3554:{pid}"));
+            assert_eq!(reading["charging"], matches!(i, 1 | 2));
+            assert_eq!(reading["batteries"][0]["full"], false);
+            if i >= 6 {
+                assert_eq!(reading["batteries"][0]["status"], "unknown");
+            }
+        }
+        // Neither a request echo nor a link-status reply is a battery sample.
+        for packet in [
+            "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+            "08 03 00 00 00 01 01 00 00 00 00 00 00 00 00 00 48",
+        ] {
+            assert!(command("preview", json!({"json":raw,"packet":packet})).is_err());
+        }
+    }
 }
 
 #[test]

@@ -1,0 +1,46 @@
+{
+  "name": "Zaopin Z1 Pro (USB)",
+  "kind": "mouse",
+  "intervalSec": 600,
+  "source": {
+    "type": "input",
+    "vid": "3554",
+    "pid": "F526",
+    "usagePage": "FF02",
+    "usage": "0002",
+    "reportId": "08",
+    "length": 17,
+    "connection": "usb",
+    "prefix": "04 00 00 00 02",
+    "query": {
+      "type": "output",
+      "bytes": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",
+      "timeoutMs": 800
+    },
+    "batteries": [
+      {
+        "name": "Mouse",
+        "encoding": "u8",
+        "mask": "FF",
+        "offset": 6,
+        "min": 0,
+        "max": 100,
+        "inverted": false,
+        "status": {
+          "offset": 7,
+          "mask": "FF",
+          "states": [
+            {
+              "raw": 0,
+              "label": "normal"
+            },
+            {
+              "raw": 1,
+              "label": "charging"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
