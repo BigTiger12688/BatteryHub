@@ -1,16 +1,26 @@
 # BatteryHub for Xbox Game Bar
 
-## 赛前定位
+## 独占全屏游戏与赛前定位
 
-安装版、便携版和商店版均可在「游戏模式」单独安装、更新或卸载 BatteryHub Game Bar Widget。启用游戏电量浮窗，选择「Xbox Game Bar」，点击「打开并定位」。按 Win + G，拖到目标屏幕并固定。选择「常驻」后，收起游戏栏仍会在桌面和游戏中显示所选设备的实时电量。没有有效读数时不显示电量。要让点击落到下方游戏，请在游戏栏顶部工具栏选择「启用单击浏览」，这会影响所有固定的小组件。桌面浮窗的位置单独保存。
+**BatteryHub Game Bar Widget 支持在独占全屏游戏中显示电量和低电指示条。** 安装版、便携版和商店版都能用。保持主程序运行即可，无需另装一份 BatteryHub。
 
-电量和低电指示条可独立选择输出方式。按 Win + G，分别固定 BatteryHub 和 BatteryHub Strip，把后者拖到屏幕边缘。具体边界由游戏栏决定。收起游戏栏后可以试显指示条。游戏期间隐藏电量不会关闭独立的低电提醒。桌面浮窗的多屏设置单独保留。需要普通桌面浮窗时，请手动切换显示方式。独占全屏可能遮挡桌面浮窗，具体兼容性取决于游戏、系统和游戏栏设置。
+1. 进入「游戏模式」，按引导补齐缺少的 Xbox Game Bar 或 BatteryHub Game Bar Widget。
+2. 启用所需功能，将「浮窗显示方式」或「指示条显示方式」选为 Xbox Game Bar。两项可以单独设置，不会自动切换。
+3. 赛前按 Win + G，分别拖动并固定 BatteryHub（电量）和 BatteryHub Strip（低电指示条）。开启「启用单击浏览」可让点击穿透所有固定的小组件。收起游戏栏后试显指示条。
+4. 只想在电量低时看到提示？关闭浮窗，保留指示条并选择触发设备。游戏模式生效期间，符合条件的低电仍会触发指示条。
 
-## Before playing
+[从微软商店获取小组件](https://apps.microsoft.com/detail/9PH2K2WKGSBD?hl=zh-CN)。位置由游戏栏管理。若游戏或系统不允许游戏栏叠加，可改用无边框全屏或副屏。
 
-Installer, portable and Store users can install, update or remove BatteryHub Game Bar Widget separately in Game mode. Enable the battery overlay, select Xbox Game Bar, then open the widget. Press Win + G, drag the widget to your screen and pin it. In Always mode the pinned widget keeps showing available live readings on the desktop and in games after you dismiss Game Bar. Enable click-through on the Game Bar toolbar to pass clicks to the game. This affects all pinned widgets. The desktop overlay keeps its own position.
+## Exclusive fullscreen games and pre-game setup
 
-Xbox Game Bar follows the pin. Desktop mode uses only the standard window. Switch to Desktop manually to use the ordinary window instead. Some exclusive games can hide ordinary desktop windows. The package registers two independent widgets. Move and pin BatteryHub Strip separately near the edge allowed by Game Bar. Each widget has its own frame buffer, heartbeat and acknowledgement. Dismiss Game Bar to test it. During gameplay the strip can appear without the battery readings. Desktop monitor preferences are saved separately. Game Bar controls placement and extra opacity.
+**BatteryHub Game Bar Widget supports live readings and low-battery warnings in exclusive fullscreen games.** Keep BatteryHub running. The installer, portable and Store editions all work with the same widget.
+
+1. In **Game mode**, follow the guide to install any missing components. You need Xbox Game Bar and BatteryHub Game Bar Widget, but only one copy of BatteryHub.
+2. Enable the overlay, the strip or both. Select **Xbox Game Bar** separately for each output. It stays selected until you change it.
+3. Before playing, press Win + G. Move and pin **BatteryHub** for readings and **BatteryHub Strip** for warnings. Enable click-through on the toolbar to pass clicks through all pinned widgets. Dismiss Game Bar and test the strip.
+4. For warnings alone, turn off the battery overlay, leave the strip on and choose which devices can trigger it. The strip works independently while Game mode is active.
+
+[Get the widget from Microsoft Store](https://apps.microsoft.com/detail/9PH2K2WKGSBD). Game Bar controls placement. If the game or Windows blocks Game Bar overlays, try borderless mode or a second display.
 
 ## Distribution
 

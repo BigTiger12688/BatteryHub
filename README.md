@@ -5,9 +5,11 @@
 
 <p align="center">
 Monitor Bluetooth devices, 2.4 GHz receivers and your PC battery together on Windows.<br>
-<strong>500+ models and variants · 2,000+ editable rules · 26 languages</strong><br>
+<strong>500+ models and variants · 2,900+ editable rules · 26 languages</strong><br>
 Missing a model? Import a community profile or build one and share it with other owners.
 </p>
+
+> **🎮 BatteryHub Game Bar Widget supports exclusive fullscreen games.** Keep live battery levels on screen, or pin just the low-battery strip. [Set up Xbox Game Bar](#-keep-low-battery-warnings-at-the-edge-of-the-game) · [Get the optional widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD)
 
 <!-- github-badges:start -->
 <p align="center">
@@ -76,7 +78,7 @@ A rule can cover several models, and one model can have multiple revisions. Scre
 
 ### 🧩 Find a profile or build your own
 
-Search **2,000+ editable rules** by name, brand or a receiver ID such as `3547:0411`. Several revisions can share an ID. Check the model and connection before applying a match. Personal rules appear first, with actions to edit, share, export, copy or delete them.
+Search **2,900+ editable rules** by name, brand or a receiver ID such as `3547:0411`. Several revisions can share an ID. Check the model and connection before applying a match. Personal rules appear first, with actions to edit, share, export, copy or delete them.
 
 ![Find a profile or build your own](docs/screenshots-en/library.png)
 
@@ -88,19 +90,25 @@ Open [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussion
 
 ### 🏝️ Dynamic Island brings changes into view
 
-Place the island on a display edge. Keep it visible, tuck it away, show it while charging or low, or show only alerts. Expand it on hover or click, or let clicks pass through. Choose which reconnection, charging and low battery events to show. It hides in full screen.
+Place the island on a display edge. Show it all the time, only while charging or low, or just for alerts. Choose sleep, wake, disconnection and charging alerts separately. Compact labels wrap when space is tight. A fullscreen game on another display can leave the island visible.
 
 ![Dynamic Island brings changes into view](docs/screenshots-en/island.png)
 
 ### 🎮 Keep low battery warnings at the edge of the game
 
-Check your mouse, headset and controller before a match. Switch Game mode on manually or let it follow the foreground full-screen app. Choose a display, overlay style and which devices can trigger an edge warning. Adjust the edge, color and thickness. Pop-ups and update checks pause during play. Only the most urgent outstanding alert returns afterward. Borderless mode works best because exclusive full screen can hide overlays.
+**Playing in exclusive fullscreen?** [BatteryHub Game Bar Widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD) lets you check your mouse, headset or controller without leaving the game. It works with the installer, portable and Microsoft Store editions. Keep BatteryHub running. You only need one copy of the main app.
+
+1. In **Game mode**, select **Xbox Game Bar** for the battery overlay, the low-battery strip or both. The setup guide only offers missing components.
+2. Before playing, press **Win + G**. Open **BatteryHub** for live readings and **BatteryHub Strip** for the warning. Drag and pin each separately. Enable click-through on the Game Bar toolbar to let clicks reach the game. This applies to all pinned widgets.
+3. Dismiss Game Bar. For a clear screen, turn off the readout and leave the strip enabled. Test the strip before the match.
+
+The ordinary desktop overlay works without the widget and can be covered by exclusive fullscreen games. Game Bar support depends on the game and Windows settings. If Game Bar is unavailable, try borderless mode or a second display. Game mode pauses pop-ups and automatic update checks during play.
 
 ![Keep low battery warnings at the edge of the game](docs/screenshots-en/game.png)
 
 ### ⌨️ Hold a shortcut to check every battery
 
-Assign a shortcut for quick view in **Settings → Shortcuts**, then pick a display and position. Hold to show the list and release to hide it. Clicks pass through, even during play. Desktop shortcuts pause in games and full screen. The game overlay has a separate binding.
+Choose a display and position in **Settings → Shortcuts**. Hold the shortcut to see the same battery cards as the tray popup. Release it to hide them. You can disable all global shortcuts or keep only the game overlay shortcut during play.
 
 ![Hold a shortcut to check every battery](docs/screenshots-en/keys.png)
 
@@ -365,6 +373,8 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
   <a href="https://bigtiger12688.github.io/BatteryHub/en/share/toutiao.html" target="_blank" rel="noopener noreferrer" title="Prepare a draft for Toutiao · Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/Toutiao-D83132?style=flat" alt="Prepare a draft for Toutiao"></a>
   <a href="https://bigtiger12688.github.io/BatteryHub/en/share/baijiahao.html" target="_blank" rel="noopener noreferrer" title="Prepare a draft for Baijiahao · Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/Baijiahao-2256D7?style=flat&amp;logo=baidu&amp;logoColor=white" alt="Prepare a draft for Baijiahao"></a>
 </p>
+
+> **🎮 BatteryHub Game Bar Widget supports exclusive fullscreen games.** Keep live battery levels on screen, or pin just the low-battery strip. [Set up Xbox Game Bar](#-keep-low-battery-warnings-at-the-edge-of-the-game) · [Get the optional widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD)
 
 <!-- github-badges:start -->
 

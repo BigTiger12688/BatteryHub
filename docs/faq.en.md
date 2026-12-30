@@ -36,13 +36,13 @@ Assign a hold shortcut under **Settings → Shortcuts**, then choose the seconda
 
 ### Why did Dynamic Island disappear in full screen, and where is the game overlay?
 
-Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
+Dynamic Island steps aside when a fullscreen app overlaps it. An exclusive fullscreen game can cover the desktop overlay. **BatteryHub Game Bar Widget supports exclusive fullscreen games.** In Game mode, choose Xbox Game Bar for the output you need. Press Win + G to pin it. Game Bar controls placement. If the game or Windows blocks Game Bar overlays, try borderless mode or a second display.
 
 Installer, portable and Store users can install, update or remove BatteryHub Game Bar Widget separately in Game mode. Enable the battery overlay, select Xbox Game Bar, then open the widget. Press Win + G, drag the widget to your screen and pin it. In Always mode the pinned widget keeps showing available live readings on the desktop and in games after you dismiss Game Bar. Enable click-through on the Game Bar toolbar to pass clicks to the game. This affects all pinned widgets. The desktop overlay keeps its own position.
 
 ### Why does a saved shortcut stop working during a game?
 
-Desktop shortcuts pause in full screen or Game mode. Hold-to-view still works. Game overlay bindings are registered only while Game mode and its overlay are both active. Choose a different combination if another app owns it. The second modifier is optional.
+Check **Disable all shortcuts** and **Keep only the game overlay shortcut in game mode** in Settings → Shortcuts. The latter pauses quick view during play. The overlay shortcut requires both Game mode and the overlay to be active. If another app uses the same keys, choose a different combination.
 
 ### Can I limit the edge warning to a mouse and controller?
 

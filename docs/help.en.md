@@ -108,7 +108,7 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 2. Choose the primary screen or a specific monitor. Use the nine positions, then fine-tune the horizontal and vertical offsets. Set both to 50% to center the list. You can resize it and hide offline devices.
 3. Hold the keys to see the list. Release any of them to hide it. The list leaves focus and mouse clicks with the underlying app. It uses existing readings and cycles through pages if needed. Unplugging the selected monitor temporarily moves the list to the primary screen. Reconnect the monitor to restore its position.
 
-This shortcut also works in game mode. Some games in exclusive full screen cover desktop overlays. Try borderless mode or choose a second screen. Other desktop shortcuts pause in game mode or full screen.
+Quick view works during play by default. Keeping only the game overlay shortcut disables quick view. If exclusive fullscreen hides the list, use the Xbox Game Bar overlay described below.
 
 ### Show Dynamic Island when you need it
 
@@ -139,6 +139,13 @@ Each alert lasts up to 8 seconds, including gaps. For example, a 1-second sound 
 The library includes six short sounds. Import WAV, MP3, FLAC, OGG and other supported files up to 12 MB each. BatteryHub keeps a full copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds`. Moving or deleting the original file won’t affect playback. Alerts use up to the first eight seconds. Demo mode keeps sounds for the current session only.
 
 ### Low battery during a game
+
+**BatteryHub Game Bar Widget supports live readings and low-battery warnings in exclusive fullscreen games.** Keep BatteryHub running. The installer, portable and Store editions all work with the same widget.
+
+1. In **Game mode**, follow the guide to install any missing components. You need Xbox Game Bar and BatteryHub Game Bar Widget, but only one copy of BatteryHub.
+2. Enable the overlay, the strip or both. Select **Xbox Game Bar** separately for each output. It stays selected until you change it.
+3. Before playing, press Win + G. Move and pin **BatteryHub** for readings and **BatteryHub Strip** for warnings. Enable click-through on the toolbar to pass clicks through all pinned widgets. Dismiss Game Bar and test the strip.
+4. For warnings alone, turn off the battery overlay, leave the strip on and choose which devices can trigger it. The strip works independently while Game mode is active.
 
 **Game mode** is in the sidebar, just below **Dashboard**. It is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
 
@@ -443,7 +450,7 @@ Assign a hold shortcut under **Settings → Shortcuts**, then choose the seconda
 
 ### Why did Dynamic Island disappear in full screen, and where is the game overlay?
 
-Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
+Dynamic Island steps aside when a fullscreen app overlaps it. An exclusive fullscreen game can cover the desktop overlay. **BatteryHub Game Bar Widget supports exclusive fullscreen games.** In Game mode, choose Xbox Game Bar for the output you need. Press Win + G to pin it. Game Bar controls placement. If the game or Windows blocks Game Bar overlays, try borderless mode or a second display.
 
 Game mode checks for Xbox Game Bar first. If it is missing, select **Install Xbox Game Bar**. Once Game Bar is available, select **Install from Microsoft Store** if the battery widget is missing. BatteryHub skips installed components and hides the guide when both are installed. If the Store app is missing, the listing opens in your browser. BatteryHub checks again when you return. The desktop overlay works without either component.
 
@@ -453,7 +460,7 @@ The overlay shortcut registers only while Game mode is active and both the overl
 
 ### Why does a saved shortcut stop working during a game?
 
-Desktop shortcuts pause in full screen or Game mode. Hold-to-view still works. Game overlay bindings are registered only while Game mode and its overlay are both active. Choose a different combination if another app owns it. The second modifier is optional.
+Check **Disable all shortcuts** and **Keep only the game overlay shortcut in game mode** in Settings → Shortcuts. The latter pauses quick view during play. The overlay shortcut requires both Game mode and the overlay to be active. If another app uses the same keys, choose a different combination.
 
 ### Can I limit the edge warning to a mouse and controller?
 

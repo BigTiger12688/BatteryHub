@@ -5,9 +5,11 @@
 
 <p align="center">
 在 Windows 上一起看蓝牙、2.4 GHz 外设和本机电池。<br>
-<strong>500+ 型号与版本 · 2,000+ 条可编辑规则 · 26 种语言</strong><br>
+<strong>500+ 型号与版本 · 2,900+ 条可编辑规则 · 26 种语言</strong><br>
 没有你的型号？导入社区配置，或自己添加，再分享给用同款设备的人。
 </p>
+
+> **🎮 BatteryHub Game Bar Widget 支持在独占全屏游戏中显示电量。** 你可以常驻显示实时电量，也可以只在电量低时亮起指示条。[查看设置方法](#-把低电提醒留在游戏边缘) · [从微软商店获取小组件](https://apps.microsoft.com/detail/9PH2K2WKGSBD?hl=zh-CN)
 
 <!-- github-badges:start -->
 <p align="center">
@@ -76,7 +78,7 @@ https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 
 ### 🧩 找同款配置，或自己添加
 
-设备库内置 **2,000 多条可编辑规则**。试试搜索型号、品牌，或者输入接收器的硬件编号，例如 `3547:0411`。同一编号可能对应不同固件，选中后先核对设备和连接方式。个人规则排在前面，可以编辑、分享、导出、复制或删除。
+设备库内置 **2,900 多条可编辑规则**。试试搜索型号、品牌，或者输入接收器的硬件编号，例如 `3547:0411`。同一编号可能对应不同固件，选中后先核对设备和连接方式。个人规则排在前面，可以编辑、分享、导出、复制或删除。
 
 ![找同款配置，或自己添加](docs/library.png)
 
@@ -88,19 +90,25 @@ https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 
 ### 🏝️ 灵动岛，让变化自己出现
 
-把灵动岛放在指定屏幕边缘。可以常驻、贴边收起、仅低电或充电时常驻，也可以只在提醒时显示。悬停或单击展开设备列表，或让鼠标穿透。重连、开始充电、充满和低电提醒可以分别控制。进入全屏时自动隐藏。
+把灵动岛放在指定屏幕边缘，选择常驻、仅低电或充电时显示，或只在提醒时出现。休眠、唤醒、断开和充电等提醒可以分别设置。紧凑标签在空间不足时自动换行，主屏全屏游戏时，副屏仍可显示灵动岛。
 
 ![灵动岛，让变化自己出现](docs/island.png)
 
 ### 🎮 把低电提醒留在游戏边缘
 
-开局前检查鼠标、耳机和手柄。游戏模式可以手动开启，或跟随前台全屏应用。选好显示器、浮窗样式和触发低电指示条的设备，调整指示条的边缘、颜色和粗细。游戏期间暂停通知弹窗和自动更新检查，退出后只补发仍然有效的最紧急提醒。独占全屏可能遮挡浮窗，建议使用无边框全屏。
+**独占全屏也能看电量。** [BatteryHub Game Bar Widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD?hl=zh-CN) 让你不用切出游戏就能查看鼠标、耳机和手柄的电量。安装版、便携版和微软商店版都能用。保持 BatteryHub 运行即可，无需再装一份主程序。
+
+1. 在「游戏模式」中，把游戏电量浮窗或低电指示条的显示方式选为 **Xbox Game Bar**。两项可分别设置，安装引导会跳过已有组件。
+2. 赛前按 **Win + G**，打开显示电量的 **BatteryHub** 和负责低电提醒的 **BatteryHub Strip**，按需分别拖动并固定。要让鼠标点击落到游戏中，请在游戏栏顶部开启「启用单击浏览」，此设置影响所有固定的小组件。
+3. 收起游戏栏。不想一直看数字，可以关闭电量浮窗，只保留低电指示条。开局前可点「试显指示条」检查效果。
+
+普通桌面浮窗无需安装小组件，但可能被独占全屏遮挡。小组件需要游戏和系统允许 Xbox Game Bar 叠加。如果游戏栏不可用，可改用无边框全屏或副屏。游戏期间暂停通知弹窗和自动更新检查。
 
 ![把低电提醒留在游戏边缘](docs/game.png)
 
 ### ⌨️ 按住看电量，松开继续操作
 
-在「设置 → 快捷键」给快速查看分配按键，选好屏幕和位置。按住显示列表，松开消失，鼠标操作可以穿透。这个快捷键在游戏中也能用。桌面快捷键在全屏或游戏中暂停，游戏电量浮窗另设快捷键。
+在「设置 → 快捷键」选好屏幕和位置。按住显示与托盘浮窗一致的电量卡片，松开即隐藏。可以一键停用全部全局快捷键，也可以在游戏中只保留控制电量浮窗的快捷键。
 
 ![按住看电量，松开继续操作](docs/keys.png)
 
@@ -365,6 +373,8 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
   <a href="https://share.naver.com/web/shareView?url=https%253A%252F%252Fbigtiger12688.github.io%252FBatteryHub%252Fzh%252F%253Fshare%253Dtray&amp;title=BatteryHub%20%E5%9C%A8%20Windows%20%E6%89%98%E7%9B%98%E9%9B%86%E4%B8%AD%E6%98%BE%E7%A4%BA%E6%97%A0%E7%BA%BF%E5%A4%96%E8%AE%BE%E7%94%B5%E9%87%8F" target="_blank" rel="noopener noreferrer" title="分享到 NAVER · 按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/NAVER-008539?style=flat&amp;logo=naver&amp;logoColor=white" alt="分享到 NAVER"></a>
   <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fzh%2F%3Fshare%3Dtray" target="_blank" rel="noopener noreferrer" title="分享到 Facebook · 按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/Facebook-1764CB?style=flat&amp;logo=facebook&amp;logoColor=white" alt="分享到 Facebook"></a>
 </p>
+
+> **🎮 BatteryHub Game Bar Widget 支持在独占全屏游戏中显示电量。** 你可以常驻显示实时电量，也可以只在电量低时亮起指示条。[查看设置方法](#-把低电提醒留在游戏边缘) · [从微软商店获取小组件](https://apps.microsoft.com/detail/9PH2K2WKGSBD?hl=zh-CN)
 
 <!-- github-badges:start -->
 
