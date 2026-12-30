@@ -5,6 +5,11 @@ mod files;
 fn route(row: &serde_json::Value) -> serde_json::Value {
     use serde_json::{Value, json};
     let mut head = row.clone();
+    if let Some(c) = head.get_mut("compat").and_then(Value::as_object_mut)
+        && c.remove("previous").is_some()
+    {
+        c.insert("archived".into(), json!(true));
+    }
     let Some(mut config) = head["config"].as_object().cloned() else {
         return Value::Null;
     };
@@ -74,6 +79,19 @@ fn prepare_library() -> std::io::Result<()> {
         files::digest(&bytes)
     );
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let behavior: std::collections::BTreeMap<_, _> = rules
+        .iter()
+        .map(|r| {
+            let id = r["product"].as_str().or(r["id"].as_str()).unwrap();
+            let id = if r.get("profile").is_some() {
+                format!("official-{id}")
+            } else {
+                id.to_string()
+            };
+            (id, files::behavior_hash(r.clone()))
+        })
+        .collect();
+    fs::write(out.join("library.behavior"), serde_json::to_vec(&behavior)?)?;
     let routes = rules.iter().map(route).collect::<Vec<_>>();
     fs::write(out.join("library.routes"), serde_json::to_vec(&routes)?)?;
     println!("cargo:rustc-env=BATTERYHUB_CATALOG_LENGTH={}", bytes.len());

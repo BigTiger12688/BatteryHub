@@ -404,28 +404,54 @@ pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
         .or_else(|| {
             let base = BASE.get(&(v, p))?;
             let active = super::engine::snapshot();
-            (!active.local.contains_key(&super::engine::key((v, p)))).then(|| base.clone())
+            let id = super::engine::key((v, p));
+            (active.configs.contains_key(&id)
+                && !active.adapters.contains_key(&id)
+                && !active.local.contains_key(&id))
+            .then(|| base.clone())
         })
 }
 pub(super) fn sonix_vendor(vid: u16) -> bool {
-    BASE.range((vid, 0)..=(vid, u16::MAX))
-        .any(|(_, b)| matches!(b.driver, Driver::Sonix { .. }))
+    let vendor = |index: &Index| {
+        index
+            .range((vid, 0)..=(vid, u16::MAX))
+            .any(|(_, b)| matches!(b.driver, Driver::Sonix { .. }))
+    };
+    EXTRA.read().is_ok_and(|index| vendor(&index)) || vendor(&BASE)
 }
 
-// Signed extensions may add IDs to an existing supplier/engine combination.
-// The shipped command bytes, identity merges and polling routes are pinned.
-pub(super) fn validate(index: &Index) -> Result<(), String> {
+// The typed decoder and route validation decide support. Vendor membership
+// alone cannot establish (or exclude) compatibility with a protocol.
+pub(super) fn portable_driver(b: &Binding, pair: Pair) -> bool {
+    match b.driver {
+        Driver::Mouse {
+            canonical, wired, ..
+        } => !wired && canonical == pair,
+        Driver::Sonix { interface } => (0..=255).contains(&interface),
+        _ => true,
+    }
+}
+
+pub(super) fn validate_update(
+    index: &Index,
+    declared: &std::collections::BTreeSet<String>,
+    changes: &std::collections::BTreeSet<String>,
+    withdrawn: &std::collections::BTreeSet<String>,
+    snapshot: &super::engine::Snapshot,
+) -> Result<(), String> {
     if index.is_empty() {
         return Ok(());
     }
-    if !BASE
-        .iter()
-        .all(|(p, b)| index.get(p).is_some_and(|n| n.driver == b.driver))
-    {
+    if !BASE.iter().all(|(p, b)| {
+        withdrawn.contains(&b.product)
+            || index.get(p).is_some_and(|n| n.driver == b.driver)
+            || (changes.contains(&b.product) && snapshot.adapters.contains_key(&b.product))
+    }) {
         return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
     }
     for (&(v, p), b) in index {
-        if b.curve.is_some()
+        if !declared.contains(&b.product)
+            && b.curve.is_some()
             && !BASE
                 .range((v, 0)..=(v, u16::MAX))
                 .any(|(_, old)| old.curve.is_some() && old.engine() == b.engine())
@@ -435,7 +461,9 @@ pub(super) fn validate(index: &Index) -> Result<(), String> {
         if BASE.contains_key(&(v, p)) {
             continue;
         }
-        let supported =
+        let supported = if declared.contains(&b.product) {
+            portable_driver(b, (v, p))
+        } else {
             BASE.range((v, 0)..=(v, u16::MAX))
                 .any(|(_, other)| match (b.driver, other.driver) {
                     (
@@ -450,7 +478,8 @@ pub(super) fn validate(index: &Index) -> Result<(), String> {
                         (0..=255).contains(&interface)
                     }
                     _ => b.driver == other.driver,
-                });
+                })
+        };
         // The signed package is independent of a caller's local selection.
         let local = super::engine::snapshot().local.contains_key(&b.product);
         let existing = lookup(v, p);

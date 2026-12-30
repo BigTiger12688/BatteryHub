@@ -26,13 +26,13 @@ fn policy(family: &str) -> Option<Discovery> {
         .wireless?
         .discovery
 }
-pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
+pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<String> {
     if never(id) {
         return None;
     }
     let snapshot = engine::snapshot();
     let mut found = None;
-    for key in &engine::BASE.discovery {
+    for key in &snapshot.discovery {
         let Some(base) = snapshot
             .configs
             .get(key)
@@ -62,7 +62,7 @@ pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<&'sta
             if found.is_some() {
                 return None;
             }
-            found = key.strip_prefix("auto:");
+            found = key.strip_prefix("auto:").map(str::to_owned);
         }
     }
     found
@@ -169,7 +169,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         log.attempts.clear();
         log.pinned.clear();
     }
-    let mut groups = BTreeMap::<Id, BTreeMap<&str, Vec<&DeviceInfo>>>::new();
+    let mut groups = BTreeMap::<Id, BTreeMap<String, Vec<&DeviceInfo>>>::new();
     let mut present = BTreeSet::new();
     let mut names = BTreeMap::new();
     for c in api.device_list() {
@@ -200,7 +200,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             .confirmed
             .get(&id)
             .or_else(|| log.pinned.get(&id))
-            .is_some_and(|p| p != f)
+            .is_some_and(|p| p != &f)
         {
             continue;
         }
@@ -222,6 +222,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         let Some((f, interfaces)) = profiles.into_iter().next() else {
             continue;
         };
+        let f = f.as_str();
         if log.confirmed.contains_key(&id) {
             safety::detected(id.0, id.1);
         }
@@ -322,7 +323,7 @@ mod tests {
         assert!(family((0x413C, 1), 1, (0xFF13, 1), (62, 62, 0)).is_none());
         assert_eq!(
             family((0x1234, 1), 1, (0xFF02, 2), (17, 17, 0)),
-            Some("compx")
+            Some("compx".to_owned())
         );
     }
     #[test]

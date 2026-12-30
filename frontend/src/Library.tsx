@@ -24,6 +24,10 @@ import { layoutHint, librarySearch } from "./librarySearch"
 import type { Profile } from "./multiProfile"
 
 
+type Compatibility = {
+  version: number
+  issues: { id: string; revision: number; kept: number | null; missing: string[] }[]
+}
 type Row = { id: string; enabled: boolean; profile: Profile }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
@@ -52,6 +56,7 @@ export function DeviceLibrary({ demo, devices = [], request }: {
   devices?: Device[]
   request: (product: string) => void
 }) {
+  const [report, setReport] = useState<Compatibility>()
   const [personal, setPersonal] = useState<Row[]>([])
   const [library, setLibrary] = useState<NativeRule[]>()
   const linked = useMemo(() => new Map(library?.map(rule => [rule.id, rule])), [library])
@@ -68,7 +73,11 @@ export function DeviceLibrary({ demo, devices = [], request }: {
   const blocked = busy || demo
   async function refresh() {
     try {
-      const [user, rules] = await Promise.all([profiles<Row[]>("list"), profiles<NativeRule[]>("ruleIndex")])
+      const [user, rules, compatibility] = await Promise.all([
+        profiles<Row[]>("list"), profiles<NativeRule[]>("ruleIndex"),
+        profiles<Compatibility>("libraryCompatibility"),
+      ])
+      setReport(compatibility)
       setPersonal(user)
       setLibrary(rules)
     } catch (e) {
@@ -151,6 +160,22 @@ export function DeviceLibrary({ demo, devices = [], request }: {
   return (
     <div className="bh-stack">
       <Feedback message={message} />
+      {!!report?.issues?.length && (
+        <details className="bh-panel min-w-0">
+          <summary className="cursor-pointer wrap-anywhere">
+            {t("设备库")} V{report.version} · {t("需要新版读取引擎")} ({report.issues.length})
+          </summary>
+          <ul className="mt-2 max-h-52 overflow-auto text-sm">
+            {report.issues.map(issue => (
+              <li className="wrap-anywhere py-1" key={issue.id}>
+                <bdi>{issue.id} · R{issue.revision}</bdi>
+                {" · "}{issue.kept ? t("沿用兼容版本") + " R" + issue.kept : t("已停用")}
+                {" · "}<bdi>{issue.missing.join(", ")}</bdi>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="bh-bar @container">
         <div className="grid w-full grid-cols-2 gap-1 me-auto @xl:flex @xl:w-auto @xl:flex-wrap">
           {[t("全部"), t("个人规则"), t("设备库规则"), t("已删除")].map((label, i) => (
@@ -307,6 +332,7 @@ export function DeviceLibrary({ demo, devices = [], request }: {
                     {r.personal && <p>{t("设备正在使用个人规则")}</p>}
                     <p dir="ltr">
                       {r.product} · {r.engine}
+                      {!r.local && !!r.ruleRevision && <> · <bdi title={t("规则修订版本")}>R{r.ruleRevision}</bdi></>}
                       {r.release && " · " + r.release}
                       {r.issue && " · #" + r.issue}
                     </p>
@@ -332,6 +358,15 @@ export function DeviceLibrary({ demo, devices = [], request }: {
                             }
                           >
                             {r.enabled ? t("停用") : t("启用")}
+                          </Button>
+                        )}
+                        {r.hasPrevious && !r.local && !r.personal && (
+                          <Button size="sm" variant="ghost" className="h-auto min-h-8 whitespace-normal wrap-anywhere"
+                            isDisabled={blocked} onPress={() => void run("previous", async () => {
+                              setNative(await profiles<NativeRule>("rulePrevious", { rule: r.id }))
+                            })}>
+                            <RotateCcw size={14} aria-hidden />
+                            {t("比较并恢复上一版")}
                           </Button>
                         )}
                         <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => setNative(r)}>

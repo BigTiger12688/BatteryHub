@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { revise, withAliases } from '../library-revisions.mjs'
 import { document } from '../library.mjs'
 import { digest, describe } from '../update-index.mjs'
 
@@ -27,5 +28,19 @@ export function guard(bytes, releases, product) {
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
   const releases = JSON.parse(execFileSync('gh',['api','--paginate','--slurp',
     'repos/BigTiger12688/BatteryHub/releases?per_page=100'],{maxBuffer:16*1024*1024})).flat()
-  console.log(guard(document(),releases,process.argv[2]))
+  const bytes=document()
+  console.log(guard(bytes,releases,process.argv[2]))
+  const current=JSON.parse(bytes)
+  const prior=releases.filter(r=>!r.draft && r.published_at && /^device-library-v[1-9]\d*$/.test(r.tag_name))
+    .sort((a,b)=>describe(b.tag_name).rank[0]-describe(a.tag_name).rank[0])[0]
+  if (prior && current.version > describe(prior.tag_name).rank[0]) {
+    const asset=prior.assets.find(a=>a.name==='library.json')
+    assert(asset?.digest,'Missing baseline asset digest')
+    const original=execFileSync('gh',['release','download',prior.tag_name,'--repo','BigTiger12688/BatteryHub',
+      '-p','library.json','-O','-'],{maxBuffer:16*1024*1024})
+    assert.equal('sha256:'+digest(original),asset.digest,'Unexpected baseline digest')
+    const base=JSON.parse(original)
+    const pending=revise(base,withAliases(base,current))
+    assert(!pending.length,'Prepare changed rules with node scripts/library-revisions.mjs --write before signing. Pending '+pending.length)
+  }
 }

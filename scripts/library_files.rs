@@ -159,6 +159,13 @@ pub fn cargo_profile(dir: &Path) -> Option<&Path> {
     dir.ancestors().find(|p| p.ends_with("build"))?.parent()
 }
 
+pub fn behavior_hash(mut row: serde_json::Value) -> String {
+    if let Some(obj) = row.as_object_mut() {
+        obj.remove("compat");
+        obj.remove("name");
+    }
+    digest(row.to_string().as_bytes())
+}
 pub fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }

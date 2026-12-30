@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist monitorPolicy local:system [--stdin] [--json]\nBatteryHub assist calibration offline:VID:PID [--stdin] [--json]\nBatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|calibration|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist deviceLibrary local:system [--stdin] [--json]\nBatteryHub assist monitorPolicy local:system [--stdin] [--json]\nBatteryHub assist calibration offline:VID:PID [--stdin] [--json]\nBatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|calibration|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -101,6 +101,51 @@ pub(super) fn start(token: String) -> Result<()> {
     Ok(())
 }
 fn request(token: &str, name: &str, args: Value) -> Result<Value> {
+    if name == "deviceLibrary" {
+        use crate::hid::custom;
+        if token != "local:system"
+            || !args.as_object().is_some_and(|m| {
+                m.keys()
+                    .all(|k| matches!(k.as_str(), "rule" | "file" | "previous"))
+            })
+        {
+            return Err("Expected local:system and optional rule, file or previous".into());
+        }
+        crate::update::library::assistant_snapshot()?;
+        custom::native::refresh_for_assistant()?;
+        let mut view = custom::command("libraryCompatibility", args.clone())?;
+        view["hardwareRead"] = json!(false);
+        view["saved"] = json!(false);
+        let Some(id) = args["rule"].as_str() else {
+            if args.get("rule").is_some()
+                || args.get("file").is_some()
+                || args.get("previous").is_some()
+            {
+                return Err("Expected rule ID".into());
+            }
+            return Ok(view);
+        };
+        if id.is_empty() || id.len() > 80 {
+            return Err("Expected rule ID".into());
+        }
+        let file = if let Some(file) = args.get("file") {
+            if !file.is_object() || args.get("previous").is_some() {
+                return Err("Expected one file".into());
+            }
+            let checked =
+                custom::command("rulePreview", json!({"rule":id,"json":file.to_string()}))?;
+            checked["imported"].clone()
+        } else if args["previous"] == true {
+            custom::command("rulePrevious", json!({"rule":id}))?["imported"].clone()
+        } else {
+            let output = custom::command("ruleFile", json!({"rule":id}))?;
+            serde_json::from_str(output["json"].as_str().ok_or("Invalid file")?)
+                .map_err(|e| e.to_string())?
+        };
+        view["requires"] = custom::command("ruleRequirements", file.clone())?;
+        view["file"] = file;
+        return Ok(view);
+    }
     if name == "monitorPolicy" {
         if token != "local:system" {
             return Err("Expected local:system".into());
@@ -191,6 +236,10 @@ fn mcp_tools() -> Value {
         exposed.push(json!({"name":f["name"],"description":f["description"],"inputSchema":schema}));
     }
     exposed.push(crate::windows_devices::policy::schema());
+    exposed.push(json!({"name":"deviceLibrary","description":"Inspect local rule compatibility. Omit rule for engine capabilities and deferred rules. Supply a library ID to export its effective configuration. Supply file for a validated preview, or previous for rollback preview. No hardware reads or changes.",
+        "inputSchema":{"type":"object","additionalProperties":false,"required":["task"],"properties":{
+            "task":{"const":"local:system","type":"string"},"rule":{"type":"string","minLength":1,"maxLength":80},
+            "file":{"type":"object"},"previous":{"type":"boolean"}}}}));
     json!({"tools":exposed})
 }
 // Static resources only. A client-provided URI never becomes a file path.
@@ -236,7 +285,7 @@ fn dispatch(msg: &Value) -> Option<Value> {
             let Some(name) = params["name"].as_str() else {
                 return error(-32602, "Tool name required");
             };
-            if name != "monitorPolicy"
+            if !matches!(name, "monitorPolicy" | "deviceLibrary")
                 && !tools()
                     .as_array()?
                     .iter()
@@ -328,7 +377,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 19);
+        assert_eq!(exposed.len(), 20);
         for tool in exposed {
             assert!(!matches!(
                 tool["name"].as_str(),
@@ -343,6 +392,26 @@ mod tests {
         }
         assert!(pipe("..").is_err());
         assert!(dispatch(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
+    }
+    #[test]
+    fn offline_library_inspection_roundtrips_without_activation() {
+        let run = |args| request("local:system", "deviceLibrary", args);
+        let report = run(json!({"rule":"1038:230A"})).unwrap();
+        assert_eq!(report["hardwareRead"], false);
+        assert_eq!(report["ruleRevision"], 1);
+        assert!(report["file"]["config"].is_object());
+        let mut file = report["file"].clone();
+        file["name"] = json!("Preview only");
+        assert_eq!(
+            run(json!({"rule":"1038:230A","file":file})).unwrap()["file"]["name"],
+            "Preview only"
+        );
+        assert_ne!(
+            run(json!({"rule":"1038:230A"})).unwrap()["file"]["name"],
+            "Preview only"
+        );
+        assert!(run(json!({"enable":true})).is_err());
+        assert!(request("task", "deviceLibrary", json!({})).is_err());
     }
     #[test]
     fn local_calibration_only_previews_the_specified_rule() {

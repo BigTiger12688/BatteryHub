@@ -257,6 +257,27 @@ pub fn passive_events(devices: &[Device]) -> Vec<Device> {
 
 /// Drop decoders bound to a previous rule snapshot. In-flight reads check
 /// the flag again before publishing or scheduling a notification.
+pub(super) fn invalidate_rules(changed: &BTreeSet<String>) {
+    // Fence handles still opening, but let unrelated listeners keep their
+    // receive-only handles, pending frames and idle deadlines.
+    if changed
+        .iter()
+        .any(|id| id.contains('*') || id.starts_with("auto:"))
+    {
+        return invalidate();
+    }
+    if let Ok(mut watchers) = WATCHERS.lock() {
+        DECODERS.fetch_add(1, Ordering::AcqRel);
+        watchers.retain(|_, listener| {
+            if !changed.contains(&super::engine::key(listener.id)) {
+                return true;
+            }
+            listener.stop.store(true, Ordering::Release);
+            listener.changed.notify_all();
+            false
+        });
+    }
+}
 pub(super) fn invalidate() {
     if let Ok(mut watchers) = WATCHERS.lock() {
         DECODERS.fetch_add(1, Ordering::AcqRel);

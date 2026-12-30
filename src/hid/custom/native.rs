@@ -290,6 +290,14 @@ static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn revision() -> u64 {
     REV.load(std::sync::atomic::Ordering::Acquire)
 }
+// Editing a label must invalidate outstanding editors, not HID sessions.
+static PRESENTATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(super) fn editor_revision() -> u64 {
+    revision().wrapping_add(PRESENTATION.load(std::sync::atomic::Ordering::Acquire))
+}
+pub(super) fn invalidate_editor() {
+    PRESENTATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
 pub(super) fn invalidate() {
     REV.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
@@ -303,9 +311,9 @@ fn single_row(id: &str) -> Result<(u64, Value)> {
 fn view(only: Option<&str>) -> Result<(u64, Vec<Value>)> {
     // Initializing personal ownership may advance the revision on first use.
     for _ in 0..2 {
-        let version = revision();
+        let version = editor_revision();
         let rows = build_rows(only)?;
-        if version == revision() {
+        if version == editor_revision() {
             return Ok((version, rows));
         }
     }
@@ -596,7 +604,15 @@ pub(super) fn read_input(data: &Value) -> Result<Value> {
             return Err("导入文件不能超过 64 KiB".into());
         }
         let raw = raw.trim_start_matches('\u{feff}');
-        let value: Value = serde_json::from_str(raw).map_err(|_| "配置格式错误")?;
+        let mut value: Value = serde_json::from_str(raw).map_err(|_| "配置格式错误")?;
+        let cleaned;
+        let raw = if value.get("compat").is_some() {
+            catalog::check_import(&mut value)?;
+            cleaned = value.to_string();
+            cleaned.as_str()
+        } else {
+            raw
+        };
         // Reject duplicate structural fields before Value can collapse them.
         if value.get("batteryhubRule").is_some() {
             serde_json::from_str::<Portable>(raw).map_err(|_| "配置格式错误")?;
@@ -607,7 +623,11 @@ pub(super) fn read_input(data: &Value) -> Result<Value> {
         }
         value
     } else {
-        data["file"].clone()
+        let mut v = data["file"].clone();
+        if v.get("compat").is_some() {
+            catalog::check_import(&mut v)?;
+        }
+        v
     };
     Ok(file)
 }
@@ -634,7 +654,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         single_row(id)?
     };
     let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;
-    if version != revision()
+    if version != editor_revision()
         || data
             .get("revision")
             .is_some_and(|v| v.as_u64() != Some(version))

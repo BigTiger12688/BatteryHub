@@ -435,7 +435,7 @@ fn known_request(
     pid: u16,
     layouts: &[RequestInterface],
     release: Option<u16>,
-) -> (&'static str, Vec<&'static str>) {
+) -> (&'static str, Vec<String>) {
     let cfg = engine::config(&engine::key((vid, pid)));
     if shared(vid, pid, &cfg) {
         return ("shared-id", vec![]);
@@ -521,18 +521,20 @@ fn keyboard_candidates(vid: u16, layouts: &[RequestInterface]) -> (BTreeSet<&'st
     (tables, matching.len())
 }
 
-fn wildcard(vid: u16, pid: u16, layouts: &[RequestInterface]) -> Option<(&'static str, Channels)> {
+fn wildcard(vid: u16, pid: u16, layouts: &[RequestInterface]) -> Option<(String, Channels)> {
     let id = format!("{vid:04X}:*");
     if super::custom::native::deleted(&id) {
         return None;
     }
     let cfg = engine::config(&id);
-    let base = engine::BASE.adapters.get(&id)?;
+    let active = engine::snapshot();
+    let base = active.adapters.get(&id)?;
     if let Some(policy) = super::logitech::indexed(&cfg) {
         return Some((
             base.name
                 .strip_suffix(" (experimental)")
-                .unwrap_or(&base.name),
+                .unwrap_or(&base.name)
+                .to_owned(),
             indexed_channels(policy, layouts),
         ));
     }
@@ -552,14 +554,10 @@ fn wildcard(vid: u16, pid: u16, layouts: &[RequestInterface]) -> Option<(&'stati
     } else {
         base.adapter.as_str()
     };
-    Some((label, matches))
+    Some((label.to_owned(), matches))
 }
 
-fn discover_routes(
-    id: (u16, u16),
-    layouts: &[RequestInterface],
-    families: &mut BTreeSet<&'static str>,
-) {
+fn discover_routes(id: (u16, u16), layouts: &[RequestInterface], families: &mut BTreeSet<String>) {
     use super::mice::{Scope, discovery};
     for scope in [Scope::Direct, Scope::Group] {
         let Some(key) = discovery(id, scope) else {
@@ -571,9 +569,8 @@ fn discover_routes(
         if w.routes
             .iter()
             .any(|r| layouts.iter().any(|c| route_matches(r, id.1, c, layouts)))
-            && let Some((name, _)) = engine::BASE.configs.get_key_value(&key)
         {
-            families.insert(name.strip_prefix("auto:").unwrap_or(name));
+            families.insert(key.strip_prefix("auto:").unwrap_or(&key).to_owned());
         }
     }
 }
@@ -583,7 +580,7 @@ pub fn request_match(
     vid: u16,
     pid: u16,
     layouts: &[RequestInterface],
-) -> (&'static str, Vec<&'static str>) {
+) -> (&'static str, Vec<String>) {
     request_match_with_release(vid, pid, layouts, None)
 }
 
@@ -593,7 +590,7 @@ pub fn request_match_with_release(
     pid: u16,
     layouts: &[RequestInterface],
     release: Option<u16>,
-) -> (&'static str, Vec<&'static str>) {
+) -> (&'static str, Vec<String>) {
     let plain = |status| (status, vec![]);
     if matches!(vid, 0 | 0xffff) || matches!(pid, 0 | 0xffff) || layouts.is_empty() {
         return plain("needs-info");
@@ -643,7 +640,14 @@ pub fn request_match_with_release(
         } else {
             "needs-review"
         };
-        return (status, tables.into_iter().chain(families).collect());
+        return (
+            status,
+            tables
+                .into_iter()
+                .map(str::to_owned)
+                .chain(families)
+                .collect(),
+        );
     }
     if let Some(name) = candidate {
         if !families.is_empty() || layouts.iter().any(|c| !(0..=255).contains(&c.iface)) {
@@ -947,11 +951,11 @@ mod tests {
         let id = 0xbeef;
         assert_eq!(
             request_match(0x342d, id, &[keyboard(), raw()]),
-            ("pid-add", vec!["SONiX"])
+            ("pid-add", vec!["SONiX".to_owned()])
         );
         assert_eq!(
             request_match(0x41e4, id, &[keyboard(), by()]),
-            ("pid-add", vec!["BY"])
+            ("pid-add", vec!["BY".to_owned()])
         );
         assert_eq!(
             request_match(0x342d, id, &[keyboard(), raw(), raw()]).0,
@@ -965,7 +969,7 @@ mod tests {
         assert_ne!(request_match(0x1234, id, &[keyboard(), by()]).0, "pid-add");
         assert_eq!(
             request_match(0x3434, id, &[keyboard(), raw()]),
-            ("vendor", vec!["Keychron"])
+            ("vendor", vec!["Keychron".to_owned()])
         );
         assert_ne!(
             request_match(
@@ -982,7 +986,7 @@ mod tests {
                 0xc542,
                 &[keyboard(), iface(1, 0xff00, 1, (7, 7, 0))]
             ),
-            ("vendor", vec!["Logitech HID++"])
+            ("vendor", vec!["Logitech HID++".to_owned()])
         );
         assert_eq!(
             request_match(0x1234, id, &[keyboard(), iface(1, 0xff02, 2, (17, 17, 0))]).0,
@@ -1118,6 +1122,6 @@ mod tests {
             &[iface(2, 0xffff, 2, (0, 0, 65))],
             &mut routes,
         );
-        assert_eq!(routes, BTreeSet::from(["ajazz-3151"]));
+        assert_eq!(routes, BTreeSet::from(["ajazz-3151".to_string()]));
     }
 }

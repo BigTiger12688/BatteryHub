@@ -361,6 +361,9 @@ function ProtocolParameters({ file, change }: ParameterProps) {
   )
 }
 export type NativeRule = {
+  ruleRevision?: number
+  hasPrevious?: boolean
+  compatibility?: { missing: string[] }
   adding?: boolean
   replaceRoute?: boolean
   local?: boolean

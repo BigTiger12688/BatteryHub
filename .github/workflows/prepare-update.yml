@@ -72,6 +72,10 @@ jobs:
       - name: Validate the bundled library with the runtime parser
         if: inputs.product == 'library'
         run: |
+          node --test scripts/library-revisions.test.mjs
+          if ($LASTEXITCODE) { throw 'Rule revision tests failed' }
+          cargo run --locked --example library_gate -- device-library --strict
+          if ($LASTEXITCODE) { throw 'The publishing engine must accept every rule' }
           # Library tests only compile the Rust library and examples.
           cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history:: lifecycle::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
@@ -83,6 +87,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'Library validation failed' }
           node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
           if ($LASTEXITCODE) { throw 'Request triage tests failed' }
+      - name: Exercise the candidate with released engines
+        if: inputs.product == 'library'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/check-library-engines.ps1
       - name: Prepare files for offline signing
         env:
           PRODUCT: ${{ inputs.product }}

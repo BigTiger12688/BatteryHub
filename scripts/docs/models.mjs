@@ -148,7 +148,7 @@ export function projectRule(rule, aliases = []) {
 
 export function catalog() {
   const aliases = new Map()
-  for (const line of fs.readFileSync("src/hid/custom/catalog/model_names.tsv", "utf8").trim().split(/\r?\n/)) {
+  for (const line of fs.readFileSync("device-library/legacy-model-names.tsv", "utf8").trim().split(/\r?\n/)) {
     const [id, name] = line.split("\t")
     if (!aliases.has(id)) aliases.set(id, [])
     aliases.get(id).push(name)
@@ -160,7 +160,7 @@ export function catalog() {
     if (!/^[A-Za-z0-9_-]+\.json$/.test(file)) throw Error("Unexpected rule path " + file)
     const rule = JSON.parse(fs.readFileSync(dir + "/" + file, "utf8"))
     rule.file = file
-    for (const row of projectRule(rule, aliases.get(rule.id ?? rule.product))) {
+    for (const row of projectRule(rule, rule.compat?.aliases ?? aliases.get(rule.id ?? rule.product))) {
       const group = row.name ? "model-" + slug(row.name) : "hardware-" + (idPattern.test(row.id) ? row.id[0].toLowerCase() : "system")
       if (!groups.has(group)) groups.set(group, {id:group, name:row.name, rows:[]})
       const page = groups.get(group)

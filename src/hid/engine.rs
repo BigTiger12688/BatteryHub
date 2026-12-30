@@ -542,23 +542,53 @@ impl Snapshot {
         self.configs.entries.insert(id.to_string(), c.clone());
         Ok(())
     }
-    pub fn check(&self) -> bool {
-        self.check_against(&BASE)
-    }
+    #[cfg(test)]
     fn check_against(&self, base: &Self) -> bool {
+        self.admit(base, &BTreeSet::new(), &BTreeSet::new())
+    }
+    // Probe an individual newly declared route without opening its device
+    // or modifying the active snapshot. Global collisions still fail closed.
+    pub(super) fn supports_route(
+        id: &str,
+        mut cfg: Arc<Config>,
+        templates: Protocols,
+        shared: Option<String>,
+        adapter: Option<Adapter>,
+    ) -> bool {
+        let mut candidate = Self::default();
+        candidate.register(id, templates);
+        if candidate.insert(id, &mut cfg, shared, |_| Ok(())).is_err() {
+            return false;
+        }
+        if let Some(a) = adapter {
+            candidate.adapters.insert(id.to_string(), a);
+        }
+        candidate.extension(id, &cfg, &BASE)
+    }
+    pub fn check_update(&self, changes: &BTreeSet<String>, withdrawn: &BTreeSet<String>) -> bool {
+        self.admit(&BASE, changes, withdrawn)
+    }
+    fn admit(&self, base: &Self, changes: &BTreeSet<String>, withdrawn: &BTreeSet<String>) -> bool {
+        let revised = |id: &String| {
+            changes.contains(id)
+                && self
+                    .configs
+                    .load(id)
+                    .is_some_and(|c| self.extension(id, &c, base))
+        };
         self.bluetooth_routes_preserved(base) && self.adapters
             .keys()
-            .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id))
+            .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id) || revised(id))
             // An additional exact receiver may join a group, but cannot
             // change the grouping of any previously shipped product.
-            && base.shared.iter().all(|(id, group)| self.shared.get(id) == Some(group))
+            && base.shared.iter().all(|(id, group)| withdrawn.contains(id) || self.shared.get(id) == Some(group))
             && self.shared.iter().all(|(id, name)| {
                 base.shared.contains_key(id)
                     || (!base.configs.contains_key(id)
                         && self.adapters.get(id).and_then(|a| a.shared.as_ref()) == Some(name))
             })
             && base.adapters.iter().all(|(id, a)| {
-                self.adapters.get(id).is_some_and(|v| {
+                withdrawn.contains(id) || revised(id) || self.adapters.get(id).is_some_and(|v| {
                     v.adapter == a.adapter
                         && v.pair == a.pair
                         && v.poll == a.poll
@@ -577,7 +607,7 @@ impl Snapshot {
                         // not validate a replacement as a brand new route.
                         || !base.configs.contains_key(k) && self.extension(k, &c, base),
                         |b| {
-                            c.compatible(&b)
+                            revised(k) || c.compatible(&b)
                                 && c.reports.iter().all(|t| {
                                     self.wire(k, t)
                                         .zip(base.wire(k, t))
@@ -591,6 +621,12 @@ impl Snapshot {
 pub(super) static BASE: LazyLock<Arc<Snapshot>> =
     LazyLock::new(super::custom::catalog::base_snapshot);
 static ACTIVE: LazyLock<RwLock<Arc<Snapshot>>> = LazyLock::new(|| RwLock::new(BASE.clone()));
+pub(super) fn install_update(s: Arc<Snapshot>, changed: &BTreeSet<String>) {
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = s;
+    if !changed.is_empty() {
+        super::events::invalidate_rules(changed);
+    }
+}
 pub(super) fn install(s: Arc<Snapshot>) {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = s;
     super::events::invalidate();

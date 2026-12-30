@@ -139,7 +139,7 @@ impl Manifest {
     fn verify(&self, bytes: &[u8]) -> Result<Verified, String> {
         self.check_digest(bytes)?;
         let result = document(bytes)?;
-        if result.version != self.version || result.count != self.count {
+        if result.version != self.version || result.snapshot.signed_count() != self.count {
             return Err("设备库内容与已签名清单不匹配。".into());
         }
         Ok(result)
@@ -677,6 +677,65 @@ mod tests {
         assert!(m.ensure_current(Some(&floor), 7).is_ok());
     }
 
+    #[test]
+    fn mixed_generation_is_verified_before_projection_and_resolved_again_offline() {
+        use serde_json::{Value, json};
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+        let v = doc["version"].as_u64().unwrap() as u32 + 1;
+        doc["version"] = json!(v);
+        let mut rows = doc
+            .as_object_mut()
+            .unwrap()
+            .remove("rules")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        let mut new = rows
+            .iter()
+            .find(|r| r["id"] == "1038:230A")
+            .unwrap()
+            .clone();
+        new["id"] = json!("F92C:1234");
+        new["compat"] = json!({"revision":1,"requires":{"hid.input":1}});
+        rows.push(new.clone());
+        new["id"] = json!("F92C:5678");
+        new["compat"] = json!({"revision":1,"requires":{"future.transport":1}});
+        new["config"]["futureTransport"] = json!(true);
+        rows.push(new);
+        rows.sort_by_cached_key(|r| {
+            crate::library_files::rule_filename(r["product"].as_str().or(r["id"].as_str()).unwrap())
+                .unwrap()
+        });
+        let mut head = doc.to_string();
+        head.pop();
+        let bytes = format!(
+            "{head},\"rules\":{}}}\n",
+            serde_json::to_string(&rows).unwrap()
+        )
+        .into_bytes();
+        let (key, proof) = fixture(v, &bytes);
+        let (m, _) = unpack(&proof, &key).unwrap();
+        let projected = m.verify(&bytes).unwrap();
+        assert_eq!(projected.count + 1, m.count);
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-projection-{}",
+            getrandom::u64().unwrap()
+        ));
+        Cache::default().store(&dir, &m, &proof, &bytes).unwrap();
+        let cache = Cache::read(&dir, &key).unwrap();
+        let read = cache.document(&dir).unwrap();
+        assert_eq!(read, bytes);
+        assert_eq!(m.verify(&read).unwrap().count, projected.count);
+        let mut damaged = read;
+        damaged[10] ^= 1;
+        assert!(m.verify(&damaged).is_err());
+        assert!(m.ensure_current(None, v + 1).is_err());
+        let skipped = m.folder(&dir).join("rules/F92C-5678.json");
+        std::fs::write(skipped, b"{}").unwrap();
+        assert!(cache.document(&dir).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn large_signed_catalog_round_trips_without_a_rule_count_ceiling() {
         let mut doc: serde_json::Value = serde_json::from_slice(&TEST_DOC).unwrap();

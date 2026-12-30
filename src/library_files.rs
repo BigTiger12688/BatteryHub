@@ -87,6 +87,25 @@ fn read_from(
     verified_part(primary, name, hash)
         .or_else(|e| verified_part(&recovery(), name, hash).map_err(|_| e))
 }
+pub(crate) fn behavior() -> &'static std::collections::BTreeMap<String, String> {
+    static MAP: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_slice(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/library.behavior"
+            )))
+            .expect("build index")
+        });
+    &MAP
+}
+pub(crate) fn original(id: &str) -> Result<Option<String>, String> {
+    let path = format!("rules/{}", rule_filename(id)?);
+    PARTS
+        .binary_search_by_key(&path.as_str(), |p| p.0)
+        .ok()
+        .map(|i| part(i).map_err(|e| e.to_string()))
+        .transpose()
+}
 pub(crate) fn part(offset: usize) -> io::Result<String> {
     read_from(&root()?, offset, || recovery_root().join(HASH))
 }

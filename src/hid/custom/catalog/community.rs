@@ -385,7 +385,7 @@ pub(in crate::hid::custom) fn refresh_target(id: &str) -> Result<()> {
 pub(in crate::hid::custom) fn preview(id: &str, input: &Value, version: u64) -> Result<Value> {
     let owned = personal()?.contains(&models::pair(id).ok_or(INVALID)?);
     let value = preview_route(id, input, version, owned)?;
-    if version != native::revision() {
+    if version != native::editor_revision() {
         return Err(STALE.into());
     }
     Ok(value)
@@ -435,7 +435,7 @@ pub(in crate::hid::custom) fn change(action: &str, id: &str, data: &Value) -> Re
     with_state(|state| {
         locked(|lib| {
             let _commit = native::COMMIT.lock().map_err(|_| STALE)?;
-            if version != native::revision() {
+            if version != native::editor_revision() {
                 return Err(STALE.into());
             }
             let _writer = writer()?;

@@ -34,8 +34,8 @@ pub(crate) mod sequence;
 mod support_trial;
 mod transaction;
 pub(crate) use catalog::community::refresh_local;
-pub use catalog::validate_library;
 pub(crate) use catalog::{Prepared, activate_library, prepare_index};
+pub use catalog::{library_report, validate_library};
 use layout::{Battery, Connection, Flag};
 use transaction::{ExtraReport, Query};
 
@@ -1874,6 +1874,14 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
         "lab" => lab::run(data),
         "libraryInfo" => catalog::info(),
+        "libraryCompatibility" => catalog::compatibility(&data),
+        "ruleRequirements" => Ok(catalog::requirements(&data)),
+        "rulePrevious" => {
+            let id = data["rule"].as_str().ok_or("请选择设备库规则")?;
+            let rev = native::editor_revision();
+            let raw = catalog::previous(id)?;
+            native::command("rulePreview", &json!({"rule":id,"revision":rev,"json":raw}))
+        }
         "ruleIndex" | "rulePreview" | "ruleInstall" | "ruleUseLibrary" | "ruleEdit"
         | "ruleRestore" | "ruleDelete" | "ruleReset" | "ruleFile" => native::command(action, &data),
         "official" => catalog::list(),

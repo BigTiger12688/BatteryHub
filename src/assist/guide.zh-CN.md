@@ -60,3 +60,5 @@ Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule �
 用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}} 生成导入文件，未指定的字段保留原值。只导入返回的 json，不分享个人诊断记录。完整个人配置在根级写 powerPolicy，必须有 mode 和 idleIntervalSec（3–120 秒）。normal 保持常规空闲间隔，fixed 设定最小间隔，adaptive 可依据独立、稳定的上报延长间隔。设备原有更长间隔仍有效。
 
 后台 HID 和蓝牙查询的 interaction 默认 normal。gentle 仅适用于 HID，在持续输入时短暂推迟非必要查询，最多 maxDeferralMs 毫秒（100–3000，默认 1200）。passive 暂停主动查询并保留被动上报和仍有效的通知会话，须提醒仅响应查询的设备可能停止更新。本机设备设置可额外推迟或暂停，无法解除规则暂停。连续失败时，最多额外等待 backoffSec 秒（0–120，默认 15，0 关闭）。手动读取和紧急检查跳过该退避。与 Windows 会话的 retry 分开设置。
+
+使用 deviceLibrary 和 task=local:system 离线检查兼容性。省略 rule 查看引擎能力和暂缓的更新。指定规则编号可获取生效文件和修订号。带上同一编号和 file 对象可预览修改，传 previous=true 可查看上一份可单独恢复的兼容配置。先检查 issues 中的 missing 和 kept。预览不读取硬件、不保存规则，不能把预览通过当成实机已读到电量。
