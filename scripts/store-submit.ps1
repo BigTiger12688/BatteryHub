@@ -209,7 +209,26 @@ if ($CheckOnly) {
         $projection = Get-StoreSnapshot $live
         Save-StoreSnapshot $projection $published baseline (Get-CurrentVersion $live)
         Write-Host "Published listings: $($projection.listings.Count); trailers: $($projection.trailers.Count)"
-        if (!$product.pendingApplicationSubmission) { Assert-StoreBaseline $projection }
+        Assert-StoreBaseline $projection
+        if ($product.pendingApplicationSubmission) {
+            $pending = $product.pendingApplicationSubmission.id
+            if ($pending -notmatch '^[0-9]+$') { throw 'Invalid pending submission ID' }
+            $review = Invoke-StoreApi GET "/submissions/$pending"
+            if ($review.id -ne $pending) { throw 'Unexpected pending submission' }
+            Test-StoreStatus $review
+            Write-Host "Pending submission $pending, status $($review.status)"
+            foreach ($entry in $review.applicationPackages) {
+                if ($entry.fileName -match '^BatteryHub-[0-9.]+-x64\.msix$') {
+                    Write-Host "Package $($entry.fileName) $($entry.fileStatus)"
+                }
+            }
+            $snapshot = Get-StoreSnapshot $review
+            foreach ($p in @($projection.pricing, $snapshot.pricing)) {
+                Write-Host "Pricing tier $($p.priceId), advanced $($p.isAdvancedPricingModel), markets $($p.marketSpecificPricings.Count)"
+            }
+            $diff = @(Compare-StoreFields $projection $snapshot | Where-Object { $_ -notmatch '^store\.listings\.[\w-]+\.baseListing\.releaseNotes$' })
+            Write-Host "Non-note differences ($($diff.Count)): $(($diff | Select-Object -First 10) -join ', ')"
+        }
     }
     return
 }
