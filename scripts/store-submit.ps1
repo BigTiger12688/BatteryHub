@@ -3,6 +3,7 @@
 param(
     [switch]$Widget,
     [Parameter(Mandatory,ParameterSetName='Publish')][string]$Package,
+    [Parameter(ParameterSetName='Publish')][ValidatePattern('^[0-9]+$')][string]$ResumeDraft,
     [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly,
     [Parameter(Mandatory,ParameterSetName='Audit')][switch]$VerifyOnly
 )
@@ -233,7 +234,11 @@ if ($CheckOnly) {
     return
 }
 if (!$published) { throw 'Publish the first submission in Partner Center before updating' }
-if ($product.pendingApplicationSubmission) { throw 'Pending Store submission exists. No changes made.' }
+if ($ResumeDraft) {
+    if ($Widget -or $product.pendingApplicationSubmission.id -cne $ResumeDraft -or $ResumeDraft -eq $published) {
+        throw 'Unexpected pending Store submission. No changes made.'
+    }
+} elseif ($product.pendingApplicationSubmission) { throw 'Pending Store submission exists. No changes made.' }
 if ($published -notmatch '^\d+$') { throw 'Invalid published submission ID' }
 $live = Invoke-StoreApi GET "/submissions/$published"
 if ($live.id -ne $published) { throw 'Unexpected published submission' }
@@ -258,11 +263,18 @@ try {
     try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($payload, $Package, $name)
     } finally { $payload.Dispose() }
-    $draft = Invoke-StoreApi POST '/submissions'
-    if ($draft.id -notmatch '^\d+$' -or $draft.id -eq $published -or (Get-CurrentVersion $draft) -ne $current) {
-        throw 'Unexpected draft. Inspect Partner Center.'
+    if ($ResumeDraft) {
+        $draft = Invoke-StoreApi GET "/submissions/$ResumeDraft"
+        if ($draft.id -cne $ResumeDraft -or $draft.status -cne 'PendingCommit' -or $draft.statusDetails.errors) {
+            throw 'Unexpected draft state. No changes made.'
+        }
+    } else {
+        $draft = Invoke-StoreApi POST '/submissions'
+        if ($draft.id -notmatch '^\d+$' -or $draft.id -eq $published -or (Get-CurrentVersion $draft) -ne $current) {
+            throw 'Unexpected draft. Inspect Partner Center.'
+        }
+        Assert-StoreMatch $baseline $draft 'cloned draft'
     }
-    Assert-StoreMatch $baseline $draft 'cloned draft'
     if ($draft.notesForCertification -cne $live.notesForCertification) { throw 'Changed certification notes' }
     $expected = Get-StoreSnapshot $live
     if ($Widget) {
@@ -274,7 +286,9 @@ try {
             $note = $notes[$language.ToLowerInvariant()]
             if ([string]::IsNullOrWhiteSpace($note)) { throw "Missing notes for $language" }
             $expected.listings[$language].baseListing.releaseNotes = $note
-            $draft.listings.$language.baseListing | Add-Member -Force -NotePropertyName releaseNotes -NotePropertyValue $note
+            if (!$ResumeDraft) {
+                $draft.listings.$language.baseListing | Add-Member -Force -NotePropertyName releaseNotes -NotePropertyValue $note
+            }
         }
     }
     $path = "/submissions/$($draft.id)"
@@ -283,15 +297,22 @@ try {
         throw 'Unexpected upload destination'
     }
     $oldFile = $live.applicationPackages[0].fileName
-    $draft.applicationPackages[0].fileStatus = 'PendingDelete'
-    $draft.applicationPackages = @($draft.applicationPackages) + @(@{fileName=$name;fileStatus='PendingUpload'})
-    Assert-StorePackages $draft $oldFile $name
-    Assert-StoreMatch $expected $draft 'outgoing draft'
-    $null = Invoke-StoreApi PUT $path $draft
-    try {
-        $null = Invoke-RestMethod -Method Put -Uri $upload -Headers @{'x-ms-blob-type'='BlockBlob'} -InFile $zip -ContentType 'application/zip' -MaximumRedirection 0
-    } catch { throw 'MSIX upload failed. Inspect the uncommitted draft.' }
+    if ($ResumeDraft) {
+        Assert-StorePackages $draft $oldFile $name
+        Assert-StoreMatch $expected $draft 'saved draft'
+        Assert-UploadedPackage $upload $Package
+    } else {
+        $draft.applicationPackages[0].fileStatus = 'PendingDelete'
+        $draft.applicationPackages = @($draft.applicationPackages) + @(@{fileName=$name;fileStatus='PendingUpload'})
+        Assert-StorePackages $draft $oldFile $name
+        Assert-StoreMatch $expected $draft 'outgoing draft'
+        $null = Invoke-StoreApi PUT $path $draft
+        try {
+            $null = Invoke-RestMethod -Method Put -Uri $upload -Headers @{'x-ms-blob-type'='BlockBlob'} -InFile $zip -ContentType 'application/zip' -MaximumRedirection 0
+        } catch { throw 'MSIX upload failed. Inspect the uncommitted draft.' }
+    }
     $saved = Invoke-StoreApi GET $path
+    if ($ResumeDraft -and $saved.status -cne 'PendingCommit') { throw 'Draft state changed before commit' }
     if ($saved.id -ne $draft.id -or $saved.statusDetails.errors -or
         $saved.notesForCertification -cne $live.notesForCertification) { throw 'Invalid Store draft readback' }
     Assert-StoreMatch $expected $saved 'saved draft'

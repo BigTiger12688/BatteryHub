@@ -37,7 +37,7 @@ try {
     $catalog.de.baseListing.title=''
     $catalog.'zh-cn'.baseListing.title='Localized title'
     $model = @{listings=$catalog;trailers=@(@{videoFileId='video';trailerAssets=$media})
-        targetPublishMode='Immediate';visibility='Public';pricing=@{priceId='Free';marketSpecificPricings=@{US=@{priceId='Free'}}}
+        targetPublishMode='Immediate';visibility='Public';pricing=@{priceId='Free';isAdvancedPricingModel=$true;marketSpecificPricings=@{US=@{priceId='Free'}}}
         notesForCertification='private';fileUploadUrl='https://test.blob.core.windows.net/fake?sig=private'} | ConvertTo-Json -Depth 50
     $store = @{}
     function Start-Sleep($Seconds) { $delays.Add($Seconds) }
@@ -76,7 +76,7 @@ try {
     $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'test-only'
     $file = Get-Item -LiteralPath $Package
     $expectedName = $file.Name
-    function Invoke-RestMethod($Method,$Uri,$Body,$Headers,$InFile,$ContentType,$MaximumRedirection) {
+    function Invoke-RestMethod($Method,$Uri,$Body,$Headers,$InFile,$ContentType,$MaximumRedirection,$OutFile) {
         $calls.Add("$Method $([uri]::new($Uri).AbsolutePath)")
         if ($MaximumRedirection -ne 0) { throw 'Unexpected redirect policy' }
         if ($Uri -like 'https://test.actions.githubusercontent.com/*') {
@@ -99,6 +99,17 @@ try {
         }
         if ($Uri -like 'https://test.blob.core.windows.net/*') {
             if ($Headers.Authorization) { throw 'Token sent to blob storage' }
+            if ($Method -eq 'Get' -and $case -like 'resume*') {
+                $copy = [IO.Compression.ZipArchive]::new([IO.File]::Create($OutFile),'Create')
+                try {
+                    $entry = $copy.CreateEntry($expectedName).Open()
+                    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+                    if ($case -eq 'resumeWrongHash') { $bytes[0] = $bytes[0] -bxor 1 }
+                    $entry.Write($bytes,0,$bytes.Length)
+                    $entry.Dispose()
+                } finally { $copy.Dispose() }
+                return
+            }
             $content = [IO.Compression.ZipFile]::OpenRead($InFile)
             try {
                 if ($content.Entries.Count -ne 1 -or $content.GetEntry($expectedName).Length -ne $file.Length) {
@@ -116,11 +127,13 @@ try {
             if ($case -eq 'check') { return @{id='9NZNK4HHV1Z3';pendingApplicationSubmission=@{id='234'}} }
             if ($case -eq 'wrongProduct') { return @{id='unexpected'} }
             if ($case -eq 'first') { return @{id='9NZNK4HHV1Z3'} }
+            if ($case -like 'resume*') { return @{id='9NZNK4HHV1Z3';lastPublishedApplicationSubmission=@{id='123'};pendingApplicationSubmission=@{id='234'}} }
             return @{id='9NZNK4HHV1Z3';lastPublishedApplicationSubmission=@{id='123'};pendingApplicationSubmission=($case -eq 'pending')}
         }
         if ($Uri -like '*/submissions/123' -or $Uri -like '*/submissions') {
             $prior = if ($case -eq 'already') { $expectedName.Split('-')[1] } else { '0.9.9.0' }
             $item = $model | ConvertFrom-Json
+            if ($case -eq 'paid') { $item.pricing.priceId='Tier1012' }
             $item | Add-Member -NotePropertyName id -NotePropertyValue $(if($Method -eq 'POST'){'234'}else{'123'})
             $item | Add-Member -NotePropertyName applicationPackages -NotePropertyValue @(@{fileName='old.msix';architecture='X64';version=$prior;fileStatus='Uploaded'})
             if ($Method -eq 'POST' -and $case -eq 'clone') { $item.listings.PSObject.Properties.Remove('id') }
@@ -147,7 +160,14 @@ try {
         }
         if ($Method -eq 'GET' -and $Uri -like '*/submissions/234') {
             $draftData=$store.draft | ConvertFrom-Json
+            if ($case -like 'resume*') {
+                $draftData | Add-Member -Force -NotePropertyName status -NotePropertyValue 'PendingCommit'
+                if ($case -eq 'resumeBusy') { $draftData.status='Certification' }
+                if ($case -eq 'resumeEdit') { $draftData.listings.de.baseListing.releaseNotes='other' }
+            }
+            $draftData.pricing.isAdvancedPricingModel=$false
             switch ($case) {
+                'invalidFlag' { $draftData.pricing.isAdvancedPricingModel='false' }
                 'lostTitle' { $draftData.listings.'zh-cn'.baseListing.title=$null }
                 'image' { $draftData.listings.de.baseListing.images[2].id='other' }
                 'subtitle' { $draftData.trailers[0].trailerAssets.fr.closedCaption=$null }
@@ -199,18 +219,30 @@ try {
     }
     $delays.Clear()
     foreach ($case in 'missingDefault','badDefault','blankTitle','lostTitle','writeFailure','first','pending','already','baseline','archive','clone','image','subtitle','price','mode',
-        'package','keywords','preview','video','caption','notes','upload','update') {
+        'package','keywords','preview','video','caption','notes','upload','paid','invalidFlag','update') {
         $calls = [Collections.Generic.List[string]]::new()
         $errorText = ''
         try { & "$PSScriptRoot/store-submit.ps1" -Package $file.FullName } catch { $errorText = $_.Exception.Message }
         $pattern = @{missingDefault='en-us.title';badDefault='title';blankTitle='ja.title';lostTitle='zh-cn.baseListing.title';writeFailure='Partner Center POST'
             first='Publish the first';pending='Pending Store';already='^$';upload='upload failed';update='^$'
             baseline='listings.ja';archive='archive readback';clone='listings.id';image='images';subtitle='closedCaption';price='priceId'
-            keywords='keywords';preview='imageList';video='videoFileId';caption='description'
+            keywords='keywords';preview='imageList';video='videoFileId';caption='description';paid='isAdvancedPricingModel';invalidFlag='isAdvancedPricingModel'
             mode='targetPublishMode';package='package changes';notes='releaseNotes'}[$case]
         if ($errorText -notmatch $pattern -or
             [bool]($calls -match '/commit$') -ne ($case -eq 'update') -or
             [bool]($calls -match '/submissions$') -ne ($case -notin 'missingDefault','badDefault','blankTitle','first','pending','already','baseline','archive')) {
+            throw "Unexpected $case outcome $errorText ($calls)"
+        }
+        Write-Host "PASS $case"
+    }
+    foreach ($case in 'resumeWrongId','resumeBusy','resumeEdit','resumeWrongHash','resume') {
+        $calls.Clear()
+        $errorText = ''
+        $draftId = if ($case -eq 'resumeWrongId') { '235' } else { '234' }
+        try { & "$PSScriptRoot/store-submit.ps1" -Package $file.FullName -ResumeDraft $draftId } catch { $errorText=$_.Exception.Message }
+        $pattern = @{resumeWrongId='Unexpected pending';resumeBusy='draft state';resumeEdit='releaseNotes';resumeWrongHash='digest mismatch';resume='^$'}[$case]
+        if ($errorText -notmatch $pattern -or ($calls -match '^(PUT |POST /v1.0/.*/submissions$)') -or
+            [bool]($calls -match '/commit$') -ne ($case -eq 'resume')) {
             throw "Unexpected $case outcome $errorText ($calls)"
         }
         Write-Host "PASS $case"

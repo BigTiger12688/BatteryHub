@@ -79,8 +79,14 @@ function Invoke-StoreAudit {
             }
             $published = Invoke-StoreApi GET $path
             $actual = Get-StoreSnapshot $published
-            if ($published.id -ne $ticket.id -or (Get-CurrentVersion $published) -ne [version]$ticket.version -or
-                (Get-StoreDigest $actual) -cne $ticket.digest) {
+            $matchesTicket = (Get-StoreDigest $actual) -ceq $ticket.digest
+            if (!$matchesTicket -and (Test-FreePricingFlag $actual)) {
+                # Check the only other boolean value against the original digest.
+                $alternate = Get-StoreSnapshot $published
+                $alternate.pricing.isAdvancedPricingModel = !$actual.pricing.isAdvancedPricingModel
+                $matchesTicket = (Get-StoreDigest $alternate) -ceq $ticket.digest
+            }
+            if ($published.id -ne $ticket.id -or (Get-CurrentVersion $published) -ne [version]$ticket.version -or !$matchesTicket) {
                 Save-StoreSnapshot $actual $ticket.id mismatch $ticket.version
                 throw "Published Store metadata or package differs for $($ticket.version)"
             }

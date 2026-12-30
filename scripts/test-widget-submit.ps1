@@ -81,7 +81,7 @@ try {
                 id = $(if ($Method -eq 'POST') {'13'} else {'12'})
                 fileUploadUrl='https://mock.blob.core.windows.net/upload'
                 applicationPackages=@(@{fileName='old.msixupload';architecture='x64';version=$revision;fileStatus='Uploaded'})
-                pricing=@{priceId='Free'};visibility='Public';targetPublishMode='Immediate'
+                pricing=@{priceId='Free';isAdvancedPricingModel=$true};visibility='Public';targetPublishMode='Immediate'
                 listings=New-WidgetListings
             } | ConvertTo-Json -Depth 20 | ConvertFrom-Json)
         }
@@ -90,7 +90,7 @@ try {
                 return (@{
                     id='13';status=$status;targetPublishMode=$(if ($case -eq 'readImmediate') {'Immediate'} else {'Manual'})
                     notesForCertification='private-notes';statusDetails=@{certificationReports=@('private-report')}
-                    pricing=@{priceId='Free'};visibility='Public';listings=New-WidgetListings
+                    pricing=@{priceId='Free';isAdvancedPricingModel=$true};visibility='Public';listings=New-WidgetListings
                 } | ConvertTo-Json -Depth 20 | ConvertFrom-Json)
             }
             if ($Method -eq 'PUT') {
@@ -98,6 +98,7 @@ try {
                 return
             }
             if ($case -eq 'lostHold') { $testState.saved.targetPublishMode = 'Immediate' }
+            $testState.saved.pricing.isAdvancedPricingModel=$false
             if ($case -eq 'changed') { $testState.saved.listings.'en-us'.baseListing.title = 'changed' }
             if ($case -eq 'lostShot') { $testState.saved.listings.ar.baseListing.images = @() }
             return $testState.saved

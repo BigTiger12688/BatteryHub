@@ -166,12 +166,47 @@ function Compare-StoreFields($Before,$After,[string]$Path='store') {
     } elseif (![object]::Equals($Before,$After)) { $Path }
 }
 
+# Partner Center can recompute this account capability after a PUT. It is
+# unrelated to the actual Free tier. Keep raw snapshots and all price fields.
+function Test-FreePricingFlag($Snapshot) {
+    return ($Snapshot.pricing.priceId -ceq 'Free' -and $Snapshot.pricing.isAdvancedPricingModel -is [bool])
+}
+
 function Assert-StoreMatch($Expected,$Submission,[string]$Stage) {
     $actual = Get-StoreSnapshot $Submission
     $diff = @(Compare-StoreFields $Expected $actual)
+    if ($Stage -eq 'saved draft' -and $diff.Count -eq 1 -and $diff[0] -ceq 'store.pricing.isAdvancedPricingModel' -and
+        (Test-FreePricingFlag $Expected) -and (Test-FreePricingFlag $actual)) {
+        Write-Host 'Store recomputed the account tier flag. Free price and all other fields match.'
+        return
+    }
     if ($diff.Count) {
         throw "Unexpected Store changes at $Stage ($($diff.Count)): $(($diff | Select-Object -First 30) -join ', ')"
     }
+}
+
+function Assert-UploadedPackage([uri]$Upload,[string]$Package) {
+    $local = Get-Item -LiteralPath $Package
+    $copy = [IO.Path]::GetTempFileName()
+    try {
+        try {
+            $null = Invoke-RestMethod -Method Get -Uri $Upload -OutFile $copy -MaximumRedirection 0
+        } catch { throw 'Cannot read the draft upload. No submission committed.' }
+        $payload = [IO.Compression.ZipFile]::OpenRead($copy)
+        try {
+            $entry = $payload.GetEntry($local.Name)
+            if ($payload.Entries.Count -ne 1 -or !$entry -or $entry.Length -ne $local.Length) {
+                throw 'Unexpected draft upload contents'
+            }
+            $stream = $entry.Open()
+            try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            finally { $stream.Dispose() }
+            if ($hash -cne (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash) {
+                throw 'Draft package digest mismatch'
+            }
+            Write-Host 'Verified uploaded package against the original Actions artifact.'
+        } finally { $payload.Dispose() }
+    } finally { Remove-Item -LiteralPath $copy -Force }
 }
 
 function Assert-StorePackages($Submission,$Old,$New) {

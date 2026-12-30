@@ -19,6 +19,10 @@ on:
         description: Submit an update after the first Store release has been published
         type: boolean
         default: false
+      resume:
+        description: Optional pending draft ID and original failed main run ID separated by a slash (requires submit)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -88,7 +92,7 @@ jobs:
   package:
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_dispatch' && !inputs.check_only) ||
+      ((github.event_name == 'workflow_dispatch' && !inputs.check_only && !inputs.resume) ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'release' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -154,10 +158,15 @@ jobs:
   publish:
     permissions:
       contents: read
+      actions: read
       id-token: write
     needs: package
     # The first submission must be certified through Partner Center.
-    if: needs.package.outputs.built == 'yes' && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)
+    if: >-
+      !cancelled() && github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
+      ((needs.package.result == 'success' && needs.package.outputs.built == 'yes' &&
+        ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)) ||
+       (github.event_name == 'workflow_dispatch' && inputs.resume && inputs.submit && !inputs.check_only && needs.package.result == 'skipped'))
     runs-on: windows-2025
     timeout-minutes: 25
     environment:
@@ -168,10 +177,31 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: scripts
+      - name: Verify the source of a manually resumed draft
+        if: inputs.resume != ''
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+        run: |
+          if ($env:RESUME -cnotmatch '^([0-9]+)/([0-9]+)$') { throw 'Expected draft ID/run ID' }
+          $draft = $Matches[1]
+          $runId = $Matches[2]
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $run.path -cne '.github/workflows/store.yml' -or $run.head_branch -cne 'main' -or
+              $run.conclusion -ne 'failure' -or $run.event -notin 'workflow_dispatch','workflow_run') {
+            throw 'Expected a failed Store run from this repository on main'
+          }
+          "draft=$draft" >> $env:GITHUB_OUTPUT
+          "run=$runId" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: BatteryHub-Store
           path: package
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run || github.run_id }}
       - name: Submit the MSIX to the existing BatteryHub listing
         shell: pwsh
         env:
@@ -182,4 +212,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
-        run: ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName
+          DRAFT_ID: ${{ steps.source.outputs.draft }}
+        run: |
+          $params = @{}
+          if ($env:DRAFT_ID) { $params.ResumeDraft = $env:DRAFT_ID }
+          ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName @params
