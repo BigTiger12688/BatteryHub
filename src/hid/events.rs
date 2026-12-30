@@ -456,7 +456,7 @@ pub(super) struct Pending {
 }
 impl Pending {
     pub(super) fn finish(self) -> Option<Device> {
-        receive(&self.listener, self.opened, self.wait, 35, None)
+        receive(&self.listener, self.opened, self.wait, 35, None, || None)
     }
 }
 pub(super) fn listen(
@@ -479,24 +479,29 @@ pub(super) fn sample(
     first_ms: u64,
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
-    configured(api, c, first_ms, None, 35, None, decode)
+    listen(api, c, first_ms, decode)?.finish()
+}
+pub(super) struct ListenerOptions {
+    pub first_ms: u64,
+    pub initial: Option<u8>,
+    pub ttl: u64,
+    pub peer: Option<bool>,
 }
 pub(super) fn configured(
     api: &HidApi,
     c: &DeviceInfo,
-    first_ms: u64,
-    initial: Option<u8>,
-    ttl: u64,
-    peer: Option<bool>,
+    options: ListenerOptions,
+    silent: impl FnOnce() -> Option<Device>,
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
-    let w = start(api, c, initial, None, decode)?;
+    let w = start(api, c, options.initial, None, decode)?;
     receive(
         &w,
         Instant::now(),
-        Duration::from_millis(first_ms),
-        ttl,
-        peer,
+        Duration::from_millis(options.first_ms),
+        options.ttl,
+        options.peer,
+        silent,
     )
 }
 
@@ -506,6 +511,7 @@ fn receive(
     wait: Duration,
     ttl: u64,
     peer: Option<bool>,
+    silent: impl FnOnce() -> Option<Device>,
 ) -> Option<Device> {
     let mut sample = w.sample.lock().ok()?;
     sample.ttl = ttl;
@@ -528,7 +534,9 @@ fn receive(
     if !w.running() || !super::traffic::inventory_live() {
         return None;
     }
-    sample.full(peer)
+    // Only a live listener can establish receiver presence. Never store the
+    // placeholder as a frame or let it consume the next real notification.
+    sample.full(peer).or_else(silent)
 }
 
 pub(super) fn sync_receivers(api: &HidApi) {
@@ -636,6 +644,12 @@ mod tests {
         let poll = listener.clone();
         thread::spawn(move || {
             super::super::traffic::inventory(Instant::now(), Duration::ZERO);
+            assert!(
+                receive(&poll, Instant::now(), Duration::ZERO, 35, None, || {
+                    panic!("expired inventory must not claim a receiver")
+                })
+                .is_none()
+            );
             let collect = || {
                 Pending {
                     listener: poll.clone(),
@@ -681,6 +695,36 @@ mod tests {
         assert!(listener.sample.lock().unwrap().push(sample_row(71)));
         listener.stop.store(true, Ordering::Release);
         assert!(expired().finish().is_none());
+    }
+
+    #[test]
+    fn only_live_silent_receivers_get_placeholders_and_late_reports_win() {
+        let w = Listener {
+            attachment: super::super::discovery::Attachment::capture((0xeaab, 0xda02)),
+            ..Default::default()
+        };
+        let read = || {
+            receive(&w, Instant::now(), Duration::ZERO, 35, None, || {
+                Some(Device {
+                    connected: false,
+                    radio_silent: true,
+                    ..sample_row(-1)
+                })
+            })
+        };
+        assert!(read().unwrap().radio_silent);
+        let mut reports = w.sample.lock().unwrap();
+        assert!(reports.frame.is_none() && !reports.pending);
+        assert!(reports.push(sample_row(74)));
+        drop(reports);
+        assert_eq!(read().unwrap().percent, 74);
+        assert!(read().unwrap().replayed);
+        w.sample.lock().unwrap().frame.as_mut().unwrap().received -= Duration::from_secs(36);
+        assert!(read().unwrap().radio_silent);
+        assert!(w.sample.lock().unwrap().push(sample_row(74)));
+        assert!(!read().unwrap().replayed);
+        w.stop.store(true, Ordering::Release);
+        assert!(read().is_none());
     }
 
     #[test]

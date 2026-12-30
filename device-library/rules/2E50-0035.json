@@ -18,7 +18,7 @@
         ],
         "fixedSteps": true,
         "listen": true,
-        "initialInput": 39,
+        "waitForSignal": true,
         "listenMs": 1500,
         "steps": [
           {

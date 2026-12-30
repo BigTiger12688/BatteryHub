@@ -39,6 +39,21 @@ test('protocol features are derived from the actual rule',()=>{
   assert(requirements(base.rules.find(r=>r.id==='24AE:144A'))['hid.notification'])
 })
 
+test('a silent receiver keeps the older input-only profile for earlier engines',()=>{
+  const current=base.rules.find(r=>r.id==='2E50:0035')
+  const old=structuredClone(current)
+  const flow=old.config.flows[0]
+  delete flow.waitForSignal
+  flow.initialInput=0x27
+  flow.listenMs=1500
+  const [change]=revise({version:10,rules:[old]},{version:11,rules:[current]})
+  assert.equal(change.compat.requires['hid.waitForSignal'],1)
+  assert.equal(change.compat.requires['hid.input'],1)
+  assert.equal(change.compat.requires['hid.output'],undefined)
+  assert.deepEqual(change.compat.previous,[old])
+  assert.equal(requirements(old)['hid.waitForSignal'],undefined)
+})
+
 test('legacy aliases migrate once, without modifying released sources',()=>{
   const old={version:10,rules:[{id:'1D57:FA60',name:'Shared'}]}
   const candidate={...old,version:11}

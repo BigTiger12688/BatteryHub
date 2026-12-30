@@ -6,6 +6,7 @@ use serde_json::value::RawValue;
 
 pub(super) const CAPABILITIES: &[&str] = &[
     "hid.input",
+    "hid.waitForSignal",
     "hid.output",
     "hid.feature",
     "hid.notification",
@@ -152,6 +153,9 @@ pub(super) fn requirements(v: &Value) -> BTreeSet<String> {
     }
     for f in cfg["flows"].as_array().into_iter().flatten() {
         add("protocol.flow");
+        if f.get("waitForSignal").is_some() {
+            add("hid.waitForSignal")
+        }
         if !f["system"].is_null() {
             add("windows.source")
         }
@@ -443,6 +447,17 @@ mod tests {
                 assert!(CAPABILITIES.contains(&cap.as_str()), "{cap}");
             }
         }
+    }
+    #[test]
+    fn waiting_for_signal_is_a_separate_receiver_capability() {
+        let mut rule = rows().into_iter().find(|v| v["id"] == "2E50:0035").unwrap();
+        assert!(requirements(&rule).contains("hid.waitForSignal"));
+        rule["config"]["flows"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("waitForSignal");
+        assert!(!requirements(&rule).contains("hid.waitForSignal"));
+        assert!(requirements(&rule).contains("hid.input"));
     }
     #[test]
     fn one_unknown_operation_does_not_discard_unrelated_changes() {

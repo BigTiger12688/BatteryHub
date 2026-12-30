@@ -26,16 +26,22 @@ fn bundled_bluetooth_readers_keep_exact_models_and_read_only_plans() {
     }
 }
 
-// Realtek bt_audio_trx PC event envelope + LE BAS notification, simulated.
-// A receiver that never forwards this event must stay silent.
+// Synthetic USB envelope. Realtek's sample reports BAS 0x010B over UART.
+// USB forwarding on this dongle has not been established.
 #[test]
 fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
     let f = route("2E50:0035");
-    // Only GET_REPORT(Input, 0x27) on opening the listener. An unsupported
-    // snapshot must still allow subsequent interrupts to be decoded.
-    assert!(f.listen && f.initial_input == Some(0x27) && f.fixed_steps);
+    // This receiver rejects GET_INPUT. Never try a firmware transfer to
+    // determine link state or block the scan waiting for an unsolicited event.
+    assert!(f.listen && f.initial_input.is_none() && f.fixed_steps);
+    assert!(f.wait_for_signal);
+    assert_eq!(f.listen_wait_ms(true), 0);
+    assert_eq!(f.listen_wait_ms(false), 1500);
+    assert_eq!(f.listen_ttl(), 360);
     assert!(f.steps.len() == 1 && f.steps[0].op == Op::Input && f.steps[0].request.is_empty());
     assert!(f.matches_layout(3, 0xff07, 0x0212, [63, 61, 63]));
+    assert!(!f.matches_layout(3, 0xb, 5, [3, 3, 0]));
+    assert!(!f.matches_layout(3, 0xc, 1, [3, 0, 0]));
     assert!(!f.matches_layout(3, 0xff0b, 0x0104, [61, 61, 61]));
     assert!(!f.matches_layout(3, 0xff07, 0x0222, [63, 61, 63]));
     assert!(!f.matches_layout(3, 0xff07, 0x0212, [63, 0, 63]));
@@ -77,6 +83,62 @@ fn mmx150_receiver_is_input_only_and_ignores_update_and_link_traffic() {
         f.simulate(&[0x3c, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
             .is_none()
     );
+}
+
+#[test]
+fn mmx150_waiting_receiver_is_not_a_connected_or_empty_battery() {
+    let f = route("2E50:0035");
+    let attach = |mut d: Device| {
+        d.usb_id = Some((0x2e50, 0x0035));
+        d
+    };
+    let waiting = attach(f.silent_receiver().unwrap());
+    assert!(!waiting.connected && !waiting.asleep && !waiting.live());
+    assert!(!waiting.charging && !waiting.full && !waiting.low_signal);
+    assert_eq!(waiting.percent, -1);
+    let mut monitor = crate::monitor::Monitor::default();
+    for now in [1000, 1060] {
+        assert!(monitor.accept(vec![waiting.clone()], now).is_empty());
+        let status = monitor.status();
+        let rows = status["devices"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["readingState"], "unknown");
+        assert_eq!(rows[0]["readingReason"], "radioSilent");
+        assert!(rows[0]["lastReadingAt"].is_null());
+    }
+    let active = attach(f.simulate(&[0x27, 4, 0, 11, 1, 42, 73]).unwrap().1);
+    assert_eq!(active.key, waiting.key);
+    monitor.receive_power(vec![active], 1070);
+    let status = monitor.status();
+    let rows = status["devices"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["readingState"], "current");
+    assert_eq!(rows[0]["percent"], 73);
+    monitor.accept(vec![waiting], 1431);
+    let row = &monitor.status()["devices"][0];
+    assert_eq!(row["lastReadingAt"], 1070);
+    assert_eq!(row["readingState"], "lastKnown");
+    assert_eq!(row["readingReason"], "radioSilent");
+}
+
+#[test]
+fn waiting_for_signal_requires_an_opted_in_dedicated_input_collection() {
+    let mut f = route("2E50:0035");
+    assert!(f.valid());
+    f.wait_for_signal = false;
+    assert!(f.valid() && f.silent_receiver().is_none());
+    f.wait_for_signal = true;
+    f.listen = false;
+    assert!(!f.valid());
+    f.listen = true;
+    f.bluetooth = Some(true);
+    assert!(!f.valid());
+    f.bluetooth = None;
+    f.page = Some(1);
+    assert!(!f.valid());
+    f.page = Some(0xff07);
+    f.sizes.clear();
+    assert!(!f.valid());
 }
 
 #[test]

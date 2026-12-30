@@ -29,6 +29,7 @@ export function requirements(row) {
   if (c.calibration) caps.add('battery.calibration')
   for (const f of c.flows ?? []) {
     caps.add('protocol.flow')
+    if (Object.hasOwn(f,'waitForSignal')) caps.add('hid.waitForSignal')
     if (f.system) caps.add('windows.source')
     if (f.system?.transport === 'gatt') caps.add('bluetooth.gatt')
     if (f.controllerFeed || f.system?.controllerFeed) caps.add('windows.controllerFeed')

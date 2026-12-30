@@ -37,8 +37,31 @@ pub(super) fn recheck_full(
     result
 }
 impl Flow {
+    pub(super) fn listen_wait_ms(&self, async_delivery: bool) -> u64 {
+        // One-shot scans have no event loop to deliver a later notification.
+        if self.wait_for_signal && async_delivery {
+            0
+        } else {
+            self.listen_ms.unwrap_or(self.steps[0].timeout).into()
+        }
+    }
+
+    /// A matching receiver alone cannot confirm a radio link, sleep or a level.
+    pub(super) fn silent_receiver(&self) -> Option<Device> {
+        self.wait_for_signal.then(|| Device {
+            key: self.key.clone(),
+            name: self.name.clone(),
+            kind: self.kind.clone(),
+            via: self.via.as_deref().unwrap_or(super::super::WIRELESS).into(),
+            connected: false,
+            radio_silent: true,
+            grace_sec: self.grace.unwrap_or_default(),
+            ..Device::default()
+        })
+    }
+
     pub(super) fn listen_ttl(&self) -> u64 {
-        if self.initial_input.is_some() {
+        if self.initial_input.is_some() || self.wait_for_signal {
             u64::from(self.grace.unwrap_or(3600))
         } else {
             u64::from(
