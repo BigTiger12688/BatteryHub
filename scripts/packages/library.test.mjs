@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { library, promotion, checkAssets } from './library.mjs'
 import { digest } from '../update-index.mjs'
+import { guard } from './check-version.mjs'
 
 const candidate = library('device-library-v9')
 const oci = label => Buffer.from(JSON.stringify({
@@ -10,6 +11,17 @@ const oci = label => Buffer.from(JSON.stringify({
 }))
 const v9 = oci('v9')
 const expected = 'sha256:' + digest(v9)
+
+test('signed and bundled libraries cannot silently diverge under one version', () => {
+  const bytes = JSON.stringify({version:9,rules:[]})
+  const published = [{published_at:'2026-12-28',tag_name:candidate.tag,
+    assets:[{name:'library.json',digest:'sha256:'+digest(bytes)}]}]
+  assert(guard(bytes,published,'software'))
+  assert.throws(()=>guard(bytes,published,'library'),/already published/)
+  assert.throws(()=>guard(bytes+' ',published,'software'),/Increment/)
+  assert.throws(()=>guard(bytes.replace('9','8'),published,'software'),/older/)
+  assert(guard(bytes.replace('9','10'),published,'library'))
+})
 
 test('only canonical numeric library tags are accepted', () => {
   for (const tag of ['V1.3.1','device-library-v09','device-library-v9/test','latest','device-library-v9-rc.1'])

@@ -64,17 +64,19 @@ test('publishing a new protocol generation leaves legacy clients on their last c
     upload: (path, bytes) => objects.set(path,bytes),
     check: (path, bytes) => assert.deepEqual(objects.get(path),bytes)
   }
-  for (const v of [8,9,10,8]) {
+  for (const v of [8,9,10,11,8,9]) {
     const {spec,files,entry} = fixture('device-library-v'+v)
-    assert.equal(spec.index, v === 8 ? 'standalone/latest.json' : 'standalone-v2/latest.json')
+    assert.equal(spec.index, v === 8 ? 'standalone/latest.json' :
+      v === 9 ? 'standalone-v2/latest.json' : 'standalone-v3/latest.json')
     assert(await publishMirror(spec,files,entry,key,store))
   }
   const version = path => JSON.parse(JSON.parse(objects.get('device-library/'+path+'/latest.json')).manifest).version
   assert.equal(version('standalone'),8)
-  assert.equal(version('standalone-v2'),10)
+  assert.equal(version('standalone-v2'),9)
+  assert.equal(version('standalone-v3'),11)
 })
 
-for (const tag of ['v1.2.3','V1.2.3','device-library-v8','device-library-v10']) {
+for (const tag of ['v1.2.3','V1.2.3','device-library-v8','device-library-v10','device-library-v11']) {
   const {spec, files, entry} = fixture(tag)
   test(tag + ' rejects tampering, relabeling and same-version replacements', () => {
     for (const [name,bytes] of files) {
@@ -112,6 +114,19 @@ for (const tag of ['v1.2.3','V1.2.3','device-library-v8','device-library-v10']) 
     }
     const earlier = fixture(spec.product === 'software' ? 'v1.2.2' : 'device-library-v' + (spec.rank[0]-1))
     const before = new Map(writes)
+    if (earlier.spec.index !== spec.index) {
+      // A previous protocol generation may still be published independently.
+      const legacy = 'device-library/' + earlier.spec.index
+      assert(await publishMirror(earlier.spec,earlier.files,earlier.entry,key,{
+        ...store, upload(path,bytes,latest) {
+          assert.equal(latest,path===legacy)
+          writes.set(path,bytes)
+        }
+      }))
+      assert.deepEqual(writes.get(pointer),before.get(pointer))
+      assert.deepEqual(JSON.parse(writes.get(legacy)),earlier.entry)
+      return
+    }
     assert.equal(await publishMirror(earlier.spec,earlier.files,earlier.entry,key,store),false)
     assert.deepEqual(writes,before)
   })

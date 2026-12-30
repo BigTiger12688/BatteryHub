@@ -45,6 +45,10 @@ fn proposed(id: &str, v: &Value) -> Value {
 
 #[test]
 fn a_new_receiver_variant_previews_as_a_local_rule_without_auto_install() {
+    run_isolated(&["preview-receiver"]);
+}
+
+fn preview_receiver() {
     let id = "DA3C:E109";
     let mut input: Value = serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/device-trials/373B-10C9.json"
@@ -72,6 +76,10 @@ fn save(v: &Value) -> Value {
 
 #[test]
 fn preview_is_independent_of_registration_and_the_active_generation() {
+    run_isolated(&["preview-generation"]);
+}
+
+fn preview_generation() {
     for (id, input) in [(NEW, sample()), (OTHER, model())] {
         let p = proposed(id, &input);
         assert_eq!(p["adding"], true);
@@ -217,6 +225,22 @@ fn overview(id: &str) -> Value {
 // The workers use disposable storage and never enumerate or send to hardware.
 #[test]
 fn offline_install_reopen_edit_revert_and_adopt() {
+    run_isolated(&[
+        "publish",
+        "install",
+        "refresh",
+        "restart",
+        "supplied",
+        "routes",
+        "routes-restart",
+        "personal",
+        "ownership",
+    ]);
+}
+
+// Other tests advance the global revision while previewing. Keep the
+// production stale-preview rejection active and isolate these readers too.
+fn run_isolated(stages: &[&str]) {
     let dir = std::env::temp_dir().join(format!(
         "batteryhub-local-{}-{}",
         std::process::id(),
@@ -228,17 +252,7 @@ fn offline_install_reopen_edit_revert_and_adopt() {
         root.parent().unwrap(),
         std::env::temp_dir().canonicalize().unwrap()
     );
-    for stage in [
-        "publish",
-        "install",
-        "refresh",
-        "restart",
-        "supplied",
-        "routes",
-        "routes-restart",
-        "personal",
-        "ownership",
-    ] {
+    for &stage in stages {
         fs::write(dir.join("phase"), stage).unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -281,6 +295,12 @@ fn isolated_file_worker() {
     );
     assert_eq!(crate::monitor::data_dir(), dir.join("BatteryHub-Rust"));
     let phase = fs::read_to_string(dir.join("phase")).unwrap();
+    if phase == "preview-receiver" {
+        return preview_receiver();
+    }
+    if phase == "preview-generation" {
+        return preview_generation();
+    }
     if phase == "personal" {
         let p: Value = serde_json::from_str(include_str!(
             "../../../../../docs/custom-device.example.json"

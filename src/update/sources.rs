@@ -4,8 +4,8 @@ use super::{REPO, get};
 use std::{sync::mpsc, thread, time::Duration};
 
 pub(super) const MIRROR: &str = "update.tiger007.com";
-// Clients using the original standalone feed reject newer protocol fields.
-pub(super) const LIBRARY_CHANNEL: &str = "device-library/standalone-v2";
+// The v2 feed is also consumed by V1.3.0, which rejects extended V10 fields.
+pub(super) const LIBRARY_CHANNEL: &str = "device-library/standalone-v3";
 pub(super) const RAW: &str = "raw.githubusercontent.com";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {

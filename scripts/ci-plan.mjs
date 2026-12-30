@@ -33,7 +33,7 @@ function classify(path) {
     return 'light'
   }
   // The independent Game Bar workflow builds and tests widget Store packages on main.
-  if (/^scripts\/packages\/library(?:\.test)?\.mjs$/.test(path)) return 'light'
+  if (/^scripts\/packages\/(?:library(?:\.test)?|check-version)\.mjs$/.test(path)) return 'light'
   if (/^scripts\/(?:(?:store-(?:submit|backup|guard|widget)|test-(?:store|widget)-submit)\.ps1|store-recovery\.pem|store-notes(?:\.test)?\.mjs|store-notes\/V\d+\.\d+\.\d+\.json)$/.test(path)) return 'light'
   if (/^scripts\/(?:ci-plan(?:\.test)?|device-intake\.test|download-[^/]+|(?:winget|update-index)(?:\.test)?|sync-updates)\.mjs$/.test(path)) return 'light'
   const installer = /^(?:installer\/|third_party\/|icons\/|LICENSE$|tauri\.conf\.json$|frontend\/src\/setup-languages\.tsv$)/

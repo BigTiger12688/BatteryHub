@@ -1,9 +1,9 @@
 {
   "changes": {
-    "zh": "扩展键鼠、耳机和手柄协议，修复共用接收器、充电状态和蓝牙电量读取。部分设备仍待实机验证。",
-    "en": "Extend mouse, keyboard, headset and controller support. Fix shared receivers, charging flags and Bluetooth readings. Some models still need hardware verification."
+    "zh": "与 BatteryHub V1.3.1 随附的 2,962 条规则同步。较独立版 V9 新增 929 条、更新 7 条，涵盖键鼠、耳机、手柄和共享接收器。",
+    "en": "Align with the 2,962 rules bundled in BatteryHub V1.3.1. Adds 929 rules and revises 7 for keyboards, mice, headsets, controllers and shared receivers compared with standalone V9."
   },
   "schema": 1,
-  "updated": "2026-12-26",
-  "version": 9
+  "updated": "2026-12-30",
+  "version": 10
 }
