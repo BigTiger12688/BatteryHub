@@ -413,6 +413,50 @@ mod tests {
     }
 
     #[test]
+    fn ukrainian_device_states_and_guidance_use_consistent_terminology() {
+        for (english, expected) in [
+            ("Offline", "Не підключено"),
+            ("Disconnected", "Від’єднано"),
+            (
+                "Show disconnected devices",
+                "Показувати від’єднані пристрої",
+            ),
+            (
+                "Full charge to disconnect",
+                "Час від повного заряду до від’єднання",
+            ),
+            ("Connection and disconnection", "Підключення й від’єднання"),
+            ("Windows session disconnected", "Сеанс Windows від’єднано"),
+            ("No devices", "Немає доступних пристроїв"),
+            ("No devices found", "Пристроїв не знайдено"),
+        ] {
+            assert_eq!(
+                translate_builtin("uk", "unused", english),
+                expected,
+                "{english}"
+            );
+        }
+        assert_eq!(
+            translate_builtin("uk", "unused", "Unknown phrase"),
+            "Unknown phrase"
+        );
+        let guidance = translate_builtin(
+            "uk",
+            "unused",
+            "Some devices disconnect while still showing a charge. After three similar disconnects followed by charging, BatteryHub checks the endpoints against the observed gauge step and shows **Full charge to disconnect** with the observed percentage. Manually turning off a device can look the same. This measures the time until disconnection. Sleep followed by more use and early top-ups while still connected do not establish an empty battery.",
+        );
+        let metric = translate_builtin("uk", "unused", "Full charge to disconnect");
+        assert!(guidance.contains(&format!("**{metric}**")));
+        let custom =
+            [Pack::parse("@code = uk\n@name = Українська\nOffline = Поза мережею").unwrap()];
+        assert_eq!(
+            translate_with_packs("uk", "unused", "Offline", &custom),
+            "Поза мережею"
+        );
+        assert!(!guidance.contains("відключення"));
+    }
+
+    #[test]
     fn language_tags_and_fallback() {
         assert_eq!(translate("zh-Hans", "设置", "Settings"), "设置");
         assert_eq!(translate("zh-HK", "设置", "Settings"), "設定");

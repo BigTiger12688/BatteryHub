@@ -30,6 +30,7 @@
     <tr>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Umbrakon"><img src="https://avatars.githubusercontent.com/u/31027336?v=4&size=60" width="60px" height="60px" alt="Umbrakon"/><br /><sub><b>Umbrakon</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/40" title="Ideas & Planning">🤔</a></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Annnnh1010"><img src="https://avatars.githubusercontent.com/u/76246787?v=4&size=60" width="60px" height="60px" alt="Annnnh1010"/><br /><sub><b>Annnnh1010</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/issues/41" title="Ideas & Planning">🤔</a></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/VoronUA1"><img src="https://avatars.githubusercontent.com/u/66647299?v=4&size=60" width="60px" height="60px" alt="VoronUA1"/><br /><sub><b>VoronUA1</b></sub></a><br /><a href="https://github.com/BigTiger12688/BatteryHub/pull/47" title="Translation">🌍</a> <a href="https://github.com/BigTiger12688/BatteryHub/pull/47" title="Tests">⚠️</a></td>
     </tr>
   </tbody>
 </table>
@@ -62,3 +63,4 @@
 | [pledgerliu](https://github.com/pledgerliu) · [#39](https://github.com/BigTiger12688/BatteryHub/issues/39) | Provided the 8-byte HID report layout for the Lenovo Howard Mouse receiver. | 提供联想 Howard 鼠标接收器的 8 字节 HID 报告布局。 |
 | [Umbrakon](https://github.com/Umbrakon) · [#40](https://github.com/BigTiger12688/BatteryHub/issues/40) | Requested support for the Flydigi Direwolf 4 over 2.4 GHz. | 提出飞智冰原狼 4 的 2.4 GHz 适配需求。 |
 | [Annnnh1010](https://github.com/Annnnh1010) · [#41](https://github.com/BigTiger12688/BatteryHub/issues/41) | Documented the USB interfaces and collection numbers of the ASUS TX75 Analog keyboard. | 提供华硕 TX75 Analog 键盘的 USB 接口和集合编号。 |
+| [VoronUA1](https://github.com/VoronUA1) · [#47](https://github.com/BigTiger12688/BatteryHub/pull/47) | Refined Ukrainian device states, empty messages and the runtime estimate, and added regression tests. | 改进乌克兰语设备状态、空列表提示与续航估算说明，并补充回归测试。 |

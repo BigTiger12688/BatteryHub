@@ -12,7 +12,7 @@
   "commit": false,
   "contributorsPerLine": 8,
   "linkToUsage": false,
-  "badgeTemplate": "<p align=\"center\">\n<% const perRow = 8, maxRows = 100; contributors.slice(-perRow * maxRows).forEach((c, i) => { if (i > 0 && i % perRow === 0) { %>  <br />\n<% } %>  <a href=\"https://github.com/<%= c.login %>\" title=\"<%= c.login %> · <%= c.contributions.map(t => ({code:'💻',bug:'🐛',ideas:'🤔'}[t.type || t] || (t.type || t))).join(' ') %>\"><img src=\"<%= c.avatar_url %>\" width=\"56\" height=\"56\" alt=\"@<%= c.login %>\" /></a>\n<% }) %></p>",
+  "badgeTemplate": "<p align=\"center\">\n<% const perRow = 8, maxRows = 100; contributors.slice(-perRow * maxRows).forEach((c, i) => { if (i > 0 && i % perRow === 0) { %>  <br />\n<% } %>  <a href=\"https://github.com/<%= c.login %>\" title=\"<%= c.login %> · <%= c.contributions.map(t => ({code:'💻',bug:'🐛',ideas:'🤔',example:'💡',translation:'🌍',test:'⚠️'}[t.type || t] || (t.type || t))).join(' ') %>\"><img src=\"<%= c.avatar_url %>\" width=\"56\" height=\"56\" alt=\"@<%= c.login %>\" /></a>\n<% }) %></p>",
   "types": {
     "ideas": {
       "symbol": "🤔",
@@ -242,6 +242,22 @@
         {
           "type": "ideas",
           "url": "https://github.com/BigTiger12688/BatteryHub/issues/41"
+        }
+      ]
+    },
+    {
+      "login": "VoronUA1",
+      "name": "VoronUA1",
+      "avatar_url": "https://avatars.githubusercontent.com/u/66647299?v=4",
+      "profile": "https://github.com/VoronUA1",
+      "contributions": [
+        {
+          "type": "translation",
+          "url": "https://github.com/BigTiger12688/BatteryHub/pull/47"
+        },
+        {
+          "type": "test",
+          "url": "https://github.com/BigTiger12688/BatteryHub/pull/47"
         }
       ]
     }

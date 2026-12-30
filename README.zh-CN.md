@@ -448,6 +448,7 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
   <br />
   <a href="https://github.com/Umbrakon" title="Umbrakon · 🤔"><img src="https://avatars.githubusercontent.com/u/31027336?v=4" width="56" height="56" alt="@Umbrakon" /></a>
   <a href="https://github.com/Annnnh1010" title="Annnnh1010 · 🤔"><img src="https://avatars.githubusercontent.com/u/76246787?v=4" width="56" height="56" alt="@Annnnh1010" /></a>
+  <a href="https://github.com/VoronUA1" title="VoronUA1 · 🌍 ⚠️"><img src="https://avatars.githubusercontent.com/u/66647299?v=4" width="56" height="56" alt="@VoronUA1" /></a>
 </p>
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
