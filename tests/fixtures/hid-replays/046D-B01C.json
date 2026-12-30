@@ -1,0 +1,187 @@
+{
+  "id": "046D:B01C",
+  "kind": "mouse",
+  "evidence": "BatteryHub #46 documents the Bluetooth HID layout. Solaar #1521 and #2600 identify B01C and HID++ Battery Status (1000) on G603. Synthetic replies, not a Bluetooth capture.",
+  "layout": {
+    "interface": -1,
+    "usage": "FF43:0202",
+    "sizes": [20,20,0]
+  },
+  "rejectLayouts": [
+    {
+      "interface": -1,
+      "usage": "0001:0002",
+      "sizes": [9,0,0]
+    },
+    {
+      "interface": -1,
+      "usage": "0001:0006",
+      "sizes": [8,0,0]
+    },
+    {
+      "interface": -1,
+      "usage": "000C:0001",
+      "sizes": [5,0,0]
+    },
+    {
+      "interface": -1,
+      "usage": "FF43:0201",
+      "sizes": [20,20,0]
+    },
+    {
+      "interface": -1,
+      "usage": "FF43:0202",
+      "sizes": [20,7,0]
+    },
+    {
+      "interface": -1,
+      "usage": "FF43:0202",
+      "sizes": [7,20,0]
+    },
+    {
+      "interface": -1,
+      "usage": "FF43:0202",
+      "sizes": [20,20,1]
+    }
+  ],
+  "queries": [
+    {
+      "op": "output",
+      "bytes": "11 FF 00 0D 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+    },
+    {
+      "op": "output",
+      "bytes": "11 FF 06 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+    }
+  ],
+  "cases": [
+    {
+      "name": "reported 1",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": {
+        "reading": {
+          "percent": 1,
+          "charging": false
+        }
+      }
+    },
+    {
+      "name": "reported 50",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 32 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": {
+        "reading": {
+          "percent": 50,
+          "charging": false
+        }
+      }
+    },
+    {
+      "name": "reported 90",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 5A 32 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": {
+        "reading": {
+          "percent": 90,
+          "charging": false
+        }
+      }
+    },
+    {
+      "name": "reported 100",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": {
+        "reading": {
+          "percent": 100,
+          "charging": false
+        }
+      }
+    },
+    {
+      "name": "feature unavailable",
+      "replies": [
+        "11 FF 00 0D 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "invalid feature index",
+      "replies": [
+        "11 FF 00 0D FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "wrong slot",
+      "replies": [
+        "11 01 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "lookup error",
+      "replies": [
+        "11 FF FF 00 0D 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "other software",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0B 5A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "wrong feature",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 07 0E 5A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "short status",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 5A 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "unknown level",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "invalid level",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    },
+    {
+      "name": "error state",
+      "replies": [
+        "11 FF 00 0D 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "11 FF 06 0E 5A 32 07 00 00 00 00 00 00 00 00 00 00 00 00 00"
+      ],
+      "expect": "reject"
+    }
+  ]
+}

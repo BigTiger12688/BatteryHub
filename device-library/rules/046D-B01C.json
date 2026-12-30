@@ -1,0 +1,64 @@
+{
+  "adapter": "Vendor",
+  "id": "046D:B01C",
+  "name": "Logitech G603",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:046D:B01C:",
+        "name": "Logitech G603",
+        "kind": "mouse",
+        "via": "Bluetooth",
+        "bluetooth": true,
+        "path": true,
+        "page": 65347,
+        "usages": [514],
+        "sizes": [
+          [0,20,20],
+          [1,20,20],
+          [2,0,0]
+        ],
+        "deadlineMs": 1000,
+        "steps": [
+          {
+            "op": "output",
+            "request": [17,255,0,13,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 20,
+            "exact": true,
+            "timeout": 500,
+            "echo": [
+              [0,0,4]
+            ],
+            "accept": [
+              [0,4,1,127,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [17,255,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 20,
+            "exact": true,
+            "timeout": 500,
+            "echo": [
+              [0,0,4]
+            ],
+            "accept": [
+              [0,4,1,100,255],
+              [0,5,0,100,255],
+              [0,6,0,0,255]
+            ],
+            "copy": [
+              [0,4,2,1]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,4]
+          }
+        ]
+      }
+    ]
+  }
+}
