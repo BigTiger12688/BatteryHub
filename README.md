@@ -4,6 +4,10 @@
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
+  This is an independently maintained Rust port of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a>, originally created by <a href="https://github.com/krisgfx9">krisgfx9</a> and developed with <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">community contributors</a>.
+</p>
+
+<p align="center">
 Monitor Bluetooth devices, 2.4 GHz receivers and your PC battery together on Windows.<br>
 <strong>500+ models and variants · 2,900+ editable rules · 26 languages</strong><br>
 Missing a model? Import a community profile or build one and share it with other owners.
@@ -450,10 +454,6 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
 <p align="center"><a href="CONTRIBUTORS.md">View all contributors and their contributions →</a></p>
 
 ## 📄 License
-
-<p align="center">
-  This is an independently maintained Rust port of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a>, originally created by <a href="https://github.com/krisgfx9">krisgfx9</a> and developed with <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">community contributors</a>.
-</p>
 
 BatteryHub is maintained by [BigTiger](https://github.com/BigTiger12688).
 

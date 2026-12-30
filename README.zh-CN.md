@@ -4,6 +4,10 @@
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
+  本项目是独立维护的 <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a> Rust 移植版。原版由 <a href="https://github.com/krisgfx9">krisgfx9</a> 创建，<a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">社区贡献者</a>共同参与开发。
+</p>
+
+<p align="center">
 在 Windows 上一起看蓝牙、2.4 GHz 外设和本机电池。<br>
 <strong>500+ 型号与版本 · 2,900+ 条可编辑规则 · 26 种语言</strong><br>
 没有你的型号？导入社区配置，或自己添加，再分享给用同款设备的人。
@@ -450,10 +454,6 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 <p align="center"><a href="CONTRIBUTORS.md">查看全部贡献者及贡献记录 →</a></p>
 
 ## 📄 许可
-
-<p align="center">
-  本项目是独立维护的 <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a> Rust 移植版。原版由 <a href="https://github.com/krisgfx9">krisgfx9</a> 创建，<a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">社区贡献者</a>共同参与开发。
-</p>
 
 BatteryHub 由 [BigTiger](https://github.com/BigTiger12688) 维护。
 
