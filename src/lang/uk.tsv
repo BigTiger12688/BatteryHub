@@ -1,0 +1,11 @@
+# Reviewed Ukrainian wording corrections for existing built-in labels.
+@code = uk
+@name = Українська
+Offline = Не підключено
+Disconnected = Від’єднано
+Show disconnected devices = Показувати від’єднані пристрої
+Full charge to disconnect = Час від повного заряду до від’єднання
+Connection and disconnection = Підключення й від’єднання
+Windows session disconnected = Сеанс Windows від’єднано
+No devices = Немає доступних пристроїв
+No devices found = Пристроїв не знайдено
