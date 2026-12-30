@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**2,165 downloads / 次下载**　 · 　9 releases / 个正式版　 · 　2026-12-29 UTC
+**2,255 downloads / 次下载**　 · 　10 releases / 个正式版　 · 　2026-12-30 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,16 +8,17 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 531 | 61 | 352 | 240 | 592 |
-| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 803 | 32 | 433 | 402 | 835 |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 424 | 3 | 165 | 262 | 427 |
-| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 59 | 2 | 48 | 13 | 61 |
-| [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 149 | 1 | 75 | 75 | 150 |
-| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 70 | 0 | 24 | 46 | 70 |
-| [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 12 | 0 | 7 | 5 | 12 |
+| [V1.3.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.1) | 15 | 4 | 9 | 10 | 19 |
+| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 577 | 67 | 381 | 263 | 644 |
+| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 804 | 32 | 433 | 403 | 836 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 434 | 3 | 166 | 271 | 437 |
+| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 62 | 2 | 50 | 14 | 64 |
+| [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 151 | 1 | 76 | 76 | 152 |
+| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 72 | 0 | 25 | 47 | 72 |
+| [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 13 | 0 | 8 | 5 | 13 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 9 | 0 | 5 | 4 | 9 |
-| **Total / 合计** | **2066** | **99** | **1115** | **1050** | **2165** |
+| **Total / 合计** | **2146** | **109** | **1159** | **1096** | **2255** |
 
 ## Daily activity / 每日下载量
 
@@ -25,6 +26,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-30 | 80 | 10 | 44 | 46 | 90 |
 | 2026-12-29 | 318 | 22 | 174 | 166 | 340 |
 | 2026-12-28 | 334 | 40 | 234 | 140 | 374 |
 | 2026-12-27 | 181 | 2 | 95 | 88 | 183 |
@@ -44,7 +46,7 @@ GitHub 按 UTC 采集日记录附件累计值的变化，跨日时可能有偏�
 
 | Source / 来源 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Workflow checks / 验证记录](checks.json) | 92 | 12 | 87 | 17 | 104 |
+| [Workflow checks / 验证记录](checks.json) | 94 | 14 | 89 | 19 | 108 |
 
 Only stable Windows installers and portable ZIPs count. Verified publishing, mirror and Store checks are deducted by file. Cloudflare R2 uses GET 200 responses since 2026-12-22 UTC. Sampling, retries and range requests can affect totals.
 
