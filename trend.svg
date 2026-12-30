@@ -48,9 +48,9 @@
 <rect x="754.72" y="125.85106382978722" width="58.56" height="10.297872340425556" rx="0" fill="#50d8b0"/>
 <text x="784" y="116.85106382978722" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">340</text>
 <text x="784" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-29</text>
-<rect x="850.72" y="247.5531914893617" width="58.56" height="37.4468085106383" rx="0" fill="#76b4ff"/>
-<rect x="850.72" y="242.87234042553192" width="58.56" height="4.680851063829785" rx="0" fill="#50d8b0"/>
-<text x="880" y="233.87234042553192" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">90</text>
+<rect x="850.72" y="234.4468085106383" width="58.56" height="50.5531914893617" rx="0" fill="#76b4ff"/>
+<rect x="850.72" y="226.95744680851064" width="58.56" height="7.48936170212766" rx="0" fill="#50d8b0"/>
+<text x="880" y="217.95744680851064" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">124</text>
 <text x="880" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-30</text>
 <text x="32" y="338" fill="#b8c7db" font-size="12" font-weight="500" text-anchor="start">* Partial data / 部分数据      Today is ongoing / 今日尚未结束</text>
 <text x="926" y="338" fill="#f7faff" font-size="13" font-weight="700" text-anchor="end">BatteryHub</text>
