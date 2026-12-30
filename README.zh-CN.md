@@ -374,8 +374,6 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
   <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fzh%2F%3Fshare%3Dtray" target="_blank" rel="noopener noreferrer" title="分享到 Facebook · 按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/Facebook-1764CB?style=flat&amp;logo=facebook&amp;logoColor=white" alt="分享到 Facebook"></a>
 </p>
 
-> **🎮 BatteryHub Game Bar Widget 支持在独占全屏游戏中显示电量。** 你可以常驻显示实时电量，也可以只在电量低时亮起指示条。[查看设置方法](#-把低电提醒留在游戏边缘) · [从微软商店获取小组件](https://apps.microsoft.com/detail/9PH2K2WKGSBD?hl=zh-CN)
-
 <!-- github-badges:start -->
 
 ### 项目动态、构建状态与技术栈

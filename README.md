@@ -374,8 +374,6 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
   <a href="https://bigtiger12688.github.io/BatteryHub/en/share/baijiahao.html" target="_blank" rel="noopener noreferrer" title="Prepare a draft for Baijiahao · Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/Baijiahao-2256D7?style=flat&amp;logo=baidu&amp;logoColor=white" alt="Prepare a draft for Baijiahao"></a>
 </p>
 
-> **🎮 BatteryHub Game Bar Widget supports exclusive fullscreen games.** Keep live battery levels on screen, or pin just the low-battery strip. [Set up Xbox Game Bar](#-keep-low-battery-warnings-at-the-edge-of-the-game) · [Get the optional widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD)
-
 <!-- github-badges:start -->
 
 ### Project activity, build status and tech stack
