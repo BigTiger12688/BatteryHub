@@ -166,12 +166,13 @@ function installMock() {
         else window.widgetChecks=(window.widgetChecks??0)+1
         if (args.action.startsWith("remove:")) window.widgetState = "install"
         const state = window.widgetState ?? "ready"
+        if (state==="unavailable") throw "unavailable"
         const legacy = state === "legacy" || state === "legacy-local"
         const xbox = state !== "missing" && state !== "widget-only"
         const removable = state === "ready" || state === "legacy" || state === "widget-only"
         const widget = removable || state === "local" || legacy
         return { xbox, widget, ready:xbox && widget, strip:widget && !legacy,
-          version:legacy ? "1.1.1.0" : widget ? "1.2.0.0" : null, removable }
+          version:legacy || state==="old-local" ? "1.1.1.0" : widget ? "1.2.0.0" : null, removable }
       }
       if (cmd==="game_overlay_action") {
         const edge=args.action.startsWith("signal")
@@ -2959,17 +2960,17 @@ async function personalization(page) {
   await iconCanvas(page,device,pref)
   await page.evaluate(()=>{window.widgetState="missing";window.widgetAction=undefined})
   await openGamePage(page)
-  // Offer both products on entering Game mode, even with the default desktop output.
+  // Desktop mode offers one optional step. An existing widget skips the second step.
   const optional = page.locator(".game-overlay .game-downloads")
   await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor()
-  assert.match(await optional.innerText(),/Microsoft Store/)
+  assert.match(await optional.innerText(),/可选安装/)
+  assert.equal(await optional.getByRole("button").count(),1)
   assert.equal(await page.evaluate(()=>window.widgetAction),undefined)
-  await optional.getByRole("button",{name:"安装小组件"}).click()
-  assert.equal(await page.evaluate(()=>window.widgetAction),"install")
   await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
   await page.evaluate(()=>{window.widgetState="widget-only";window.dispatchEvent(new Event("focus"))})
-  await optional.getByRole("button",{name:"安装小组件"}).waitFor({state:"detached"})
+  await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor()
+  assert.equal(await optional.getByRole("button").count(),1)
   assert.equal(await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).count(),1)
   await page.evaluate(()=>window.widgetState="ready")
   await optional.waitFor({state:"detached"})
@@ -3152,6 +3153,13 @@ async function personalization(page) {
   await page.getByRole("option",{name:"桌面浮窗",exact:true}).click()
   await stripOutput.getByRole("button",{name:"定位指示条"}).waitFor()
   assert.equal((await config()).edge_backend,"gamebar")
+  // With only the strip using Game Bar, keep the guide next to that output.
+  await page.evaluate(()=>{window.widgetState="install";window.dispatchEvent(new Event("focus"))})
+  await stripOutput.getByRole("button",{name:"从 Microsoft Store 安装"}).waitFor()
+  assert.equal(await output.locator(".game-downloads").count(),0)
+  await page.evaluate(()=>{window.widgetState="ready";window.dispatchEvent(new Event("focus"))})
+  await stripOutput.getByRole("button",{name:"定位指示条"}).waitFor()
+  assert.equal(await page.locator(".game-downloads").count(),0)
   assert.equal(await game.locator(".game-placement").count(),1)
   await output.locator(".select__trigger").click()
   await page.getByRole("option",{name:"Xbox Game Bar",exact:true}).click()
@@ -3173,7 +3181,8 @@ async function personalization(page) {
   // available in the strip panel without opening the wrong view.
   await page.evaluate(()=>window.widgetState="legacy-local")
   await output.getByRole("button",{name:"刷新"}).click()
-  await stripOutput.getByRole("button",{name:"安装小组件"}).click()
+  assert.equal(await page.locator(".game-downloads").count(),0)
+  await stripOutput.getByRole("button",{name:"更新小组件"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"install")
   await page.evaluate(()=>window.widgetState="legacy")
   await output.getByRole("button",{name:"刷新"}).click()
@@ -3192,30 +3201,48 @@ async function personalization(page) {
   await output.getByRole("button",{name:"卸载小组件"}).click()
   await output.getByRole("alert").getByRole("button",{name:"卸载小组件"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"remove:1.2.0.0")
+  await output.getByRole("button",{name:"从 Microsoft Store 安装"}).waitFor()
+  assert.equal(await page.locator(".game-downloads").count(),1)
+  await page.evaluate(()=>window.widgetState="unavailable")
+  await output.getByRole("button",{name:"刷新"}).click()
+  await output.getByRole("alert").waitFor()
+  assert.equal(await page.locator(".game-downloads").count(),0)
+  await page.evaluate(()=>window.widgetState="old-local")
+  await output.getByRole("button",{name:"刷新"}).click()
+  await output.getByRole("button",{name:"更新小组件"}).waitFor()
+  assert.equal(await page.locator(".game-downloads").count(),0)
   await page.evaluate(()=>window.widgetState="local")
   await output.getByRole("button",{name:"刷新"}).click()
   await output.getByRole("button",{name:"打开并定位"}).waitFor()
   assert.equal(await output.getByRole("button",{name:"卸载小组件"}).count(),0)
+  assert.equal(await page.locator(".game-downloads").count(),0)
   await page.evaluate(()=>window.widgetState="missing")
   await output.getByRole("button",{name:"刷新"}).click()
-  await stripOutput.getByRole("button",{name:"安装小组件"}).waitFor()
+  await output.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor()
+  assert.equal(await page.locator(".game-downloads button").count(),1)
   assert.equal(await game.locator(".game-hint").count(),0)
   await page.setViewportSize({width:480,height:600})
-  for (const panel of [output,stripOutput]) {
-    assert(await panel.locator(".game-downloads").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
-    assert.equal(await panel.getByRole("button",{name:/定位/}).count(),0)
-  }
+  assert(await output.locator(".game-downloads").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  assert.equal(await page.locator(".game-output").getByRole("button",{name:/定位/}).count(),0)
+  assert.equal(await stripOutput.locator(".game-downloads").count(),0)
   await output.getByRole("button",{name:"安装 Xbox Game Bar"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
   // Registration takes longer than one poll and can finish after focus returns.
   const checks=await page.evaluate(()=>window.widgetChecks)
   await page.waitForFunction(n=>window.widgetChecks>n,checks)
+  assert.equal(await output.getByRole("button",{name:"安装 Xbox Game Bar"}).count(),1)
+  assert.equal(await page.locator(".game-downloads button").count(),1)
   await page.evaluate(()=>window.widgetState="install")
   await output.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor({state:"detached"})
-  await output.getByRole("button",{name:"安装小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
+  assert.equal(await page.locator(".game-downloads button").count(),1)
+  await output.getByRole("button",{name:"从 Microsoft Store 安装"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"install")
   await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.widgetState="ready"})
   await output.getByRole("button",{name:"打开并定位"}).waitFor()
+  assert.equal(await page.locator(".game-downloads").count(),0)
+  assert.equal(await page.getByText("未检测到 Xbox Game Bar").count(),0)
+  assert.equal(await page.getByText("安装 BatteryHub 电量小组件").count(),0)
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const panel of [game,edge]) {

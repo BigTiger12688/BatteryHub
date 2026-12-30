@@ -150,10 +150,20 @@
 .game-output-help p[role="status"] { color: var(--muted); line-height: 1.55; overflow-wrap: anywhere }
 .game-output .game-actions { max-width: 100% }
 .game-output .button { max-width: 100%; overflow-wrap: anywhere }
+.game-downloads {
+  padding: 12px; gap: 12px; border-radius: var(--field-radius);
+  background: var(--surface-secondary); color: var(--foreground);
+}
+.game-setup-info { display: flex; flex: 1 1 280px; min-width: 0; gap: 10px; line-height: 1.5 }
+.game-setup-info svg { flex: none; margin-top: 1px }
+.game-setup-info > div { min-width: 0; text-wrap: balance }
+.game-setup-info span { display: inline-block; max-width: 100%; font-size: 12px }
+.game-setup-info p { color: var(--muted); margin-top: 3px }
+.game-downloads .button span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
+.game-downloads .button svg { flex: none }
 @container game (max-width: 440px) {
   .game-output-choice { flex-basis: 100% }
   .game-output .game-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100% }
   .game-output .game-actions .button { width: 100%; min-width: 0 }
-  .game-downloads .game-actions { align-items: stretch }
-  .game-downloads .game-actions .button:only-child { grid-column: 1 / -1 }
+  .game-downloads .button { width: 100%; min-width: 0 }
 }

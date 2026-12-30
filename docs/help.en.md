@@ -445,7 +445,7 @@ Assign a hold shortcut under **Settings → Shortcuts**, then choose the seconda
 
 Dynamic Island hides in full screen. Enable the game overlay separately. Run the eight-second display test, verify the monitor, position and size, then check that Game mode is active. Exclusive full screen may obscure desktop windows. Try borderless mode or a second display. Full-screen videos can also activate automatic Game mode.
 
-Game mode checks for Xbox Game Bar and the battery widget separately. Select the install button for each missing component to open its Microsoft Store listing. If the Store app is missing, the listing opens in your browser. BatteryHub checks again when you return. The desktop overlay works without either component.
+Game mode checks for Xbox Game Bar first. If it is missing, select **Install Xbox Game Bar**. Once Game Bar is available, select **Install from Microsoft Store** if the battery widget is missing. BatteryHub skips installed components and hides the guide when both are installed. If the Store app is missing, the listing opens in your browser. BatteryHub checks again when you return. The desktop overlay works without either component.
 
 Installer, portable and Store users can install, update or remove BatteryHub Game Bar Widget separately in Game mode. Enable the battery overlay, select Xbox Game Bar, then open the widget. Press Win + G, drag the widget to your screen and pin it. In Always mode the pinned widget keeps showing available live readings on the desktop and in games after you dismiss Game Bar. Enable click-through on the Game Bar toolbar to pass clicks to the game. This affects all pinned widgets. The desktop overlay keeps its own position.
 

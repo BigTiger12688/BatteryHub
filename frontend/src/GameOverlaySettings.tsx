@@ -7,6 +7,7 @@ import {
 import { localizeMessage, t } from "./i18n"
 import { call, type Device, type GameOverlay, type Settings, type Snapshot } from "./model"
 import { Options } from "./DeviceDisplay"
+import { GameBarSetup } from "./GameBarSetup"
 import { DeviceSearch } from "./DeviceSearch"
 import { designNames } from "./designNames"
 import { deviceMatcher } from "./deviceMatcher"
@@ -120,6 +121,11 @@ function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & Out
   const label = t(strip ? "指示条显示方式" : "浮窗显示方式")
   const backend = strip ? c.edge_backend : c.backend
   const shared = strip && c.backend === "gamebar"
+  const optional = c.backend !== "gamebar" && c.edge_backend !== "gamebar"
+  const { widget, error } = controls
+  // Both views ship in one package. Always start from the current registration,
+  // including after a Store visit, a cancelled download or an external uninstall.
+  const step = !widget ? null : !widget.xbox ? "xbox" : !widget.version && !widget.widget ? "install" : null
   return <div className="game-output">
     <div className="game-inline">
       <div className="flex items-center gap-1">
@@ -135,8 +141,13 @@ function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & Out
           set={value => patch(strip ? {edge_backend:value as GameOverlay["backend"]} : {backend:value as GameOverlay["backend"]})} />
       </div>
     </div>
-    {backend === "gamebar" ? <WidgetControls status={status} controls={controls} strip={strip} shared={shared} />
-      : !strip && c.edge_backend !== "gamebar" && <StoreDownloads controls={controls} optional />}
+    {!shared && (backend === "gamebar" || (optional && !strip)) && <>
+      {step && <GameBarSetup step={step} optional={optional} busy={controls.busy}
+        onInstall={action => void controls.run(action)} />}
+      {error && <p role="alert" className="text-danger">{t(error)}</p>}
+    </>}
+    {backend === "gamebar" && widget && !step &&
+      <WidgetControls status={status} controls={controls} strip={strip} shared={shared} />}
   </div>
 }
 
@@ -188,7 +199,10 @@ function useWidgetManagement() {
         if (next.removable && next.widget && watch.current.widget?.version !== next.version) delete watch.current.widget
       }
     } catch (e) {
-      if (id === request.current) setError(String(e) === "playing" ? "全屏结束后再试。" : "操作未完成，请重试。")
+      if (id === request.current) {
+        if (action === "check") setWidget(undefined)
+        setError(String(e) === "playing" ? "全屏结束后再试。" : "操作未完成，请重试。")
+      }
     } finally {
       if (id === request.current) {
         working.current = false
@@ -213,59 +227,26 @@ function useWidgetManagement() {
   return { widget, run, error, busy, confirm, setConfirm, confirmRemoval }
 }
 
-function StoreDownloads({controls, optional = false}: Pick<OutputProps,"controls"> & {optional?: boolean}) {
-  const {widget,run,error,busy}=controls
-  const installWidget = widget && !widget.widget && !widget.removable
-  if (!widget || (widget.xbox && !installWidget)) {
-    return optional && error ? <p role="alert" className="text-danger">{t(error)}</p> : null
-  }
-  return <div className="game-inline game-downloads">
-    <span role="status" className="text-muted">
-      {optional && "Xbox Game Bar · " + t("可选安装") + " · "}Microsoft Store
-    </span>
-    <div className="game-actions">
-      {!widget.xbox && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("xbox")}>
-        <Download size={15} aria-hidden />{t("安装 Xbox Game Bar")}
-      </Button>}
-      {installWidget && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("install")}>
-        <Download size={15} aria-hidden />{t("安装小组件")}
-      </Button>}
-    </div>
-    {optional && error && <p role="alert" className="text-danger">{t(error)}</p>}
-  </div>
-}
-
 function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boolean; shared:boolean}) {
-  const {widget,run,error,busy,confirm,setConfirm,confirmRemoval}=controls
+  const {widget,run,busy,confirm,setConfirm,confirmRemoval}=controls
   const ready=widget?.ready && (!strip || widget.strip)
-  const needsStrip=strip && widget?.ready && !widget.strip
-  if (!widget?.ready && !widget?.removable) return <>
-    <StoreDownloads controls={controls} />
-    {error && <p role="alert" className="text-danger">{t(error)}</p>}
-  </>
-  if (shared) return <>
-    <StoreDownloads controls={controls} />
-    {(ready || needsStrip || error) && <div className="game-inline">
-      {ready && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
-        <Move size={15} aria-hidden />{t("定位指示条")}
-      </Button>}
-      {needsStrip && <Button size="sm" variant="secondary" isDisabled={busy}
-        onPress={()=>void run(widget.removable ? "update" : "install")}>
-        <Download size={15} aria-hidden />{t(widget.removable ? "更新小组件" : "安装小组件")}
-      </Button>}
-      {error && <p role="alert" className="text-danger">{t(error)}</p>}
-    </div>}
-  </>
+  const update = widget && !ready && <Button size="sm" variant="secondary" isDisabled={busy}
+    onPress={()=>void run(widget.removable ? "update" : "install")}>
+    <Download size={15} aria-hidden />{t("更新小组件")}
+  </Button>
+  if (shared) return <div className="game-inline">
+    {ready ? <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
+      <Move size={15} aria-hidden />{t("定位指示条")}
+    </Button> : update}
+  </div>
   return <>
-    <StoreDownloads controls={controls} />
     <div className="game-inline">
-      {(ready || error) && <div className="game-output-help">
-        {ready && <p role="status">
+      {ready && <div className="game-output-help">
+        <p role="status">
           {t("鼠标穿透")} · {status?.click_through === true ? t("已开启") : <>
             {status?.click_through === false && t("已关闭") + " · "}{t("在 Win+G 顶部工具栏选择「启用单击浏览」，适用于所有固定的小组件。")}
           </>}
-        </p>}
-        {error && <p role="alert" className="text-danger">{t(error)}</p>}
+        </p>
       </div>}
       <div className="game-actions">
         {ready &&
@@ -273,9 +254,7 @@ function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boo
             onPress={() => void run(strip ? "open-strip" : "open")}>
             <Move size={15} aria-hidden />{t(strip ? "定位指示条" : "打开并定位")}
           </Button>}
-        {needsStrip && !widget.removable && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("install")}>
-          <Download size={15} aria-hidden />{t("安装小组件")}
-        </Button>}
+        {!widget?.removable && update}
         {widget?.removable && widget.version && <>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run("update")}>{t("更新小组件")}</Button>
           <Button size="sm" variant="ghost" isDisabled={busy || !!confirm}

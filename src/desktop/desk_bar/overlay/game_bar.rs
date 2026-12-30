@@ -79,7 +79,7 @@ fn registered(family: &str) -> Result<bool, String> {
     }
 }
 
-fn installed(family: &str) -> Option<Package> {
+fn installed(family: &str) -> Result<Option<Package>, String> {
     let name: Vec<u16> = family.encode_utf16().chain([0]).collect();
     let mut names = [ptr::null_mut(); 32];
     let mut count = names.len() as u32;
@@ -96,8 +96,13 @@ fn installed(family: &str) -> Option<Package> {
             data.as_mut_ptr(),
         ) != 0
         {
-            return None;
+            return Err("unavailable".into());
         }
+        if count == 0 {
+            return Ok(None);
+        }
+        // A registered package may be temporarily inaccessible during an
+        // update. Don't advertise a fresh installation in that case.
         names
             .iter()
             .take(count as usize)
@@ -119,6 +124,8 @@ fn installed(family: &str) -> Option<Package> {
                 })
             })
             .max_by_key(|p| p.ready)
+            .map(Some)
+            .ok_or_else(|| "unavailable".into())
     }
 }
 
@@ -136,8 +143,8 @@ fn open_product(
 fn store_product(action: &str, xbox: bool, store_widget: bool) -> Option<&'static str> {
     match action {
         "xbox" if !xbox => Some(XBOX_PRODUCT),
-        "install" if !store_widget => Some(PRODUCT),
-        "update" if store_widget => Some(PRODUCT),
+        "install" if xbox && !store_widget => Some(PRODUCT),
+        "update" if xbox && store_widget => Some(PRODUCT),
         _ => None,
     }
 }
@@ -151,7 +158,7 @@ fn standalone(full: &str) -> bool {
 
 fn remove_widget(full: &str) -> Result<(), String> {
     use windows::{Management::Deployment::PackageManager, core::HSTRING};
-    if !standalone(full) || installed(STORE).is_none_or(|p| p.full != full) {
+    if !standalone(full) || installed(STORE)?.is_none_or(|p| p.full != full) {
         return Err("unavailable".into());
     }
     let result = PackageManager::new()
@@ -159,7 +166,7 @@ fn remove_widget(full: &str) -> Result<(), String> {
         .and_then(|op| op.join())
         .and_then(|result| result.ExtendedErrorCode())
         .map_err(|_| "remove")?;
-    if result.is_err() || installed(STORE).is_some() {
+    if result.is_err() || installed(STORE)?.is_some() {
         return Err("remove".into());
     }
     Ok(())
@@ -175,9 +182,9 @@ pub(crate) fn manage(action: &str) -> Result<WidgetState, String> {
         }
     }
     let xbox = registered(XBOX)?;
-    let store = installed(STORE);
+    let store = installed(STORE)?;
     let local = if store.is_none() {
-        installed(LOCAL)
+        installed(LOCAL)?
     } else {
         None
     };
@@ -200,7 +207,9 @@ pub(crate) fn manage(action: &str) -> Result<WidgetState, String> {
         return Ok(state);
     }
     let uri = match action {
-        "check" => return Ok(state),
+        // Registration may have changed between displaying the step and clicking.
+        // Return the current step without opening a different product.
+        "check" | "xbox" | "install" | "update" => return Ok(state),
         "open-strip" if state.ready && state.strip => format!(
             "ms-gamebar://launch/activate/{}_Widget_Strip",
             if store.is_some() { STORE } else { LOCAL }
@@ -1199,7 +1208,7 @@ mod tests {
         assert!(manage("untrusted").is_err());
     }
     #[test]
-    fn store_routes_are_independent_and_only_open_known_products() {
+    fn store_routes_require_the_host_before_the_widget_and_only_open_known_products() {
         for xbox in [false, true] {
             for widget in [false, true] {
                 assert_eq!(
@@ -1208,11 +1217,11 @@ mod tests {
                 );
                 assert_eq!(
                     store_product("install", xbox, widget),
-                    (!widget).then_some("9PH2K2WKGSBD")
+                    (xbox && !widget).then_some("9PH2K2WKGSBD")
                 );
                 assert_eq!(
                     store_product("update", xbox, widget),
-                    widget.then_some("9PH2K2WKGSBD")
+                    (xbox && widget).then_some("9PH2K2WKGSBD")
                 );
                 assert_eq!(store_product("check", xbox, widget), None);
                 assert_eq!(store_product("install:other", xbox, widget), None);
@@ -1245,10 +1254,13 @@ mod tests {
     fn installed_widget() {
         let state = manage("check").unwrap();
         println!("Game Bar registration: {state:?}");
-        assert_eq!(registered(XBOX).unwrap(), installed(XBOX).is_some());
+        assert_eq!(
+            registered(XBOX).unwrap(),
+            installed(XBOX).unwrap().is_some()
+        );
         assert_eq!(
             registered(STORE_APP).unwrap(),
-            installed(STORE_APP).is_some()
+            installed(STORE_APP).unwrap().is_some()
         );
         assert!(!registered("BigTiger.NoSuchBatteryHubPackage_j8zxvp9c2gpvg").unwrap());
         assert!(state.ready);
