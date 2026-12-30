@@ -9,7 +9,7 @@ Monitor Bluetooth devices, 2.4 GHz receivers and your PC battery together on Win
 Missing a model? Import a community profile or build one and share it with other owners.
 </p>
 
-> **🎮 BatteryHub Game Bar Widget supports exclusive fullscreen games.** Keep live battery levels on screen, or pin just the low-battery strip. [Set up Xbox Game Bar](#-keep-low-battery-warnings-at-the-edge-of-the-game) · [Get the optional widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD)
+> **🎮 Desktop battery overlay disappears when you choose Fullscreen?** BatteryHub Game Bar Widget supports live readings and low-battery warnings in exclusive fullscreen games that allow Xbox Game Bar overlays. [Fullscreen or borderless?](#-keep-low-battery-warnings-at-the-edge-of-the-game) · [Get the widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD)
 
 <!-- github-badges:start -->
 <p align="center">
@@ -96,13 +96,20 @@ Place the island on a display edge. Show it all the time, only while charging or
 
 ### 🎮 Keep low battery warnings at the edge of the game
 
-**Playing in exclusive fullscreen?** [BatteryHub Game Bar Widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD) lets you check your mouse, headset or controller without leaving the game. It works with the installer, portable and Microsoft Store editions. Keep BatteryHub running. You only need one copy of the main app.
+**Why does the overlay disappear if both modes fill the screen?** In League of Legends, for example, the **Window Mode** menu offers both **Borderless** and **Fullscreen**. They look similar but can handle overlays differently.
+
+- **Borderless fullscreen** fills the display with a window. BatteryHub’s desktop overlay usually works without an extra widget.
+- **Exclusive fullscreen** gives the game control of the display. The game can cover even a desktop window set to stay on top.
+
+**Does choosing Fullscreen always mean exclusive fullscreen?** No. When [Windows Fullscreen Optimizations](https://devblogs.microsoft.com/directx/demystifying-full-screen-optimizations/) take effect, Windows can run a game that requests exclusive fullscreen in an optimized borderless mode that allows overlays such as Game Bar. To check the setting, right-click the game’s own `.exe` file and open **Properties → Compatibility**. Checking **Disable fullscreen optimizations** turns the feature off. Leaving it unchecked lets Windows use it.
+
+**Want to keep Fullscreen selected?** Try [BatteryHub Game Bar Widget](https://apps.microsoft.com/detail/9PH2K2WKGSBD). It works with the installer, portable and Microsoft Store editions. Keep BatteryHub running. You only need one copy of the main app.
 
 1. In **Game mode**, select **Xbox Game Bar** for the battery overlay, the low-battery strip or both. The setup guide only offers missing components.
 2. Before playing, press **Win + G**. Open **BatteryHub** for live readings and **BatteryHub Strip** for the warning. Drag and pin each separately. Enable click-through on the Game Bar toolbar to let clicks reach the game. This applies to all pinned widgets.
 3. Dismiss Game Bar. For a clear screen, turn off the readout and leave the strip enabled. Test the strip before the match.
 
-The ordinary desktop overlay works without the widget and can be covered by exclusive fullscreen games. Game Bar support depends on the game and Windows settings. If Game Bar is unavailable, try borderless mode or a second display. Game mode pauses pop-ups and automatic update checks during play.
+In the game, press **Win + G** to open Game Bar and press it again to dismiss it. In **Always** mode, check that the pinned readings stay visible. If you only use the strip, test its position before the match. We verified both in League of Legends practice mode with **Fullscreen** selected. If the game or Windows blocks Game Bar overlays, try borderless mode or a second display. Game mode pauses pop-ups and automatic update checks during play.
 
 ![Keep low battery warnings at the edge of the game](docs/screenshots-en/game.png)
 
