@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" role="img" data-days="10">
-<title>BatteryHub · 112 GitHub Stars</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" role="img" data-days="11">
+<title>BatteryHub · 115 GitHub Stars</title>
 <style>
 svg{--bg:#fff;--ink:#182231;--muted:#526372;--axis:#e3e9ee;--line:#087f75}
 @media(prefers-color-scheme:dark){svg{--bg:#0d1117;--ink:#f0f6fc;--muted:#adb9c6;--axis:#273340;--line:#41d6b5}}
@@ -9,29 +9,30 @@ text{fill:var(--muted);font:14px system-ui,sans-serif;font-variant-numeric:tabul
 <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#12b9a2" stop-opacity=".26"/><stop offset="1" stop-color="#12b9a2" stop-opacity=".02"/></linearGradient></defs>
 <rect x="1" y="1" width="918" height="298" rx="16" fill="var(--bg)" stroke="var(--axis)"/>
 <text class="heading" x="30" y="42">BatteryHub</text><text x="166" y="42">Star history</text>
-<text x="889" y="42" text-anchor="end" class="heading"><tspan fill="#e9a521">★</tspan> 112</text>
+<text x="889" y="42" text-anchor="end" class="heading"><tspan fill="#e9a521">★</tspan> 115</text>
 <g stroke="var(--axis)" stroke-width="1"><g stroke="none"><text x="65" y="274" text-anchor="middle">2026-12-20</text>
-<text x="241" y="274" text-anchor="middle">2026-12-22</text>
-<text x="418" y="274" text-anchor="middle">2026-12-24</text>
-<text x="506" y="274" text-anchor="middle">2026-12-25</text>
-<text x="683" y="274" text-anchor="middle">2026-12-27</text>
-<text x="859" y="274" text-anchor="middle">2026-12-29</text></g>
+<text x="224" y="274" text-anchor="middle">2026-12-22</text>
+<text x="383" y="274" text-anchor="middle">2026-12-24</text>
+<text x="541" y="274" text-anchor="middle">2026-12-26</text>
+<text x="700" y="274" text-anchor="middle">2026-12-28</text>
+<text x="859" y="274" text-anchor="middle">2026-12-30</text></g>
 <path d="M65 246 H859"/><text stroke="none" x="50" y="251" text-anchor="end">0</text>
 <path d="M65 203 H859"/><text stroke="none" x="50" y="208" text-anchor="end">50</text>
 <path d="M65 160 H859"/><text stroke="none" x="50" y="165" text-anchor="end">100</text>
 <path d="M65 117 H859"/><text stroke="none" x="50" y="122" text-anchor="end">150</text>
 <path d="M65 74 H859"/><text stroke="none" x="50" y="79" text-anchor="end">200</text></g>
-<path d="M65,246 L153,244 L241,225 L330,216 L418,200 L506,188 L594,184 L683,179 L771,157 L859,150 V246 H65 Z" fill="url(#fill)"/>
-<path fill="none" stroke="var(--line)" stroke-width="3" stroke-linejoin="round" d="M65,246 L153,244 L241,225 L330,216 L418,200 L506,188 L594,184 L683,179 L771,157 L859,150"/>
+<path d="M65,246 L144,244 L224,225 L303,216 L383,200 L462,188 L541,184 L621,179 L700,157 L780,150 L859,147 V246 H65 Z" fill="url(#fill)"/>
+<path fill="none" stroke="var(--line)" stroke-width="3" stroke-linejoin="round" d="M65,246 L144,244 L224,225 L303,216 L383,200 L462,188 L541,184 L621,179 L700,157 L780,150 L859,147"/>
 <g fill="var(--line)"><circle cx="65" cy="246" r="3.5"><title>2026-12-20 · 0</title></circle>
-<circle cx="153" cy="244" r="3.5"><title>2026-12-21 · 2</title></circle>
-<circle cx="241" cy="225" r="3.5"><title>2026-12-22 · 24</title></circle>
-<circle cx="330" cy="216" r="3.5"><title>2026-12-23 · 35</title></circle>
-<circle cx="418" cy="200" r="3.5"><title>2026-12-24 · 53</title></circle>
-<circle cx="506" cy="188" r="3.5"><title>2026-12-25 · 67</title></circle>
-<circle cx="594" cy="184" r="3.5"><title>2026-12-26 · 72</title></circle>
-<circle cx="683" cy="179" r="3.5"><title>2026-12-27 · 78</title></circle>
-<circle cx="771" cy="157" r="3.5"><title>2026-12-28 · 103</title></circle>
-<circle cx="859" cy="150" r="3.5"><title>2026-12-29 · 112</title></circle></g>
-<circle cx="859" cy="150" r="6" fill="var(--line)" stroke="var(--bg)" stroke-width="2"/>
+<circle cx="144" cy="244" r="3.5"><title>2026-12-21 · 2</title></circle>
+<circle cx="224" cy="225" r="3.5"><title>2026-12-22 · 24</title></circle>
+<circle cx="303" cy="216" r="3.5"><title>2026-12-23 · 35</title></circle>
+<circle cx="383" cy="200" r="3.5"><title>2026-12-24 · 53</title></circle>
+<circle cx="462" cy="188" r="3.5"><title>2026-12-25 · 67</title></circle>
+<circle cx="541" cy="184" r="3.5"><title>2026-12-26 · 72</title></circle>
+<circle cx="621" cy="179" r="3.5"><title>2026-12-27 · 78</title></circle>
+<circle cx="700" cy="157" r="3.5"><title>2026-12-28 · 103</title></circle>
+<circle cx="780" cy="150" r="3.5"><title>2026-12-29 · 112</title></circle>
+<circle cx="859" cy="147" r="3.5"><title>2026-12-30 · 115</title></circle></g>
+<circle cx="859" cy="147" r="6" fill="var(--line)" stroke="var(--bg)" stroke-width="2"/>
 </svg>
