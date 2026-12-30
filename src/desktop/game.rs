@@ -76,28 +76,15 @@ impl Session {
             return;
         }
         for d in m.visible() {
-            if !d.current_battery_report() {
-                if d.fresh_charge_only() {
-                    self.sample(&d.key, None, None, true);
-                }
-                continue;
+            if d.fresh_charge_only() {
+                self.sample(&d.key, None, None, true);
             }
-            // A session belongs to the physical battery. Some devices have
-            // valid components but deliberately omit the aggregate gauge.
-            if d.batteries.is_empty() {
+            for reading in d.current_batteries() {
                 self.sample(
                     &d.key,
-                    None,
-                    d.level.is_empty().then_some(d.percent),
-                    d.charging || d.level == "Charging",
-                );
-            }
-            for cell in d.batteries.iter().filter(|c| c.reporting()) {
-                self.sample(
-                    &d.key,
-                    Some(&cell.name),
-                    cell.level.is_empty().then_some(cell.percent),
-                    cell.charging || cell.level == "Charging",
+                    reading.component.map(|(_, part)| part.name.as_str()),
+                    reading.level.is_empty().then_some(reading.percent),
+                    reading.charging,
                 );
             }
         }
@@ -124,6 +111,25 @@ impl Session {
 
 // Kept only for the current process. This does not start a second poller,
 // request foreground process names or turn on persistent battery history.
+/// The web view already has the gauges. Only send indices and decisions
+/// for this snapshot, without duplicating names, values or theme data.
+pub(super) fn preflight(d: &batteryhub::Device, levels: [i32; 3]) -> serde_json::Value {
+    if d.fresh_charge_only() {
+        return serde_json::json!([{"chargeOnly": true}]);
+    }
+    serde_json::Value::Array(
+        d.current_batteries()
+            .map(|reading| {
+                serde_json::json!({
+                    "index": reading.component.map(|(index, _)| index),
+                    "low": reading.low_severity(levels) != batteryhub::alerts::Severity::Normal,
+                    "hardwareLow": reading.hardware_low,
+                })
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn record(rt: &Runtime, m: &Monitor, active: bool) {
     rt.game_session
         .lock()
@@ -615,6 +621,119 @@ mod tests {
                 {"start":38,"last":38,"charged":true}
             ])
         );
+    }
+
+    #[test]
+    fn game_check_and_warnings_use_only_the_live_cells_and_their_own_flags() {
+        use batteryhub::{Component, Device, alerts::Severity};
+        let cell = |name: &str, percent| Component {
+            name: name.to_owned(),
+            percent,
+            ..Default::default()
+        };
+        let mut d = Device {
+            percent: -1,
+            charging: true,
+            batteries: vec![
+                Component {
+                    charging: true,
+                    low_signal: true,
+                    ..cell("dock", 1)
+                },
+                Component {
+                    online: false,
+                    ..cell("left", 0)
+                },
+                cell("right", 12),
+                Component {
+                    status: "unknown".into(),
+                    ..cell("remote", 4)
+                },
+                Component {
+                    low_signal: true,
+                    ..cell("pack", 72)
+                },
+                Component {
+                    inferred_full: true,
+                    low_signal: true,
+                    ..cell("spare", 100)
+                },
+            ],
+            ..Default::default()
+        };
+        let levels = [15, 10, 5];
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([
+                {"index":0,"low":false,"hardwareLow":false},
+                {"index":2,"low":true,"hardwareLow":false},
+                {"index":4,"low":true,"hardwareLow":true},
+                {"index":5,"low":false,"hardwareLow":false}
+            ])
+        );
+        assert_eq!(d.low_severity(levels), Severity::Low);
+        assert_eq!(preflight(&d, [9, 6, 3])[1]["low"], false);
+        d.percent = 1;
+        for stale in [
+            Device {
+                inventory_incomplete: true,
+                ..d.clone()
+            },
+            Device {
+                cached_at: Some(2),
+                ..d.clone()
+            },
+            Device {
+                radio_silent: true,
+                ..d.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..d.clone()
+            },
+            Device {
+                replayed: true,
+                ..d.clone()
+            },
+            Device {
+                asleep: true,
+                ..d.clone()
+            },
+        ] {
+            assert_eq!(preflight(&stale, levels), serde_json::json!([]));
+            assert_eq!(stale.low_severity(levels), Severity::Normal);
+        }
+    }
+
+    #[test]
+    fn game_check_never_displays_a_cached_percentage_for_charge_only_or_uses_rank_as_a_threshold() {
+        let levels = [20, 10, 5];
+        let mut d = batteryhub::Device {
+            charging: true,
+            percent: -1,
+            ..Default::default()
+        };
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"chargeOnly":true}])
+        );
+        d.cached_at = Some(10);
+        d.charge_with_retained_level = true;
+        d.percent = 1;
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"chargeOnly":true}])
+        );
+        d.cached_at = None;
+        d.charging = false;
+        d.level = "High".into();
+        assert_eq!(
+            preflight(&d, levels),
+            serde_json::json!([{"index":null,"low":false,"hardwareLow":false}])
+        );
+        d.level = "Low".into();
+        d.percent = 42;
+        assert_eq!(preflight(&d, levels)[0]["low"], true);
     }
 
     #[test]

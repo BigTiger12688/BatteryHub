@@ -590,7 +590,7 @@ impl Settings {
 /// Any live, discharging cell with an independent low flag. Cached readings
 /// must not turn an old flag into a warning on wake.
 pub fn hardware_warning(d: &Device) -> bool {
-    d.warning_sources().any(|(_, _, signal)| signal)
+    d.current_batteries().any(|reading| reading.hardware_low)
 }
 
 pub fn data_dir() -> PathBuf {

@@ -141,6 +141,21 @@ fn conditional_island_never_combines_different_cell_values_and_charge_flags() {
     let c = Content::capture(&m, "en");
     assert!(!c.transient());
     assert!(!c.rows[0].charging && c.rows[0].value == "8%" && c.rows[0].subtitle.contains("Right"));
+    // A named level's sorting weight may be less than a measured
+    // percentage. Do not let a mild warning conceal an emergency.
+    m.devices[0].batteries[1].percent = 4;
+    m.devices[0].batteries.push(Component {
+        name: "Case".into(),
+        level: "Low".into(),
+        percent: 1,
+        ..Default::default()
+    });
+    let c = Content::capture(&m, "en");
+    assert!(
+        c.rows[0].severity == Severity::Emergency
+            && c.rows[0].value == "4%"
+            && c.rows[0].subtitle.contains("Right")
+    );
     m.devices[0].cached_at = Some(22);
     assert!(Content::capture(&m, "en").transient());
 }

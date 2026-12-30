@@ -682,6 +682,9 @@ fn snapshot_data(
                 row["reportedFull"] = (d.reported_full() == Some(true)).into();
             }
             row["hardwareLow"] = batteryhub::monitor::hardware_warning(d).into();
+            if !hover && page.as_deref().is_none_or(|p| p == "game") && m.settings.visible(d) {
+                row["gameCheck"] = game::preflight(d, m.settings.display_levels(&d.key));
+            }
             row["holding"] = d.holding().into();
             m.describe_reading(d, now, &mut row);
             if let Some((v, p)) = d.usb_id.or(d.input_id) {

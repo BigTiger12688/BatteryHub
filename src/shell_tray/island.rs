@@ -153,28 +153,22 @@ impl Row {
     fn for_island(d: &Device, settings: &Settings, locale: &str, mode: &str) -> (Self, i32) {
         if matches!(mode, "low" | "charging") && !d.batteries.is_empty() {
             let levels = settings.display_levels(&d.key);
-            if d.current_battery_report()
-                && let Some(part) = d
-                    .batteries
-                    .iter()
-                    .filter(|part| {
-                        if mode == "charging" {
-                            part.reporting()
-                                && !part.full
-                                && !part.inferred_full
-                                && (part.charging || part.level == "Charging")
-                        } else {
-                            part.can_warn_low()
-                                && Severity::measured(
-                                    &part.level,
-                                    part.percent,
-                                    levels,
-                                    part.low_signal,
-                                ) != Severity::Normal
-                        }
-                    })
-                    .min_by_key(|part| part.percent)
-            {
+            let selected = d
+                .current_batteries()
+                .filter_map(|reading| {
+                    let (_, part) = reading.component?;
+                    let severity = reading.low_severity(levels);
+                    let matches = if mode == "charging" {
+                        reading.charging && !part.full && !part.inferred_full
+                    } else {
+                        severity != Severity::Normal
+                    };
+                    matches.then_some((severity, part))
+                })
+                // The numeric weight of a named level may be lower than a
+                // different cell's emergency percentage. Rank urgency first.
+                .min_by_key(|(severity, part)| (std::cmp::Reverse(*severity), part.percent));
+            if let Some((_, part)) = selected {
                 let mut part_value = part_reading(d, part);
                 part_value.icon = d.icon;
                 return (Self::capture(&part_value, settings, locale), part.percent);

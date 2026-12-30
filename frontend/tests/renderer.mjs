@@ -2959,6 +2959,25 @@ async function personalization(page) {
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()
   await page.evaluate(()=>{
+    window.setDeviceState(12,{live:false,percent:-1,kind:"headset",batteries:[
+      {name:"Left",percent:85,online:true,charging:true},
+      {name:"Right",percent:4,online:true,charging:false},
+      {name:"Case",percent:0,online:false,charging:false},
+    ],gameCheck:[{index:0,low:false,hardwareLow:false},{index:1,low:true,hardwareLow:false}]})
+    window.setDeviceState(13,{live:false,percent:42,gameCheck:[{chargeOnly:true}]})
+  })
+  const preflight=page.locator(".game-devices > div")
+  await preflight.filter({hasText:"右耳"}).waitFor()
+  assert.match(await preflight.first().innerText(),/右耳[\s\S]*4%/)
+  assert.equal(await preflight.first().locator("strong.text-danger").count(),1)
+  assert.match(await preflight.filter({hasText:"左耳"}).innerText(),/充电中[\s\S]*85%/)
+  assert.equal(await preflight.filter({hasText:"充电盒"}).count(),0)
+  assert.equal(await preflight.filter({hasText:"Test 13"}).locator("strong").innerText(),"充电中")
+  await page.evaluate(()=>{
+    window.setDeviceState(12,{live:true,percent:71,kind:"mouse",batteries:undefined,gameCheck:undefined})
+    window.setDeviceState(13,{live:true,percent:70,gameCheck:undefined})
+  })
+  await page.evaluate(()=>{
     window.demoSession={active:true,seconds:60,readings:{k1:[
       {part:"Left",start:91,last:89,charged:false},{part:"Right",start:88,last:90,charged:true},
     ]}}

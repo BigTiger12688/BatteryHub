@@ -87,31 +87,70 @@ impl Component {
     }
 }
 
+/// A real battery in the current report, with its own charge and low flags.
+/// The index addresses the matching component in the same snapshot. Never
+/// combine a receiver's summary percentage with a different cell's state.
+#[derive(Clone, Copy)]
+pub struct BatteryReading<'a> {
+    pub component: Option<(usize, &'a Component)>,
+    pub level: &'a str,
+    pub percent: i32,
+    pub charging: bool,
+    pub hardware_low: bool,
+    can_warn: bool,
+}
+
+impl BatteryReading<'_> {
+    pub fn low_severity(&self, levels: [i32; 3]) -> Severity {
+        if self.can_warn {
+            Severity::measured(self.level, self.percent, levels, self.hardware_low)
+        } else {
+            Severity::Normal
+        }
+    }
+}
+
 impl Device {
-    /// Compare cells individually. A displayed minimum and a charging or
-    /// hardware-low flag need not belong to the same cell.
-    pub(crate) fn warning_sources(&self) -> impl Iterator<Item = (&str, i32, bool)> {
+    /// Share freshness and component selection between alerts, the island,
+    /// the game preflight list and session summaries. No aggregate row is
+    /// synthesized when a receiver publishes several independent cells.
+    pub fn current_batteries(&self) -> impl Iterator<Item = BatteryReading<'_>> {
         let current = self.current_battery_report();
-        let main = current
-            && self.batteries.is_empty()
-            && !self.charging
-            && self.level != "Charging"
-            && !self.full
-            && !self.inferred_full;
-        main.then_some((self.level.as_str(), self.percent, self.low_signal))
+        let charging = self.charging || self.level == "Charging";
+        let can_warn = !charging && !self.full && !self.inferred_full;
+        (current && self.batteries.is_empty())
+            .then_some(BatteryReading {
+                component: None,
+                level: &self.level,
+                percent: self.percent,
+                charging,
+                hardware_low: can_warn && self.low_signal,
+                can_warn,
+            })
             .into_iter()
             .chain(
                 self.batteries
                     .iter()
-                    .filter(move |c| current && c.can_warn_low())
-                    .map(|c| (c.level.as_str(), c.percent, c.low_signal)),
+                    .enumerate()
+                    .filter(move |(_, c)| current && c.reporting())
+                    .map(|(i, c)| {
+                        let can_warn = c.can_warn_low();
+                        BatteryReading {
+                            component: Some((i, c)),
+                            level: &c.level,
+                            percent: c.percent,
+                            charging: c.charging || c.level == "Charging",
+                            hardware_low: can_warn && c.low_signal,
+                            can_warn,
+                        }
+                    }),
             )
     }
 
     /// Current severity, independent of each output's mute and selection.
     pub fn low_severity(&self, levels: [i32; 3]) -> Severity {
-        self.warning_sources()
-            .map(|(level, percent, signal)| Severity::measured(level, percent, levels, signal))
+        self.current_batteries()
+            .map(|reading| reading.low_severity(levels))
             .max()
             .unwrap_or_default()
     }
