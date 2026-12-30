@@ -271,10 +271,11 @@ impl Pulse {
     pub fn refreshed(&self, next: &Content) -> Option<Self> {
         let (state, event) = self.2.as_ref()?;
         let enabled = match event {
-            Event::Sleeping | Event::Wake => next.config.on_sleep,
+            Event::Status(Status::Sleeping) | Event::Wake => next.config.on_sleep,
             Event::Full | Event::LikelyFull => next.config.on_charge && next.full_alerts,
             Event::Charging | Event::Stopped => next.config.on_charge,
-            Event::Connected | Event::Disconnected | Event::SignalLost | Event::Error => {
+            Event::Connected
+            | Event::Status(Status::Disconnected | Status::SignalLost | Status::Error) => {
                 next.config.on_connect
             }
         };
