@@ -3,9 +3,10 @@ import { deviceFile } from "./styleDocument"
 import { useEffect, useId, useRef, useState } from "react"
 import { Button, Switch } from "@heroui/react"
 import {
-  Battery, Check, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
+  Battery, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
+import { IconPalette } from "./IconPalette"
 import { ImageImport } from "./IconImage"
 import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
 import { IconPreview, useIconRaster } from "./IconLayout"
@@ -13,7 +14,7 @@ import { activeRule } from "./batteryRules"
 import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { defaultDeviceTrayStyle, defaultHalo, meterFaces, symbolFaces } from "./IconPresets"
+import { defaultDeviceTrayStyle, dockAppearance, iconColor, meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter, presetSize, symbolPresetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
@@ -38,7 +39,6 @@ type PanelProps = {
   positionDraft?: boolean
 }
 type Face = Settings["tray_style"]
-export const iconColors = ["#22c55e", "#34d4cf", "#58a6ff", "#9470ff", "#f472b6", "#ffb74d", "#f7f7f7"]
 export { meterFaces, symbolFaces }
 const faces = [...meterFaces, ...symbolFaces]
 const usesSymbol = (style: Face) => symbolFaces.some(([id]) => id === style)
@@ -135,7 +135,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
     }, 60)
     return () => { stopped = true; clearTimeout(timer) }
   }, [kind, color, dark, enabled, side, symbolSide, low, critical, emergency, dock, settings.tray_ring_width, settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,
-    settings.dock_ring_weight, settings.dock_symbol_weight, settings.dock_ring_symbol, settings.dock_ring_track])
+    settings.dock_ring_width, settings.dock_ring_weight, settings.dock_symbol_weight, settings.dock_ring_symbol, settings.dock_ring_track])
   return samples
 }
 
@@ -152,8 +152,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const icon = dock ? p.dock_icon : p.tray_icon
   const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
-  const style = (dock ? p.dock_style ?? (defaultHalo(d, settings) ? "halo" : "glyph") : p.tray_style ?? settings.device_tray_style) || defaultDeviceTrayStyle
-  const baseColor = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
+  const style = (dock ? dockAppearance(settings, p).style : p.tray_style ?? settings.device_tray_style) || defaultDeviceTrayStyle
+  const baseColor = iconColor(d, settings, dock) || "#58a6ff"
   const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
   const light = props.taskbarLight ?? !dark
@@ -271,19 +271,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       </p>}
     </div>
     <div>
-      <div className="display-field">
-        <span>{colorTitle}</span>
-        <span className="font-mono text-xs text-muted">{color.toUpperCase()}</span>
-      </div>
-      <div className="tray-swatches mt-1" role="group" aria-label={colorTitle}>
-        {iconColors.map(c => <button key={c} type="button" disabled={disabled} aria-label={c}
-          aria-pressed={!image && style !== "classic" && color.toLowerCase() === c}
-          style={{ background: c }} onClick={() => swatch(c, true)}>
-          {!image && style !== "classic" && color.toLowerCase() === c && <Check size={14} color="#14181b" strokeWidth={3} />}
-        </button>)}
-        <input type="color" disabled={disabled} value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
-          onChange={e => swatch(e.target.value, !props.applyDesign)} onBlur={flush} />
-      </div>
+      <IconPalette label={colorTitle} color={color} paint={swatch} flush={flush} disabled={disabled}
+        active={!image && style !== "classic"} immediate={!props.applyDesign} />
       <p className="display-caption mt-1">{!image && !inherited && usesSymbol(style)
         ? faceHint(style) : t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
     </div>
@@ -293,7 +282,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
 
 function DockControls(props: PanelProps) {
   const { d: { pref: p }, patch, disabled } = props
-  const label = p.dock_label ?? (defaultHalo(props.d, props.settings) ? "icon" : "value")
+  const label = dockAppearance(props.settings, p).label
   return <div className="dock-controls" data-custom={!!p.dock_layout}>
       {!p.dock_layout && <>
       <div className="display-controls">

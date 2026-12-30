@@ -46,7 +46,8 @@ try {
         // two intermediate sizes. The 14-unit body is 7 px wide at 96 dpi.
         const size = nominal * ratio
         for (const weight of [70,90,110,130,150]) {
-          const thickness = pen * ratio * (halo ? 1 : h !== side ? (["Mouse","Smartphone","Tablet"].includes(name) ? 1.55 : 1.35) : 1.4) * weight / 100
+          // One physical pen for every preset, independent of the symbol box.
+          const thickness = pen * ratio * weight / 100
           const svg = renderToStaticMarkup(createElement(icons[name === "BatteryPlain" ? "Battery" : name], {color:"black",strokeWidth:24 * thickness / size}))
           const pixels = await page.evaluate(async ({svg,w,h,size,cy,name,halo,ratio,thickness}) => {
             const scale = 32
@@ -80,6 +81,53 @@ try {
               ctx.lineJoin=ctx.lineCap="round"
               ctx.lineWidth=1.65
               ctx.stroke()
+            }
+            // At 16px the rail leaves a 16x12 symbol box. Fit key strokes to
+            // half-pixel centres instead of making every outline heavier.
+            if (w === 16 && h === 12 && ["Mouse","Headphones","Mic","Smartphone","Laptop","Tablet","Battery","BatteryPlain"].includes(name)) {
+              ctx.resetTransform()
+              ctx.clearRect(0,0,canvas.width,canvas.height)
+              ctx.scale(scale,scale)
+              ctx.lineWidth=thickness
+              ctx.lineJoin=ctx.lineCap="round"
+              const box=(x,y,width,height,r)=>{
+                ctx.beginPath()
+                ctx.roundRect(x,y,width,height,r)
+                ctx.stroke()
+              }
+              const path=d=>ctx.stroke(new Path2D(d))
+              switch(name) {
+                case "Mouse":
+                  box(3.5,.5,9,11,4)
+                  box(7.5,2.5,1,2,.5)
+                  break
+                case "Headphones":
+                  path("M2.5 9V6a5.5 5.5 0 0 1 11 0v3")
+                  box(2.5,6.5,3,5,1)
+                  box(10.5,6.5,3,5,1)
+                  break
+                case "Mic":
+                  box(5.5,.5,5,7,2.5)
+                  path("M3.5 5a4.5 4.5 0 0 0 9 0M8 10v1.5M5.5 11.5h5")
+                  break
+                case "Smartphone":
+                  box(3.5,.5,9,11,1.8)
+                  path("M7.5 9.5h1")
+                  break
+                case "Laptop":
+                  box(2.5,1.5,11,7,1)
+                  path("M2.5 8.5l-2 2h15l-2-2")
+                  break
+                case "Tablet":
+                  box(2.5,1.5,11,9,1.5)
+                  path("M4.5 5.5v1")
+                  break
+                case "Battery": case "BatteryPlain":
+                  box(.5,2.5,12,7,1)
+                  path("M14.5 4.5v3")
+                  if (name === "Battery") path("M7.5 4L5 6h3l-2.5 2")
+                  break
+              }
             }
             const data = ctx.getImageData(0,0,canvas.width,canvas.height).data
             const alpha = Array(w*h).fill(0)

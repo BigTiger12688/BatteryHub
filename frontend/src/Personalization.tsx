@@ -1,13 +1,16 @@
 import { OutlineChoice } from "./DeviceDisplay"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Button, Card, Switch, Tabs } from "@heroui/react"
 import {
   Battery, ChevronRight, Eye, Gamepad2, PanelBottom, RefreshCw, SlidersHorizontal,
   ShieldCheck, Zap, type LucideIcon,
 } from "lucide-react"
-import { t } from "./i18n"
+import { localizeMessage, t } from "./i18n"
+import { usePendingAppearance } from "./usePendingAppearance"
 import { DeviceRow, IconVisibilityDefaults, Options, type DeviceFocus } from "./DeviceDisplay"
-import { TrayDefaults } from "./TrayDefaults"
+import { IconPresets, TrayDefaults } from "./TrayDefaults"
+import { dockAppearance, dockRingWidth } from "./IconPresets"
+import { useDarkMode } from "./useAppTheme"
 import { TaskbarDevices } from "./TaskbarDevices"
 import { GameOverlaySettings, SessionReadings, SliderControl } from "./GameOverlaySettings"
 import { call, type Device, type Settings, type Snapshot } from "./model"
@@ -90,7 +93,18 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
   navigate: (view: TrayView) => void
   hoverRules: ReactNode
 }) {
-  const s = snap.settings
+  const [s, stage] = usePendingAppearance(snap.settings)
+  const [dockError, setDockError] = useState("")
+  function chooseDock(patch: Partial<Settings>) {
+    const rollback = stage(patch)
+    setDockError("")
+    void save(patch).catch(error => {
+      rollback()
+      setDockError(localizeMessage(error))
+    })
+  }
+  const dock = dockAppearance(s)
+  const dark = useDarkMode(s.dark)
   const visible = snap.devices.filter(d => !d.pref.hidden)
   const names = designNames(snap.devices)
   const query = view.query ?? ""
@@ -136,38 +150,61 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
         <p className="display-caption">{snap.gameActive && s.game_hide
           ? t("游戏模式已暂时隐藏浮窗和任务栏图标。")
           : t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}</p>
-        <div className="dock-tuning">
-          <Setting label={t("自动排列")} hint={t("靠近通知区域排列，保留手动位置。")}
-            value={!!s.dock_auto} set={dock_auto => change({ dock_auto })} />
-          <Setting label={t("默认使用图标＋电量环")} value={!!s.dock_halo}
-            set={dock_halo => change({ dock_halo })} />
-          {!!s.dock_icon_size && <SliderControl label={t("任务栏图标大小")} value={s.dock_icon_size}
-            min={16} max={40} unit=" DIP" onCommit={dock_icon_size => change({ dock_icon_size })} />}
-          <SliderControl label={t("图标线宽")} min={70} max={150} step={5} value={s.dock_symbol_weight ?? 100}
-            onCommit={dock_symbol_weight => change({ dock_symbol_weight })} />
-          {(s.dock_auto || snap.devices.some(d => d.pref.dock_auto)) &&
-            <SliderControl label={t("图标间距")} min={0} max={32} unit=" DIP" value={s.dock_gap ?? 4}
-              onCommit={dock_gap => change({ dock_gap })} />}
+        <div className="tray-profiles">
+          <div className="tray-logic">
+            <div className="flex flex-col gap-2">
+              <strong>{t("显示内容")}</strong>
+              <Options label={t("显示内容")} value={dock.label}
+                choices={[["icon", "仅图标"], ["value", "图标和读数"], ["name", "图标、名称和读数"]]}
+                select={dock_default_label => chooseDock({ dock_default_label })} />
+            </div>
+            <div className="dock-tuning">
+              <Setting label={t("自动排列")} hint={t("靠近通知区域排列，保留手动位置。")}
+                value={!!s.dock_auto} set={dock_auto => change({ dock_auto })} />
+              {!!s.dock_icon_size && <SliderControl label={t("任务栏图标大小")} value={s.dock_icon_size}
+                min={16} max={40} unit=" DIP" onCommit={dock_icon_size => change({ dock_icon_size })} />}
+              <SliderControl label={t("图标线宽")} min={70} max={150} step={5} value={s.dock_symbol_weight ?? 100}
+                onCommit={dock_symbol_weight => change({ dock_symbol_weight })} />
+              {(s.dock_auto || snap.devices.some(d => d.pref.dock_auto)) &&
+                <SliderControl label={t("图标间距")} min={0} max={32} unit=" DIP" value={s.dock_gap ?? 4}
+                  onCommit={dock_gap => change({ dock_gap })} />}
+            </div>
+            <OutlineChoice rounded={s.dock_rounded_icons ?? true} set={dock_rounded_icons => change({ dock_rounded_icons })} />
+            {(dock.style === "halo" || snap.devices.some(d => d.pref.dock_style === "halo")) && <>
+              <div className="display-field">
+                <strong>{t("图标＋电量环")}</strong>
+                <Button size="sm" variant="ghost" onPress={() => change({
+                  dock_ring_weight: 100, dock_ring_width: 4, dock_symbol_weight: 100, dock_ring_symbol: 100, dock_ring_track: 25,
+                })}>{t("恢复默认")}</Button>
+              </div>
+              <div className="dock-tuning">
+                <SliderControl label={t("电量环") + " · " + t("线宽")} min={3} max={10} unit="" value={Math.min(10, Math.round(dockRingWidth(s)))}
+                  onCommit={dock_ring_width => change({ dock_ring_width, dock_ring_weight: 100 })} />
+                <SliderControl label={t("图案大小")} min={75} max={110} step={5} value={s.dock_ring_symbol ?? 100}
+                  onCommit={dock_ring_symbol => change({ dock_ring_symbol })} />
+                <SliderControl label={t("轨道不透明度")} min={10} max={75} value={s.dock_ring_track ?? 25}
+                  onCommit={dock_ring_track => change({ dock_ring_track })} />
+              </div>
+            </>}
+            <Setting label={t("锁定任务栏和桌面图标位置")} value={!!s.dock_locked}
+              set={dock_locked => change({ dock_locked })} />
+          </div>
+          <div className="tray-design-profile">
+            <div className="display-field">
+              <strong>{t("通用样式")}</strong>
+              <Button variant="ghost" size="sm" onPress={() => chooseDock({
+                dock_default_style:null, dock_default_color:null, dock_default_label:null, dock_halo:false,
+              })}>{t("恢复默认外观")}</Button>
+            </div>
+            <IconPresets dock style={dock.style} color={dock.color} levels={s.levels} dark={dark}
+              rounded={s.dock_rounded_icons} symbolWeight={s.dock_symbol_weight} ringWidth={dockRingWidth(s)}
+              ringSymbol={s.dock_ring_symbol} ringTrack={s.dock_ring_track}
+              setStyle={face => chooseDock({ dock_default_style:face, dock_halo:face === "halo" })}
+              setColor={dock_default_color => chooseDock({ dock_default_color })} />
+            {dockError && <p role="alert" className="text-danger">{dockError}</p>}
+            <p className="display-caption">{t("点图标单独设计。修改通用样式会保留独立设计。")}</p>
+          </div>
         </div>
-        <OutlineChoice rounded={s.dock_rounded_icons ?? true} set={dock_rounded_icons => change({ dock_rounded_icons })} />
-        {(s.dock_halo || snap.devices.some(d => d.pref.dock_style === "halo")) && <>
-          <div className="display-field">
-            <strong>{t("图标＋电量环")}</strong>
-            <Button size="sm" variant="ghost" onPress={() => change({
-              dock_ring_weight: 100, dock_symbol_weight: 100, dock_ring_symbol: 100, dock_ring_track: 25,
-            })}>{t("恢复默认")}</Button>
-          </div>
-          <div className="dock-tuning">
-            <SliderControl label={t("电量环") + " · " + t("线宽")} min={45} max={150} step={5} value={s.dock_ring_weight ?? 100}
-              onCommit={dock_ring_weight => change({ dock_ring_weight })} />
-            <SliderControl label={t("图案大小")} min={75} max={110} step={5} value={s.dock_ring_symbol ?? 100}
-              onCommit={dock_ring_symbol => change({ dock_ring_symbol })} />
-            <SliderControl label={t("轨道不透明度")} min={10} max={75} value={s.dock_ring_track ?? 25}
-              onCommit={dock_ring_track => change({ dock_ring_track })} />
-          </div>
-        </>}
-        <Setting label={t("锁定任务栏和桌面图标位置")} value={!!s.dock_locked}
-          set={dock_locked => change({ dock_locked })} />
       </Card>
       <TaskbarDevices snap={snap} names={names} open={open} />
     </Tabs.Panel>

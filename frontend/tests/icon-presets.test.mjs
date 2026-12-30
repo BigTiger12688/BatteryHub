@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { designNames } from "../src/designNames.ts"
-import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces, trackOpacity } from "../src/IconPresets.ts"
+import { dockAppearance, readIconDesign, denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces, trackOpacity } from "../src/IconPresets.ts"
 
 const color = "#cc529a"
 const settings = { device_tray_style: "device", dock_size: "large" }
@@ -158,6 +158,21 @@ test("a primary tray mark uses the whole slot, and fitting a layer respects prop
   }
 })
 
+test("shared taskbar styles and their editor agree without changing separate artwork", () => {
+  for (const style of Object.keys(types)) {
+    const shared = { dock_default_style:style, dock_default_color:color }
+    const layout = readIconDesign({pref:{}},shared,true,true).layout
+    const label = style==="number" || style==="halo" ? [] : ["reading"]
+    assert.deepEqual(layout.items.map(i=>i.kind), [...types[style], ...label])
+    assert.equal(dockAppearance(shared).color,color)
+    assert.equal(dockAppearance(shared,{dock_label:"name"}).label,"name")
+    assert.deepEqual(dockAppearance(shared,{dock_style:"glyph"}),dockAppearance({},{dock_style:"glyph"}))
+    assert.equal(dockAppearance(shared,{dock_image:"user"}).style,"glyph")
+  }
+  assert.equal(dockAppearance({dock_halo:true}).style,"halo")
+  assert.equal(dockAppearance({}).themed,true)
+})
+
 test("taskbar defaults preserve explicit presets and custom canvas sizes", () => {
   const globals = { ...settings, dock_halo: true, dock_icon_size: 23,
     dock_ring_symbol: 85, dock_ring_weight: 140, dock_ring_track: 42 }
@@ -172,6 +187,12 @@ test("taskbar defaults preserve explicit presets and custom canvas sizes", () =>
   assert.deepEqual(design.items.map(i=>i.kind), ["ring","icon"])
   assert.equal(design.items[0].trackOpacity, 42)
   assert.equal(design.items[0].size, 4)
+  for(const width of [undefined,3,4,6,10]) {
+    const config = {dock_default_style:"halo",dock_icon_size:32,dock_ring_width:width}
+    const items = starter({pref:{}},config,true,color,null).items
+    assert.equal(items[0].size, Math.round((width ?? 4) / 2))
+    assert.equal(items[1].warning,true)
+  }
   assert.equal(make({tray_style:"halo"}).items[0].size, 4)
   assert.equal(starter({pref:{tray_style:"halo"}},{...globals,tray_ring_width:7},false,color,null).items[0].size, 7)
   assert.ok(design.items[1].w < 16)

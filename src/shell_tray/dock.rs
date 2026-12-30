@@ -106,20 +106,32 @@ impl Badge {
             .or_else(|| device.and_then(|p| p.display_icon))
             .or(d.icon)
             .unwrap_or_else(|| symbol(&d.kind));
-        let halo = game_label.is_none()
-            && s.dock_halo
+        // One shared appearance for ordinary taskbar badges. Independent artwork
+        // and the dedicated game HUD retain their own rendering defaults.
+        let shared = game_label.is_none()
             && pref.is_none_or(|p| {
                 p.dock_style.is_none() && p.dock_image.is_none() && p.dock_layout.is_none()
             });
-        let style = pref
-            .and_then(|p| p.dock_style.as_deref())
-            .unwrap_or(if halo { "halo" } else { "glyph" });
+        let style = if shared {
+            s.dock_default_style
+                .as_deref()
+                .unwrap_or(if s.dock_halo { "halo" } else { "glyph" })
+        } else {
+            pref.and_then(|p| p.dock_style.as_deref())
+                .unwrap_or("glyph")
+        };
         let color = pref
             .and_then(|p| p.dock_color.as_deref())
+            .or_else(|| s.dock_default_color.as_deref().filter(|_| shared))
             .unwrap_or("#58a6ff");
         let label = game_label
             .or_else(|| pref.and_then(|p| p.dock_label.as_deref()))
-            .unwrap_or(if halo { "icon" } else { "value" });
+            .or_else(|| s.dock_default_label.as_deref().filter(|_| shared))
+            .unwrap_or(if shared && matches!(style, "halo" | "number") {
+                "icon"
+            } else {
+                "value"
+            });
         // Explicit device presets, custom canvases and game HUD sizes
         // remain independent of the global taskbar diameter.
         let icon_size = (game_label.is_none()
@@ -175,7 +187,10 @@ impl Badge {
                 .as_ref()
                 .map_or_else(|| reading(d, s), |c| c.reading.clone())
         };
-        let pixel = if halo
+        let pixel = if (shared
+            && (style != "glyph"
+                || s.dock_default_color.is_some()
+                || s.dock_default_style.is_some()))
             || composition.is_some()
             || pref.is_some_and(|p| {
                 p.dock_style.is_some()
@@ -430,7 +445,7 @@ impl Badge {
             })
             .or_else(|| pixel.map(|p| p.image(side as usize, self.current, self.severity)))
             .or_else(|| {
-                if let (Some(palette), Face::Glyph(_, kind)) = (self.game, self.face) {
+                if let (Some(palette), Face::Glyph(_, kind, _)) = (self.game, self.face) {
                     Some(icons::glyph(
                         side as usize,
                         side as usize,
@@ -907,6 +922,65 @@ mod tests {
     }
 
     #[test]
+    fn shared_taskbar_presets_match_explicit_badges_and_leave_game_and_artwork_alone() {
+        let d = mouse(67);
+        let base = Settings::default();
+        let hud = Badge::build(&d, &base, Some("value"));
+        for style in [
+            "classic", "battery", "ring", "number", "device", "halo", "glyph",
+        ] {
+            let mut s = Settings {
+                dock_default_style: Some(style.into()),
+                dock_default_color: Some("#da45bc".into()),
+                ..Default::default()
+            };
+            let shared = Badge::new(&d, &s);
+            assert_eq!(shared.value.is_empty(), matches!(style, "halo" | "number"));
+            assert_eq!(Badge::build(&d, &s, Some("value")), hud);
+            let mut own = Settings::default();
+            let pref = own.edit(&d.key);
+            pref.dock_style = Some(style.into());
+            pref.dock_color = Some("#da45bc".into());
+            pref.dock_label = Some(
+                if shared.value.is_empty() {
+                    "icon"
+                } else {
+                    "value"
+                }
+                .into(),
+            );
+            let explicit = Badge::new(&d, &own);
+            assert_eq!(shared, explicit);
+            for dpi in [96, 120, 144, 168, 192] {
+                for light in [true, false] {
+                    assert_eq!(
+                        shared.preview(dpi, light, false),
+                        explicit.preview(dpi, light, false)
+                    );
+                }
+            }
+            s.dock_default_label = Some("name".into());
+            assert!(!Badge::new(&d, &s).name.is_empty());
+            s.edit(&d.key).dock_label = Some("icon".into());
+            assert!(Badge::new(&d, &s).value.is_empty());
+            s.edit(&d.key).dock_label = None;
+            for setting in [&mut own, &mut s] {
+                let p = setting.edit(&d.key);
+                p.dock_label = None;
+                p.dock_style = Some("device".into());
+                p.dock_color = None;
+            }
+            assert_eq!(Badge::new(&d, &s), Badge::new(&d, &own));
+            for setting in [&mut own, &mut s] {
+                let p = setting.edit(&d.key);
+                p.dock_style = None;
+                p.dock_layout = Some(example_layout(128, 34, "shape"));
+            }
+            assert_eq!(Badge::new(&d, &s), Badge::new(&d, &own));
+        }
+    }
+
+    #[test]
     fn taskbar_ring_scales_in_physical_pixels_and_reflects_power_without_level_change() {
         let mut d = mouse(65);
         let mut s = Settings {
@@ -1171,13 +1245,13 @@ mod tests {
         let badge = Badge::new(&d, &s);
         assert_eq!(
             badge.face,
-            Face::Glyph([105, 174, 255], DeviceIcon::Microphone)
+            Face::Glyph([105, 174, 255], DeviceIcon::Microphone, Severity::Normal)
         );
         assert_eq!(badge.name, "桌面 & 麦克风");
         s.edit(&d.key).dock_icon = None;
         assert!(matches!(
             Badge::new(&d, &s).face,
-            Face::Glyph(_, DeviceIcon::Keyboard)
+            Face::Glyph(_, DeviceIcon::Keyboard, _)
         ));
         s.edit(&d.key).levels = Some([50, 35, 9]);
         assert_eq!(Badge::new(&d, &s).severity, Severity::Critical);

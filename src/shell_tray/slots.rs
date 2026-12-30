@@ -1476,7 +1476,7 @@ mod tests {
         m.settings.tray_style = "glyph".into();
         assert!(matches!(
             slots(&m, None)[ID].face,
-            Face::Glyph(_, DeviceIcon::Keyboard)
+            Face::Glyph(_, DeviceIcon::Keyboard, _)
         ));
         m.settings.edit("demo:keyboard").display_location = DisplayLocation::Tray;
         assert_eq!(slots(&m, None).len(), 1);

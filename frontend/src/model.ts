@@ -131,12 +131,16 @@ export type Settings = {
   dock_gap?: number
   dock_icon_size?: number
   dock_halo?: boolean
+  dock_default_style?: Settings["tray_style"] | null
+  dock_default_color?: string | null
+  dock_default_label?: Preference["dock_label"]
   tray_ring_width?: number
   tray_rounded_icons?: boolean
   dock_rounded_icons?: boolean
   tray_symbol_weight?: number
   dock_symbol_weight?: number
   dock_ring_weight?: number
+  dock_ring_width?: number | null
   dock_ring_symbol?: number
   dock_ring_track?: number
   dock_size: "compact" | "normal" | "large"

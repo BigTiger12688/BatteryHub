@@ -262,15 +262,17 @@ pub(super) fn image(
     signal: super::Signal,
     pen: (u8, bool),
 ) -> Image<'static> {
-    let main = if meter.pct.is_none() {
+    let main = if meter.severity != super::Severity::Normal {
+        ink
+    } else if meter.pct.is_none() {
         super::IDLE_SYMBOL
     } else {
         super::foreground(light)
     };
     // Round the same 64-unit edges as the editable two-layer preset.
     let edge = |v: usize| (side * v + 32) / 64;
-    let body = if super::super::optical::supported(side) && pen.1 {
-        super::small(side, (side, edge(48)), main, kind, signal, light, pen.0)
+    let body = if pen.1 {
+        super::rounded_preset(side, (side, edge(48)), main, kind, signal, light, pen.0)
     } else {
         super::emblem(side, edge(48), main, kind, signal, light, pen)
     };

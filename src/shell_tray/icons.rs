@@ -6,7 +6,7 @@ mod device;
 mod emblem;
 mod grid;
 pub(crate) use emblem::Signal;
-pub(super) use emblem::{emblem, small};
+pub(super) use emblem::{emblem, rounded_preset};
 pub(super) mod pixel;
 
 pub(crate) fn symbol(kind: &str) -> DeviceIcon {
@@ -41,7 +41,7 @@ pub(super) enum Face {
     Number(Meter, Rgb),
     Device(Meter, Rgb, DeviceIcon),
     Halo(Meter, Rgb, DeviceIcon),
-    Glyph(Rgb, DeviceIcon),
+    Glyph(Rgb, DeviceIcon, Severity),
 }
 
 // The composition editor owns its background and foreground colours. Keep
@@ -50,11 +50,29 @@ pub(super) use device::glyph;
 
 pub(super) fn warning_ink(severity: Severity) -> Option<Rgb> {
     match severity {
-        Severity::Emergency => Some([244, 63, 94]),
-        Severity::Critical => Some([255, 126, 44]),
-        Severity::Low => Some([251, 197, 44]),
+        Severity::Emergency => Some([255, 72, 89]),
+        Severity::Critical => Some([255, 135, 12]),
+        Severity::Low => Some([255, 222, 0]),
         Severity::Normal => None,
     }
+}
+
+// Tiny warnings need a saturated outline against the taskbar. Pick a
+// distinct gold, orange and red on light surfaces instead of dimming yellow.
+pub(super) fn warning_stroke(severity: Severity, light: bool) -> Option<Rgb> {
+    if !light {
+        return warning_ink(severity);
+    }
+    match severity {
+        Severity::Low => Some([163, 120, 0]),
+        Severity::Critical => Some([201, 75, 0]),
+        Severity::Emergency => Some([207, 12, 44]),
+        Severity::Normal => None,
+    }
+}
+
+fn automatic_ink(ink: Rgb, severity: Severity, light: bool) -> Rgb {
+    warning_stroke(severity, light).unwrap_or_else(|| visible_ink(ink, light))
 }
 
 pub(super) fn accent(color: &str) -> Rgb {
@@ -181,7 +199,9 @@ impl Face {
         match style {
             "device" => symbol.map_or(Self::Classic(meter), |kind| Self::Device(meter, ink, kind)),
             "halo" => symbol.map_or(Self::Ring(meter, ink), |kind| Self::Halo(meter, ink, kind)),
-            "glyph" => symbol.map_or(Self::Classic(meter), |kind| Self::Glyph(ink, kind)),
+            "glyph" => symbol.map_or(Self::Classic(meter), |kind| {
+                Self::Glyph(ink, kind, meter.severity)
+            }),
             "ring" => Self::Ring(meter, ink),
             // A named level has only an internal sorting weight. Never print
             // that number as a measured percentage.
@@ -235,7 +255,7 @@ impl Painted {
             Face::Device(meter, ink, kind) => device::image(
                 side,
                 meter,
-                visible_ink(ink, light),
+                automatic_ink(ink, meter.severity, light),
                 kind,
                 light,
                 signal,
@@ -244,33 +264,35 @@ impl Painted {
             Face::Halo(meter, ink, kind) => super::canvas::halo(
                 side,
                 meter,
-                visible_ink(ink, light),
+                automatic_ink(ink, meter.severity, light),
                 kind,
                 light,
                 signal,
                 metrics,
             ),
-            Face::Glyph(ink, kind) if super::optical::supported(side) && metrics.rounded => small(
+            Face::Glyph(ink, kind, severity) if metrics.rounded => rounded_preset(
                 side,
                 (side, side),
-                visible_ink(ink, light),
+                automatic_ink(ink, severity, light),
                 kind,
                 Signal::Normal,
                 light,
                 metrics.stroke,
             ),
-            Face::Glyph(ink, kind) if metrics.rounded || metrics.stroke != 100 => emblem(
+            Face::Glyph(ink, kind, severity) if metrics.stroke != 100 => emblem(
                 side,
                 side,
-                visible_ink(ink, light),
+                automatic_ink(ink, severity, light),
                 kind,
                 Signal::Normal,
                 light,
                 (metrics.stroke, metrics.rounded),
             ),
-            Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
+            Face::Glyph(ink, kind, severity) => {
+                glyph(side, side, automatic_ink(ink, severity, light), kind, false)
+            }
             Face::Battery(meter, ink) => {
-                let ink = visible_ink(ink, light);
+                let ink = automatic_ink(ink, meter.severity, light);
                 let width = 10.0 * f32::from(meter.pct.unwrap_or_default()) / 100.;
                 rasterize(side, |x, y| {
                     let x = x + 0.95;
@@ -290,7 +312,7 @@ impl Painted {
                 })
             }
             Face::Ring(meter, ink) => {
-                let ink = visible_ink(ink, light);
+                let ink = automatic_ink(ink, meter.severity, light);
                 let track = if meter.pct.is_none() {
                     visible_ink(IDLE_SYMBOL, light)
                 } else {
@@ -539,7 +561,8 @@ mod tests {
         for side in [16, 18, 20, 22, 24, 26, 28, 32, 40, 48, 64] {
             for light in [true, false] {
                 let mut rails = HashSet::new();
-                let mut body = None;
+                let mut bodies = std::collections::BTreeMap::new();
+                let mut outline: Option<Vec<u8>> = None;
                 for pct in (0..=100).map(Some).chain([None]) {
                     let meter = Meter::from_level(pct, [35, 18, 9]);
                     let image =
@@ -552,10 +575,37 @@ mod tests {
                         "{side}px {pct:?} light={light}"
                     );
                     if pct.is_some() {
-                        assert_eq!(body.get_or_insert_with(|| top.to_vec()).as_slice(), top);
+                        // A warning changes the outline ink but never the silhouette.
+                        let mask: Vec<u8> = top.chunks_exact(4).map(|px| px[3]).collect();
+                        // Neutral strokes have a 230/255 alpha cap; compare coverage
+                        // independently of the warning ink's native opacity.
+                        let alpha = if meter.severity == Severity::Normal
+                            && crate::shell_tray::optical::supported(side)
+                        {
+                            230
+                        } else {
+                            255
+                        };
+                        let mask: Vec<_> = mask
+                            .into_iter()
+                            .map(|a| (u16::from(a) * 255 / alpha).min(255) as u8)
+                            .collect();
+                        let first = outline.get_or_insert_with(|| mask.clone());
+                        assert!(
+                            mask.iter()
+                                .zip(first.iter())
+                                .all(|(a, b)| a.abs_diff(*b) <= 2)
+                        );
+                        assert_eq!(
+                            bodies
+                                .entry(meter.severity)
+                                .or_insert_with(|| top.to_vec())
+                                .as_slice(),
+                            top
+                        );
                     }
-                    if let Some(warning) = warning_ink(meter.severity) {
-                        let ink = visible_ink(warning, light);
+                    if let Some(ink) = warning_stroke(meter.severity, light) {
+                        assert!(top.chunks_exact(4).any(|px| px[..3] == ink && px[3] > 128));
                         let track = super::foreground(light);
                         for p in rail.chunks_exact(4).filter(|p| p[3] != 0) {
                             for i in 0..3 {

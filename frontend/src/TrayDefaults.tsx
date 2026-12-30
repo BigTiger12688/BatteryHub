@@ -8,9 +8,10 @@ import { useEffect, useState } from "react"
 import { Autocomplete, Button, Card, Dropdown, Label, ListBox, Select, Switch } from "@heroui/react"
 import { deviceMatcher } from "./deviceMatcher"
 import { DeviceSearch } from "./DeviceSearch"
-import { Battery, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, PencilRuler, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
+import { Battery, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, PencilRuler, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
 import { deviceIcon } from "./Devices"
-import { OutlineChoice, Options, faceHint, iconColors as colors, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
+import { OutlineChoice, Options, faceHint, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
+import { IconPalette } from "./IconPalette"
 import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
 import { activeRule } from "./batteryRules"
@@ -64,7 +65,8 @@ function Source({ devices, labels, focus, set }: {
   </div>
 }
 
-function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+export function IconPresets({ dock = false, ringSymbol, ringTrack, rounded, ringWidth, symbolWeight, style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+  dock?: boolean; ringSymbol?: number; ringTrack?: number
   ringWidth?: number; symbolWeight?: number; rounded?: boolean
   levels: Settings["levels"]
   style: Face; color: string; kind?: string; dark: boolean
@@ -76,18 +78,21 @@ function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, ki
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
+      // Keep two normal examples when possible, then show each configured alert level.
+      const normal = Math.min(100, Math.max(75, low + 1))
+      const readings = [100, normal, low, critical, emergency]
       const sample = async (style: Face, symbol?: string, percent = 76) =>
-        (await previewMeters({ levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side: symbol ? symbolSide : side }))[0]
+        (await previewMeters({ dock, levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side: symbol ? symbolSide : side }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
         ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map((icon, i) =>
-          sample(style, icon, !kind && (style === "device" || style === "halo") ? [100, 75, 45, low, emergency][i] : 76))),
+          sample(style, icon, kind ? 76 : readings[i]))),
       ]).then(data => { if (!canceled) setSamples(data) }).catch(() => {
         if (!canceled) setSamples([])
       })
     }, 45)
     return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark, kind, side, symbolSide, low, critical, emergency, rounded, ringWidth, symbolWeight])
+  }, [color, dark, kind, side, symbolSide, low, critical, emergency, rounded, ringWidth, symbolWeight, dock, ringSymbol, ringTrack])
   const single = !!kind
   const colorTitle = t(style === "halo" ? "电量环颜色" : style === "device" ? "电量条颜色" : "图标颜色")
   return <>
@@ -108,18 +113,7 @@ function Presets({ rounded, ringWidth, symbolWeight, style, color: committed, ki
       </button>)}
     </div>
     {style !== "classic" && <div className="tray-ink">
-      <div className="display-field">
-        <span>{colorTitle}</span>
-        <code className="display-caption">{color.toUpperCase()}</code>
-      </div>
-      <div className="tray-swatches" role="group" aria-label={colorTitle}>
-        {colors.map(c => <button key={c} aria-label={c} aria-pressed={color.toLowerCase() === c}
-          style={{background: c}} onClick={() => paint(c, true)}>
-          {color.toLowerCase() === c && <Check size={15} color="#14181b" strokeWidth={3} />}
-        </button>)}
-        <input type="color" value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
-          onChange={e => paint(e.target.value)} onBlur={flush} />
-      </div>
+      <IconPalette label={colorTitle} color={color} paint={paint} flush={flush} />
       <p className="display-caption">{faceHint(style)}</p>
     </div>}
   </>
@@ -148,7 +142,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const [large, enlarge] = useState(false)
   const [requested, go] = useState(0)
   const style = single ? s.tray_style || "classic" : s.device_tray_style || defaultDeviceTrayStyle
-  const color = single ? s.tray_color || colors[0] : s.device_tray_color || "#58a6ff"
+  const color = single ? s.tray_color || "#22c55e" : s.device_tray_color || "#58a6ff"
   const layout = single ? s.single_tray_layout : s.device_tray_layout
   const image = single ? s.single_tray_image : s.device_tray_image
   const tray = devices.filter(d => iconsVisible(d, s) && d.pref.display_location !== "taskbar")
@@ -314,7 +308,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
             </div>
           })}
         </div>)}
-      </div> : <Presets rounded={settings.tray_rounded_icons} ringWidth={settings.tray_ring_width} symbolWeight={settings.tray_symbol_weight} style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
+      </div> : <IconPresets rounded={settings.tray_rounded_icons} ringWidth={settings.tray_ring_width} symbolWeight={settings.tray_symbol_weight} style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}

@@ -217,9 +217,9 @@ mod tests {
     #[test]
     fn warning_colors_and_outlines_remain_visible_on_black_and_white() {
         for (severity, expected) in [
-            (Severity::Low, [251, 197, 44, 255]),
-            (Severity::Critical, [255, 126, 44, 255]),
-            (Severity::Emergency, [244, 63, 94, 255]),
+            (Severity::Low, [255, 222, 0, 255]),
+            (Severity::Critical, [255, 135, 12, 255]),
+            (Severity::Emergency, [255, 72, 89, 255]),
         ] {
             let meter = Meter {
                 pct: Some(4),

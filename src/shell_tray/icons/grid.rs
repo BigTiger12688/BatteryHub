@@ -28,6 +28,17 @@ impl Grid {
         }
     }
 
+    // Size the pen from the default halo's inner box, even when the same
+    // symbol occupies a wider bar or the full square. Preserve layer bounds.
+    pub(super) fn preset(side: usize, height: usize, weight: u8) -> Self {
+        let inner = side - 2 * crate::shell_tray::canvas::halo_inset(side, 1000);
+        Self {
+            w: side as f32,
+            h: height as f32,
+            ..Self::weighted(inner, inner, weight)
+        }
+    }
+
     pub(super) fn hit(&self, kind: DeviceIcon, x: f32, y: f32) -> bool {
         self.draw(kind, x, y, false, false)
     }

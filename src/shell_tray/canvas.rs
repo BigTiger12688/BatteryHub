@@ -98,14 +98,18 @@ impl Default for RingMetrics {
 impl RingMetrics {
     pub(crate) fn from_settings(s: &batteryhub::monitor::Settings, dock: bool) -> Self {
         if dock {
+            // Keep custom percentages from the original 7-unit control exact
+            // until the user chooses an absolute width.
+            let legacy = s.dock_ring_width.is_none() && s.dock_ring_weight != 100;
             Self {
-                weight: s.dock_ring_weight,
+                weight: if legacy { s.dock_ring_weight } else { 100 },
                 stroke: s.dock_symbol_weight,
                 rounded: s.dock_rounded_icons,
                 symbol: s.dock_ring_symbol,
                 track: s.dock_ring_track,
-                // The taskbar control is a percentage of its original 7-unit pen.
-                width: 7,
+                width: s
+                    .dock_ring_width
+                    .unwrap_or(if legacy { 7 } else { HALO_WIDTH }),
             }
         } else {
             Self {
@@ -169,13 +173,15 @@ pub(super) fn halo(
         halo_inset(side, margin)
     };
     let size = side - 2 * start;
-    let main = if meter.pct.is_none() {
+    let main = if meter.severity != Severity::Normal {
+        ink
+    } else if meter.pct.is_none() {
         icons::IDLE_SYMBOL
     } else {
         icons::foreground(light)
     };
     let body = if compact {
-        icons::small(
+        icons::rounded_preset(
             side,
             (size, size),
             main,
@@ -224,8 +230,13 @@ impl Canvas {
 
     fn ink(&self, layer: &IconLayer, area: Region, severity: Severity) -> Rgb {
         let warning = icons::warning_ink(severity).filter(|_| layer.warning);
-        if warning.is_some() && matches!(layer.kind.as_str(), "reading" | "name" | "text") {
-            return icons::alert_text(severity, self.backing(area));
+        if let Some(tint) = warning {
+            if matches!(layer.kind.as_str(), "reading" | "name" | "text") {
+                return icons::alert_text(severity, self.backing(area));
+            }
+            if matches!(layer.tone.as_deref(), Some("adaptive" | "foreground")) {
+                return icons::warning_stroke(severity, self.light).unwrap_or(tint);
+            }
         }
         let ink = warning.unwrap_or_else(|| icons::accent(&layer.color));
         match layer.tone.as_deref() {
@@ -369,19 +380,19 @@ impl Composition {
                     Some("wide") => area.wide(),
                     _ => area.square(),
                 };
-                // Only snap recognised presets at exact physical sizes.
-                let compact = if kind == "icon"
+                // Share the preset pen only for unmodified symbol bounds.
+                let preset = if kind == "icon"
                     && !item.pixel
                     && item.rounded_icon == Some(true)
                     && canvas.width == canvas.height
-                    && optical::supported(canvas.width)
                     && (self.layout.width, self.layout.height) == (64, 64)
                 {
-                    if self
-                        .layout
-                        .items
-                        .iter()
-                        .any(|ring| gauge::compact_pair(ring, item))
+                    if optical::supported(canvas.width)
+                        && self
+                            .layout
+                            .items
+                            .iter()
+                            .any(|ring| gauge::compact_pair(ring, item))
                     {
                         let inset = optical::inset(canvas.width);
                         let inner = canvas.width - 2 * inset;
@@ -414,8 +425,8 @@ impl Composition {
                 } else {
                     None
                 };
-                let image = if let Some(signal) = compact {
-                    icons::small(
+                let image = if let Some(signal) = preset {
+                    icons::rounded_preset(
                         canvas.width,
                         (area.w, area.h),
                         ink,
@@ -955,7 +966,7 @@ mod tests {
         first(&mut c).opacity = 100;
         first(&mut c).warning = true;
         c.severity = Severity::Low;
-        assert_eq!(at(&c.render(64, 64), 40, 32), [251, 197, 44, 255]);
+        assert_eq!(at(&c.render(64, 64), 40, 32), [255, 222, 0, 255]);
         assert_eq!(at(&c.render(64, 64), 15, 32), [15, 21, 32, 255]);
     }
 
@@ -988,6 +999,7 @@ mod tests {
         let mark = first(&mut c);
         mark.h = 48;
         mark.tone = Some("foreground".into());
+        mark.warning = true;
         mark.rounded_icon = Some(true);
         mark.icon_fit = Some("wide".into());
         let mut bar = sample("bar").layout.items[0].clone();
@@ -1059,6 +1071,7 @@ mod tests {
                 let mut mark = sample("icon").layout.items[0].clone();
                 (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
                 mark.tone = Some("foreground".into());
+                mark.warning = true;
                 mark.rounded_icon = Some(true);
                 Arc::make_mut(&mut c.layout).items.push(mark);
             } else {
@@ -1099,6 +1112,7 @@ mod tests {
         mark.id = "middle".into();
         (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
         mark.tone = Some("foreground".into());
+        mark.warning = true;
         mark.rounded_icon = Some(true);
         Arc::make_mut(&mut c.layout).items.push(mark);
         for side in [16, 18, 20, 22, 24, 26, 28, 32, 48, 64] {
@@ -1147,6 +1161,7 @@ mod tests {
         ring.tone = Some("adaptive".into());
         let mut mark = sample("icon").layout.items[0].clone();
         mark.tone = Some("foreground".into());
+        mark.warning = true;
         mark.rounded_icon = Some(true);
         (mark.x, mark.y, mark.w, mark.h) = (10, 10, 44, 44);
         Arc::make_mut(&mut c.layout).items.push(mark);
@@ -1398,7 +1413,7 @@ mod tests {
         assert_ne!(keyboard, mouse);
         first(&mut c).warning = true;
         let warning = c.render(64, 64);
-        assert!(warning.as_chunks::<4>().0.contains(&[255, 126, 44, 255]));
+        assert!(warning.as_chunks::<4>().0.contains(&[255, 135, 12, 255]));
         assert!(
             warning
                 .as_chunks::<4>()

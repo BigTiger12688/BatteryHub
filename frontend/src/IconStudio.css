@@ -289,11 +289,9 @@
   white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 12px;
 }
 .icon-scale { width: 100%; font-variant-numeric: tabular-nums; gap: 4px }
-.icon-number, .icon-color { display: flex; align-items: center; gap: 6px; font-size: 12px }
-.icon-number { justify-content: space-between; background: var(--surface-secondary); padding: 6px 8px; border-radius: 8px }
-.icon-number:focus-within, .icon-color:focus-within { outline: 2px solid var(--focus) }
-.icon-number > span, .icon-color code { color: var(--muted) }
-.icon-number > span, .icon-color > span:first-child { min-width: 0; overflow-wrap: anywhere }
+.icon-number { display: flex; align-items: center; gap: 6px; font-size: 12px; justify-content: space-between; background: var(--surface-secondary); padding: 6px 8px; border-radius: 8px }
+.icon-number:focus-within { outline: 2px solid var(--focus) }
+.icon-number > span { color: var(--muted); min-width: 0; overflow-wrap: anywhere }
 .icon-number input {
   color: var(--foreground);
   width: 46px;
@@ -304,17 +302,6 @@
   font-variant-numeric: tabular-nums;
   outline: none;
 }
-.icon-color { cursor: pointer; border-radius: 8px }
-.icon-color code { margin-left: auto; font-size: 11px }
-.icon-color > span:last-child {
-  position: relative;
-  flex: none;
-  border-radius: 7px;
-  width: 35px;
-  height: 25px;
-  box-shadow: inset 0 0 0 1px #879abd66;
-}
-.icon-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
 
 .icon-panels { display: none }
 

@@ -235,12 +235,17 @@ pub struct Settings {
     pub dock_gap: u8,
     pub dock_icon_size: u8,
     pub dock_halo: bool,
+    // None preserves the legacy ring toggle and theme-specific pixel glyphs.
+    pub dock_default_style: Option<String>,
+    pub dock_default_color: Option<String>,
+    pub dock_default_label: Option<String>,
     pub tray_ring_width: u8,
     pub tray_rounded_icons: bool,
     pub dock_rounded_icons: bool,
     pub tray_symbol_weight: u8,
     pub dock_symbol_weight: u8,
     pub dock_ring_weight: u8,
+    pub dock_ring_width: Option<u8>,
     pub dock_ring_symbol: u8,
     pub dock_ring_track: u8,
     pub dock_position: Option<DockPosition>,
@@ -318,12 +323,16 @@ impl Default for Settings {
             dock_gap: 4,
             dock_icon_size: 0,
             dock_halo: false,
+            dock_default_style: None,
+            dock_default_color: None,
+            dock_default_label: None,
             tray_ring_width: 4,
             tray_rounded_icons: true,
             dock_rounded_icons: true,
             tray_symbol_weight: 100,
             dock_symbol_weight: 100,
             dock_ring_weight: 100,
+            dock_ring_width: None,
             dock_ring_symbol: 100,
             dock_ring_track: 25,
             dock_position: None,
@@ -411,6 +420,18 @@ impl Settings {
         matches!(self.tray_mode.as_str(), "single" | "device")
             && valid_icon_style(&self.tray_style)
             && valid_icon_style(&self.device_tray_style)
+            && self
+                .dock_default_style
+                .as_deref()
+                .is_none_or(valid_icon_style)
+            && self
+                .dock_default_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && matches!(
+                self.dock_default_label.as_deref(),
+                None | Some("icon" | "value" | "name")
+            )
             && icon_layout::color(&self.tray_color)
             && icon_layout::color(&self.device_tray_color)
             && self.tray_focus.as_deref().is_none_or(|k| {
@@ -476,6 +497,7 @@ impl Settings {
     pub fn valid_dock_metrics(&self) -> bool {
         matches!(self.dock_icon_size, 0 | 16..=40)
             && self.dock_gap <= 32
+            && self.dock_ring_width.is_none_or(|w| (3..=10).contains(&w))
             && (45..=150).contains(&self.dock_ring_weight)
             && (3..=10).contains(&self.tray_ring_width)
             && (70..=150).contains(&self.tray_symbol_weight)
@@ -516,6 +538,7 @@ impl Settings {
             }
             Err(e) => return Err(e),
         };
+        s.dock_ring_width = s.dock_ring_width.filter(|w| (3..=10).contains(w));
         if !(3..=10).contains(&s.tray_ring_width) {
             s.tray_ring_width = 4;
         }
@@ -524,6 +547,13 @@ impl Settings {
                 *weight = 100;
             }
         }
+        s.dock_default_style = s.dock_default_style.filter(|style| valid_icon_style(style));
+        s.dock_default_color = s
+            .dock_default_color
+            .filter(|color| icon_layout::color(color));
+        s.dock_default_label = s
+            .dock_default_label
+            .filter(|label| matches!(label.as_str(), "icon" | "value" | "name"));
         if !s.valid_dock_metrics() {
             let defaults = Self::default();
             s.dock_icon_size = defaults.dock_icon_size;

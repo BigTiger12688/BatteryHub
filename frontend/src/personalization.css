@@ -146,14 +146,27 @@
 .tray-faces button:hover { background: var(--surface-secondary) }
 .tray-faces .tray-device-face { grid-column: 1 / -1; min-height: 54px; flex-direction: row; flex-wrap: wrap; justify-content: space-between; padding-inline: 14px }
 .tray-faces button[aria-pressed=true] { border-color: var(--accent); background: var(--rail); color: var(--accent-ink) }
-.tray-swatches { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-block: 4px }
-.tray-swatches button, .tray-swatches input {
-  cursor: pointer; display: grid; place-items: center; width: 24px; height: 24px;
-  border: 1px solid var(--border); border-radius: 50%; padding: 0; overflow: hidden;
+.icon-palette { display:grid; gap:6px; min-width:0; container-type:inline-size }
+.icon-palette-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px }
+.icon-palette-row .select { flex:1 1 108px }
+.icon-palette-row .select__trigger { min-height:32px; height:auto; padding-block:5px; font-size:12px }
+.icon-palette-menu { min-width:min(260px, 85vw) }
+.palette-strip { display:flex; flex:none; border-radius:4px; overflow:hidden; margin-inline-start:auto }
+.palette-strip i { width:12px; height:15px }
+.icon-custom-color { display:inline-flex; align-items:center; gap:5px; border-radius:7px; border:1px solid var(--border); padding:3px 6px }
+.icon-custom-color:focus-within { outline:2px solid var(--focus) }
+.icon-custom-color label { display:flex; align-items:center; gap:6px; font-size:12px; position:relative; cursor:pointer; color:var(--muted) }
+.icon-custom-color label .color-swatch { display:block; width:19px; height:19px; flex:none; border-radius:5px; border:1px solid var(--border) }
+.icon-custom-color input[type=color] { cursor:pointer; position:absolute; opacity:0; inset:0; width:100%; height:100% }
+.icon-custom-color > input { font:13px/1.4 Consolas,monospace; color:inherit; width:7.6ch; min-width:0; height:auto; padding:0; border:0; box-shadow:none; outline:none; background:transparent }
+.tray-swatches { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px; flex:1 1 224px }
+.tray-swatches button { cursor:pointer; display:grid; place-items:center; min-width:0; width:24px; height:24px;
+  border:1px solid var(--border); border-radius:50%; padding:0; overflow:hidden }
+.tray-swatches button:is(:focus-visible,[aria-pressed=true]) { outline:2px solid var(--accent); outline-offset:2px }
+@container (max-width: 235px) {
+  .tray-swatches { gap:4px }
+  .tray-swatches button { width:min(24px,11cqw); height:min(24px,11cqw) }
 }
-.tray-swatches button:is(:focus-visible,[aria-pressed=true]) { outline: 2px solid var(--accent); outline-offset: 2px }
-.tray-swatches input { background: conic-gradient(#e36e8d, #ffd364, #56bf87, #54acfc, #a47bea, #e36e8d) }
-.tray-swatches input::-webkit-color-swatch-wrapper { opacity: 0 }
 .personal-panel:is(.taskbar-defaults, .taskbar-devices) { gap: 8px; padding-block: 14px }
 .dock-tuning {
   display: grid;
@@ -329,7 +342,6 @@
 .channel-faces button[aria-pressed="true"] { border-color: var(--accent); background: var(--rail); color: var(--accent-ink) }
 .channel-design .rule-icons { gap: 4px }
 .channel-design .rule-icons .button { height: 34px; padding: 0 }
-.channel-design .tray-swatches { gap: 10px 12px }
 .channel-design legend { font-size: 13px }
 .dock-controls {
   border-top: 1px solid var(--separator); padding-top: 12px;

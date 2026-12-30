@@ -1,3 +1,4 @@
+import { IconPalette } from "./IconPalette"
 import { OutlineChoice } from "./DeviceDisplay"
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
@@ -129,11 +130,7 @@ function Field({ label, short, value, max, min = 0, defer, set }: {
 }
 
 function Color({ label, value, set }: { label: string; value: string; set: (v: string) => void }) {
-  return <label className="icon-color">
-    <span>{label}</span><code>{value.toUpperCase()}</code>
-    <span style={{ background: value }}><input type="color" aria-label={label} value={value}
-      onChange={e => set(e.target.value)} /></span>
-  </label>
+  return <IconPalette label={label} pickerLabel={label} color={value} paint={set} />
 }
 
 function Properties({ item, layout, image, baseIcon, update, picture, d, record }: {

@@ -25,7 +25,8 @@ const surfaces:Surface[] = ["tray","single","dock"]
 // before copying so another device never supplies the destination's readings.
 function common(d:Device, s:Settings, surface:Surface, builtin = false, pixel = false):Draft {
   if (surface === "dock") {
-    return readIconDesign({...d,pref:{...d.pref,...defaultDockAppearance}},s,true,pixel)
+    const defaults = builtin ? { ...s, dock_default_style:null, dock_default_color:null, dock_default_label:null, dock_halo:false } : s
+    return readIconDesign({...d,pref:{...d.pref,...defaultDockAppearance}},defaults,true,pixel)
   }
   const single = surface === "single"
   const preset = {
@@ -68,7 +69,7 @@ export function IconCopy({d,settings,devices=[],names,dock,scope,draft,saved,var
         }
       }
       const builtin = common(d,settings,from,true,pixel)
-      if (!here || (scope === "device" && !dock)) {
+      if (!here || scope === "device") {
         const shared = common(d,settings,from,false,pixel)
         if (!sameDesignData(builtin,shared)) {
           sources.push({kind:"shared",title:t(from === "single" ? "合并图标" : "通用设计"),...shared})
