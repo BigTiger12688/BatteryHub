@@ -3,6 +3,8 @@ export const gameStrings = {
   "桌面浮窗": "Desktop overlay",
   "打开并定位": "Open and position",
   "安装或更新": "Install or update",
+  "可选安装": "Optional downloads",
+  "安装 Xbox Game Bar": "Install Xbox Game Bar",
   "在 Win+G 顶部工具栏选择「启用单击浏览」，适用于所有固定的小组件。": "Enable click-through on the Win+G toolbar. It applies to all pinned widgets.",
   "安装小组件": "Widget · Install",
   "更新小组件": "Widget · Update",

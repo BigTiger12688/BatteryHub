@@ -112,9 +112,9 @@ export function ShortcutControl({ value, set }: { value: string; set: (s:string)
   </>
 }
 
-type WidgetState = { strip: boolean; xbox: boolean; ready: boolean; version: string | null; removable: boolean }
+type WidgetState = { strip: boolean; xbox: boolean; widget: boolean; ready: boolean; version: string | null; removable: boolean }
 type WidgetAction = "open" | "open-strip" | "check" | "xbox" | "install" | "update" | `remove:${string}`
-type WidgetWatch = { action: "xbox" | "install" | "update"; version: string | null; until: number }
+type WidgetWatch = { xbox?: number; widget?: { version: string | null; until: number } }
 type OutputProps = {status: Snapshot["gameOverlay"]; controls: ReturnType<typeof useWidgetManagement>}
 function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & OutputProps & {strip?: boolean}) {
   const label = t(strip ? "指示条显示方式" : "浮窗显示方式")
@@ -122,18 +122,25 @@ function OverlayOutput({ c, patch, status, controls, strip = false }: Pane & Out
   const shared = strip && c.backend === "gamebar"
   return <div className="game-output">
     <div className="game-inline">
-      <strong>{label}</strong>
+      <div className="flex items-center gap-1">
+        <strong>{label}</strong>
+        {backend === "gamebar" && <Button size="sm" isIconOnly variant="ghost" isDisabled={controls.busy}
+          aria-label={t("刷新")} onPress={() => void controls.run("check")}>
+          <RefreshCw size={15} aria-hidden />
+        </Button>}
+      </div>
       <div className="game-output-choice">
         <Choose label={label} value={backend}
           choices={[["desktop",t(strip ? "屏幕边缘" : "桌面浮窗")],["gamebar","Xbox Game Bar"]]}
           set={value => patch(strip ? {edge_backend:value as GameOverlay["backend"]} : {backend:value as GameOverlay["backend"]})} />
       </div>
     </div>
-    {backend === "gamebar" && <WidgetControls status={status} controls={controls} strip={strip} shared={shared} />}
+    {backend === "gamebar" ? <WidgetControls status={status} controls={controls} strip={strip} shared={shared} />
+      : !strip && c.edge_backend !== "gamebar" && <StoreDownloads controls={controls} optional />}
   </div>
 }
 
-function useWidgetManagement(enabled: boolean) {
+function useWidgetManagement() {
   const [widget, setWidget] = useState<WidgetState>()
   const [confirm, setConfirm] = useState<string>()
   const [error, setError] = useState("")
@@ -157,7 +164,7 @@ function useWidgetManagement(enabled: boolean) {
     if (working.current) return
     const id = ++request.current
     window.clearTimeout(timer.current)
-    if (action !== "check") stopWatching()
+    if (action.startsWith("remove:")) stopWatching()
     if (!background) {
       working.current = true
       setConfirm(undefined)
@@ -170,14 +177,15 @@ function useWidgetManagement(enabled: boolean) {
       setWidget(next)
       setError("")
       // The Store can return focus before Windows registers the package.
-      // Refreshes keep the original deadline and inspect the requested package.
-      if (action === "xbox" || action === "install" || action === "update") {
-        watch.current = {action, version: next.version, until: performance.now() + 60000}
-      } else if (watch.current) {
-        const {action: target, version} = watch.current
-        if (target === "xbox" ? next.xbox : next.removable && (target === "install" || next.version !== version)) {
-          stopWatching()
-        }
+      // Both downloads may be in flight. Do not cancel one when the other completes.
+      const until = performance.now() + 60000
+      if (action === "xbox") (watch.current ??= {}).xbox = until
+      if (action === "install" || action === "update") {
+        (watch.current ??= {}).widget = {version: action === "install" ? null : next.version, until}
+      }
+      if (watch.current) {
+        if (next.xbox) delete watch.current.xbox
+        if (next.removable && next.widget && watch.current.widget?.version !== next.version) delete watch.current.widget
       }
     } catch (e) {
       if (id === request.current) setError(String(e) === "playing" ? "全屏结束后再试。" : "操作未完成，请重试。")
@@ -185,14 +193,13 @@ function useWidgetManagement(enabled: boolean) {
       if (id === request.current) {
         working.current = false
         setBusy(false)
-        if (watch.current && performance.now() < watch.current.until) {
+        if (performance.now() < Math.max(watch.current?.xbox ?? 0, watch.current?.widget?.until ?? 0)) {
           timer.current = window.setTimeout(() => void run("check", true), 2000)
         } else stopWatching()
       }
     }
   }
   useEffect(() => {
-    if (!enabled) { setConfirm(undefined); setWidget(undefined); setBusy(false); setError(""); return }
     const check = () => void run("check")
     check()
     window.addEventListener("focus",check)
@@ -202,25 +209,55 @@ function useWidgetManagement(enabled: boolean) {
       working.current = false
       request.current++
     }
-  }, [enabled])
+  }, [])
   return { widget, run, error, busy, confirm, setConfirm, confirmRemoval }
+}
+
+function StoreDownloads({controls, optional = false}: Pick<OutputProps,"controls"> & {optional?: boolean}) {
+  const {widget,run,error,busy}=controls
+  const installWidget = widget && !widget.widget && !widget.removable
+  if (!widget || (widget.xbox && !installWidget)) {
+    return optional && error ? <p role="alert" className="text-danger">{t(error)}</p> : null
+  }
+  return <div className="game-inline game-downloads">
+    <span role="status" className="text-muted">
+      {optional && "Xbox Game Bar · " + t("可选安装") + " · "}Microsoft Store
+    </span>
+    <div className="game-actions">
+      {!widget.xbox && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("xbox")}>
+        <Download size={15} aria-hidden />{t("安装 Xbox Game Bar")}
+      </Button>}
+      {installWidget && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("install")}>
+        <Download size={15} aria-hidden />{t("安装小组件")}
+      </Button>}
+    </div>
+    {optional && error && <p role="alert" className="text-danger">{t(error)}</p>}
+  </div>
 }
 
 function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boolean; shared:boolean}) {
   const {widget,run,error,busy,confirm,setConfirm,confirmRemoval}=controls
   const ready=widget?.ready && (!strip || widget.strip)
   const needsStrip=strip && widget?.ready && !widget.strip
-  if (shared) return <div className="game-inline">
-    {ready && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
-      <Move size={15} aria-hidden />{t("定位指示条")}
-    </Button>}
-    {needsStrip && <Button size="sm" variant="secondary" isDisabled={busy}
-      onPress={()=>void run(widget.removable ? "update" : "install")}>
-      <Download size={15} aria-hidden />{t(widget.removable ? "更新小组件" : "安装小组件")}
-    </Button>}
+  if (!widget?.ready && !widget?.removable) return <>
+    <StoreDownloads controls={controls} />
     {error && <p role="alert" className="text-danger">{t(error)}</p>}
-  </div>
+  </>
+  if (shared) return <>
+    <StoreDownloads controls={controls} />
+    {(ready || needsStrip || error) && <div className="game-inline">
+      {ready && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("open-strip")}>
+        <Move size={15} aria-hidden />{t("定位指示条")}
+      </Button>}
+      {needsStrip && <Button size="sm" variant="secondary" isDisabled={busy}
+        onPress={()=>void run(widget.removable ? "update" : "install")}>
+        <Download size={15} aria-hidden />{t(widget.removable ? "更新小组件" : "安装小组件")}
+      </Button>}
+      {error && <p role="alert" className="text-danger">{t(error)}</p>}
+    </div>}
+  </>
   return <>
+    <StoreDownloads controls={controls} />
     <div className="game-inline">
       {(ready || error) && <div className="game-output-help">
         {ready && <p role="status">
@@ -231,20 +268,19 @@ function WidgetControls({status,controls,strip,shared}: OutputProps & {strip:boo
         {error && <p role="alert" className="text-danger">{t(error)}</p>}
       </div>}
       <div className="game-actions">
-        {widget && (!widget.xbox || !widget.version || ready || !widget.removable) &&
+        {ready &&
           <Button size="sm" variant="secondary" isDisabled={busy}
-            onPress={() => void run(ready ? (strip ? "open-strip" : "open") : widget.xbox ? "install" : "xbox")}>
-            {ready ? <Move size={15} aria-hidden /> : <Download size={15} aria-hidden />}
-            {ready ? t(strip ? "定位指示条" : "打开并定位") : widget.xbox ? t("安装小组件") : t("安装或更新") + " · Xbox Game Bar"}
+            onPress={() => void run(strip ? "open-strip" : "open")}>
+            <Move size={15} aria-hidden />{t(strip ? "定位指示条" : "打开并定位")}
           </Button>}
+        {needsStrip && !widget.removable && <Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void run("install")}>
+          <Download size={15} aria-hidden />{t("安装小组件")}
+        </Button>}
         {widget?.removable && widget.version && <>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run("update")}>{t("更新小组件")}</Button>
           <Button size="sm" variant="ghost" isDisabled={busy || !!confirm}
             onPress={() => confirmRemoval(widget.version!)}>{t("卸载小组件")}</Button>
         </>}
-        <Button size="sm" isIconOnly variant="ghost" isDisabled={busy} aria-label={t("刷新")} onPress={() => void run("check")}>
-          <RefreshCw size={15} aria-hidden />
-        </Button>
       </div>
     </div>
     {confirm && confirm === widget?.version && widget.removable && <div className="game-inline" role="alert">
@@ -532,7 +568,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
   const [c, stage] = usePendingAppearance(current, true)
   const dark = useDarkMode(snap.settings.dark)
   const status = snap.gameOverlay
-  const controls = useWidgetManagement(c.backend === "gamebar" || c.edge_backend === "gamebar")
+  const controls = useWidgetManagement()
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const selected = devices.filter(d => d.live && (!c.devices || c.devices.includes(d.key)))
   const [error, setError] = useState("")
@@ -592,7 +628,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
             current.backend,desktop && current.monitor,status?.display,status?.fallback,status?.positioning,current.devices,selected.map(d => [d.key,badgeData(d,snap.settings)])]} />
       </div> : <span>{statusText(snap,c,0)}</span>}
     </div>
-    <div className="game-inline">
+    {(desktop || controls.widget?.ready) && <div className="game-inline">
       <span className="game-hint" role="status" data-active={!!status?.visible}>
         {selected.length > 0 ? statusText(snap,c,selected.length) : t("只显示在线设备的实时电量。")}
       </span>
@@ -607,7 +643,7 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
           <Move size={15} aria-hidden />{t("拖动定位")}
         </Button>}
       </div>}
-    </div>
+    </div>}
     {error && <p role="alert" className="text-danger">{error}</p>}
     <Tabs className="game-tabs" defaultSelectedKey="timing" variant="secondary">
       <Tabs.ListContainer>
@@ -657,7 +693,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts, cont
       </Switch>
     </div>
     <OverlayOutput c={c} patch={patch} status={status} controls={controls} strip />
-    <p className="text-muted">{t(!desktop && controls.widget?.strip ? "按 Win+G，将独立指示条拖到屏幕边缘并固定。" : "游戏中独立提醒，可单独选择触发设备。")}</p>
+    <p className="text-muted">{t(!desktop && controls.widget?.ready && controls.widget.strip ? "按 Win+G，将独立指示条拖到屏幕边缘并固定。" : "游戏中独立提醒，可单独选择触发设备。")}</p>
     <div className="game-stage game-edge-stage" data-side={c.edge_side} dir="ltr"
       style={{ minHeight: Math.max(96, length + 34) }}
       aria-label={t("低电指示条") + " · " + t(stages[stage])} role="img">
@@ -672,7 +708,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts, cont
       <Options label={t("提醒档位")} value={severity}
         choices={severities.map((id,i) => [id,stages[i]] as const)}
         select={value => selectStage(severities.indexOf(value))} />
-      {(desktop || status?.strip_pinned || testing) && <Button size="sm" variant="secondary" isDisabled={status?.editing}
+      {(desktop || (controls.widget?.ready && controls.widget.strip && status?.strip_pinned) || testing) && <Button size="sm" variant="secondary" isDisabled={status?.editing}
         onPress={() => action(testing ? "cancel" : `signal-${severity}`)}>
         <Eye size={15} aria-hidden />{t(testing ? "结束试显" : "试显指示条")}
       </Button>}

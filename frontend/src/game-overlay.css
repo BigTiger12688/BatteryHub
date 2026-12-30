@@ -154,4 +154,6 @@
   .game-output-choice { flex-basis: 100% }
   .game-output .game-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100% }
   .game-output .game-actions .button { width: 100%; min-width: 0 }
+  .game-downloads .game-actions { align-items: stretch }
+  .game-downloads .game-actions .button:only-child { grid-column: 1 / -1 }
 }

@@ -167,9 +167,11 @@ function installMock() {
         if (args.action.startsWith("remove:")) window.widgetState = "install"
         const state = window.widgetState ?? "ready"
         const legacy = state === "legacy" || state === "legacy-local"
-        const ready = state === "ready" || state === "local" || legacy
-        return { xbox:state !== "missing", ready, strip:ready && !legacy,
-          version:legacy ? "1.1.1.0" : ready ? "1.2.0.0" : null, removable:state === "ready" || state === "legacy" }
+        const xbox = state !== "missing" && state !== "widget-only"
+        const removable = state === "ready" || state === "legacy" || state === "widget-only"
+        const widget = removable || state === "local" || legacy
+        return { xbox, widget, ready:xbox && widget, strip:widget && !legacy,
+          version:legacy ? "1.1.1.0" : widget ? "1.2.0.0" : null, removable }
       }
       if (cmd==="game_overlay_action") {
         const edge=args.action.startsWith("signal")
@@ -2955,7 +2957,23 @@ async function personalization(page) {
   assert.deepEqual([clearDock.dock_style,clearDock.dock_icon,clearDock.dock_color,clearDock.dock_size,clearDock.dock_label],[null,null,null,null,null])
   assert.equal(clearDock.display_location,"both")
   await iconCanvas(page,device,pref)
+  await page.evaluate(()=>{window.widgetState="missing";window.widgetAction=undefined})
   await openGamePage(page)
+  // Offer both products on entering Game mode, even with the default desktop output.
+  const optional = page.locator(".game-overlay .game-downloads")
+  await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor()
+  assert.match(await optional.innerText(),/Microsoft Store/)
+  assert.equal(await page.evaluate(()=>window.widgetAction),undefined)
+  await optional.getByRole("button",{name:"安装小组件"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"install")
+  await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).click()
+  assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
+  await page.evaluate(()=>{window.widgetState="widget-only";window.dispatchEvent(new Event("focus"))})
+  await optional.getByRole("button",{name:"安装小组件"}).waitFor({state:"detached"})
+  assert.equal(await optional.getByRole("button",{name:"安装 Xbox Game Bar"}).count(),1)
+  await page.evaluate(()=>window.widgetState="ready")
+  await optional.waitFor({state:"detached"})
+  assert.equal(await page.evaluate(()=>window.preferences.game_overlay?.backend ?? "desktop"),"desktop")
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()
   await page.evaluate(()=>{
@@ -3180,12 +3198,20 @@ async function personalization(page) {
   assert.equal(await output.getByRole("button",{name:"卸载小组件"}).count(),0)
   await page.evaluate(()=>window.widgetState="missing")
   await output.getByRole("button",{name:"刷新"}).click()
-  await output.getByRole("button",{name:"安装或更新 · Xbox Game Bar"}).click()
+  await stripOutput.getByRole("button",{name:"安装小组件"}).waitFor()
+  assert.equal(await game.locator(".game-hint").count(),0)
+  await page.setViewportSize({width:480,height:600})
+  for (const panel of [output,stripOutput]) {
+    assert(await panel.locator(".game-downloads").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    assert.equal(await panel.getByRole("button",{name:/定位/}).count(),0)
+  }
+  await output.getByRole("button",{name:"安装 Xbox Game Bar"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"xbox")
   // Registration takes longer than one poll and can finish after focus returns.
   const checks=await page.evaluate(()=>window.widgetChecks)
   await page.waitForFunction(n=>window.widgetChecks>n,checks)
   await page.evaluate(()=>window.widgetState="install")
+  await output.getByRole("button",{name:"安装 Xbox Game Bar"}).waitFor({state:"detached"})
   await output.getByRole("button",{name:"安装小组件"}).click()
   assert.equal(await page.evaluate(()=>window.widgetAction),"install")
   await page.evaluate(()=>{window.dispatchEvent(new Event("focus"));window.widgetState="ready"})

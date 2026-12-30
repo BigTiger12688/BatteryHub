@@ -31,6 +31,7 @@ const MAGIC: u32 = 0x42485732;
 const STORE: &str = "BigTiger.BatteryHubGameBarWidget_j8zxvp9c2gpvg";
 const LOCAL: &str = "BigTiger.BatteryHub.GameBar_n8aefmf1hrkhg";
 const XBOX: &str = "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe";
+const STORE_APP: &str = "Microsoft.WindowsStore_8wekyb3d8bbwe";
 const WIDGET: &str = "BatteryHubWidget.exe";
 
 const PRODUCT: &str = "9PH2K2WKGSBD";
@@ -39,6 +40,7 @@ const XBOX_PRODUCT: &str = "9NZKPSTSNW4P";
 #[derive(serde::Serialize, Debug)]
 pub(crate) struct WidgetState {
     xbox: bool,
+    widget: bool,
     strip: bool,
     ready: bool,
     version: Option<String>,
@@ -53,6 +55,27 @@ struct Package {
 impl Package {
     fn version(&self) -> Option<String> {
         self.full.split('_').nth(1).map(str::to_owned)
+    }
+}
+
+// Query the current user's registrations, not running processes or provisioned
+// packages for other users. Neither the Xbox PC app nor its services host widgets.
+fn registered(family: &str) -> Result<bool, String> {
+    let name: Vec<u16> = family.encode_utf16().chain([0]).collect();
+    let (mut count, mut size) = (0, 0);
+    // SAFETY: size-only query with no output buffers and a terminated family.
+    let result = unsafe {
+        GetPackagesByPackageFamily(
+            name.as_ptr(),
+            &mut count,
+            ptr::null_mut(),
+            &mut size,
+            ptr::null_mut(),
+        )
+    };
+    match result as u32 {
+        0 | windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER => Ok(count > 0),
+        _ => Err("unavailable".into()),
     }
 }
 
@@ -99,8 +122,24 @@ fn installed(family: &str) -> Option<Package> {
     }
 }
 
-fn store_url(product: &str) -> String {
-    format!("ms-windows-store://pdp/?ProductId={product}&mode=mini")
+fn open_product(
+    product: &str,
+    native: bool,
+    mut open: impl FnMut(&str) -> std::io::Result<()>,
+) -> Result<(), String> {
+    if native && open(&format!("ms-windows-store://pdp/?ProductId={product}")).is_ok() {
+        return Ok(());
+    }
+    open(&format!("https://apps.microsoft.com/detail/{product}")).map_err(|e| e.to_string())
+}
+
+fn store_product(action: &str, xbox: bool, store_widget: bool) -> Option<&'static str> {
+    match action {
+        "xbox" if !xbox => Some(XBOX_PRODUCT),
+        "install" if !store_widget => Some(PRODUCT),
+        "update" if store_widget => Some(PRODUCT),
+        _ => None,
+    }
 }
 fn standalone(full: &str) -> bool {
     let Some((name, publisher)) = STORE.split_once('_') else {
@@ -135,28 +174,38 @@ pub(crate) fn manage(action: &str) -> Result<WidgetState, String> {
             return Err("playing".into());
         }
     }
-    let xbox = installed(XBOX).is_some();
+    let xbox = registered(XBOX)?;
     let store = installed(STORE);
-    let local = installed(LOCAL);
+    let local = if store.is_none() {
+        installed(LOCAL)
+    } else {
+        None
+    };
     let selected = store.as_ref().or(local.as_ref());
-    let ready = xbox && selected.is_some_and(|p| p.ready);
+    let widget = selected.is_some_and(|p| p.ready);
     let state = WidgetState {
         xbox,
-        strip: ready && selected.is_some_and(|p| p.strip),
-        ready,
+        widget,
+        strip: widget && selected.is_some_and(|p| p.strip),
+        ready: xbox && widget,
         version: selected.and_then(Package::version),
         removable: store.as_ref().is_some_and(|p| standalone(&p.full)),
     };
+    if let Some(product) = store_product(action, xbox, store.is_some()) {
+        open_product(
+            product,
+            registered(STORE_APP).unwrap_or(true),
+            super::super::super::platform::open_page,
+        )?;
+        return Ok(state);
+    }
     let uri = match action {
         "check" => return Ok(state),
-        "xbox" if !xbox => store_url(XBOX_PRODUCT),
-        "install" if store.is_none() && xbox => store_url(PRODUCT),
-        "update" if store.is_some() => store_url(PRODUCT),
-        "open-strip" if state.strip => format!(
+        "open-strip" if state.ready && state.strip => format!(
             "ms-gamebar://launch/activate/{}_Widget_Strip",
             if store.is_some() { STORE } else { LOCAL }
         ),
-        "open" if ready => format!(
+        "open" if state.ready => format!(
             "ms-gamebar://launch/activate/{}_Widget_Batteries",
             if store.is_some() { STORE } else { LOCAL }
         ),
@@ -1147,14 +1196,61 @@ mod tests {
         ] {
             assert!(!standalone(wrong));
         }
-        assert!(store_url(PRODUCT).contains("9PH2K2WKGSBD"));
         assert!(manage("untrusted").is_err());
+    }
+    #[test]
+    fn store_routes_are_independent_and_only_open_known_products() {
+        for xbox in [false, true] {
+            for widget in [false, true] {
+                assert_eq!(
+                    store_product("xbox", xbox, widget),
+                    (!xbox).then_some("9NZKPSTSNW4P")
+                );
+                assert_eq!(
+                    store_product("install", xbox, widget),
+                    (!widget).then_some("9PH2K2WKGSBD")
+                );
+                assert_eq!(
+                    store_product("update", xbox, widget),
+                    widget.then_some("9PH2K2WKGSBD")
+                );
+                assert_eq!(store_product("check", xbox, widget), None);
+                assert_eq!(store_product("install:other", xbox, widget), None);
+            }
+        }
+        for product in [XBOX_PRODUCT, PRODUCT] {
+            for (native, fails) in [(true, false), (false, false), (true, true)] {
+                let mut opened = Vec::new();
+                open_product(product, native, |url| {
+                    opened.push(url.to_string());
+                    if fails && url.starts_with("ms-") {
+                        return Err(std::io::ErrorKind::NotFound.into());
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                let mut expected = Vec::new();
+                if native {
+                    expected.push(format!("ms-windows-store://pdp/?ProductId={product}"));
+                }
+                if !native || fails {
+                    expected.push(format!("https://apps.microsoft.com/detail/{product}"));
+                }
+                assert_eq!(opened, expected);
+            }
+        }
     }
     #[test]
     #[ignore = "Reads this user's local Game Bar package registrations"]
     fn installed_widget() {
         let state = manage("check").unwrap();
         println!("Game Bar registration: {state:?}");
+        assert_eq!(registered(XBOX).unwrap(), installed(XBOX).is_some());
+        assert_eq!(
+            registered(STORE_APP).unwrap(),
+            installed(STORE_APP).is_some()
+        );
+        assert!(!registered("BigTiger.NoSuchBatteryHubPackage_j8zxvp9c2gpvg").unwrap());
         assert!(state.ready);
     }
 }
