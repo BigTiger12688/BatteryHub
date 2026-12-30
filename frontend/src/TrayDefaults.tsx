@@ -60,7 +60,8 @@ function Source({ devices, labels, focus, set }: {
   </div>
 }
 
-function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
+function Presets({ style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+  levels: Settings["levels"]
   style: Face; color: string; kind?: string; dark: boolean
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
@@ -70,19 +71,20 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
-      const sample = async (style: Face, symbol?: string) =>
-        (await previewMeters({ levels: [20, 10, 5], style, color, kind: symbol, percent: 76, light: !dark, side }))[0]
+      const sample = async (style: Face, symbol?: string, percent = 76) =>
+        (await previewMeters({ levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
-        ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map(icon => sample(style, icon))),
+        ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map((icon, i) =>
+          sample(style, icon, !kind && (style === "device" || style === "halo") ? [100, 75, 45, low, emergency][i] : 76))),
       ]).then(data => { if (!canceled) setSamples(data) }).catch(() => {
         if (!canceled) setSamples([])
       })
     }, 45)
     return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark, kind, side])
+  }, [color, dark, kind, side, low, critical, emergency])
   const single = !!kind
-  const colorTitle = t(style === "device" ? "电量条颜色" : "图标颜色")
+  const colorTitle = t(style === "halo" ? "电量环颜色" : style === "device" ? "电量条颜色" : "图标颜色")
   return <>
     <div className="tray-faces" role="group" aria-label={t("图标样式")} data-single={single}>
       {faces.map(([face, name], i) => <button key={face} aria-pressed={style === face}
@@ -305,7 +307,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
             </div>
           })}
         </div>)}
-      </div> : <Presets style={style} color={color} dark={appDark}
+      </div> : <Presets style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}

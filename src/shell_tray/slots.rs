@@ -859,7 +859,9 @@ mod tests {
         monitor.settings.tray_mode = "device".into();
         monitor.devices = batteryhub::demo();
         let d = &monitor.devices[0];
-        for style in ["glyph", "device", "classic", "battery", "ring", "number"] {
+        for style in [
+            "halo", "glyph", "device", "classic", "battery", "ring", "number",
+        ] {
             monitor.settings.edit(&d.key).tray_style = Some(style.into());
             for light in [true, false] {
                 let preview = TrayState::draft_preview(d, &monitor.settings, light)();

@@ -6,7 +6,7 @@ import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, s
 const color = "#cc529a"
 const settings = { device_tray_style: "device", dock_size: "large" }
 const types = {
-  glyph: ["icon"], device: ["icon", "bar"], ring: ["ring"], number: ["shape", "reading"],
+  glyph: ["icon"], halo: ["ring", "icon"], device: ["icon", "bar"], ring: ["ring"], number: ["shape", "reading"],
   battery: ["shape", "shape", "bar"], classic: ["shape", "shape", "bar"],
 }
 const make = (pref, dock = false, picture = null, face) =>

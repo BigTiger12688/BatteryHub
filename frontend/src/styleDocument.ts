@@ -28,7 +28,7 @@ function symbol(v:unknown) {
   return icon
 }
 
-const faces=["classic","battery","ring","number","device","glyph"] as const
+const faces=["classic","battery","ring","number","device","halo","glyph"] as const
 const sizes=["compact","normal","large"] as const
 function artwork(layout:unknown, image:unknown, dock=false) {
   if (layout==null) return {layout:null,image:iconArtwork(image)}

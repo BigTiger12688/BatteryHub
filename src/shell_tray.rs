@@ -1604,7 +1604,9 @@ mod tests {
             (52, 52),
             (usize::MAX, 128),
         ] {
-            for style in ["device", "glyph", "number", "classic", "battery", "ring"] {
+            for style in [
+                "device", "halo", "glyph", "number", "classic", "battery", "ring",
+            ] {
                 let actual = preview_meters_at(
                     DEFAULT_LEVELS,
                     style,

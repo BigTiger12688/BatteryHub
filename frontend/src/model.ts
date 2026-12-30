@@ -115,7 +115,7 @@ export type Settings = {
   tray_mode: "single" | "device"
   show_offline_icons: boolean
   show_sleeping_icons: boolean
-  tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+  tray_style: "classic" | "battery" | "ring" | "number" | "device" | "halo" | "glyph"
   tray_auto_show: boolean
   tray_color: string
   tray_focus?: string | null

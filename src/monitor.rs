@@ -125,7 +125,7 @@ pub struct Preference {
 fn valid_icon_style(style: &str) -> bool {
     matches!(
         style,
-        "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+        "classic" | "battery" | "ring" | "number" | "device" | "halo" | "glyph"
     )
 }
 
@@ -2606,7 +2606,9 @@ mod tests {
         for (key, value) in raw.as_object().unwrap() {
             assert_eq!(&saved[key], value);
         }
-        for style in ["classic", "battery", "ring", "number", "device", "glyph"] {
+        for style in [
+            "classic", "battery", "ring", "number", "device", "halo", "glyph",
+        ] {
             raw["tray_style"] = json!(style);
             raw["dock_style"] = json!(style);
             assert!(

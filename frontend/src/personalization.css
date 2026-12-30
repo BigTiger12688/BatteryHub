@@ -120,7 +120,7 @@
 .tray-design-profile { border-left: 1px solid var(--separator); padding-left: clamp(18px, 3cqw, 36px) }
 .tray-design-profile > .display-field { min-height: 30px }
 .tray-design-profile .tray-faces button { min-height: 68px; padding: 8px 3px; gap: 5px; overflow-wrap: anywhere }
-.tray-design-profile .tray-faces[data-single=true] { grid-template-columns: repeat(3, minmax(0,1fr)) }
+.tray-design-profile .tray-faces[data-single=true] { grid-template-columns: repeat(4, minmax(0,1fr)) }
 .tray-design-profile .tray-faces[data-single=false] { grid-template-columns: repeat(4, minmax(0,1fr)) }
 .tray-design-profile .tray-faces .tray-device-face {
   min-height: 52px;
@@ -307,7 +307,7 @@
 .channel-preview > div canvas, .channel-preview > div svg { flex: none }
 .channel-preview[data-size="large"] > div { font-size: 15px }
 .channel-preview[data-size="compact"] > div { font-size: 12px }
-.channel-faces { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px }
+.channel-faces { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px }
 .channel-faces button {
   display: flex; align-items: center; justify-content: center; flex-direction: column; min-width: 0;
   gap: 6px; padding: 8px 2px; border: 1px solid var(--border); border-radius: var(--field-radius);
@@ -343,7 +343,7 @@
 .display-position .select__trigger svg { flex: none }
 .display-position .select__value { flex: 1; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 @container channel (max-width: 390px) {
-  .channel-faces { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .channel-faces { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .channel-faces button { flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 7px 3px }
   .channel-design .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)) }
 }

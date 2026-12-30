@@ -69,6 +69,8 @@ export const personalizationLabels = {
   "设备图标与显示位置": "Device icons and placement",
   "默认显示在任务栏": "Show on taskbar by default",
   "图标样式": "Icon style",
+  "图标＋电量环": "Icon + ring",
+  "电量环颜色": "Ring color",
   "图标＋电量条": "Icon + bar",
   "仅彩色图标": "Icon only",
   "电量条颜色": "Battery bar color",

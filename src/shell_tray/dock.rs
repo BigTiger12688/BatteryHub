@@ -1046,7 +1046,9 @@ mod tests {
         };
         let mut d = mouse(2);
         d.level = "Medium".into();
-        for style in ["classic", "glyph", "device", "number", "battery", "ring"] {
+        for style in [
+            "classic", "halo", "glyph", "device", "number", "battery", "ring",
+        ] {
             s.edit(&d.key).dock_style = Some(style.into());
             let badge = Badge::new(&d, &s);
             assert_eq!(badge.value, "电量适中");

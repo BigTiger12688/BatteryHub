@@ -1,7 +1,8 @@
 //! Battery gauges for the Windows tray and taskbar. Measure gaps in the
 //! local coordinates of each track so reversing or scaling leaves the
 //! same number of segments and the same endpoints.
-use super::{Canvas, Composition, Region, Rgb, gauge_pixel, icons, pixel};
+use super::super::{Meter, Severity};
+use super::{Canvas, Composition, Region, Rgb, gauge_pixel, icons, mix, pixel};
 use batteryhub::monitor::{GaugeStyle, IconLayer};
 use std::f32::consts::TAU;
 
@@ -44,6 +45,120 @@ struct Gauge {
     progress: Option<f32>,
 }
 
+fn level_tip(meter: Meter, ink: Rgb, level: f32, light: bool) -> Rgb {
+    if meter.severity == Severity::Normal && level > 0. {
+        let blue = [62, 142, 255];
+        let cyan = [0, 193, 218];
+        let green = [29, 207, 111];
+        let hue = if level < 0.6 {
+            mix(blue, cyan, level / 0.6)
+        } else {
+            mix(cyan, green, (level - 0.6) / 0.4)
+        };
+        icons::visible_ink(hue, light)
+    } else {
+        ink
+    }
+}
+
+// Preserve a visible fill or gap near either cap without collapsing
+// adjacent percentages to one pixel. Everywhere else is proportional.
+fn progress_end(length: f32, level: f32) -> f32 {
+    let exact = length * level;
+    if level <= 0. || level >= 1. {
+        return exact;
+    }
+    let inset = 0.85_f32.min(length / 4.);
+    exact
+        .max(inset + exact / 2.)
+        .min(length - inset - (length - exact) / 2.)
+}
+
+// Unlike the standalone ring, the centre belongs to a device symbol.
+// A broken track denotes no reading. Zero retains a warning dot at the bottom.
+pub(in crate::shell_tray) fn device_ring(
+    side: usize,
+    meter: Meter,
+    ink: Rgb,
+    light: bool,
+) -> impl Fn(usize, usize) -> [u8; 4] {
+    let radius = side as f32 / 2.;
+    let stroke = (radius / 4.).max(1.);
+    let mid = radius - stroke / 2.;
+    let level = f32::from(meter.pct.unwrap_or_default()) / 100.;
+    let tip = level_tip(meter, ink, level, light);
+    let track = icons::rail(light);
+    let angle = if level >= 1. {
+        TAU
+    } else {
+        progress_end(TAU * mid, level) / mid
+    };
+    let arc = Sector::new(angle);
+    move |x, y| {
+        let dx = x as f32 + 0.5 - radius;
+        let dy = y as f32 + 0.5 - radius;
+        let coverage = stroke / 2. + 0.5 - (dx.hypot(dy) - mid).abs();
+        if coverage <= 0. {
+            return [0; 4];
+        }
+        match meter.pct {
+            None => {
+                let gap = dx.abs().min(dy.abs()) - stroke * 0.45;
+                pixel(
+                    icons::warning_ink(meter.severity).map_or(icons::IDLE_SYMBOL, |_| ink),
+                    coverage.min(gap + 0.5),
+                )
+            }
+            Some(0) => {
+                let dot = stroke / 2. + 0.5 - dx.hypot(dy - mid);
+                gauge_pixel(track, 1., ink, dot, coverage)
+            }
+            Some(_) => {
+                let t = dx.atan2(-dy).rem_euclid(TAU) / angle;
+                let color = mix(ink, tip, (t - 0.45) / 0.5);
+                gauge_pixel(track, 1., color, arc.coverage(dx, dy), coverage)
+            }
+        }
+    }
+}
+
+// The stock face and the two editable preset layers share this exact
+// raster. Keep the chosen accent at the root, tint only the advancing
+// edge, and leave all three configured alert colours unmodified.
+pub(in crate::shell_tray) fn device_rail(
+    width: usize,
+    height: usize,
+    meter: Meter,
+    ink: Rgb,
+    light: bool,
+) -> impl Fn(usize, usize) -> [u8; 4] {
+    let (length, r) = (width as f32, height as f32 / 2.);
+    let pct = meter.pct.unwrap_or_default();
+    let level = f32::from(pct) / 100.;
+    let track = icons::rail(light);
+    let tip = level_tip(meter, ink, level, light);
+    let end = progress_end(length, level);
+    move |x, y| {
+        let pos = x as f32 + 0.5;
+        let dx = (pos - length / 2.).abs();
+        let dy = y as f32 + 0.5 - r;
+        if pct == 0 {
+            let (a, color) = if meter.pct.is_none() {
+                (
+                    dx.min((dx - length * 2. / 7.).abs()),
+                    icons::warning_ink(meter.severity).map_or(icons::IDLE_SYMBOL, |_| ink),
+                )
+            } else {
+                (dx, ink)
+            };
+            return pixel(color, r + 0.5 - a.hypot(dy));
+        }
+        let coverage = rounded_coverage(dx, dy, length / 2., r, r);
+        let fill = mix(ink, tip, (pos / end - 0.45) / 0.5);
+        gauge_pixel(track, 1., fill, end - x as f32, coverage)
+    }
+}
+
 impl Composition {
     pub(super) fn gauge(
         &self,
@@ -68,6 +183,39 @@ impl Composition {
             icons::accent(&item.track)
         };
         let mut ink = ink;
+        if item.kind == "ring"
+            && style.markers
+            && style.segments == 1
+            && style.start == 0
+            && style.span == 360
+            && !style.reverse
+            && item.warning
+            && item.track_auto == Some(true)
+            && item.track_opacity.unwrap_or(100) == 100
+            && item.tone.as_deref() == Some("adaptive")
+            && item.w == item.h
+            && item.size == (item.w + 4) / 8
+            && self.layout.items.iter().any(|other| {
+                other.kind == "icon"
+                    && other.opacity > 0
+                    && other.w.abs_diff(item.w / 2) <= 1
+                    && other.h.abs_diff(item.h / 2) <= 1
+                    && other.x == item.x + (item.w + 2) / 4
+                    && other.y == item.y + (item.h + 2) / 4
+            })
+        {
+            let meter = Meter {
+                pct: self.pct,
+                severity: self.severity,
+            };
+            let square = area.square();
+            canvas.paint(
+                square,
+                item.opacity,
+                device_ring(square.w, meter, ink, canvas.light),
+            );
+            return;
+        }
         if item.kind == "ring" && area.w.min(area.h) <= 28 {
             let background = canvas.backing(area);
             if self.pct.is_some() {
@@ -87,6 +235,31 @@ impl Composition {
             {
                 style.markers = false;
             }
+        }
+        // Custom shapes, fixed colours and segmented gauges retain their
+        // own fill, direction, transparency and marker semantics.
+        if item.kind == "bar"
+            && item.track_auto == Some(true)
+            && item.tone.as_deref() == Some("adaptive")
+            && item.warning
+            && style.markers
+            && style.segments == 1
+            && !style.vertical
+            && !style.reverse
+            && area.w >= area.h * 4
+            && item.track_opacity.unwrap_or(100) == 100
+            && f32::from(item.radius) * scale + 0.5 >= area.h as f32 / 2.
+        {
+            let meter = Meter {
+                pct: self.pct,
+                severity: self.severity,
+            };
+            canvas.paint(
+                area,
+                item.opacity,
+                device_rail(area.w, area.h, meter, ink, canvas.light),
+            );
+            return;
         }
         let gauge = Gauge {
             style,

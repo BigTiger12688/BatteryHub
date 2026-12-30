@@ -3,6 +3,7 @@
 //! converts to premultiplied BGRA.
 mod chart;
 mod gauge;
+pub(super) use gauge::device_rail;
 mod vector;
 
 use super::{Severity, artwork, dock, icons};
@@ -68,6 +69,53 @@ struct Canvas {
     width: usize,
     height: usize,
     light: bool,
+}
+
+// Use the same source-over compositing as two editable layers. At
+// fractional DPI the antialiased ring can enter a corner of the icon box.
+pub(super) fn halo(
+    side: usize,
+    meter: super::Meter,
+    ink: Rgb,
+    kind: DeviceIcon,
+    light: bool,
+) -> super::Image<'static> {
+    let mut canvas = Canvas {
+        pixels: vec![0; side * side * 4],
+        width: side,
+        height: side,
+        light,
+    };
+    let full = Region {
+        x: 0,
+        y: 0,
+        w: side,
+        h: side,
+    };
+    canvas.paint(full, 100, gauge::device_ring(side, meter, ink, light));
+    let start = (side + 2) / 4;
+    let size = (3 * side + 2) / 4 - start;
+    let main = if meter.pct.is_none() {
+        icons::IDLE_SYMBOL
+    } else {
+        icons::foreground(light)
+    };
+    let body = icons::glyph(size, size, main, kind, false);
+    canvas.paint(
+        Region {
+            x: start,
+            y: start,
+            w: size,
+            h: size,
+        },
+        100,
+        |x, y| {
+            let i = (y * size + x) * 4;
+            let p = body.rgba();
+            [p[i], p[i + 1], p[i + 2], p[i + 3]]
+        },
+    );
+    super::Image::new_owned(canvas.pixels, side as u32, side as u32)
 }
 
 impl Canvas {
@@ -734,6 +782,8 @@ mod tests {
         bar.id = "rail".into();
         (bar.x, bar.y, bar.w, bar.h, bar.radius) = (4, 56, 56, 8, 4);
         bar.track_auto = Some(true);
+        bar.warning = true;
+        bar.tone = Some("adaptive".into());
         Arc::make_mut(&mut c.layout).items.push(bar);
         let meter = crate::shell_tray::Meter {
             pct: c.pct,
@@ -761,6 +811,13 @@ mod tests {
                     let gap = (side * ((side * 7 + 4) / 8) * 4) as usize;
                     assert!(pixels[..top] == live.rgba()[..top], "{kind} at {side}");
                     assert!(
+                        pixels[gap..]
+                            .chunks_exact(4)
+                            .zip(live.rgba()[gap..].chunks_exact(4))
+                            .all(|(a, b)| a == b || (a[3] == 0 && b[3] == 0)),
+                        "{kind} rail at {side}"
+                    );
+                    assert!(
                         pixels[top..gap].iter().all(|b| *b == 0),
                         "{kind} gap at {side}"
                     );
@@ -770,6 +827,45 @@ mod tests {
                             .0
                             .iter()
                             .any(|px| px[3] > 127)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn icon_and_ring_preset_matches_the_editable_layers() {
+        let mut c = sample("ring");
+        let ring = first(&mut c);
+        ring.size = 8;
+        ring.warning = true;
+        ring.track_auto = Some(true);
+        ring.tone = Some("adaptive".into());
+        let mut mark = sample("icon").layout.items[0].clone();
+        mark.id = "middle".into();
+        (mark.x, mark.y, mark.w, mark.h) = (16, 16, 32, 32);
+        mark.tone = Some("foreground".into());
+        Arc::make_mut(&mut c.layout).items.push(mark);
+        for side in [16, 18, 20, 22, 24, 26, 28, 32, 48, 64] {
+            for light in [false, true] {
+                for pct in [None, Some(0), Some(5), Some(62), Some(100)] {
+                    let meter = crate::shell_tray::Meter::from_level(
+                        pct,
+                        crate::shell_tray::DEFAULT_LEVELS,
+                    );
+                    c.pct = meter.pct;
+                    c.available = pct.is_some();
+                    c.severity = meter.severity;
+                    let live = icons::Face::new(meter, "halo", "#ff0000", false, Some(c.icon))
+                        .on_light(light)
+                        .image(side);
+                    let split = c.render_on(side as u32, side as u32, light);
+                    assert!(
+                        split
+                            .chunks_exact(4)
+                            .zip(live.rgba().chunks_exact(4))
+                            .all(|(a, b)| a == b || (a[3] == 0 && b[3] == 0)),
+                        "{side} {light} {pct:?}"
                     );
                 }
             }

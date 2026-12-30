@@ -36,6 +36,7 @@ pub(super) enum Face {
     Ring(Meter, Rgb),
     Number(Meter, Rgb),
     Device(Meter, Rgb, DeviceIcon),
+    Halo(Meter, Rgb, DeviceIcon),
     Glyph(Rgb, DeviceIcon),
 }
 
@@ -159,6 +160,13 @@ impl Face {
         named: bool,
         symbol: Option<DeviceIcon>,
     ) -> Self {
+        // Named levels have a sorting weight but no measurable fraction.
+        // A glyph can still use presence to select its foreground.
+        let meter = if named && style != "glyph" {
+            Meter { pct: None, ..meter }
+        } else {
+            meter
+        };
         let ink = warning_ink(meter.severity).unwrap_or_else(|| {
             if meter.pct.is_none() {
                 IDLE_ACCENT
@@ -168,6 +176,7 @@ impl Face {
         });
         match style {
             "device" => symbol.map_or(Self::Classic(meter), |kind| Self::Device(meter, ink, kind)),
+            "halo" => symbol.map_or(Self::Ring(meter, ink), |kind| Self::Halo(meter, ink, kind)),
             "glyph" => symbol.map_or(Self::Classic(meter), |kind| Self::Glyph(ink, kind)),
             "ring" => Self::Ring(meter, ink),
             // A named level has only an internal sorting weight. Never print
@@ -208,6 +217,9 @@ impl Painted {
             Face::Classic(meter) => meter.image(side),
             Face::Device(meter, ink, kind) => {
                 device::image(side, meter, visible_ink(ink, light), kind, light)
+            }
+            Face::Halo(meter, ink, kind) => {
+                super::canvas::halo(side, meter, visible_ink(ink, light), kind, light)
             }
             Face::Glyph(ink, kind) => glyph(side, side, visible_ink(ink, light), kind, false),
             Face::Battery(meter, ink) => {
@@ -465,6 +477,95 @@ mod tests {
     }
 
     #[test]
+    fn rail_preserves_every_percent_and_custom_warnings_at_shell_sizes() {
+        for side in [16, 18, 20, 22, 24, 26, 28, 32, 40, 48, 64] {
+            for light in [true, false] {
+                let mut rails = HashSet::new();
+                let mut body = None;
+                for pct in (0..=100).map(Some).chain([None]) {
+                    let meter = Meter::from_level(pct, [35, 18, 9]);
+                    let image =
+                        Face::new(meter, "device", "#8257dc", false, Some(DeviceIcon::Mouse))
+                            .on_light(light)
+                            .image(side);
+                    let (top, rail) = image.rgba().split_at(((side * 7 + 4) / 8) * side * 4);
+                    assert!(
+                        rails.insert(rail.to_vec()),
+                        "{side}px {pct:?} light={light}"
+                    );
+                    if pct.is_some() {
+                        assert_eq!(body.get_or_insert_with(|| top.to_vec()).as_slice(), top);
+                    }
+                    if let Some(warning) = warning_ink(meter.severity) {
+                        let ink = visible_ink(warning, light);
+                        let track = super::rail(light);
+                        for p in rail.chunks_exact(4).filter(|p| p[3] != 0) {
+                            for i in 0..3 {
+                                assert!(
+                                    (ink[i].min(track[i])..=ink[i].max(track[i])).contains(&p[i])
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn named_levels_never_fill_the_tray_with_their_sorting_weight() {
+        for style in [
+            "classic", "battery", "number", "ring", "device", "halo", "glyph",
+        ] {
+            let face = |pct| {
+                Face::new(
+                    Meter {
+                        pct: Some(pct),
+                        severity: Severity::Low,
+                    },
+                    style,
+                    "#8257dc",
+                    true,
+                    Some(DeviceIcon::Mouse),
+                )
+            };
+            let a = face(10).on_light(false).image(16);
+            let b = face(75).on_light(false).image(16);
+            assert_eq!(a.rgba(), b.rgba(), "{style}");
+        }
+    }
+
+    #[test]
+    fn device_progress_across_dpi_and_shell_themes() {
+        let path = std::env::var_os("BATTERYHUB_TEST_DEVICE_PROGRESS");
+        let mut sheet = Vec::new();
+        for side in [16, 20, 24, 28, 32] {
+            for light in [false, true] {
+                for style in ["device", "halo"] {
+                    let mut distinct = HashSet::new();
+                    for pct in (0..=100).map(Some).chain([None]) {
+                        let meter = Meter::from_level(pct, DEFAULT_LEVELS);
+                        let rendered =
+                            Face::new(meter, style, "#58a6ff", false, Some(DeviceIcon::Mouse))
+                                .on_light(light)
+                                .image(side);
+                        assert!(
+                            distinct.insert(rendered.rgba().to_vec()),
+                            "{side} {light} {style} {pct:?}"
+                        );
+                        if path.is_some() {
+                            sheet.extend_from_slice(rendered.rgba());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(path) = path {
+            std::fs::write(path, sheet).unwrap();
+        }
+    }
+
+    #[test]
     fn visual_samples_for_shell_scale_review() {
         let Some(path) = std::env::var_os("BATTERYHUB_TEST_ICON_SHEET") else {
             return;
@@ -488,7 +589,9 @@ mod tests {
                     pct: Some(60),
                     severity: Severity::Normal,
                 };
-                for style in ["device", "glyph", "classic", "battery", "ring", "number"] {
+                for style in [
+                    "device", "halo", "glyph", "classic", "battery", "ring", "number",
+                ] {
                     for name in [
                         "mouse",
                         "keyboard",
@@ -541,7 +644,9 @@ mod tests {
     #[test]
     fn styles_render_in_custom_colors_and_preserve_all_warning_stages() {
         let mut samples = HashSet::new();
-        for style in ["classic", "battery", "number", "ring", "device", "glyph"] {
+        for style in [
+            "classic", "battery", "number", "ring", "device", "halo", "glyph",
+        ] {
             let sample = preview_meters(DEFAULT_LEVELS, style, "#12fe56", Some(76), None);
             assert_eq!(sample.len(), 1);
             assert_eq!(sample[0].len(), REFERENCE_SIDE * REFERENCE_SIDE * 4);

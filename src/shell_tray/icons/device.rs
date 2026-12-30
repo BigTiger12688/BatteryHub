@@ -1,6 +1,6 @@
 //! Rounded monoline symbols. Each design uses the same optical stroke,
 //! transparent negative space and a separate, unobstructed charge rail.
-use super::{DeviceIcon, Image, Meter, Rgb, rasterize, rounded};
+use super::{DeviceIcon, Image, Meter, Rgb, rounded};
 
 fn circle(x: f32, y: f32, r: f32) -> bool {
     x * x + y * y <= r * r
@@ -72,6 +72,131 @@ fn mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
     }
 }
 
+// Snap straight edges before sampling. A fraction of a pixel on either
+// side of a key or an ear cup can consume the entire hole at 100% DPI.
+// Coordinates are centred on the symbol, independently of the rail.
+fn compact(kind: DeviceIcon, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let snap = |v: f32, size: f32| (v + size / 2.).round() - size / 2.;
+    let sx = |v: f32| snap(v * w / 16., w);
+    let sy = |v: f32| snap(v * h / 12., h);
+    let a = x.abs();
+    let stroke = (h / 7.).round().max(1.);
+    let frame = |rx: f32, ry: f32, r: f32| {
+        rounded(x, y, rx, ry, r) && !rounded(x, y, rx - stroke, ry - stroke, (r - stroke).max(0.))
+    };
+    match kind {
+        DeviceIcon::Mouse => {
+            frame(sx(5.), h / 2., sx(5.).min(h / 2.))
+                || rounded(x, y - sy(-1.5), sx(1.), (h / 8.).max(1.5), sx(1.))
+        }
+        DeviceIcon::Keyboard => {
+            let key = (a >= sx(1.) && a < sx(3.)) || (a >= sx(4.) && a < sx(6.));
+            (rounded(x, y, w / 2., h / 2., h / 5.) && (a >= sx(7.) || y.abs() >= h / 2. - stroke))
+                || (key && y >= sy(-3.) && y < sy(-1.))
+                || (a < sx(4.) && y >= sy(1.) && y < sy(3.))
+        }
+        DeviceIcon::Headset => {
+            let rx = sx(7.);
+            let dy = y + h / 2. - rx;
+            let arc = dy < 0. && circle(x, dy, rx) && !circle(x, dy, rx - stroke);
+            let pad = (rx - sx(3.)) / 2.;
+            let half = (h / 2. - sy(0.)) / 2.;
+            arc || rounded(a - rx + pad, y - h / 2. + half, pad, half, pad * 0.65)
+        }
+        DeviceIcon::Microphone => {
+            let r = sx(3.);
+            let dy = y - (sy(2.) - h / 2.) / 2.;
+            let ry = (sy(2.) + h / 2.) / 2.;
+            let bowl = y - sy(-1.);
+            (rounded(x, dy, r, ry, r) && !rounded(x, dy, r - stroke, ry - stroke, r - stroke))
+                || (bowl >= 0. && circle(x, bowl, sx(6.)) && !circle(x, bowl, sx(6.) - stroke))
+                || (a < sx(1.) && y >= sy(4.))
+        }
+        DeviceIcon::Phone => {
+            frame(sx(4.), h / 2., stroke) || (a < sx(1.) && y >= sy(2.) && y < sy(3.))
+        }
+        DeviceIcon::Tablet => {
+            frame(sx(8.), h / 2., stroke) || circle(a - sx(4.), y, sx(1.)) && x > 0.
+        }
+        DeviceIcon::Laptop => {
+            let bottom = sy(3.);
+            let cy = (bottom - h / 2.) / 2.;
+            let ry = (bottom + h / 2.) / 2.;
+            (rounded(x, y - cy, sx(6.), ry, stroke)
+                && !rounded(x, y - cy, sx(6.) - stroke, ry - stroke, 0.))
+                || y >= sy(4.)
+        }
+        DeviceIcon::Speaker => {
+            let woofer = (x * x + (y - sy(1.)).powi(2)).sqrt();
+            frame(sx(5.), h / 2., stroke)
+                || circle(x, y - sy(-2.), sx(1.))
+                || (woofer >= w / 14. && woofer <= w / 6.)
+        }
+        DeviceIcon::Battery => {
+            let left = -sx(8.);
+            let right = sx(5.);
+            let rx = (right - left) / 2.;
+            let dx = x - (left + right) / 2.;
+            (rounded(dx, y, rx, sy(5.), stroke)
+                && !rounded(dx, y, rx - stroke, sy(5.) - stroke, 0.))
+                || (x >= sx(6.) && y.abs() < sy(2.))
+        }
+        DeviceIcon::Gamepad => {
+            let u = x * 16. / w;
+            let v = y * 12. / h;
+            let grip = |pad: f32| {
+                rounded(u, v, 7.1 + v * 0.16 - pad, 5.85 - pad, 2.9 - pad)
+                    && v <= 5.85 - (3.8 - u.abs()).max(0.) * 0.74 - pad
+            };
+            let cross = (u + 3.5).abs();
+            let row = (v + 0.5).abs();
+            (grip(0.) && !grip(1.65))
+                || (cross.max(row) <= 1.5 && cross.min(row) < 0.56)
+                || circle(u - 2., v, 0.95)
+                || circle(u - 4., v + 2., 0.95)
+        }
+    }
+}
+
+// The ring leaves only 8×8 pixels at 100% scaling. Use solid shapes
+// and negative space here so a scaled-down outline cannot close up.
+fn small(kind: DeviceIcon, x: f32, y: f32) -> bool {
+    let a = x.abs();
+    match kind {
+        DeviceIcon::Mouse => rounded(x, y, 3., 4., 3.) && !(a < 0.85 && (-2.5..-0.5).contains(&y)),
+        DeviceIcon::Keyboard => {
+            rounded(x, y, 4., 3., 1.25)
+                && !(y.abs() < 1.9 && ((y < -0.5 && (a - 2.).abs() > 0.6) || (y > 0.5 && a < 2.)))
+        }
+        DeviceIcon::Microphone => {
+            rounded(x, y + 1., 1.7, 3., 1.7)
+                || (y >= -0.25 && circle(x, y + 0.4, 3.7) && !circle(x, y + 0.4, 2.55))
+                || (a < 0.94 && y > 2.2)
+        }
+        DeviceIcon::Headset => {
+            (y < 1. && circle(x, y, 4.) && !circle(x, y, 2.5))
+                || rounded(a - 2.7, y - 1.8, 1.3, 1.8, 0.8)
+        }
+        DeviceIcon::Gamepad => {
+            rounded(x, y, 3.8 + y * 0.12, 2.9, 1.4)
+                && !(y > 1. && a < 1.7)
+                && !((x + 1.8).abs() < 0.5 && (y + 0.5).abs() < 1.45)
+                && !((x + 1.8).abs() < 1.4 && (y + 0.5).abs() < 0.52)
+                && !circle(x - 1.85, y + 0.6, 0.85)
+        }
+        DeviceIcon::Tablet => rounded(x, y, 4., 3., 1.) && !rounded(x, y, 2.85, 1.9, 0.25),
+        DeviceIcon::Phone => rounded(x, y, 2.6, 4., 1.) && !rounded(x, y + 0.5, 1.55, 2.4, 0.25),
+        DeviceIcon::Speaker => {
+            rounded(x, y, 3., 4., 1.) && !circle(x, y + 2., 0.9) && !circle(x, y - 1., 1.6)
+        }
+        DeviceIcon::Laptop => {
+            (a < 3. && (-3. ..2.).contains(&y) && !(a < 2. && (-2. ..1.).contains(&y)))
+                || (2. ..3.).contains(&y)
+        }
+        DeviceIcon::Battery => rounded(x + 0.6, y, 3.2, 2.25, 0.85) || (x >= 2. && y.abs() < 1.),
+    }
+}
+
 pub(in crate::shell_tray) fn glyph(
     width: usize,
     height: usize,
@@ -80,8 +205,21 @@ pub(in crate::shell_tray) fn glyph(
     wide: bool,
 ) -> Image<'static> {
     if wide {
+        let (w, h) = (width as f32, height as f32);
+        let native = width >= 16 && height >= 12 && (1.25..=1.42).contains(&(w / h));
         return super::rasterize_box(width, height, 12., |x, y| {
-            wide_mark(kind, x, y + 8.).then_some(ink)
+            let y = y + 2.;
+            if native {
+                compact(kind, x * w / 16., y * h / 12., w, h)
+            } else {
+                scaled_mark(kind, x, y, true)
+            }
+            .then_some(ink)
+        });
+    }
+    if width == height && width < 16 {
+        return super::rasterize_box(width, height, 16., |x, y| {
+            small(kind, x / 2., y / 2.).then_some(ink)
         });
     }
     super::rasterize_box(width, height, 16., |x, y| {
@@ -108,9 +246,6 @@ fn scaled_mark(kind: DeviceIcon, x: f32, y: f32, wide: bool) -> bool {
     mark(kind, x / sx + cx, y / sy + cy)
 }
 
-fn wide_mark(kind: DeviceIcon, x: f32, y: f32) -> bool {
-    scaled_mark(kind, x, y - 6., true)
-}
 pub(super) fn image(
     side: usize,
     meter: Meter,
@@ -123,30 +258,20 @@ pub(super) fn image(
     } else {
         super::foreground(light)
     };
-    let track = super::rail(light);
-    // Leave rows 12 and 13 completely clear on a 16px taskbar. A one-pixel
-    // gap gets blended away when Explorer reduces the 64px source bitmap.
-    const RAIL: f32 = 14.;
-    const MID: f32 = 14.94;
-    let fill = RAIL * f32::from(meter.pct.unwrap_or_default()) / 100.;
-    rasterize(side, |x, y| {
-        let y = y + 8.;
-        if y < 12. {
-            return wide_mark(kind, x, y).then_some(main);
+    // Round the same 64-unit edges as the editable two-layer preset.
+    let edge = |v: usize| (side * v + 32) / 64;
+    let body = glyph(side, edge(48), main, kind, true);
+    let mut pixels = vec![0; side * side * 4];
+    pixels[..body.rgba().len()].copy_from_slice(body.rgba());
+    let left = edge(4);
+    let top = edge(56);
+    let width = edge(60) - left;
+    let sample = super::super::canvas::device_rail(width, side - top, meter, ink, light);
+    for y in top..side {
+        for x in left..left + width {
+            let i = (y * side + x) * 4;
+            pixels[i..i + 4].copy_from_slice(&sample(x - left, y - top));
         }
-        if meter.pct.is_none() {
-            let dot = x.abs();
-            return (circle(x, y - MID, 0.88) || circle(dot - 4., y - MID, 0.88)).then_some(main);
-        }
-        if meter.pct == Some(0) {
-            return circle(x, y - MID, 0.94).then_some(ink);
-        }
-        // Clip both colours to one capsule. Even a 1% accent stays inside
-        // the track, leaving no notch at the join or tail at full charge.
-        rounded(x, y - MID, RAIL / 2., 0.88, 0.88).then_some(if x + RAIL / 2. < fill.max(1.) {
-            ink
-        } else {
-            track
-        })
-    })
+    }
+    Image::new_owned(pixels, side as u32, side as u32)
 }

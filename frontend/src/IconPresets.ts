@@ -6,7 +6,7 @@ import { defaultIconFont } from "./StudioFonts.ts"
 
 export type Frame = Pick<IconLayout, "width" | "height">
 export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
-export const symbolFaces = [["device", "图标＋电量条"], ["glyph", "仅彩色图标"]] as const
+export const symbolFaces = [["device", "图标＋电量条"], ["halo", "图标＋电量环"], ["glyph", "仅彩色图标"]] as const
 export const maxItems = 24
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
 export const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
@@ -164,6 +164,10 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true })
       break
     }
+    case "halo":
+      put("ring", { ...full, size: size(8), tone: "adaptive", trackAuto: true })
+      put("icon", { ...box(16,16,32,32), icon: deviceIcon, tone: "foreground" })
+      break
     case "ring":
       put("ring", { ...full, size: size(12), tone: "adaptive", trackAuto: true })
       break
