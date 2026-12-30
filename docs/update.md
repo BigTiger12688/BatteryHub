@@ -48,7 +48,27 @@ BatteryHub 分别更新软件和[设备库](../device-library/rules/)。设备�
 
 ## 设备库更新
 
-设备库按读取引擎的兼容范围分发。R2 索引位于 `/device-library/standalone-v2/latest.json`，GitHub 副本位于 `device-library` 分支的 `standalone-v2/` 目录。旧客户端继续使用 `standalone/` 中的兼容配置。若设备库没有新版本，请先更新应用。客户端验证清单和签名后优先从 R2 下载，失败时使用 GitHub。
+BatteryHub 验证签名清单，优先从 R2 下载设备库，失败时通过 GitHub 下载。两个站点按读取引擎的兼容范围分别维护索引。
+
+| 索引目录 | 对应版本 |
+| --- | --- |
+| `standalone/` | 旧版客户端使用设备库 V8 |
+| `standalone-v2/` | 共用此入口的客户端保留独立设备库 V9 |
+| `standalone-v3/` | 支持扩展规则的新版客户端使用 V10 起的设备库 |
+
+**为什么仍显示设备库 V9？** 部分应用随附的 V9 已包含独立 [V10](https://github.com/BigTiger12688/BatteryHub/releases/tag/device-library-v10) 的全部 2,962 条规则。由于独立 V9 与随附 V9 的内容不同，检查更新时可能提示“设备库与同版本内置内容不一致”。请保留随附规则，无需手动导入。若只有 2,033 条规则，请先[更新应用](https://github.com/BigTiger12688/BatteryHub/releases/latest)，旧的读取引擎无法加载完整的 V10。
+
+### 开发者下载设备库
+
+[GitHub Packages](https://github.com/BigTiger12688/BatteryHub/pkgs/container/batteryhub-device-library) 提供同一组已签名文件。可在空文件夹里用 [ORAS](https://oras.land/) 下载指定版本。
+
+```sh
+oras pull ghcr.io/bigtiger12688/batteryhub-device-library:v10
+```
+
+用 `v9` 获取历史版本，用 `latest` 跟随最新独立发布。普通用户无需安装 ORAS，客户端不会向 GHCR 发请求。请勿将整库文件当作单条个人规则导入。
+
+[发布工作流](../.github/workflows/library-package.yml) 在正式公开设备库 Release 后运行，也可在 main 上输入已发布标签重跑。工作流验证原签名，逐个回读比对三份文件。发布新规则前先递增 `device-library/metadata.json` 的版本号，更新日期和中英文变更说明，并用接收端的 `library_compat` 检查解析能力。
 
 | 文件 | 内容 |
 | --- | --- |

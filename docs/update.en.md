@@ -48,7 +48,27 @@ Installer downloads start on R2 and fall back to GitHub Releases. Within a downl
 
 ## Device library updates
 
-Current clients use `/device-library/standalone-v2/latest.json` on R2 and the `standalone-v2/` folder on the GitHub `device-library` branch. Older clients stay on the compatible `standalone/` feed. Update the app first if a newer library is unavailable. BatteryHub verifies the signed manifest and downloads the matching rules from R2, falling back to GitHub.
+BatteryHub verifies the signed manifest and downloads rules from R2 with GitHub as fallback. Both hosts maintain separate indexes for compatible reader generations.
+
+| Feed directory | Compatible releases |
+| --- | --- |
+| `standalone/` | Legacy clients stay on V8 |
+| `standalone-v2/` | Clients sharing this feed stay on standalone V9 |
+| `standalone-v3/` | New clients with extended rule support use V10 and later |
+
+**Why does the app still show library V9?** Some builds bundle all 2,962 rules from [standalone V10](https://github.com/BigTiger12688/BatteryHub/releases/tag/device-library-v10) under the V9 label. Checking for updates may report a mismatch because standalone V9 and bundled V9 differ. Keep the bundled rules. No manual import is needed. If your copy has only 2,033 rules, [update the app](https://github.com/BigTiger12688/BatteryHub/releases/latest) first. Older readers cannot load the complete V10 library.
+
+### Download the library for development
+
+[GitHub Packages](https://github.com/BigTiger12688/BatteryHub/pkgs/container/batteryhub-device-library) carries the same signed files. Use [ORAS](https://oras.land/) in an empty directory to fetch a specific version.
+
+```sh
+oras pull ghcr.io/bigtiger12688/batteryhub-device-library:v10
+```
+
+Use `v9` for the previous version or `latest` to follow new standalone releases. BatteryHub requires no ORAS installation and makes no requests to GHCR. Do not import the full catalog as an individual profile.
+
+The [publishing workflow](../.github/workflows/library-package.yml) runs when a library release is published. To replay it on main, pass an existing release tag. It verifies the original signature and reads back all three files. Before releasing changed rules, increment the version in `device-library/metadata.json`, update its date and bilingual notes, and run `library_compat` from the receiving client to check the new format.
 
 | File | Contents |
 | --- | --- |

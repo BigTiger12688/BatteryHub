@@ -269,6 +269,8 @@ Review experimental probes under device detection. Probing can wake a device or 
 
 GitHub and Cloudflare R2 distribute updates. Verified library rules can take effect independently while personal rules remain in place. Microsoft Store manages the app itself for Store installations. Keep your local history when upgrading.
 
+Developers can fetch versioned, signed device libraries from [GitHub Packages](https://github.com/BigTiger12688/BatteryHub/pkgs/container/batteryhub-device-library). [Download commands and compatibility](docs/update.en.md)
+
 ![Update the app and library separately](docs/screenshots-en/updates.png)
 
 ## 🔎 How do I check compatibility?

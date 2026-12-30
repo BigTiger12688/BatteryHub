@@ -269,6 +269,8 @@ Windows 提供系统电池数据时，本机电池会自动加入总览。有充
 
 软件与设备库通过 GitHub 和 Cloudflare R2 分发。设备库更新经过校验后独立启用，已有个人规则保留。商店版由 Microsoft Store 更新应用本身。升级前无需删除本机历史。
 
+开发者可以从 [GitHub Packages](https://github.com/BigTiger12688/BatteryHub/pkgs/container/batteryhub-device-library) 获取指定版本的签名设备库。[查看下载命令与兼容说明](docs/update.md)
+
 ![软件和设备库分别更新](docs/updates.png)
 
 ## 🔎 怎么确认我的设备能用？
