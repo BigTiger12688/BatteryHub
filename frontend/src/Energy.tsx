@@ -1,9 +1,10 @@
-import { Button, Disclosure, Label, NumberField, Switch } from "@heroui/react"
+import { Button, Description, Disclosure, Label, NumberField, Switch } from "@heroui/react"
 import { Copy, Play, RadioTower } from "lucide-react"
 import { motion, useAnimate } from "motion/react"
 import { useState } from "react"
 import { copy } from "./clipboard"
 import { Feedback } from "./Feedback"
+import { HidStages, stageSamples } from "./HidStages"
 import { dateLocale, localeCode, t } from "./i18n"
 import type { Energy, Transport, TransportEvent } from "./model"
 import type { Interaction, PowerPolicy } from "./multiProfile"
@@ -84,41 +85,55 @@ function Timing({ label, value, min, max, change, disabled, unit = t("秒") }: {
   </NumberField>
 }
 
-function RetryTiming({ policy, change, disabled }: {
-  policy: PowerPolicy; change: (next: PowerPolicy) => void; disabled: boolean
+function PolicySwitch({ label, description, selected, change, disabled }: {
+  label: string; description: string; selected: boolean; change: (on: boolean) => void; disabled: boolean
 }) {
   const { ref, pulse } = useTimingFeedback<HTMLSpanElement>()
   const entry = useEntry()
-  return <motion.section {...entry} data-retry-timing className="border-t border-separator pt-3 space-y-2">
-    <Switch className="[--switch-control-bg:var(--border)]" isSelected={policy.retryMode !== "configured"} isDisabled={disabled}
+  return <motion.div {...entry}>
+    <Switch className="[--switch-control-bg:var(--border)]" isSelected={selected} isDisabled={disabled}
       onChange={on => {
         pulse()
-        change({ ...policy, retryMode: on ? "adaptive" : "configured" })
+        change(on)
       }}>
       <Switch.Content className="w-full justify-between gap-3">
-        <Label className="min-w-0 text-sm font-medium">{t("自适应重试")}</Label>
+        <Label className="min-w-0 text-sm font-medium">{label}</Label>
         <Switch.Control ref={ref}><Switch.Thumb /></Switch.Control>
       </Switch.Content>
+      <Description className="ps-0 leading-5">{description}</Description>
     </Switch>
-    <p className="text-xs leading-5 text-muted">
-      {t("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。")}
-    </p>
-    <div className="flex flex-wrap gap-3 items-end">
+  </motion.div>
+}
+
+function RetryTiming({ policy, change, disabled, firstReplyTiming }: {
+  policy: PowerPolicy; change: (next: PowerPolicy) => void; disabled: boolean; firstReplyTiming: boolean
+}) {
+  const entry = useEntry()
+  return <motion.section {...entry} data-retry-timing className="border-t border-separator pt-3 space-y-2">
+    <PolicySwitch label={t("自适应重试")} disabled={disabled} selected={policy.retryMode !== "configured"}
+      description={t("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。")}
+      change={on => change({ ...policy, retryMode: on ? "adaptive" : "configured" })} />
+    <div className={"grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-3 items-end" +
+      (firstReplyTiming ? " [&_label>bdi]:block [&_label>bdi]:text-xs [&_label>bdi]:font-normal [&_label>bdi]:text-muted" : "")}>
+      {firstReplyTiming && <Timing label={t("首次回复额外等待")} min={0} max={1000} unit="ms" value={policy.firstReplyExtraMs ?? 0}
+        disabled={disabled} change={firstReplyExtraMs => change({ ...policy, firstReplyExtraMs })} />}
       <Timing label={t("重发前等待上限")} min={0} max={500} unit="ms" value={policy.lateReplyMs ?? 125}
         disabled={disabled} change={lateReplyMs => change({ ...policy, lateReplyMs })} />
       <Timing label={t("命令间隔")} min={0} max={250} unit="ms" value={policy.commandGapMs ?? 0}
         disabled={disabled} change={commandGapMs => change({ ...policy, commandGapMs })} />
     </div>
     <p className="text-xs leading-5 text-muted">
+      {firstReplyTiming && <>{t("首次回复只能借用同一命令的重试时间，设为 0 时跟随策略。")} </>}
       {t("命令间隔仅用于多步查询。设为 0 时跟随策略。")}
     </p>
   </motion.section>
 }
 
-export function PowerEditor({ value, change, disabled, channel = "hid", retryControls = true }: {
+export function PowerEditor({ value, change, disabled, channel = "hid", retryControls = true, firstReplyTiming = false }: {
   value?: PowerPolicy
   channel?: "hid" | "bluetooth" | "system"
   retryControls?: boolean
+  firstReplyTiming?: boolean
   change: (next: PowerPolicy) => void
   disabled: boolean
 }) {
@@ -161,7 +176,12 @@ export function PowerEditor({ value, change, disabled, channel = "hid", retryCon
         {mode === "adaptive" && <>{t("读数稳定时，间隔可延长至 120 秒。")} </>}
         {t("仅影响可调度的主动查询。保留更长的原间隔，充电或低电量时恢复常规轮询。")}
       </p>}
-      {!passive && channel === "hid" && retryControls && <RetryTiming policy={policy} change={change} disabled={disabled} />}
+      {!passive && channel === "hid" && retryControls && <>
+        {mode === "adaptive" && <PolicySwitch label={t("优先在设备活动时查询")} selected={policy.preferActivity ?? true}
+          description={t("能识别设备输入时，减少空闲查询。仍接收设备上报并保留必要刷新。")}
+          disabled={disabled} change={preferActivity => change({ ...policy, preferActivity })} />}
+        <RetryTiming policy={policy} change={change} disabled={disabled} firstReplyTiming={firstReplyTiming} />
+      </>}
     </section>
   )
 }
@@ -282,6 +302,7 @@ function diagnostics(data: Energy, saved: Interaction) {
       timeouts: link.timeouts, pending: link.pending, lastSuccessMs: link.lastSuccessMs,
       lateReplies: link.lateReplies, retriedReads: link.retriedReads, recoveredReads: link.recoveredReads,
       suppressedRetries: link.suppressedRetries, longReads: link.longReads,
+      stages: stageSamples(link),
       recent: recent(link)?.map(({ kind, durationMs }) =>
         typeof durationMs === "number" ? { kind, durationMs } : { kind }),
       sends: link.sends, retries: link.retries, deferred: link.deferred, conflicts: link.conflicts,
@@ -317,6 +338,7 @@ function Session({ link }: { link: Transport }) {
         </div>
       ))}
     </dl>
+    <HidStages samples={stageSamples(link)} />
     <Timeline link={link} />
   </motion.section>
 }
@@ -344,7 +366,9 @@ function AccessCounts({ counts }: { counts: NonNullable<Energy["hidAccess"]> }) 
 function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
   const paused = data.transport?.paused ?? saved === "passive"
   const [notice, tell] = useState("")
+  const { ref, pulse } = useTimingFeedback<HTMLButtonElement>()
   async function copyReport() {
+    pulse()
     tell("")
     try {
       await copy(diagnostics(data, saved))
@@ -393,7 +417,7 @@ function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
       {data.hidAccess && <AccessCounts counts={data.hidAccess} />}
       {data.screen && <DisplaySleep stats={data.screen} />}
       {data.transport && <Session link={data.transport} />}
-      <Button variant="secondary" size="sm" className="w-full whitespace-normal h-auto min-h-8 py-1.5"
+      <Button ref={ref} variant="secondary" size="sm" className="w-full whitespace-normal h-auto min-h-8 py-1.5"
         onPress={() => void copyReport()}>
         <Copy size={14} className="shrink-0" aria-hidden />{t("复制脱敏诊断")}
       </Button>

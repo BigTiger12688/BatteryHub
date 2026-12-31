@@ -749,6 +749,7 @@ mod tests {
             let mut heard = 0;
             let sent = retry_window(
                 ms,
+                true,
                 |t| {
                     heard = t;
                     None
@@ -760,7 +761,7 @@ mod tests {
             assert!(sent > 0);
         }
         assert_eq!(
-            retry_window(500, |_| Some(42), |_| panic!("duplicate write")),
+            retry_window(500, true, |_| Some(42), |_| panic!("duplicate write")),
             Some(42)
         );
     }

@@ -12,6 +12,8 @@ type Event = (u64, Option<Vec<u8>>);
 struct Script {
     epoch: Instant,
     elapsed: Cell<u64>,
+    inventory_end: Option<u64>,
+    activity: Option<bool>,
     replies: RefCell<VecDeque<Event>>,
     sent: RefCell<Vec<(u64, Vec<u8>)>>,
 }
@@ -20,6 +22,8 @@ impl Script {
         Self {
             epoch: Instant::now(),
             elapsed: Cell::new(0),
+            inventory_end: None,
+            activity: None,
             replies: RefCell::new(replies.into_iter().collect()),
             sent: RefCell::default(),
         }
@@ -52,6 +56,17 @@ impl Script {
 impl Wire for Script {
     fn now(&self) -> Instant {
         self.epoch + Duration::from_millis(self.elapsed.get())
+    }
+    fn inventory_wait(&self, requested: Duration) -> Duration {
+        let left = self.inventory_end.map_or(requested, |end| {
+            requested.min(Duration::from_millis(
+                end.saturating_sub(self.elapsed.get()),
+            ))
+        });
+        traffic::inventory_wait(left)
+    }
+    fn input_activity(&self) -> Option<bool> {
+        self.activity
     }
     fn sleep(&self, d: Duration) {
         self.elapsed.set(self.elapsed.get() + d.as_millis() as u64);
@@ -160,9 +175,15 @@ fn delayed_valid_packet_cancels_only_the_same_request_in_both_modes() {
 fn no_gap_borrows_time_and_respects_game_and_disabled_windows() {
     let f = flow("0C45:FEFC");
     let key = "test:flow:no-gap";
-    for (limit, game, second) in [(125, false, 825), (0, false, 750), (125, true, 750)] {
+    for (limit, extra, game, second) in [
+        (125, 0, false, 825),
+        (0, 0, false, 750),
+        (125, 300, true, 750),
+        (0, 120, false, 870),
+    ] {
         let policy = PowerPolicy {
             late_reply_ms: limit,
+            first_reply_extra_ms: extra,
             ..Default::default()
         };
         traffic::cadence(key, Duration::from_secs(5));
@@ -180,6 +201,100 @@ fn no_gap_borrows_time_and_respects_game_and_disabled_windows() {
         assert_eq!(wire.elapsed.get(), 1500);
         assert_eq!(diagnostics(key, None)["retries"], 1);
     }
+}
+
+#[test]
+fn first_reply_extension_uses_only_the_second_window_and_validated_frames() {
+    let key = "test:flow:first-extra";
+    let policy = PowerPolicy {
+        first_reply_extra_ms: 300,
+        retry_mode: RetryMode::Configured,
+        ..Default::default()
+    };
+    // The 750 ms retry contributes at most 250 ms, including the normal
+    // 75 ms drain. The other flow already listens for 125 ms during its gap.
+    for (id, second, end, extra) in [
+        ("0C45:FEFC", 1000, 1500, 175),
+        ("3837:101D", 558, 1000, 8),
+        ("413D:2131", 850, 1700, 0),
+    ] {
+        let _guard = traffic::known((12, 123), key, policy);
+        let wire = Script::new([]);
+        assert!(wire.execute(&flow(id)).is_none());
+        assert_eq!(wire.times(), [0, second], "{id}");
+        assert_eq!(wire.elapsed.get(), end, "{id}");
+        let diag = diagnostics(key, None);
+        let stage = &diag["stages"][0];
+        assert_eq!(stage["stage"], "measurement");
+        assert_eq!(stage["firstReplyExtraMs"], extra);
+        assert_eq!(stage["firstTimeouts"], 1);
+        assert_eq!(stage["retries"], 1);
+        assert_eq!(stage["firstResponses"], 0);
+    }
+    {
+        let mut short = flow("0C45:FEFC");
+        short.deadline_ms = Some(810);
+        let _guard = traffic::known((12, 123), key, policy);
+        let wire = Script::new([]);
+        assert!(wire.execute(&short).is_none());
+        // Just 60 ms remain after the initial 750 ms wait.
+        assert_eq!(wire.times(), [0, 770]);
+        assert_eq!(wire.elapsed.get(), 810);
+        assert_eq!(diagnostics(key, None)["stages"][0]["firstReplyExtraMs"], 14);
+    }
+    let _guard = traffic::known((12, 123), key, policy);
+    let wire = Script::new([(552, Some(mchose(255))), (557, Some(mchose(47)))]);
+    let d = wire.execute(&flow("3837:101D")).unwrap();
+    assert_eq!(d.percent, 47);
+    assert_eq!(wire.times(), [0]);
+    let diag = diagnostics(key, Some(&d));
+    let stage = &diag["stages"][0];
+    assert_eq!(stage["firstResponses"], 1);
+    assert_eq!(stage["lateReplies"], 1);
+    assert_eq!(stage["retries"], 0);
+}
+
+#[test]
+fn retry_extension_reserves_both_delays_before_borrowing_from_a_short_scan() {
+    let key = "test:flow:short-scan";
+    let mut f = flow("3837:101D");
+    f.steps[0].attempts = 2;
+    f.steps[0].repeat_delay = Some(90);
+    // First wait 400 ms, gap 150 ms, settling 90 ms. Only 60 ms of a
+    // 700 ms scan are available for the second response, even though the
+    // flow itself has a 1000 ms deadline.
+    for (late, extra) in [(0, 20_u64), (10, 10), (125, 0)] {
+        let policy = PowerPolicy {
+            late_reply_ms: late,
+            first_reply_extra_ms: 300,
+            ..Default::default()
+        };
+        let _guard = traffic::known((12, 124), key, policy);
+        let mut wire = Script::new([(680, Some(mchose(47)))]);
+        wire.inventory_end = Some(700);
+        let sample = wire.execute(&f).unwrap();
+        assert_eq!(sample.percent, 47);
+        assert_eq!(wire.times(), [0, 550 + extra]);
+        assert_eq!(wire.elapsed.get(), 680);
+        let diag = diagnostics(key, Some(&sample));
+        let stage = &diag["stages"][0];
+        assert_eq!(stage["firstReplyExtraMs"], extra);
+        assert_eq!(stage["retries"], 1);
+    }
+    let mut f = flow("0C45:FEFC");
+    f.steps[0].repeat_delay = Some(60);
+    f.deadline_ms = Some(870);
+    let policy = PowerPolicy {
+        late_reply_ms: 0,
+        first_reply_extra_ms: 300,
+        ..Default::default()
+    };
+    let _guard = traffic::known((12, 124), key, policy);
+    let wire = Script::new([]);
+    assert!(wire.execute(&f).is_none());
+    assert_eq!(wire.times(), [0, 770]);
+    assert_eq!(wire.elapsed.get(), 870);
+    assert_eq!(diagnostics(key, None)["stages"][0]["firstReplyExtraMs"], 20);
 }
 
 #[test]
@@ -311,6 +426,33 @@ fn only_a_repeated_fragment_is_a_retry_not_a_new_sequence_or_a_response_ack() {
 }
 
 #[test]
+fn idle_silence_cannot_suppress_a_retry_after_input_resumes() {
+    let f = flow("0C45:FEFC");
+    let key = "test:flow:input-context";
+    let state = Mutex::new(Observations::default());
+    let t = Instant::now();
+    for (seconds, activity, count) in [
+        (0, Some(false), 2),
+        (2, Some(false), 2),
+        (4, Some(false), 2),
+        (6, Some(false), 1),
+        (8, Some(true), 2),
+        (10, Some(true), 2),
+        (12, Some(true), 2),
+        (14, Some(true), 1),
+        (16, None, 2),
+    ] {
+        let _guard = traffic::known((12, 125), key, Default::default());
+        let mut wire = Script::new([]);
+        wire.epoch = t + Duration::from_secs(seconds);
+        wire.activity = activity;
+        assert!(wire.scheduled(&f, Some(&state)).is_none());
+        assert_eq!(wire.times().len(), count, "at t={seconds}");
+        assert_eq!(diagnostics(key, None)["suppressedRetries"], 2 - count);
+    }
+}
+
+#[test]
 fn backoff_needs_three_independent_silent_exchanges_and_never_moves_itself() {
     let f = flow("0C45:FEFC");
     let key = "test:flow:adaptive";
@@ -380,4 +522,9 @@ fn negative_status_counts_short_rechecks_but_not_the_following_battery_step() {
     let diag = diagnostics(key, Some(&d));
     assert_eq!(diag["sends"], 4);
     assert_eq!(diag["retries"], 2);
+    assert_eq!(diag["stages"][0]["stage"], "other");
+    assert_eq!(diag["stages"][0]["retries"], 2);
+    assert_eq!(diag["stages"][1]["stage"], "measurement");
+    assert_eq!(diag["stages"][1]["firstResponses"], 1);
+    assert_eq!(diag["stages"][1]["retries"], 0);
 }

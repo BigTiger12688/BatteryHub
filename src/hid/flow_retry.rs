@@ -18,6 +18,12 @@ pub(super) trait Wire {
     fn now(&self) -> Instant {
         Instant::now()
     }
+    fn inventory_wait(&self, requested: Duration) -> Duration {
+        traffic::inventory_wait(requested)
+    }
+    fn input_activity(&self) -> Option<bool> {
+        traffic::input_activity()
+    }
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d);
     }
@@ -70,7 +76,9 @@ pub(super) struct Output<'a, W> {
     end: Option<Instant>,
     stamp: ReadStamp,
     repeatable: bool,
+    measurement: bool,
     history: Option<&'a Mutex<Observations>>,
+    activity: Option<bool>,
     first_read: Cell<Option<Instant>>,
     failed: Cell<bool>,
 }
@@ -78,6 +86,7 @@ pub(super) struct Output<'a, W> {
 impl<'a, W: Wire> Output<'a, W> {
     pub(super) fn new(flow: &Flow, wire: &'a W, history: Option<&'a Mutex<Observations>>) -> Self {
         let repeatable = flow.repeatable_output();
+        let history = history.filter(|_| repeatable);
         Self {
             wire,
             end: flow
@@ -85,7 +94,11 @@ impl<'a, W: Wire> Output<'a, W> {
                 .map(|ms| wire.now() + Duration::from_millis(ms.into())),
             stamp: ReadStamp::capture(),
             repeatable,
-            history: history.filter(|_| repeatable),
+            measurement: repeatable && flow.query_stage(0) == traffic::Stage::Measurement,
+            history,
+            // Attribute the whole exchange to the input context it started
+            // in. A retry decision must not inherit silence from idle reads.
+            activity: history.and_then(|_| wire.input_activity()),
             first_read: Cell::new(None),
             failed: Cell::new(false),
         }
@@ -108,6 +121,7 @@ impl<'a, W: Wire> Output<'a, W> {
         }
         let now = self.wire.now();
         p.select(self.stamp, None, q, now);
+        p.activity(self.activity);
         if let Some(result) = outcome {
             p.observe(result, timeout.into(), now);
         }
@@ -130,10 +144,23 @@ impl<'a, W: Wire> Output<'a, W> {
         self.end.map_or(until, |end| end.min(until))
     }
 
+    // Both the pre-send gap and the post-send settling delay consume the
+    // scan and flow budgets. Neither can be lent to the first response.
+    fn retry_budget(&self, step: &Step, due: Instant) -> u64 {
+        let now = self.wire.now();
+        let reserved = due.saturating_duration_since(now)
+            + Duration::from_millis(step.repeat_delay.unwrap_or(step.delay).into());
+        let end = self.limit(now + reserved + Duration::from_millis(step.timeout.into()));
+        self.wire
+            .inventory_wait(end.saturating_duration_since(now))
+            .saturating_sub(reserved)
+            .as_millis() as u64
+    }
+
     fn pause(&self, until: Instant) -> Option<()> {
         self.ready()?;
         let left = self.limit(until).saturating_duration_since(self.wire.now());
-        let wait = traffic::inventory_wait(left);
+        let wait = self.wire.inventory_wait(left);
         if !wait.is_zero() {
             self.wire.sleep(wait);
         }
@@ -150,7 +177,9 @@ impl<'a, W: Wire> Output<'a, W> {
         let mut buf = [0; 1024];
         loop {
             self.ready()?;
-            let left = traffic::inventory_wait(until.saturating_duration_since(self.wire.now()));
+            let left = self
+                .wire
+                .inventory_wait(until.saturating_duration_since(self.wire.now()));
             if left.is_zero() {
                 break;
             }
@@ -268,6 +297,7 @@ impl<'a, W: Wire> Output<'a, W> {
             }
             reply
         };
+        let mut budget = u64::from(step.timeout);
         if attempt > 0 {
             let same = self.repeatable && self.first_read.get().is_some();
             let late = |until| {
@@ -289,8 +319,10 @@ impl<'a, W: Wire> Output<'a, W> {
             let delay = Duration::from_millis(step.retry_delay.into());
             if same && delay.is_zero() && !traffic::retry_policy().1 {
                 // Borrow time from this retry, never extend its budget.
+                let remaining = self.retry_budget(step, self.wire.now());
                 return endpoints::retry_window(
-                    step.timeout.into(),
+                    remaining,
+                    attempt == 1 && self.measurement,
                     |ms| late(self.wire.now() + Duration::from_millis(ms)),
                     send,
                 );
@@ -299,13 +331,27 @@ impl<'a, W: Wire> Output<'a, W> {
                 let due = self.wire.now() + delay;
                 if same {
                     let (policy, protected) = traffic::retry_policy();
-                    let window = Duration::from_millis(policy.late_reply_ms.into());
-                    if !protected && !window.is_zero() {
+                    let window = Duration::from_millis(policy.late_reply_ms.into()).min(delay);
+                    // Preserve the configured minimum gap. Only borrow from
+                    // the second response window, never from a later command.
+                    let can_extend =
+                        attempt == 1 && self.measurement && policy.first_reply_extra_ms > 0;
+                    if !protected && (!window.is_zero() || can_extend) {
                         // Keep the original minimum gap even on an early empty read.
                         // A report already queued when listening starts is eligible.
-                        let until = self.limit(due);
-                        self.pause(until - window.min(delay))?;
-                        if let Some(reply) = late(until) {
+                        self.pause(self.limit(due) - window)?;
+                        let extra = if can_extend && !traffic::retry_policy().1 {
+                            let allowance = (self.retry_budget(step, due) / 3)
+                                .saturating_sub(window.as_millis() as u64);
+                            u64::from(policy.first_reply_extra_ms).min(allowance)
+                        } else {
+                            0
+                        };
+                        if extra > 0 {
+                            traffic::stage_extra(extra);
+                            budget -= extra;
+                        }
+                        if let Some(reply) = late(self.limit(due + Duration::from_millis(extra))) {
                             traffic::late_reply();
                             return Some(reply);
                         }
@@ -314,7 +360,7 @@ impl<'a, W: Wire> Output<'a, W> {
                 self.pause(due)?;
             }
         }
-        send(step.timeout.into())
+        send(budget)
     }
 }
 

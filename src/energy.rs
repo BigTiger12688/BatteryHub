@@ -42,8 +42,14 @@ fn default_late_reply() -> u32 {
 fn standard_late_reply(value: &u32) -> bool {
     *value == default_late_reply()
 }
-fn automatic_gap(value: &u32) -> bool {
+fn zero_ms(value: &u32) -> bool {
     *value == 0
+}
+fn default_prefer_activity() -> bool {
+    true
+}
+fn prefers_activity(value: &bool) -> bool {
+    *value
 }
 
 // Keep existing profile exports and revision checks stable when new options
@@ -103,10 +109,21 @@ pub struct PowerPolicy {
     pub late_reply_ms: u32,
     #[serde(
         default,
-        skip_serializing_if = "automatic_gap",
+        skip_serializing_if = "zero_ms",
         deserialize_with = "command_gap"
     )]
     pub command_gap_ms: u32,
+    #[serde(
+        default = "default_prefer_activity",
+        skip_serializing_if = "prefers_activity"
+    )]
+    pub prefer_activity: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "zero_ms",
+        deserialize_with = "first_reply_extra"
+    )]
+    pub first_reply_extra_ms: u32,
 }
 // The public format permits strings only, never externally tagged objects.
 fn policy_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
@@ -145,6 +162,15 @@ fn command_gap<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> 
     }
     Ok(v)
 }
+fn first_reply_extra<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v > 1000 {
+        return Err(serde::de::Error::custom(
+            "firstReplyExtraMs must be 0..1000",
+        ));
+    }
+    Ok(v)
+}
 fn idle_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let v = u32::deserialize(d)?;
     if (3..=120).contains(&v) {
@@ -164,6 +190,8 @@ impl Default for PowerPolicy {
             retry_mode: RetryMode::default(),
             late_reply_ms: default_late_reply(),
             command_gap_ms: 0,
+            prefer_activity: default_prefer_activity(),
+            first_reply_extra_ms: 0,
         }
     }
 }
@@ -1184,6 +1212,25 @@ mod tests {
         assert_eq!(m.report(107200).unwrap()["comparison"], r["comparison"]);
     }
     #[test]
+    fn hid_timing_defaults_keep_portable_rules_and_revisions_stable() {
+        let legacy = json!({"mode":"adaptive","idleIntervalSec":30});
+        let implicit: PowerPolicy = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(implicit, PowerPolicy::default());
+        assert!(implicit.prefer_activity);
+        assert_eq!(implicit.first_reply_extra_ms, 0);
+        let mut explicit = legacy.clone();
+        explicit["preferActivity"] = json!(true);
+        explicit["firstReplyExtraMs"] = json!(0);
+        let policy: PowerPolicy = serde_json::from_value(explicit).unwrap();
+        assert_eq!(policy, implicit);
+        assert_eq!(json!(policy), legacy);
+        let mut configured = legacy;
+        configured["preferActivity"] = json!(false);
+        configured["firstReplyExtraMs"] = json!(1000);
+        let policy: PowerPolicy = serde_json::from_value(configured.clone()).unwrap();
+        assert_eq!(json!(policy), configured);
+    }
+    #[test]
     fn policy_rejects_unknown_modes_out_of_range_and_incomplete_files() {
         for p in [
             json!({"mode":"always","idleIntervalSec":30}),
@@ -1191,6 +1238,11 @@ mod tests {
             json!({"mode":"fixed","idleIntervalSec":2}),
             json!({"mode":"fixed"}),
             json!({"mode":"normal","idleIntervalSec":3,"extra":true}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"preferActivity":1}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"preferActivity":"false"}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1001}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":-1}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1.5}),
         ] {
             assert!(serde_json::from_value::<PowerPolicy>(p).is_err());
         }

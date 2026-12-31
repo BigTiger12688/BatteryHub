@@ -1854,6 +1854,18 @@ impl Monitor {
         for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
             // On Standard, a replayed sibling can come from an unrelated
             // input event. Other feeds replay a denied query explicitly.
+            // A quiet receiver that was deliberately left alone is like
+            // any other device not due in this round. Preserve the previous
+            // timestamp, without running history/charge logic on a copy.
+            if feed == Feed::Standard
+                && !deferred.contains(&old.key)
+                && !observed.contains(old.key.as_str())
+                && !simultaneous.contains(&old.key)
+                && crate::hid::traffic::rested(&old.key)
+            {
+                replayed.insert(old.key.clone());
+                continue;
+            }
             if (deferred.contains(&old.key)
                 || ((feed != Feed::Standard || !replayed.contains(&old.key))
                     && crate::hid::traffic::skipped(&old.key)))
@@ -1881,6 +1893,9 @@ impl Monitor {
         // another interface. It is only a fallback for an absent device.
         for d in &input {
             replayed.remove(&d.key);
+            if feed == Feed::Standard {
+                crate::hid::traffic::cancel_rest(&d.key);
+            }
         }
         let mut first_quiet = HashSet::new();
         if feed == Feed::Standard {
@@ -2180,6 +2195,10 @@ impl Monitor {
             let matched = active(&self.devices);
             self.apply_activity(&matched);
             if feed == Feed::Standard {
+                // Also catch an input that raced the actual decision to defer.
+                if !self.demo && self.settings.adaptive_poll {
+                    self.resume_idle_readings();
+                }
                 // Input during discovery can only be attributed after the first
                 // scan. Keep that wake once; the same recent input must not
                 // accelerate every subsequent negative reply.
@@ -2316,7 +2335,17 @@ impl Monitor {
         changed
     }
 
+    fn resume_idle_readings(&mut self) {
+        for key in crate::hid::traffic::take_input_wakes(&self.devices) {
+            self.link_retries.insert(key.clone());
+            self.link_wakes.insert(key);
+        }
+    }
+
     pub fn reconcile_activity(&mut self) -> bool {
+        if !self.demo && self.settings.adaptive_poll {
+            self.resume_idle_readings();
+        }
         if self.demo || !self.apply_activity(&crate::activity::active(&self.devices)) {
             return false;
         }

@@ -69,6 +69,23 @@ impl LinkSchedule {
             let visible = m.settings.visible(d);
             let retrying = visible && m.retrying_link(&d.key);
             let eligible = visible && !d.live() && m.observed_inputs.contains(&d.key);
+            // A quiet receiver can already have a targeted wake queued when
+            // the user switches it to passive monitoring. Drop the timer as
+            // well as refusing the actual write.
+            if !confirming
+                && (retrying || eligible || prior.is_some())
+                && (m
+                    .settings
+                    .devices
+                    .get(&d.key)
+                    .is_some_and(|p| p.query_mode == crate::energy::Interaction::Passive)
+                    || crate::hid::custom::power_policy(d).interaction
+                        == crate::energy::Interaction::Passive)
+            {
+                self.pending.remove(&d.key);
+                m.link_retries.remove(&d.key);
+                continue;
+            }
             let waking = prior.is_some_and(|(kind, _)| kind == Reason::Wake);
             let reason = if confirming {
                 Reason::Confirm
@@ -155,6 +172,23 @@ mod tests {
             charging: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn switching_to_passive_cancels_an_already_queued_wake() {
+        let mut m = Monitor::default();
+        let mut jobs = LinkSchedule::default();
+        let t = Instant::now();
+        let regular = t + Duration::from_secs(60);
+        let key = "wake-before-pause";
+        m.devices.push(quiet(key, "keyboard", 1));
+        m.link_retries.insert(key.into());
+        m.link_wakes.insert(key.into());
+        assert_eq!(jobs.next(&mut m, t, false, regular), t + WAKE_DELAY);
+        m.settings.edit(key).query_mode = crate::energy::Interaction::Passive;
+        assert_eq!(jobs.next(&mut m, t, false, regular), regular);
+        assert!(!m.retrying_link(key));
+        assert!(jobs.pending.is_empty());
     }
 
     #[test]

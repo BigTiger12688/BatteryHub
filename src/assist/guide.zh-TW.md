@@ -53,7 +53,7 @@ validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣
 
 Windows 電量工作階段使用 monitorPolicy，task 填 local:system。省略 rule 列出支援的規則和橋接介面數量。傳 rule 檢視生效的個人或裝置庫原則。以 patch（listen、interval、retry、expiry、freshnessSec、clearOnFailure）產生已驗證的匯入檔案，不自動啟用。probe:true 僅按已安裝規則試讀一次，不執行預覽。避免重複試讀，尤其是監測中。逐一核對取樣時間和充電狀態來源。橋接缺失和 BLE 分級無法靠校正修復。
 
-先用 monitorPolicy，task=local:system，diagnostics=true 檢視本機通訊統計。按 diagnostics.devices[].rule 對照裝置庫 ID（如 VID:PID）或個人規則 custom:<id>。硬體 ID 共用時核對具體規則。統計按操作分類，不代表封包數量或實際耗電。wakeRisk 表示向靜默裝置查詢後短時間內收到新讀數，也可能是使用者活動造成的。僅在使用條件相近時對照 normalRate 和 idleRate（每小時下降的百分點），null 表示證據不足。不要據此斷言節省了多少電或反覆試讀。 intervalSec 是排程掃描間隔，supplementalMs 是額外查詢的最短間隔，單位為毫秒。請先看 supplementalPaused 判斷額外查詢是否暫停。請勿用設定間隔推算實際次數。
+使用者要求診斷時，先用 monitorPolicy，task=local:system，diagnostics=true 檢視已儲存的本機通訊統計。按 diagnostics.devices[].rule 對照裝置庫 ID（如 VID:PID）或個人規則 custom:<id>。硬體 ID 共用時核對具體規則。統計按操作分類，不代表封包數量或實際耗電。wakeRisk 表示向靜默裝置查詢後短時間內收到新讀數，也可能是使用者活動造成的。僅在使用條件相近時對照 normalRate 和 idleRate（每小時下降的百分點），null 表示證據不足。不要據此斷言節省了多少電或反覆試讀。 intervalSec 是排程掃描間隔，supplementalMs 是額外查詢的最短間隔，單位為毫秒。請先看 supplementalPaused 判斷額外查詢是否暫停。請勿用設定間隔推算實際次數。
 
 diagnostics.devices[].screen 僅統計該次執行。quietQueries 是可獨立判斷的閒置查詢次數，inputMatches 是時間相近的系統閒置計時重設次數，無法據此確認輸入來源。pausedCycles 記錄排程暫停輪次，不能換算為傳送封包數。deferred 記錄裝置層級延後次數。lastReason 可能是 locked、displayOff、disconnected（Windows 工作階段中斷）、suspend 或 inputCorrelation。firstLiveMs 為恢復後首次有效讀取耗時，空值表示尚無測量。不能由暫停推斷離線或電量，請勿透過探測繞過暫停。
 
@@ -64,6 +64,12 @@ diagnostics.devices[].screen 僅統計該次執行。quietQueries 是可獨立�
 背景 HID 和藍牙查詢的 interaction 預設為 normal。gentle 僅適用於 HID，在持續輸入時短暫延後非必要查詢，最多 maxDeferralMs 毫秒（100–3000，預設 1200）。passive 暫停主動查詢並保留被動回報與仍有效的通知工作階段，須提醒僅回應查詢的裝置可能停止更新。本機裝置設定可額外延後或暫停，無法解除規則暫停。連續失敗時，最多額外等候 backoffSec 秒（0–120，預設 15，0 關閉）。手動讀取與緊急檢查會略過此退避。與 Windows 工作階段的 retry 分開設定。
 
 HID 的 powerPolicy.retryMode 預設為 adaptive，選 configured 可停用學習。lateReplyMs（0–500，預設 125）限制重送前額外等候符合條件回覆的毫秒數，0 表示不額外等待。commandGapMs（0–250，預設 0）指定確認接收器目錄後或個人規則收到上一步有效回覆後的查詢間隔，單位為毫秒，0 表示由模式決定。兩者都受原有時限約束，不會為單次查詢增加重試。
+
+powerPolicy.preferActivity 預設 true，獨立於 retryMode。啟用自適應輪詢且 mode=adaptive 時，例行掃描可暫緩非緊急的無線鍵鼠查詢。須能唯一比對裝置輸入，且已有休眠證據或多次電量查詢在重試後恢復。自然輸入可觸發複查，不增加探測，保留被動監聽。沒有輸入無法證明休眠，輸入也無法確認電量。對於穩定的無線鍵鼠，自訂規則僅在主動讀取且無須維持工作階段時才延長查詢間隔。定時接收器仍依自己的時程複查。
+
+firstReplyExtraMs（0–1000，預設 0）允許支援重試的 HID 電量命令把第二次等候的部分時間留給首次回覆，總時限不變，對單次查詢無效。retryMode=configured 時 0 維持原時序，非零指定可調撥的毫秒數。adaptive 時 0 允許自動調整。手動、緊急和遊戲保護期間不額外延長首次等候，也不進行自動試驗。
+
+依 transport.stages[] 的 stage 分開檢視目錄查詢 directory、電量查詢 measurement 和其他命令 other。先說明首輪逾時次數 firstTimeouts 和嘗試次數 firstAttempts，再比較 activeTimeouts/activeAttempts 與 idleTimeouts/idleAttempts。無法歸因的嘗試不列入分組，分母為 0 時結果未知。重送前採用的延遲回覆可以同時計入 firstTimeouts 和 firstResponses。lastFirstResponseMs 是最近一次重送前收到符合條件回覆的耗時。階段中的 firstReplyExtraMs 是上次實際從第二次等候調給首次等候的毫秒數，可能小於設定值。核對最近的命令間隔 gapMs、是否正在試用新的等候時間或命令間隔 trial，以及累計還原次數 rollbacks。說明目前原則、證據與擬調整的欄位。請勿根據時間相關性推斷故障原因，也不要自動啟用修改。
 
 transport 中，lateReplies 是採用的延遲回覆數，suppressedRetries 是依原則省下的重試次數。retriedReads 是發生重試並完成的讀取輪數，recoveredReads 是其中讀到電量的輪數，無法據此斷定回覆來自哪一次傳送。longReads 是耗時至少一秒的輪數。缺少的統計項目視為未知。
 

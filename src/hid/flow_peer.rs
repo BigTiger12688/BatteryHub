@@ -9,7 +9,7 @@ use std::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Directory {
     #[serde(default)]
-    scan_step: usize,
+    pub(super) scan_step: usize,
     #[serde(default)]
     pid_bytes: Option<[u8; 2]>,
     pub(super) collection: u8,

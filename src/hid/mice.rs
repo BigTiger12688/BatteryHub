@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::Reading;
 use super::{Device, DeviceInfo, HidApi, HidDevice, lengths, query, read_until};
-use crate::hid::traffic::MonitorIo as _;
+use crate::hid::traffic::{self, MonitorIo as _, Stage};
 use std::{collections::BTreeMap, sync::Mutex};
 use std::{thread, time::Duration};
 
@@ -677,10 +677,16 @@ impl Route {
         if r.first() != Some(&q.report_id) || r.len() <= q.frame.percent as usize {
             return None;
         }
+        // Always drain, even when the returned gauge failed to decode. The
+        // cleanup write is a different command with no expected reply.
+        let v = q.frame.decode(r);
+        if v.is_some() {
+            traffic::stage_reply();
+        }
+        let _cleanup = traffic::stage(Stage::Other);
         let _ = d.monitor_set(&q.drain);
         thread::sleep(Duration::from_millis(q.drain_ms.into()));
-        let v = q.frame.decode(r)?;
-        Some(v.device(String::new(), "", &self.kind, wired))
+        Some(v?.device(String::new(), "", &self.kind, wired))
     }
     fn read(
         &self,
@@ -698,9 +704,11 @@ impl Route {
             return self.link.as_ref()?.status(status);
         }
         super::traffic::check_deadline()?;
+        let _stage = traffic::stage(Stage::Measurement);
         let result = if let Some(f) = &self.feature {
             self.read_feature(d, f, w, size, wired)
         } else {
+            let mut first_sent = false;
             self.timeouts.iter().enumerate().find_map(|(i, t)| {
                 let req = if i > 0 {
                     self.alternate.as_ref().unwrap_or(&w.request)
@@ -709,20 +717,24 @@ impl Route {
                 };
                 let timeout = timeout.unwrap_or(*t).into();
                 let decode = |r: &[u8]| self.decode(w, r, wired);
-                let send = |wait| {
+                let first_retry = i == 1 && first_sent;
+                let mut send = |wait| {
                     super::traffic::check_deadline()?;
                     super::traffic::attempt(i > 0, || {
                         if self.feature_send == Some(true) {
                             d.monitor_set(req).ok()?;
-                            read_until(d, wait, decode)
                         } else {
-                            query(d, req, wait, decode)
+                            super::meter::active();
+                            d.monitor_write(req).ok()?;
                         }
+                        first_sent |= i == 0;
+                        read_until(d, wait, decode)
                     })
                 };
                 if i > 0 && (i > 1 || req == &w.request) {
                     super::endpoints::retry_window(
                         timeout,
+                        first_retry,
                         |ms| super::listen_until(d, ms, decode, false),
                         send,
                     )
@@ -731,6 +743,9 @@ impl Route {
                 }
             })
         };
+        if result.is_some() {
+            traffic::stage_reply();
+        }
         if link.is_some() {
             crate::trace(if result.as_ref().is_some_and(Device::live) {
                 "receiver battery=live"
@@ -908,8 +923,14 @@ impl Pair {
     fn identify(&self, d: &HidDevice, info: &DeviceInfo, status: &Device) -> Option<String> {
         let state = KNOWN.get(super::identity::cache_key(info));
         let model = state.lock().ok()?.identify(status, || {
+            let _stage = traffic::stage(Stage::Other);
             query(d, &self.request, self.timeout.into(), |r| {
                 self.frame.accepts(r).then(|| self.frame.raw(r))
+            })
+            .inspect(|value| {
+                if value.is_some() {
+                    traffic::stage_reply();
+                }
             })
         })?;
         self.names.get(&model.to_string()).cloned()

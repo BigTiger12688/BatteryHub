@@ -10,11 +10,14 @@ fn quiet_source_needs_an_observed_matching_input_and_no_ambiguous_activity() {
     let now = Instant::now();
     tracker.inventory.add("first", GROUP, Some(pair));
     tracker.inventory.add("second", other, None);
+    assert_eq!(tracker.recent_activity(pair, now), None);
     assert!(!tracker.quiet_source(pair, "mouse", now));
     tracker.observed.insert("first".into(), "keyboard");
     assert!(!tracker.quiet_source(pair, "mouse", now));
     tracker.observed.insert("first".into(), "mouse");
     tracker.recent.insert(("first".into(), "mouse"), now);
+    assert_eq!(tracker.recent_activity(pair, now), Some(true));
+    assert_eq!(tracker.recent_activity(pair, now + FRESH), Some(false));
     assert!(!tracker.quiet_source(pair, "mouse", now));
     tracker
         .recent
@@ -23,8 +26,10 @@ fn quiet_source_needs_an_observed_matching_input_and_no_ambiguous_activity() {
     tracker
         .recent
         .insert(("unknown".into(), "mouse"), now + FRESH);
+    assert_eq!(tracker.recent_activity(pair, now + FRESH), None);
     assert!(!tracker.quiet_source(pair, "mouse", now + FRESH));
     tracker.inventory.add("second", other, Some(pair));
+    assert_eq!(tracker.recent_activity(pair, now), None);
     assert!(!tracker.quiet_source(pair, "mouse", now + FRESH * 2));
 }
 
@@ -147,6 +152,20 @@ fn receiver(now: Instant) -> Tracker {
 }
 
 #[test]
+fn different_product_ids_in_one_container_can_still_be_ambiguous() {
+    let mut t = receiver(Instant::now());
+    let devices = [
+        row("first", "mouse", (1, 2)),
+        row("second", "mouse", (1, 3)),
+    ];
+    assert!(!t.can_identify(&devices[0], &devices[..1]));
+    t.observed.insert("hid#mouse#abc".into(), "mouse");
+    assert!(t.can_identify(&devices[0], &devices[..1]));
+    assert!(!t.can_identify(&devices[0], &devices));
+    assert!(!t.can_identify(&devices[1], &devices));
+}
+
+#[test]
 fn continuous_motion_identifies_the_mouse_even_on_a_combo_receiver() {
     let now = Instant::now();
     let mut t = receiver(now);
@@ -160,6 +179,12 @@ fn continuous_motion_identifies_the_mouse_even_on_a_combo_receiver() {
         HashSet::from(["custom:first".to_owned()])
     );
     assert!(t.active(&devices, now + FRESH).is_empty());
+    assert_eq!(
+        t.input_times(&devices, now + Duration::from_secs(12))
+            .get("custom:first"),
+        Some(&now)
+    );
+    assert!(t.input_times(&devices, now + SCAN_WAKE).is_empty());
     t.inventory.paths.clear();
     assert!(t.active(&devices, now).is_empty());
 }

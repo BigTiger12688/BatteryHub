@@ -22,6 +22,7 @@ import {RuleDialog} from "./RuleDialog"
 import {ProfileEditor} from "./ProfileEditor"
 import {DeviceRequest} from "./DeviceRequest"
 import {agrees} from "./DeviceTrial"
+import {MotionContext} from "./useMotion"
 import {prepare, t} from "./i18n"
 import {cellName, cellReading, cellSummary, formatReading, stateLabel, trialChargeLabel} from "./reading"
 import {stages} from "./thresholds"
@@ -33,6 +34,12 @@ const win = p.get("win")
 const policy = {mode:"adaptive", idleIntervalSec:37}
 const profile = {name:"Test", kind:"mouse", intervalSec:22, powerPolicy:policy,
   source:{vid:123, pid:456, usagePage:1, usage:3, reportId:2}}
+const measurement = {
+  stage:"measurement", firstAttempts:12, firstTimeouts:3, firstResponses:10,
+  lastFirstResponseMs:0, lastDurationMs:389, lateReplies:1, retries:2, suppressedRetries:1,
+  firstReplyExtraMs:70, gapMs:30, trial:true, rollbacks:1, activeAttempts:7, activeTimeouts:1, idleAttempts:3, idleTimeouts:2,
+  path:"PRIVATE",
+}
 const transport = {
   path:"PRIVATE", bluetooth:p.has("bt"), paused:mode==="passive" || rule==="passive",
   interaction:rule, lastDurationMs:p.has("pending") ? null : 344, sends:120, retries:23, deferred:6,
@@ -40,6 +47,10 @@ const transport = {
   ...p.has("oldStats") ? {} : {
     timeouts:16, pending:12, lastSuccessMs:67,
     lateReplies:4, retriedReads:13, recoveredReads:9, suppressedRetries:6, longReads:0,
+    stages:p.has("stages") ? [
+      {...measurement,stage:"directory",lastFirstResponseMs:undefined,activeAttempts:0,activeTimeouts:0,trial:false},
+      measurement, {...measurement,stage:"other"}, {...measurement,stage:"PRIVATE"},
+    ] : undefined,
     recent:["success","status","pending","timeout","backoff","busy","pause","defer","passive","failed","PRIVATE"].map((kind,i)=>({
       at:1761234567+i, kind, durationMs:i===0?67:undefined, secret:"PRIVATE",
     })),
@@ -129,7 +140,7 @@ if (p.has("paired")) {
     cellName("Case","headset"), cellName("Left","microphone"),
   ]
 }
-createRoot(document.getElementById("root")).render(<>
+createRoot(document.getElementById("root")).render(<MotionContext.Provider value="full">
   <Toast.Provider />
   {view==="probe" ? <div className="settings-page devices"><Identification snap={ids} change={patch=>{window.sent=patch}}/></div>
     : view==="request" ? <DeviceRequest version="test" preferred="3151:3020" close={done}/>
@@ -137,7 +148,7 @@ createRoot(document.getElementById("root")).render(<>
    : view==="library" ? <RuleDialog rule={{id:win?"test":"1234:ABCD",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
        close={done} done={done} />
    : <Details d={device} snap={snap} close={done} history={done} />}
-</>)
+</MotionContext.Provider>)
 `
 
 const server = await createServer({
@@ -254,18 +265,38 @@ try {
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => JSON.parse(window.copied).session.lastDurationMs),null)
   await details("oldStats")
+  assert.equal(await page.locator("[data-hid-stages]").count(),0)
   assert.equal(await page.getByText("近期通信").count(),0)
   assert.equal(await page.getByText("触发重试的读取").count(),0)
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => "recent" in JSON.parse(window.copied).session),false)
   assert.equal(await page.evaluate(() => "retriedReads" in JSON.parse(window.copied).session),false)
+  assert.equal(await page.evaluate(() => "stages" in JSON.parse(window.copied).session),false)
+  await details("stages")
+  const stages = page.locator("[data-hid-stages]")
+  const cells = label => stages.getByRole("row").filter({hasText:label}).locator("td").allTextContents()
+  assert.deepEqual(await cells("首发超时"),["首发超时 / 首发次数","3 / 12","3 / 12","3 / 12"])
+  assert.deepEqual(await cells("活动时超时"),["活动时超时 / 首发次数","—","1 / 7","1 / 7"])
+  assert.deepEqual(await cells("空闲时超时"),["空闲时超时 / 首发次数","2 / 3","2 / 3","2 / 3"])
+  assert.deepEqual(await cells("首发回复用时"),["上次首发回复用时","—","0 ms","0 ms"])
+  assert.deepEqual(await cells("上次试用新时序"),["上次试用新时序","否","是","是"])
+  await button("复制脱敏诊断").click()
+  const report = await page.evaluate(() => window.copied)
+  assert.doesNotMatch(report,/PRIVATE/)
+  const exported = JSON.parse(report).session.stages
+  assert.deepEqual(exported.map(s=>s.stage),["directory","measurement","other"])
+  assert.equal(exported[0].lastFirstResponseMs,undefined)
+  assert.equal(exported[1].lastFirstResponseMs,0)
+  assert.equal(exported[1].rollbacks,1)
+  assert.equal(exported[1].firstReplyExtraMs,70)
   await details("legacy&mode=gentle")
   await select("跟随规则")
   assert.equal((await save()).data.patch.query_mode,"normal")
   await details("rule=passive&mode=gentle")
   await page.getByText(/规则已暂停主动查询/).waitFor()
   assert.equal(await button("恢复读取").count(),0)
-  await details("bt")
+  await details("bt&stages")
+  assert.equal(await stages.count(),0)
   await button("通信策略").click()
   assert.equal(await page.getByRole("option").count(),2)
   await page.keyboard.press("Escape")
@@ -274,11 +305,18 @@ try {
   await page.locator("[data-rule-action=edit]").click()
   const timing = page.locator("[data-retry-timing]")
   const adaptive = timing.getByRole("switch",{name:"自适应重试"})
+  const prefer = page.getByRole("switch",{name:"优先在设备活动时查询"})
+  const extra = timing.getByRole("textbox",{name:"首次回复额外等待"})
+  assert.equal(await extra.count(),0)
+  assert(await prefer.isChecked())
+  await prefer.press("Space")
+  assert.equal(await prefer.isChecked(),false)
   assert(await adaptive.isChecked())
   assert.equal(await timing.getByRole("textbox",{name:"重发前等待上限"}).inputValue(),"125")
   assert.equal(await timing.getByRole("textbox",{name:"命令间隔"}).inputValue(),"0")
   await adaptive.press("Space")
   assert.equal(await adaptive.isChecked(),false)
+  assert.equal(await prefer.isChecked(),false)
   await enter("重发前等待上限",0)
   await enter("命令间隔",35)
   await select("低干扰")
@@ -288,12 +326,23 @@ try {
   await select("暂停主动查询")
   assert.equal(await page.getByRole("textbox",{name:"退避上限"}).count(),0)
   assert.equal(await timing.count(),0)
+  assert.equal(await prefer.count(),0)
   await select("低干扰")
   assert.deepEqual((await save()).powerPolicy,{
     mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:2890, backoffSec:0,
-    retryMode:"configured", lateReplyMs:0, commandGapMs:35,
+    retryMode:"configured", lateReplyMs:0, commandGapMs:35, preferActivity:false,
   })
   await open("view=library&dark")
+  await page.getByText("优先在设备活动时查询").click()
+  assert.equal(await prefer.isChecked(),false)
+  await button("空闲时的主动查询").click()
+  await page.getByRole("option",{name:"固定间隔",exact:true}).click()
+  assert.equal(await prefer.count(),0)
+  await button("空闲时的主动查询").click()
+  await page.getByRole("option",{name:"自适应",exact:true}).click()
+  assert.equal(await prefer.isChecked(),false)
+  assert.equal(await extra.inputValue(),"0")
+  await enter("首次回复额外等待",1001)
   await select("低干扰")
   await timing.getByText("自适应重试").click()
   await timing.getByText("自适应重试").click()
@@ -303,7 +352,7 @@ try {
   await enter("退避上限",121)
   assert.deepEqual((await save()).data.data.file.powerPolicy,{
     mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:100, backoffSec:120,
-    retryMode:"adaptive", lateReplyMs:500, commandGapMs:250,
+    retryMode:"adaptive", lateReplyMs:500, commandGapMs:250, firstReplyExtraMs:1000, preferActivity:false,
   })
   await open("view=library&win=gatt")
   await button("通信策略").click()
@@ -403,6 +452,8 @@ try {
       .map(el=>el.innerText)),[],lang+" probe overflow")
     await open("view=library&flow&lang="+lang+(dark ? "&dark" : ""))
     await timing.getByText(local("自适应重试","Adaptive retries"),{exact:true}).waitFor()
+    await page.getByText(local("优先在设备活动时查询","Prefer queries while the device is active"),{exact:true}).waitFor()
+    await timing.getByRole("textbox",{name:local("首次回复额外等待","Extra wait for the first reply")}).waitFor()
     await timing.getByText(local("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。",
       "Adjusts query timing and briefly skips retries after repeated failures. No extra attempts or longer time limits."),{exact:true}).waitFor()
     assert.deepEqual(await timing.locator("*").evaluateAll(nodes => nodes.filter(node =>
@@ -415,7 +466,8 @@ try {
     assert.ok(await modes.evaluateAll(items => items.length === 2 && items.every(el =>
       el.innerText.trim() && el.scrollWidth <= el.clientWidth + 2 && el.getBoundingClientRect().right <= innerWidth
     )),lang+" rule mode switch")
-    await details("mode=passive&paired&lang="+lang+(dark ? "&dark&muted" : "&silent"))
+    await details("mode=passive&paired&stages&lang="+lang+(dark ? "&dark&muted" : "&silent"))
+    await stages.getByText(local("自动回退次数","Automatic rollbacks"),{exact:true}).waitFor()
     const bars = local("满格","Full bars"), charged = local("已充满","Fully charged")
     assert.ok(bars && charged && bars !== charged,lang+" distinct charge states")
     const expected = [

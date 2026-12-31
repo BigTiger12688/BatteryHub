@@ -96,13 +96,25 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 自适应模式要求最近有 5 次连续的独立上报，每次间隔不超过 60 秒。稳定 15 分钟且至少 10 次有效复测后，空闲间隔可加倍。稳定 1 小时且至少 20 次复测后，可增至四倍。上限 120 秒。充电、接近低电阈值、读数刚变化或待复核时优先保留正常检查。只能主动查询的设备仍需等下一轮读取才能发现新状态。
 
-后台 HID 和蓝牙查询还接受三个独立字段。完整的 `powerPolicy` 仍需 `mode` 和 `idleIntervalSec`。旧文件沿用默认值，导出时省略以下等于默认值的字段。
+后台 HID 和蓝牙查询还接受以下可选字段。完整的 `powerPolicy` 仍需 `mode` 和 `idleIntervalSec`。旧文件沿用默认值，导出时省略以下等于默认值的字段。
 
 | 字段 | 默认值 | 用途 |
 | --- | --- | --- |
 | `interaction` | `normal` | `normal` 按原计划查询。`gentle` 在持续输入时短暂推迟非必要查询。`passive` 暂停后台主动查询，继续接收上报。仅靠查询获取电量的设备可能停止更新。 |
 | `maxDeferralMs` | 1200 | 低干扰模式下，持续输入最多推迟 100–3000 毫秒。 |
 | `backoffSec` | 15 | 连续失败时最多额外等待 0–120 秒。0 关闭退避。手动和紧急检查跳过这项延迟。 |
+
+以下选项只影响支持相应操作的 HID 读取。活动调度与重试时序分别控制。
+
+| 字段 | 默认值 | 用途 |
+| --- | --- | --- |
+| `preferActivity` | `true` | 开启自适应轮询且 `mode=adaptive` 时，根据无线键鼠自身的输入记录减少空闲时的非紧急查询。保留被动监听，不增加探测。 |
+| `retryMode` | `adaptive` | `configured` 关闭自动学习，保留显式时序设置。手动、紧急和游戏保护期间不做自动试验。 |
+| `firstReplyExtraMs` | 0 | 在同一条可重试的电量命令中，从第二次等待调拨 0–1000 毫秒给首次回复。总时限不变，单次查询、手动、紧急及游戏保护读取不延长。0 在 `adaptive` 下允许自动调整，在 `configured` 下保持原时序。 |
+| `lateReplyMs` | 125 | 重发前等待匹配回复的基础上限为 0–500 毫秒。若要完全关闭额外等候，把这一项和 `firstReplyExtraMs` 都设为 0。 |
+| `commandGapMs` | 0 | 确认接收器目录后或个人规则确认上一步回复后，间隔 0–250 毫秒再发送下一条命令。0 由模式决定。实际间隔仍受原有时限约束。 |
+
+`preferActivity` 要求能把输入唯一对应到设备。常规扫描只对已有休眠证据或多次重试后才读到电量的无线键鼠暂缓查询，自然输入可触发复查。自定义轮询只对读数稳定、主动读取且无需维持会话的无线键鼠延长间隔。定时接收器仍按自己的时钟复查。没有输入不能证明休眠，输入也不能确认电量。
 
 输入避让只使用本轮剩余的时间。常规 HID 扫描共用最多 3 秒的避让时间。个人规则与设备库共用的 1750 毫秒查询窗口会为握手、写入和回复预留 1500 毫秒。遇到多部件接收器时，如果几个部件必须共用同一条请求，只要仍有部件需要查询，接收器就可能继续返回整个数据帧。需要完全停止此类查询时，请在共享规则中暂停。
 
@@ -115,6 +127,10 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独归因的空闲查询次数，inputMatches 是时间相近的系统空闲计时重置次数，无法据此确认输入来源。pausedCycles 记录调度暂停轮次，不能换算为发包量。deferred 记录设备级推迟次数。lastReason 可能是 locked、displayOff、disconnected（Windows 会话断开）、suspend 或 inputCorrelation。firstLiveMs 为恢复后首次有效读数耗时，空值表示尚无测量。不能由暂停推断离线或电量，不要用探测绕开暂停。
 
 用 [MCP 工具](../src/windows_devices/policy.rs) `monitorPolicy` 先列出规则和已保存的统计。若有 `diagnostics.devices[].transport`，其中的 `sends`、`retries`、`failures`、`slow`、`deferred` 和 `conflicts` 只累计保存时该次运行的操作。`lastDurationMs` 是上次耗时，`backoffMs` 是当时剩余的退避时间。`paused` 和 `interaction` 可与规则的 `current.powerPolicy` 对照。缺失表示未计量，发送调用无法证明设备成功接收。
+
+若有 `transport.stages[]`，按 `stage` 分开看目录查询（`directory`）、电量查询（`measurement`）和其他命令（`other`）。先用 `firstTimeouts / firstAttempts` 查看首次等待的超时占比，再比较 `activeTimeouts / activeAttempts` 和 `idleTimeouts / idleAttempts`。无法归因的输入不分组，分母为 0 表示没有可比较的样本。时间相关性不足以确定超时原因。
+
+重发前采纳的迟到回复可以同时计入 `firstTimeouts` 和 `firstResponses`。`lastFirstResponseMs` 是最近一次重发前收到匹配回复的耗时。阶段中的 `firstReplyExtraMs` 是上次实际从第二次等待调给首次等待的毫秒数，可能小于规则设置。`gapMs` 是最近的命令间隔，`trial` 标记该次命令是否试用了新的等待时间或命令间隔，`rollbacks` 记录累计回退次数。
 
 每行都是独立请求。第二行只修改指定字段并保留其余设置，可将 `rule` 换成已安装的设备库 ID 或 `custom:<id>`。最后两行仅用于 Windows 会话。请先确认规则已启用且支持相应操作，避免在监测时循环试读。
 

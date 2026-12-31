@@ -12,6 +12,9 @@ use std::{
 
 type Product = (u16, u16);
 const FRESH: Duration = Duration::from_secs(5);
+// The standard scan may spend up to 12 s finishing a different receiver.
+// Retain one timestamp per source across it, without extending live evidence.
+const SCAN_WAKE: Duration = Duration::from_secs(15);
 const SAMPLE: Duration = Duration::from_millis(250);
 static CHANGED: AtomicBool = AtomicBool::new(false);
 static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
@@ -64,7 +67,7 @@ impl Inventory {
                     .is_some_and(|group| old.paths.get(path) == Some(group))
             });
             recent.retain(|(path, _), at| {
-                at.elapsed() < FRESH
+                at.elapsed() < SCAN_WAKE
                     && (old.paths.is_empty() || old.paths.get(path) == inventory.paths.get(path))
             });
         }
@@ -94,6 +97,34 @@ struct Tracker {
     observed: HashMap<String, &'static str>,
 }
 impl Tracker {
+    // Absence of input is useful evidence only after we have actually
+    // seen this attachment generate an identifiable input event.
+    fn recent_activity(&self, pair: Product, now: Instant) -> Option<bool> {
+        let group = self.inventory.products.get(&pair)?.as_ref()?;
+        let mut ambiguous = false;
+        for ((path, _), at) in &self.recent {
+            if now.saturating_duration_since(*at) < FRESH {
+                match self.inventory.paths.get(path) {
+                    Some(other) if other == group => return Some(true),
+                    None => ambiguous = true,
+                    _ => {}
+                }
+            }
+        }
+        (!ambiguous
+            && self
+                .observed
+                .keys()
+                .any(|path| self.inventory.paths.get(path) == Some(group)))
+        .then_some(false)
+    }
+
+    fn can_identify(&self, device: &Device, devices: &[Device]) -> bool {
+        self.observed.iter().any(|(path, kind)| {
+            *kind == device.kind && self.resolve(devices, path, kind) == Some(device.key.as_str())
+        })
+    }
+
     fn quiet_source(&self, pair: Product, kind: &str, now: Instant) -> bool {
         let Some(Some(group)) = self.inventory.products.get(&pair) else {
             return false;
@@ -132,6 +163,18 @@ impl Tracker {
             .filter_map(|((path, kind), _)| self.resolve(devices, path, kind).map(str::to_owned))
             .collect()
     }
+    fn input_times(&self, devices: &[Device], now: Instant) -> HashMap<String, Instant> {
+        let mut times = HashMap::new();
+        for ((path, kind), &at) in &self.recent {
+            if now.saturating_duration_since(at) < SCAN_WAKE
+                && let Some(key) = self.resolve(devices, path, kind)
+            {
+                let t = times.entry(key.to_owned()).or_insert(at);
+                *t = (*t).max(at);
+            }
+        }
+        times
+    }
     // WakeScan only fires after a gap of at least 3 s. A previous input may
     // still be valid link evidence for 5 s but cannot identify this wake.
     fn wake_sources(&self, devices: &[Device], now: Instant) -> Option<HashSet<String>> {
@@ -164,6 +207,13 @@ pub(crate) fn recent_keys(devices: &[Device]) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+pub(crate) fn input_times(devices: &[Device]) -> HashMap<String, Instant> {
+    TRACKER
+        .lock()
+        .map(|t| t.input_times(devices, Instant::now()))
+        .unwrap_or_default()
+}
+
 /// Input activity is recorded at most once per handle every 250 ms.
 /// No mouse coordinates or keys are read.
 pub(crate) fn busy(pair: Product) -> bool {
@@ -180,6 +230,17 @@ pub(crate) fn quiet_source(pair: Product, kind: &str) -> bool {
     TRACKER
         .try_lock()
         .is_ok_and(|t| t.quiet_source(pair, kind, Instant::now()))
+}
+pub(crate) fn can_identify(device: &Device, devices: &[Device]) -> bool {
+    TRACKER
+        .try_lock()
+        .is_ok_and(|t| t.can_identify(device, devices))
+}
+pub(crate) fn recent_activity(pair: Product) -> Option<bool> {
+    TRACKER
+        .try_lock()
+        .ok()?
+        .recent_activity(pair, Instant::now())
 }
 pub fn changed() -> bool {
     CHANGED.swap(false, Ordering::AcqRel)
@@ -284,7 +345,7 @@ impl Sources {
         };
         if let Ok(mut t) = TRACKER.lock() {
             t.recent
-                .retain(|_, at| now.saturating_duration_since(*at) < FRESH);
+                .retain(|_, at| now.saturating_duration_since(*at) < SCAN_WAKE);
             if t.inventory.paths.contains_key(path) && t.observed.get(path) != Some(&kind) {
                 t.observed.insert(path.to_owned(), kind);
             }

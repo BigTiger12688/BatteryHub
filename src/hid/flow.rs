@@ -1,7 +1,7 @@
 //! Bounded HID transactions. A route is selected before opening the collection.
 //! Each step has its own reply slot. Only earlier slots can supply request bytes.
 use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, engine, lengths, read_until};
-use crate::hid::traffic::MonitorIo as _;
+use crate::hid::traffic::{self, MonitorIo as _, Stage};
 use serde::{Deserialize, Serialize};
 use std::{thread, time::Duration};
 
@@ -1757,6 +1757,28 @@ impl Flow {
     ) -> Option<Device> {
         self.execute_at(0, exchange)
     }
+    // Match the step that actually supplies a level or voltage. A final ACK,
+    // link confirmation or identity lookup is not a battery measurement.
+    fn query_stage(&self, index: usize) -> Stage {
+        if self
+            .directory
+            .as_ref()
+            .is_some_and(|d| d.scan_step == index)
+        {
+            Stage::Directory
+        } else if self.fields.iter().any(|f| {
+            !f.missing
+                && !f.offline
+                && !f.asleep
+                && !f.unknown
+                && (usize::from(f.from[0]) == index
+                    || f.voltage.is_some_and(|[s, _, _]| usize::from(s) == index))
+        }) {
+            Stage::Measurement
+        } else {
+            Stage::Other
+        }
+    }
     fn execute_at<'a>(
         &'a self,
         receiver_slot: u8,
@@ -1805,6 +1827,7 @@ impl Flow {
                 continue;
             }
             let q = step.build(&slots)?;
+            let _stage = traffic::stage(self.query_stage(i));
             let last = i + 1 == self.steps.len();
             let accept = |sent: &[u8], raw: &[u8]| {
                 // Nibble substitution maps a zero-filled command echo to
@@ -1925,6 +1948,13 @@ impl Flow {
             }
             if !matches(std::slice::from_ref(&r), &step.require) {
                 return None;
+            }
+            if !r.is_empty()
+                && !matches!(step.op, Op::Send | Op::Prime)
+                && (step.stale.is_empty() || !matches(std::slice::from_ref(&r), &step.stale))
+                && (step.defer.is_empty() || !matches(std::slice::from_ref(&r), &step.defer))
+            {
+                traffic::stage_reply();
             }
             slots.push(r);
             if let Some(waiting) = link.observe(i, step, &slots) {

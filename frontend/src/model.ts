@@ -302,8 +302,28 @@ export type TransportEvent = {
   kind: "success" | "status" | "pending" | "timeout" | "backoff" | "busy" | "pause" | "defer" | "passive" | "failed"
   durationMs?: number | null
 }
+export type HidStage = {
+  stage: "directory" | "measurement" | "other"
+  firstAttempts: number
+  firstTimeouts: number
+  firstResponses: number
+  lastFirstResponseMs?: number
+  firstReplyExtraMs: number
+  lastDurationMs: number
+  lateReplies: number
+  retries: number
+  suppressedRetries: number
+  gapMs: number
+  trial: boolean
+  rollbacks: number
+  activeAttempts: number
+  activeTimeouts: number
+  idleAttempts: number
+  idleTimeouts: number
+}
 export type Transport = {
   bluetooth?: boolean
+  stages?: HidStage[]
   paused: boolean
   interaction: Interaction
   lastDurationMs?: number | null

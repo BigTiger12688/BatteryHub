@@ -3,6 +3,9 @@
 //! Interrupt input remains passive. No report contents or names are retained.
 use super::{DeviceInfo, custom, identity};
 mod directory;
+mod rest;
+pub(crate) use rest::{cancel_rest, configure_rest, rested, take_input_wakes};
+mod stages;
 use crate::{
     energy::{Interaction, PowerPolicy},
     idle::GamePerformance,
@@ -10,6 +13,9 @@ use crate::{
 };
 pub(super) use directory::{Directory, directory};
 use serde::{Deserialize, Serialize};
+pub(super) use stages::{
+    Stage, stage, stage_command, stage_extra, stage_gap, stage_reply, stage_rollback,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -47,6 +53,8 @@ struct Record {
 
 #[derive(Default)]
 struct Stats {
+    rest: rest::Rest,
+    stages: stages::Totals,
     cadence_samples: super::session::Stability<super::scheduled::Levels>,
     sample_revision: (u64, u64),
     policy: PowerPolicy,
@@ -202,6 +210,11 @@ pub(crate) fn has_preference(key: &str) -> bool {
 pub fn configure(s: &Settings) {
     let mut st = state();
     st.adaptive = s.adaptive_poll.then_some(s.interval);
+    // A preference change must also disarm outstanding input-triggered
+    // work. A later policy tick can opt a new routine round back in.
+    for m in st.stats.values_mut() {
+        m.rest.cancel();
+    }
     st.prefs.clear();
     for (key, p) in &s.devices {
         if p.query_mode != Interaction::Normal {
@@ -331,14 +344,25 @@ pub(super) fn observe_profile(key: &str, sample: Option<&crate::Device>) {
     }
 }
 pub(super) fn profile_gap(key: &str, base: Duration, policy: PowerPolicy) -> Duration {
-    let Some(limit) = adaptive_limit(key, policy) else {
-        return base;
-    };
-    state()
+    let st = state();
+    let Some(m) = st
         .stats
         .get(key)
         .filter(|m| m.sample_revision == revision())
-        .map_or(base, |m| m.cadence_samples.gap(base, Some(limit)))
+    else {
+        return base;
+    };
+    // Custom readers have their own clock. Allow only stable, active
+    // exchanges to relax their ceiling. Wake restores the original cadence
+    // at the next scheduler tick, without forcing a full refresh.
+    let ceiling =
+        if policy.prefer_activity && !m.recent && m.game.is_none() && m.rest.quiet_custom() {
+            30
+        } else {
+            STABLE_LIMIT.as_secs()
+        };
+    m.cadence_samples
+        .gap(base, st.limit(key, policy, Instant::now(), ceiling))
 }
 pub(crate) fn forget(key: Option<&str>) {
     let mut st = state();
@@ -352,6 +376,8 @@ pub(crate) fn forget(key: Option<&str>) {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Diagnostic {
+    #[serde(skip_serializing_if = "stages::Totals::is_empty")]
+    stages: stages::Totals,
     bluetooth: bool,
     interaction: Interaction,
     paused: bool,
@@ -389,6 +415,7 @@ pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
         st.prefs.get(key).copied().unwrap_or_default(),
     );
     Some(Diagnostic {
+        stages: m.stages.clone(),
         bluetooth: m.bluetooth,
         interaction: m.policy.interaction,
         paused: mode == Interaction::Passive,
@@ -426,6 +453,7 @@ enum Admission {
     Pause,
 }
 struct Batch {
+    stages: stages::Recorder,
     pair: Product,
     remote: bool,
     supplement: bool,
@@ -452,6 +480,7 @@ impl Batch {
             .map(str::to_owned)
             .or_else(|| state().routes.get(&route).cloned());
         Self {
+            stages: stages::Recorder::default(),
             pair,
             remote: false,
             supplement: false,
@@ -490,6 +519,20 @@ impl Batch {
         }
         let mut wait = 0;
         if let Some(m) = st.stats.get_mut(k) {
+            if !self.remote
+                && !self.supplement
+                && !focused()
+                && self.directory.is_none()
+                && m.can_delay(now, st.manual)
+                && m.game.is_none()
+                && !m.recent
+                && self.policy.prefer_activity
+                && self.policy.mode == crate::energy::Mode::Adaptive
+                && super::power::can_share(k)
+                && m.rest.should_hold(self.pair, now, st.adaptive)
+            {
+                return (Admission::Hold, 0);
+            }
             m.policy = self.policy;
             if m.can_delay(now, st.manual) {
                 if (self.remote || self.supplement) && !m.waiting(now).is_zero() || m.can_skip(now)
@@ -643,6 +686,7 @@ impl Batch {
         true
     }
     fn account_io(&self, m: &mut Stats) {
+        self.stages.account(&mut m.stages);
         m.sends += self.sends;
         m.retries += self.retries;
         m.late_replies += self.late_replies;
@@ -730,7 +774,13 @@ impl Batch {
             };
             let elapsed = start.elapsed();
             if !self.remote && !self.supplement && self.transferred {
-                m.record_route(self.pair, elapsed, revision());
+                let stamp = revision();
+                m.rest.finish(
+                    self.pair,
+                    stamp,
+                    report == Report::Gauge && self.stages.measurement_retried(),
+                );
+                m.record_route(self.pair, elapsed, stamp);
             }
             m.complete(elapsed, outcome, Instant::now());
         }
@@ -935,6 +985,10 @@ pub(super) fn begin(info: &DeviceInfo, slot: u8, key: Option<&str>, rule: Option
 pub(super) fn current_endpoint() -> Option<(String, u8)> {
     CURRENT.with_borrow(|batch| batch.as_ref()?.endpoint.clone())
 }
+pub(super) fn input_activity() -> Option<bool> {
+    let pair = CURRENT.with_borrow(|b| b.as_ref().filter(|b| !b.remote).map(|b| b.pair))?;
+    crate::activity::recent_activity(pair)
+}
 /// Skip opening a Bluetooth connection during backoff. Do not advance the
 /// deadline: the next eligible scan, urgent read or manual refresh can run.
 pub(crate) fn backing_off(key: &str) -> bool {
@@ -1066,11 +1120,16 @@ fn admit(transfer: Option<bool>) -> bool {
     }
     CURRENT.with_borrow_mut(|b| {
         b.as_mut().is_none_or(|x| {
+            let retry = x.retry_pending;
             if !x.io(transfer) || !super::access::still_allowed() {
                 return false;
             }
             if !x.remote && transfer.is_some() {
                 super::access::admitted(x.pair, write);
+                if write {
+                    x.stages
+                        .write(retry, || crate::activity::recent_activity(x.pair));
+                }
             }
             true
         })
@@ -1113,6 +1172,7 @@ pub(super) fn late_reply() {
             && x.started.is_some()
         {
             x.late_replies += 1;
+            x.stages.reply(true);
         }
     });
 }
@@ -1122,6 +1182,7 @@ pub(super) fn suppressed_retry() {
             && x.started.is_some()
         {
             x.suppressed_retries += 1;
+            x.stages.suppressed_retry();
         }
     });
 }
@@ -1132,6 +1193,7 @@ pub(super) fn timeout() {
             && x.started.is_some()
         {
             x.timeouts += 1;
+            x.stages.timeout();
         }
     });
 }
@@ -1663,6 +1725,7 @@ mod tests {
         assert!(
             super::super::endpoints::retry_window::<u8>(
                 300,
+                true,
                 |_| panic!("late wait"),
                 |_| panic!("late resend")
             )

@@ -55,11 +55,25 @@ fn late_window(ms: u64, limit: u32, hint: u64) -> u64 {
 // the original handle stay active right up to the resend.
 pub(in crate::hid) fn retry_window<T>(
     ms: u64,
+    first_retry: bool,
     mut listen: impl FnMut(u64) -> Option<T>,
     mut resend: impl FnMut(u64) -> Option<T>,
 ) -> Option<T> {
     traffic::check_deadline()?;
-    let drain = late_window(ms, traffic::retry_policy().0.late_reply_ms, 0);
+    let ms = traffic::inventory_wait(Duration::from_millis(ms)).as_millis() as u64;
+    if ms == 0 {
+        return None;
+    }
+    let (policy, protected) = traffic::retry_policy();
+    let late = late_window(ms, policy.late_reply_ms, 0);
+    let extra = if first_retry && !protected {
+        let ms = u64::from(policy.first_reply_extra_ms).min((ms / 3).saturating_sub(late));
+        traffic::stage_extra(ms);
+        ms
+    } else {
+        0
+    };
+    let drain = late + extra;
     if drain > 0
         && let Some(value) = listen(drain)
     {
@@ -72,6 +86,8 @@ pub(in crate::hid) fn retry_window<T>(
 
 struct Plan {
     gap: u64,
+    extra: u64,
+    trial: bool,
     late_limit: u32,
     late_hint: u64,
     backoff: bool,
@@ -95,8 +111,20 @@ impl Plan {
         } else {
             0
         };
+        let measurement =
+            matches!(stage, Stage::Measurement { adaptive: true, .. }) && waits.len() > 1;
+        let extra = if measurement {
+            match policy.first_reply_extra_ms {
+                0 => history.map_or(0, RetryPacing::extra_ms),
+                ms => ms.into(),
+            }
+        } else {
+            0
+        };
         Self {
             gap,
+            extra,
+            trial: history.is_some_and(RetryPacing::trial),
             late_limit: policy.late_reply_ms,
             late_hint: history.map_or(0, |p| p.late_ms(waits[0].into())),
             backoff: history.is_some_and(|p| p.backoff(now, policy.backoff_sec)),
@@ -114,7 +142,15 @@ pub(super) fn ask(
     accept: &dyn Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
     let first = u64::from(*waits.first()?);
-    let (policy, protected) = stage.policy();
+    let _stage = traffic::stage(match stage {
+        Stage::Directory { .. } => traffic::Stage::Directory,
+        Stage::Measurement { .. } => traffic::Stage::Measurement,
+        Stage::Other => traffic::Stage::Other,
+    });
+    let (mut policy, protected) = stage.policy();
+    if protected {
+        policy.first_reply_extra_ms = 0;
+    }
     let (history, child) = match stage {
         Stage::Directory { .. } => (handle.map(|h| &h.directory), None),
         Stage::Measurement { child, .. } => (handle.map(|h| &h.measurement), Some(child)),
@@ -131,10 +167,23 @@ pub(super) fn ask(
             false
         }
     });
+    // Do not train on a truncated inventory, even if the shortened
+    // exchange happens to get a response.
+    let budget = Duration::from_millis(waits.iter().map(|&ms| u64::from(ms)).sum());
+    let history = history.filter(|_| traffic::inventory_wait(budget) == budget);
+    let activity = traffic::input_activity();
     let plan = {
         let mut state = history.and_then(|slot| slot.lock().ok());
         if let Some(p) = state.as_mut() {
+            // Manual tuning is authoritative. Do not train a conflicting
+            // automatic schedule on the results of a configured delay.
             p.select(stamp, child, request, now);
+            p.activity(activity);
+            p.set_automatic_timing(
+                policy.command_gap_ms == 0
+                    && policy.first_reply_extra_ms == 0
+                    && policy.late_reply_ms > 0,
+            );
         }
         Plan::new(stage, waits, policy, state.as_deref(), now)
     };
@@ -164,11 +213,14 @@ pub(super) fn ask(
         || current() && !stage.policy().1,
     )?;
     if let Some(history) = history
+        && let Some(outcome) = outcome
         && current()
+        && traffic::input_activity() == activity
         && !stage.policy().1
         && let Ok(mut p) = history.lock()
+        && p.observe(outcome, first, Instant::now())
     {
-        p.observe(outcome, first, Instant::now());
+        traffic::stage_rollback();
     }
     reply
 }
@@ -181,7 +233,7 @@ fn run<T>(
     mut write: impl FnMut(bool) -> Option<()>,
     mut read: impl FnMut(u64, bool) -> Option<T>,
     can_adjust: impl Fn() -> bool,
-) -> Option<(Option<T>, Outcome)> {
+) -> Option<(Option<T>, Option<Outcome>)> {
     let started = now();
     let total = waits.iter().map(|&t| u64::from(t)).sum::<u64>();
     let remaining = |ms: u64| {
@@ -189,12 +241,10 @@ fn run<T>(
         traffic::inventory_wait(Duration::from_millis(ms.min(left))).as_millis() as u64
     };
     // A nearly expired scan needs all remaining time for the reply itself.
-    let gap = if remaining(total) == total {
-        plan.gap
-    } else {
-        0
-    };
+    let full = remaining(total) == total;
+    let gap = if full { plan.gap } else { 0 };
     prepare(gap)?;
+    traffic::stage_gap(gap, full && gap != 0 && plan.trial);
     let first_sent = now();
     let first = || Outcome::First(now().duration_since(first_sent).as_millis() as u64);
     for (index, &wait) in waits.iter().enumerate() {
@@ -208,17 +258,36 @@ fn run<T>(
             } else {
                 0
             };
-            let drain = late_window(ms, plan.late_limit, hint);
+            let late = late_window(ms, plan.late_limit, hint);
+            // Even an explicit extra wait cannot consume the retry. If a
+            // foreground refresh arrived in the meantime, skip the trial.
+            let extra = if full && index == 1 && plan.extra > 0 && can_adjust() {
+                plan.extra.min((ms / 3).saturating_sub(late))
+            } else {
+                0
+            };
+            if index == 1 {
+                traffic::stage_extra(extra);
+                if extra > 0 && plan.trial {
+                    traffic::stage_gap(gap, true);
+                }
+            }
+            let drain = late + extra;
+            let before_listen = now();
             if drain > 0
                 && let Some(value) = read(drain, false)
             {
                 traffic::late_reply();
-                let outcome = if index == 1 {
-                    first()
-                } else {
+                let outcome = if index != 1 {
                     Outcome::AfterResend
+                } else if extra > 0
+                    && now().saturating_duration_since(before_listen).as_millis() > u128::from(late)
+                {
+                    Outcome::Extended(now().duration_since(first_sent).as_millis() as u64)
+                } else {
+                    first()
                 };
-                return Some((Some(value), outcome));
+                return Some((Some(value), full.then_some(outcome)));
             }
             ms = remaining(ms - drain);
             if tail && plan.backoff && ms > 0 && can_adjust() {
@@ -235,15 +304,16 @@ fn run<T>(
             return None;
         }
         if let Some(value) = read(ms, true) {
+            traffic::stage_reply();
             let outcome = if retry { Outcome::AfterResend } else { first() };
-            return Some((Some(value), outcome));
+            return Some((Some(value), full.then_some(outcome)));
         }
     }
     // A failed HID read or cancelled scan can end early. Only a complete
     // silent exchange supplies evidence for future retry backoff.
     (now().duration_since(started).as_millis() + waits.len() as u128 >= u128::from(total)
         && traffic::inventory_live())
-    .then_some((None, Outcome::Silent))
+    .then_some((None, full.then_some(Outcome::Silent)))
 }
 
 #[cfg(test)]
@@ -290,7 +360,7 @@ mod tests {
             },
             || !protected,
         )
-        .map(|(_, outcome)| outcome);
+        .and_then(|(_, outcome)| outcome);
         Replay {
             writes,
             reads,
@@ -304,25 +374,68 @@ mod tests {
         let now = Instant::now();
         let mut history = RetryPacing::default();
         history.select(ReadStamp::capture(), Some("child"), &[1], now);
-        for expected in [0, 0, 20, 20, 40, 40, 80] {
+        for (gap, extra) in [(0, 0), (0, 0), (0, 200), (0, 0), (0, 0), (40, 0)] {
             let plan = Plan::new(GAUGE, WAITS, PowerPolicy::default(), Some(&history), now);
-            assert_eq!(plan.gap, expected);
-            let response = if expected < 80 {
-                5 + expected + 1300 + 125
-            } else {
-                5 + expected
-            };
+            assert_eq!((plan.gap, plan.extra), (gap, extra));
+            let response = if gap == 0 { 1430 + extra } else { gap + 5 };
             let r = replay(WAITS, plan, Some(response), false);
             assert_eq!(r.elapsed, response);
-            assert_eq!(r.writes.len(), if expected < 80 { 2 } else { 1 });
+            assert_eq!(r.writes.len(), if gap == 0 { 2 } else { 1 });
             assert_eq!(r.reads[0], (1300, true));
             history.observe(r.evidence.unwrap(), 1300, now);
         }
         let plan = Plan::new(GAUGE, WAITS, PowerPolicy::default(), Some(&history), now);
+        assert_eq!(plan.gap, 40);
+        assert!(!plan.trial);
         let r = replay(WAITS, plan, None, false);
-        assert_eq!(r.writes, [80, 1505]);
+        assert_eq!(r.writes, [40, 1465]);
         assert_eq!(r.elapsed, 2800);
         assert!(matches!(r.evidence, Some(Outcome::Silent)));
+    }
+
+    #[test]
+    fn verified_late_frames_avoid_retries_without_changing_the_deadline() {
+        let now = Instant::now();
+        let mut history = RetryPacing::default();
+        history.select(ReadStamp::capture(), Some("child"), &[1], now);
+        for _ in 0..2 {
+            history.observe(Outcome::AfterResend, 1300, now);
+        }
+        let auto = || Plan::new(GAUGE, WAITS, PowerPolicy::default(), Some(&history), now);
+        let late = replay(WAITS, auto(), Some(1490), false);
+        assert_eq!(late.writes, [0]);
+        assert!(matches!(late.evidence, Some(Outcome::Extended(1490))));
+        let ordinary = replay(WAITS, auto(), Some(1350), false);
+        assert!(matches!(ordinary.evidence, Some(Outcome::First(1350))));
+        let mut baseline = RetryPacing::default();
+        baseline.select(ReadStamp::capture(), Some("child"), &[1], now);
+        for _ in 0..2 {
+            baseline.observe(Outcome::AfterResend, 1300, now);
+        }
+        baseline.observe(ordinary.evidence.unwrap(), 1300, now);
+        assert_eq!(baseline.extra_ms(), 0);
+        assert_eq!(replay(WAITS, auto(), Some(1490), true).writes, [0, 1425]);
+        let policy = PowerPolicy {
+            first_reply_extra_ms: 1000,
+            retry_mode: RetryMode::Configured,
+            ..Default::default()
+        };
+        for stage in [GAUGE, Stage::Directory { adaptive: true }, Stage::Other] {
+            let plan = Plan::new(stage, WAITS, policy, None, now);
+            let r = replay(WAITS, plan, None, false);
+            assert_eq!(r.elapsed, 2800);
+            assert_eq!(
+                r.writes,
+                [
+                    0,
+                    if matches!(stage, Stage::Measurement { .. }) {
+                        1800
+                    } else {
+                        1425
+                    }
+                ]
+            );
+        }
     }
 
     #[test]

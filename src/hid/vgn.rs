@@ -1,5 +1,5 @@
 //! Immutable per-product routes, including optional radio link confirmation.
-use super::{Device, HidDevice, query};
+use super::{Device, HidDevice, query, traffic};
 #[cfg(test)]
 use super::{Reading, engine};
 use std::{thread, time::Duration};
@@ -104,6 +104,7 @@ impl Link {
         Some(self.frame.raw(r)? == self.online)
     }
     pub fn probe(&self, d: &HidDevice, resting: impl Fn() -> bool) -> LinkState {
+        let _stage = traffic::stage(traffic::Stage::Other);
         let mut attempts = 0u8;
         let state = self.exchange(
             resting,
@@ -112,6 +113,7 @@ impl Link {
                 super::traffic::attempt(attempts > 1, || {
                     query(d, &self.request, timeout.into(), |r| self.online(r))
                 })
+                .inspect(|_| traffic::stage_reply())
             },
             |delay, unanswered| {
                 let gap = Duration::from_millis(delay);
@@ -122,6 +124,9 @@ impl Link {
                     |r| self.online(r).filter(|up| *up || unanswered),
                     false,
                 );
+                if unanswered && answer.is_some() {
+                    traffic::late_reply();
+                }
                 if answer.is_none()
                     && let Some(remaining) = gap.checked_sub(start.elapsed())
                 {

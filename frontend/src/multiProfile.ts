@@ -67,7 +67,9 @@ export type PowerPolicy = {
   interaction?: Interaction
   maxDeferralMs?: number
   backoffSec?: number
+  preferActivity?: boolean
   retryMode?: "adaptive" | "configured"
+  firstReplyExtraMs?: number
   lateReplyMs?: number
   commandGapMs?: number
 }

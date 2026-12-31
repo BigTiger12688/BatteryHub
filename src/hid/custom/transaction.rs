@@ -1,6 +1,7 @@
 //! A poll is one bounded transaction on one collection. Never combine data
 //! from separate polls and never infer a command from a report descriptor.
 use super::*;
+use crate::hid::traffic::{self, Stage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -360,6 +361,10 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     let key = format!("custom:{id}");
     let fallback = FALLBACK.replace(false);
     let snapshot = SNAPSHOT.replace(false);
+    if result.is_ok() && !fallback {
+        // Only the complete, decoded report set confirms the last command.
+        traffic::stage_reply();
+    }
     crate::energy::input_snapshot(&key, snapshot && !fallback && result.is_ok());
     let active = ACTIVE.replace(false);
     crate::hid::traffic::observe_profile(
@@ -694,6 +699,13 @@ impl Profile {
             if !crate::hid::traffic::reserve() {
                 return Err(MISMATCH.into());
             }
+            // Unique queries are issued once, even for joined reports.
+            // There is no resend window to borrow from in this protocol.
+            traffic::stage_command(if query.initialize {
+                Stage::Other
+            } else {
+                Stage::Measurement
+            });
             guard(deadline)?;
             let end = deadline.min(Instant::now() + Duration::from_millis(query.timeout_ms.into()));
             if !gap.is_zero()
@@ -703,6 +715,7 @@ impl Profile {
                     .saturating_sub(last.elapsed())
                     .min(end.saturating_duration_since(Instant::now()) / 3);
                 if !wait.is_zero() {
+                    traffic::stage_gap(wait.as_millis() as u64, false);
                     std::thread::sleep(wait);
                     guard(end)?;
                 }
@@ -753,6 +766,9 @@ impl Profile {
                 }
                 guard(end)?;
                 frames[i] = fragments.finish(stream).ok_or(MISMATCH)?;
+                if frames.iter().any(Vec::is_empty) {
+                    traffic::stage_reply();
+                }
                 previous_reply = Some(Instant::now());
                 continue;
             }
@@ -785,6 +801,9 @@ impl Profile {
                 guard,
                 Some((&outbound, serial)),
             )?;
+            if frames.iter().any(Vec::is_empty) {
+                traffic::stage_reply();
+            }
             previous_reply = Some(Instant::now());
         }
         guard(deadline)?;
@@ -925,6 +944,7 @@ mod tests {
     use std::collections::VecDeque;
     #[derive(Default)]
     struct Mock {
+        monitored: bool,
         opens: usize,
         snapshots: Vec<u8>,
         counters: sequence::Counters,
@@ -948,6 +968,10 @@ mod tests {
             self.prepare()
         }
         fn send(&mut self, q: &Query) -> Result<()> {
+            if self.monitored {
+                assert!(traffic::io(true));
+                ACTIVE.set(true);
+            }
             self.sends.push(q.bytes.clone());
             Ok(())
         }
@@ -1091,6 +1115,41 @@ mod tests {
             Instant::now() + Duration::from_secs(1),
             || true,
         )
+    }
+    #[test]
+    fn a_joined_query_counts_one_write_and_needs_every_valid_reply() {
+        let id = "test-joined-transport";
+        let key = format!("custom:{id}");
+        let p = profile(&queried().to_string());
+        for complete in [false, true] {
+            let _batch = traffic::known(
+                (0x7110, 0xAA12),
+                &key,
+                PowerPolicy {
+                    first_reply_extra_ms: 1000,
+                    ..Default::default()
+                },
+            );
+            let mut io = Mock {
+                monitored: true,
+                incoming: VecDeque::from([reply()]),
+                ..Default::default()
+            };
+            if complete {
+                io.incoming.push_back(status());
+            }
+            assert_eq!(measured(id, || run(&p, &mut io)).is_ok(), complete);
+            let d = json!(traffic::snapshot(&key).unwrap());
+            traffic::forget(Some(&key));
+            assert_eq!(io.sends.len(), 1);
+            let m = &d["stages"][0];
+            assert_eq!(m["stage"], "measurement");
+            assert_eq!(m["firstAttempts"], 1);
+            assert_eq!(m["firstResponses"], u64::from(complete));
+            assert_eq!(m["firstTimeouts"], u64::from(!complete));
+            assert_eq!(m["firstReplyExtraMs"], 0);
+            assert_eq!(m["retries"], 0);
+        }
     }
     #[test]
     fn library_override_uses_the_personal_query_and_parts_without_touching_hardware() {

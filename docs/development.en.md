@@ -104,6 +104,18 @@ Background HID and Bluetooth queries also accept the following optional fields. 
 | `maxDeferralMs` | 1200 | Maximum input-related delay in gentle mode, 100–3000 ms. |
 | `backoffSec` | 15 | Maximum extra wait after repeated failures, 0–120 seconds. Zero disables it. Manual and urgent checks bypass this delay. |
 
+The following options apply only to supported HID reads. Activity scheduling and retry timing are independent.
+
+| Field | Default | Behavior |
+| --- | --- | --- |
+| `preferActivity` | `true` | With adaptive polling and `mode=adaptive`, use activity from a wireless mouse or keyboard to reduce optional idle polling. Passive listening continues without extra probes. |
+| `retryMode` | `adaptive` | `configured` disables learning and retains explicit timing choices. Manual, urgent and game-protected reads skip automatic trials. |
+| `firstReplyExtraMs` | 0 | Allow a repeatable battery command to reserve 0–1000 ms of its second wait for its first reply. The total deadline stays fixed. Single-attempt, manual, urgent and game-protected reads skip this extension. Zero permits automatic adjustment in `adaptive` and keeps the original timing in `configured`. |
+| `lateReplyMs` | 125 | Base allowance of 0–500 ms for a matching late reply before resending. Set both this field and `firstReplyExtraMs` to zero to disable extra listening. |
+| `commandGapMs` | 0 | Request 0–250 ms between a confirmed directory reply or a validated personal query step and the next command. Zero follows the mode. The existing deadline limits the actual delay. |
+
+`preferActivity` requires a unique input source. The standard scanner may defer a wireless mouse or keyboard query after prior sleep evidence or repeated reads that recovered after retrying. Natural input can trigger a recheck. Custom polling can extend intervals for stable wireless mice or keyboards with active reads that need no persistent session. Scheduled receivers keep their own timers. Quiet input cannot establish sleep and activity cannot establish a battery level.
+
 Input deferral uses only the time left in a poll. A standard HID scan shares at most three seconds across its devices. The 1,750 ms batch for personal and catalog rules reserves 1,500 ms for setup, writes and replies. If several components share one indivisible command, another active component can still trigger a full response. Pause the shared rule to stop that request for every component.
 
 On Windows, run `python scripts/test-window-memory.py target/release/BatteryHub.exe --idle` with psutil installed to test tray startup, idle release, activation and off-screen recovery in an isolated demo. Compare private bytes across the process tree. Summed working sets count shared pages more than once.
@@ -115,6 +127,10 @@ A local device preference can follow the rule, enable low interference for HID o
 The optional diagnostics.devices[].screen object covers this session. quietQueries counts isolated idle queries and inputMatches counts nearby Windows idle resets. Timing cannot identify the input source. pausedCycles counts paused scheduler cycles, not packets. deferred counts device-level postponements. lastReason is locked, displayOff, disconnected (Windows session), suspend or inputCorrelation. firstLiveMs is the delay to a fresh reading after resume. A null value means no measurement yet. Never infer disconnection or a battery level from a pause. Do not poll to defeat a pause.
 
 Use the [MCP tool](../src/windows_devices/policy.rs) `monitorPolicy` to list rules and read the last saved statistics. If present, `diagnostics.devices[].transport` includes `sends`, `retries`, `failures`, `slow`, `deferred` and `conflicts` for that run alone. At the checkpoint, `lastDurationMs` is the last measured duration and `backoffMs` is the remaining delay. Compare `paused` and `interaction` with `current.powerPolicy`. Missing measurements are unknown. Send calls cannot establish device receipt.
+
+When `transport.stages[]` is present, separate entries by `stage` (`directory`, `measurement` or `other`). Check `firstTimeouts / firstAttempts` for initial waits. Compare `activeTimeouts / activeAttempts` and `idleTimeouts / idleAttempts` for attempts with attributable input. A zero denominator means there are no samples for that comparison. Timing correlations cannot establish the cause of a timeout.
+
+A late reply accepted before a resend can count toward both `firstTimeouts` and `firstResponses`. Check `lastFirstResponseMs` for the latest matched reply before a resend. Within a stage, `firstReplyExtraMs` shows the milliseconds actually transferred from the second wait to the first on the last command. This may be less than requested. The most recent command spacing appears in `gapMs`. The `trial` flag indicates whether this command tested a new wait or spacing. The `rollbacks` count covers reversions during that run.
 
 Each line is an independent request. The second changes only the specified fields in a file for import. Use an installed library ID or `custom:<id>`. The last two calls apply only to Windows sessions. Check that the rule is enabled and supports the requested operation before probing. Avoid looping probes during monitoring.
 

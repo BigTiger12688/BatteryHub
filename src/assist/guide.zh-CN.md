@@ -53,7 +53,7 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 
 Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule 列出支持的规则和桥接接口数量；传 rule 查看生效的个人或设备库策略。用 patch（listen、interval、retry、expiry、freshnessSec、clearOnFailure）生成已校验的导入文件，不自动启用。probe:true 仅按已安装规则试读一次，不执行预览。避免重复试读，尤其是监测中。按部件核对采集时间和充电状态来源。桥接缺失和 BLE 档位不能归因于校准错误。
 
-先用 monitorPolicy，task=local:system，diagnostics=true 查看本机通信统计。按 diagnostics.devices[].rule 对照设备库 ID（如 VID:PID）或个人规则 custom:<id>。硬件 ID 共用时核对具体规则。统计按操作分类，不代表数据包数量或实际耗电。wakeRisk 表示向静默设备查询后短时间内收到新读数，也可能是用户活动造成的。仅在使用条件相近时对照 normalRate 和 idleRate（每小时下降的百分点），null 表示证据不足。不要据此断言节省了多少电或反复试读。 intervalSec 是计划扫描间隔，supplementalMs 是额外查询的最短间隔，单位毫秒。先看 supplementalPaused 判断额外查询是否暂停。不要用配置间隔推算实际次数。
+用户要求诊断时，先用 monitorPolicy，task=local:system，diagnostics=true 查看已保存的本机通信统计。按 diagnostics.devices[].rule 对照设备库 ID（如 VID:PID）或个人规则 custom:<id>。硬件 ID 共用时核对具体规则。统计按操作分类，不代表数据包数量或实际耗电。wakeRisk 表示向静默设备查询后短时间内收到新读数，也可能是用户活动造成的。仅在使用条件相近时对照 normalRate 和 idleRate（每小时下降的百分点），null 表示证据不足。不要据此断言节省了多少电或反复试读。 intervalSec 是计划扫描间隔，supplementalMs 是额外查询的最短间隔，单位毫秒。先看 supplementalPaused 判断额外查询是否暂停。不要用配置间隔推算实际次数。
 
 diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独归因的空闲查询次数，inputMatches 是时间相近的系统空闲计时重置次数，无法据此确认输入来源。pausedCycles 记录调度暂停轮次，不能换算为发包量。deferred 记录设备级推迟次数。lastReason 可能是 locked、displayOff、disconnected（Windows 会话断开）、suspend 或 inputCorrelation。firstLiveMs 为恢复后首次有效读数耗时，空值表示尚无测量。不能由暂停推断离线或电量，不要用探测绕开暂停。
 
@@ -64,6 +64,12 @@ diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独�
 后台 HID 和蓝牙查询的 interaction 默认 normal。gentle 仅适用于 HID，在持续输入时短暂推迟非必要查询，最多 maxDeferralMs 毫秒（100–3000，默认 1200）。passive 暂停主动查询并保留被动上报和仍有效的通知会话，须提醒仅响应查询的设备可能停止更新。本机设备设置可额外推迟或暂停，无法解除规则暂停。连续失败时，最多额外等待 backoffSec 秒（0–120，默认 15，0 关闭）。手动读取和紧急检查跳过该退避。与 Windows 会话的 retry 分开设置。
 
 HID 的 powerPolicy.retryMode 默认为 adaptive，选 configured 可停用学习。lateReplyMs（0–500，默认 125）限制重发前额外等候匹配回复的毫秒数，0 表示不额外等待。commandGapMs（0–250，默认 0）指定确认接收器目录后或个人规则收到上一步有效回复后的查询间隔，单位为毫秒，0 表示由模式决定。两者都受原有时限约束，不会给单次查询增加重试。
+
+powerPolicy.preferActivity 默认 true，独立于 retryMode。开启自适应轮询且 mode=adaptive 时，常规扫描可暂缓非紧急的无线键鼠查询。须能唯一匹配设备输入，并已有休眠证据或多次电量查询在重试后恢复。自然输入可触发复查，不增加探测，保留被动监听。没有输入不能证明休眠，输入也不能确认电量。对于稳定的无线键鼠，自定义规则只在主动读取且无需维持会话时才延长查询间隔。定时接收器仍按自己的时钟复查。
+
+firstReplyExtraMs（0–1000，默认 0）允许支持重试的 HID 电量命令把第二次等待的部分时间留给首次回复，总时限不变，对单次查询无效。retryMode=configured 时 0 保持原时序，非零指定可调拨的毫秒数。adaptive 时 0 允许自动调整。手动、紧急和游戏保护期间不额外延长首次等待，也不做自动试验。
+
+按 transport.stages[] 的 stage 分开看目录查询 directory、电量查询 measurement 和其他命令 other。先报首轮超时数 firstTimeouts 和尝试数 firstAttempts，再对照 activeTimeouts/activeAttempts 与 idleTimeouts/idleAttempts。无法归因的尝试不分组，分母为 0 时结果未知。重发前采纳的迟到回复可以同时计入 firstTimeouts 和 firstResponses。lastFirstResponseMs 是最近一次重发前收到匹配回复的耗时。阶段中的 firstReplyExtraMs 是上次实际从第二次等待调给首次等待的毫秒数，可能小于配置值。核对最近的命令间隔 gapMs、是否正在试用新的等待时间或命令间隔 trial，以及累计回退次数 rollbacks。说明当前策略、证据和拟调整的字段。不要由时间相关性推断故障原因，也不要自动启用修改。
 
 transport 中，lateReplies 是采纳的迟到回复数，suppressedRetries 是策略省去的重试次数。retriedReads 是发生重试并完成的读取轮数，recoveredReads 是其中读到电量的轮数，不能据此断定回复来自哪一次发包。longReads 是耗时至少一秒的轮数。缺少的统计项按未知处理。
 

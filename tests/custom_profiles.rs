@@ -153,7 +153,8 @@ fn personal_profile_roundtrip() {
         let mut r = export(id);
         r["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         r["config"]["graceSec"] = json!(77);
-        r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73,"interaction":"gentle","maxDeferralMs":100,"backoffSec":120});
+        r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73,"interaction":"gentle","maxDeferralMs":100,
+            "backoffSec":120,"preferActivity":false,"firstReplyExtraMs":1000});
         let mut bad = r.clone();
         bad["powerPolicy"]["backoffSec"] = json!(121);
         assert!(command("ruleEdit", json!({"rule":id,"file":bad})).is_err());
@@ -173,6 +174,8 @@ fn personal_profile_roundtrip() {
         assert_eq!(policy.interaction, batteryhub::energy::Interaction::Gentle);
         assert_eq!(policy.max_deferral_ms, 100);
         assert_eq!(policy.backoff_sec, 120);
+        assert!(!policy.prefer_activity);
+        assert_eq!(policy.first_reply_extra_ms, 1000);
         assert_eq!(export(id)["powerPolicy"], json!(policy));
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 5);
         assert_eq!(

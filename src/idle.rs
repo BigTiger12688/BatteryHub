@@ -692,6 +692,11 @@ impl PollBudget {
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
+            crate::hid::traffic::configure_rest(
+                m,
+                &quiet,
+                self.delay(feed, Duration::from_secs(m.settings.interval)),
+            );
             crate::hid::conserve_power(&quiet);
             // An inactive mouse alone does not mean the user has left.
             // Suppress routine status writes only with both system-wide

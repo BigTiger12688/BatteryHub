@@ -11,7 +11,8 @@ impl PowerPolicy {
     pub(crate) fn assistant_view(self) -> Value {
         json!({"mode":self.mode,"idleIntervalSec":self.idle_interval_sec,
             "interaction":self.interaction,"maxDeferralMs":self.max_deferral_ms,"backoffSec":self.backoff_sec,
-            "retryMode":self.retry_mode, "lateReplyMs":self.late_reply_ms,"commandGapMs":self.command_gap_ms})
+            "retryMode":self.retry_mode, "lateReplyMs":self.late_reply_ms,"commandGapMs":self.command_gap_ms,
+            "preferActivity":self.prefer_activity,"firstReplyExtraMs":self.first_reply_extra_ms})
     }
 
     /// Apply an AI proposal to the current rule before using the import validator.
@@ -48,7 +49,11 @@ pub(crate) fn power_schema() -> Value {
         "lateReplyMs":{"type":"integer","minimum":0,"maximum":500,"default":defaults.late_reply_ms,
             "description":"Maximum wait for an eligible matching reply before resending, inside the existing budget. Zero disables extra waiting."},
         "commandGapMs":{"type":"integer","minimum":0,"maximum":250,"default":defaults.command_gap_ms,
-            "description":"Requested gap after a confirmed directory reply or a validated step in a personal query. Zero uses the mode default. Has no effect on single-stage queries."}
+            "description":"Requested gap after a confirmed directory reply or a validated step in a personal query. Zero uses the mode default. Has no effect on single-stage queries."},
+        "preferActivity":{"type":"boolean","default":defaults.prefer_activity,
+            "description":"With adaptive polling, mode=adaptive and attributable wireless mouse or keyboard input, reduce optional idle queries. Passive listening continues without extra probes. Quiet input cannot establish sleep."},
+        "firstReplyExtraMs":{"type":"integer","minimum":0,"maximum":1000,"default":defaults.first_reply_extra_ms,
+            "description":"Allow an eligible HID battery command to reserve up to this many milliseconds of its second wait for the first reply. Zero permits adaptive timing or keeps original timing with retryMode=configured. No extra attempts or time. Single-attempt, manual, urgent and game-protected reads skip this extension."}
     }})
 }
 
@@ -64,7 +69,12 @@ pub(crate) fn schema() -> Value {
         "task":{"type":"string","const":"local:system"},
         "rule":{"type":"string","maxLength":80},
         "probe":{"type":"boolean"},
-        "diagnostics":{"type":"boolean","description":"Read the last saved communication statistics without probing. Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs, lastSuccessMs, timeouts, pending, lateReplies, retriedReads, recoveredReads (gauge received in a retried transaction), suppressedRetries, longReads (at least 1 s), recent events (newest first), and remaining backoffMs as of the checkpoint. Optional devices[].screen is per session: quietQueries, inputMatches (correlation only), pausedCycles (scheduler, not packets), deferred, lastReason (locked/displayOff/disconnected/suspend/inputCorrelation), firstLiveMs after resume. Missing data means unmeasured."},
+        "diagnostics":{"type":"boolean","description":concat!(
+            "When requested, read the last saved communication statistics without probing. ",
+            "Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs, lastSuccessMs, timeouts, pending, lateReplies, retriedReads, recoveredReads (gauge received in a retried transaction), suppressedRetries, longReads (at least 1 s), recent events (newest first), and remaining backoffMs as of the checkpoint. ",
+            "Optional transport.stages[] separates directory, measurement and other commands. Compare firstTimeouts against firstAttempts, activeTimeouts against activeAttempts and idleTimeouts against idleAttempts. Check firstResponses, lastFirstResponseMs, firstReplyExtraMs (actual time borrowed), gapMs, trial and rollbacks. Explain current.powerPolicy and the evidence for any proposed change. Timing alone cannot establish the cause. ",
+            "Optional devices[].screen covers quietQueries, inputMatches (correlation only), pausedCycles (scheduler cycles), deferred, lastReason (locked/displayOff/disconnected/suspend/inputCorrelation) and firstLiveMs after resume for this session. Missing data means unmeasured."
+        )},
         "patch":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
             "powerPolicy":patch,
             "listen":{"type":"boolean"},"interval":{"type":"integer","minimum":5,"maximum":65535},

@@ -60,7 +60,7 @@ thread_local! {
 pub(super) fn regular_inventory(keys: HashSet<String>) {
     RECHECKS.replace(Some(keys));
 }
-fn can_share(key: &str) -> bool {
+pub(super) fn can_share(key: &str) -> bool {
     RECHECKS.with_borrow(|keys| keys.as_ref().is_some_and(|due| !due.contains(key)))
 }
 
