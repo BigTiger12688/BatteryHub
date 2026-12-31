@@ -250,6 +250,13 @@ export type RuntimeTrend = {
 
 type CycleState = "cycles" | "inconsistent" | "backtest" | "curve" | "ready"
 export type Forecast = {
+  recent?: {
+    days: number
+    minDays: number
+    drop: number
+    minDrop: number
+    estimate: { target: number; lowHours: number; highHours: number } | null
+  }
   guidance?: {
     state: CycleState | "gap" | "changed" | "discharge" | "charging" | "chargeRate" | "fullSignal"
     cycleState: CycleState
@@ -426,6 +433,8 @@ export type Device = {
   systemPower?: "battery" | "external" | "unknown"
   asleep: boolean
   cachedAt?: number
+  retainedDisplay?: Pick<Device, "percent" | "level" | "detail" | "millivolts" | "charging" |
+    "full" | "inferredFull" | "reportedFull" | "hardwareLow" | "batteries" | "health" | "systemPower" | "forecast">
   readingState?: "current" | "lastKnown" | "unknown" | "disconnected"
   readingReason?: "reported" | "noResponse" | "radioSilent" | "disconnected" | "deferred" | "sleeping" | "charging" | "pending" | "waiting" | "systemCache"
   lastReadingAt?: number | null

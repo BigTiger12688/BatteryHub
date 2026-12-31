@@ -1,6 +1,6 @@
 import { RuntimeHint } from "./RuntimeGuidance"
 import { QuickFrame, type QuickBox } from "./QuickFrame"
-import { pendingEstimate, RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
+import { pendingEstimate, recentRuntime, RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
 import { StudioHistory, period as chartPeriod } from "./StudioHistory"
@@ -12,7 +12,7 @@ import { MotionContext, useCharge, useDeviceEffects } from "./useMotion"
 import { revealGroup } from "./interfaceMotion"
 import { memo, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { PixelContext, PixelDevice } from "./PixelMark"
-import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, stateLabel, waitingForSignal } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, presentation, stateLabel, waitingForSignal } from "./reading"
 import { Button, Card, Meter } from "@heroui/react"
 import {
   AppWindow, Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
@@ -362,6 +362,7 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
   const { faces } = useStudioFonts(design.items.some(item => needsFontInfo(item.font)))
   const known = d.percent >= 0 && d.percent <= 100
   const current = d.live && !d.holding && !d.pendingReading && d.cachedAt == null
+  const milestone = current && settings.record ? recentRuntime(d.forecast) : undefined
   const recent = current || (d.holding && !d.pendingReading)
   const reading = !known ? status(d, limits, true) :
     current ? formatReading(d) : t("上次电量") + " " + formatReading(d)
@@ -397,6 +398,7 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
       case "lowAlert": return settings.low_alerts === false || d.pref.levels?.[0] === 0
         ? t("已关闭") : limits.map(n => n + "%").join(" / ")
       case "runtime": {
+        if (milestone) return target === "hover" && item.showLabel === true ? milestone.value : milestone.text
         if (target === "hover" && item.showLabel === true) {
           if (!current || !settings.record) return "—"
           return runtimeValue(d.forecast) || (d.forecast?.reason === "externalPower" ? t("已接通电源") :
@@ -493,7 +495,7 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
         // A user-written dash is real content and must stay visible.
         const empty = item.kind === "tag" ? !item.text : !result && (item.kind === "cells" || item.kind === "runtime" || item.kind === "text")
         const label = target === "hover" && (item.kind === "runtime" && item.showLabel === true
-          ? t(d.forecast?.toFull != null || (d.forecast?.charging ?? d.charging) ? "预计充满" : "预计剩余")
+          ? milestone?.label ?? t(d.forecast?.toFull != null || (d.forecast?.charging ?? d.charging) ? "预计充满" : "预计剩余")
           : item.kind === "historyStats" && item.showLabel === true ? t("电量走势") : detailLabel(item.kind))
         const tone = item.kind === "status" || (item.kind === "reading" && (recent ? d.hardwareLow || lowReading(d, limits[0]) : !clocks.has(item))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
@@ -506,7 +508,7 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
               <span className="studio-detail" title={item.kind === "runtime" && d.forecast?.guidance ? undefined : label + " · " + output}>
                 <span className="studio-detail-label">{label}</span>
                 {cells ? <CellLine captions={cells} item={item} detail /> :
-                  item.kind === "runtime" && builtinHover && current && settings.record &&
+                  item.kind === "runtime" && !milestone && builtinHover && current && settings.record &&
                     d.forecast?.guidance && d.forecast.guidance.state !== "ready"
                     ? <RuntimeHint forecast={d.forecast} part={cellName(d.forecast.part, d.kind)}
                         inspect={popup ? () => void action("inspect", { key: d.key }) : undefined} />
@@ -615,7 +617,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
     if (!d.pref.hidden) counts.all++
     if (filter === "all" ? d.pref.hidden : filter !== state) return false
     return matches(d)
-  })
+  }).map(presentation)
   const tabs = [
     ["all", t("全部")],
     ["online", t("已连接")],
@@ -708,6 +710,7 @@ export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
     .filter(d => quick
       ? !d.pref.hidden && (snap.settings.quick_view?.show_offline !== false || d.connected)
       : iconsVisible(d, snap.settings) && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
+    .map(presentation)
     .map(d => ({ d, design: displayDesign(layouts, focused ? "hover" : "tray", d, snap.settings, pixel) }))
   const first = list[0]
   if (focused && first?.design?.width) {

@@ -394,6 +394,7 @@ impl Slot {
     }
 
     fn device(d: &Device, s: &Settings, side: usize) -> Self {
+        let d = d.presentation();
         let meter = Self::meter(d, s);
         let pref = s.devices.get(&d.key);
         let style = pref
@@ -1015,6 +1016,47 @@ mod tests {
                 assert!(!renamed.needs_icon(Some(&light)));
             }
         }
+    }
+
+    #[test]
+    fn skipped_query_preserves_both_tray_modes_until_a_new_reading() {
+        let mut m = Monitor::default();
+        m.settings.hover = false;
+        m.settings.tray_style = "halo".into();
+        let mut mouse = Device {
+            key: "tray:deferred".into(),
+            name: "Desk mouse".into(),
+            kind: "mouse".into(),
+            percent: 20,
+            ..Default::default()
+        };
+        m.accept(vec![mouse.clone()], 100);
+        let capture = |m: &Monitor| {
+            (
+                Slot::device(&m.devices[0], &m.settings, 24),
+                Slot::aggregate(m, DEFAULT_ROW, 24),
+            )
+        };
+        let original = capture(&m);
+        assert_eq!(original.0.tooltip, "Desk mouse · 20%");
+        for now in [110, 4000] {
+            let skip = Device {
+                key: mouse.key.clone(),
+                connected: false,
+                poll_deferred: true,
+                replayed: true,
+                ..Default::default()
+            };
+            assert!(m.accept(vec![skip], now).is_empty());
+            assert_eq!(capture(&m), original);
+            assert!(!m.devices[0].live() && !m.devices[0].current_battery_report());
+            assert_eq!(m.devices[0].cached_at, Some(100));
+        }
+        mouse.percent = 19;
+        m.accept(vec![mouse], 4010);
+        let updated = capture(&m);
+        assert_ne!(updated.0, original.0);
+        assert_ne!(updated.1, original.1);
     }
 
     #[test]

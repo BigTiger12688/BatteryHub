@@ -247,7 +247,7 @@ fn apply_inventory(
             if old.key.starts_with("hsc:")
                 && !found.iter().chain(devices.iter()).any(|d| d.key == old.key)
             {
-                devices.push(Device::deferred(old.key));
+                devices.push(Device::unavailable(old.key));
             }
         }
     }

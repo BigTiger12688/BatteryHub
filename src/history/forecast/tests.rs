@@ -324,6 +324,11 @@ fn rebase_during_charge_preserves_session_and_excludes_old_rate() {
         h.record(&charging(30 + i * 5), NOW + i64::from(i) * 300);
     }
     assert_eq!(h.forecast(&charging(40), NOW + 600).to_full, Some(60));
+    let stale = Device {
+        inventory_incomplete: true,
+        ..charging(40)
+    };
+    assert!(h.forecast(&stale, NOW + 600).to_full.is_none());
     h.series.get_mut("sample").unwrap().break_measurement();
     h.record(&charging(45), NOW + 900);
     assert!(h.forecast(&charging(45), NOW + 900).to_full.is_none());
@@ -354,6 +359,21 @@ fn two_measured_empty_cycles_and_a_compatible_current_session_are_required() {
     let f = h.forecast(&d, now + 4 * HOUR);
     assert_eq!((f.full_hours, f.hours), (Some(20.), Some(12.)));
     assert_eq!(f.guidance.unwrap().state, "ready");
+    for stale in [
+        Device {
+            poll_deferred: true,
+            ..d.clone()
+        },
+        Device {
+            inventory_incomplete: true,
+            ..d.clone()
+        },
+    ] {
+        let old = h.forecast(&stale, now + 4 * HOUR);
+        assert_eq!(old.full_hours, Some(20.));
+        assert_eq!(old.hours, None);
+        assert_eq!(old.reason, "gap");
+    }
     let fast = feed(&mut h, &[50, 40, 30, 20], 600, now + 5 * HOUR);
     assert!(h.forecast(&fast, now + 5 * HOUR).hours.is_none());
     assert!(h.clear(Some(&d.key)));
@@ -380,6 +400,33 @@ fn nonzero_endpoints_require_three_repeatable_disconnects_and_recharge() {
         h.record(&reading(0), now);
         assert!(h.forecast(&reading(0), now).full_hours.is_none());
     }
+}
+
+#[test]
+fn short_range_does_not_project_through_a_previously_observed_disconnect() {
+    let mut h = History::default();
+    let start = discharge(&mut h, NOW, 11, 20, true);
+    let now = start + 5 * HOUR;
+    let levels: Vec<_> = (14..=24).rev().collect();
+    let d = feed(&mut h, &levels, HOUR / 2, now);
+    let s = h.series.get_mut("sample").unwrap();
+    assert!(!s.cycles.above_recent_endpoints(10, now));
+    assert!(s.cycles.above_recent_endpoints(12, now));
+    assert!(
+        recent::measure(s, d.percent, now)
+            .unwrap()
+            .estimate
+            .is_none()
+    );
+    s.cycles = Default::default();
+    assert_eq!(
+        recent::measure(s, d.percent, now)
+            .unwrap()
+            .estimate
+            .unwrap()
+            .target,
+        10
+    );
 }
 
 #[test]
@@ -1000,6 +1047,20 @@ fn partial_cycles_use_prior_episodes_not_the_plug_spike_or_an_empty_endpoint() {
         let expected = 2.5 + f64::from(50 - stop) * 0.5;
         let (lo, hi) = l.next.unwrap_or_else(|| panic!("{l:?}"));
         assert!((lo..=hi).contains(&expected));
+        for d in [
+            Device {
+                poll_deferred: true,
+                ..reading(60)
+            },
+            Device {
+                inventory_incomplete: true,
+                ..reading(60)
+            },
+        ] {
+            let pending = h.forecast(&d, time).learning.unwrap();
+            assert_eq!(pending.charges, 6);
+            assert!(pending.next.is_none());
+        }
         assert_eq!(
             h.summary(&reading(60), time, 1)
                 .forecast

@@ -93,6 +93,7 @@ impl Gauge {
         if style == "minimal" {
             return Self::Minimal;
         }
+        let device = device.presentation();
         if !device.live() || !device.level.is_empty() || !(0..=100).contains(&device.percent) {
             return Self::None;
         }

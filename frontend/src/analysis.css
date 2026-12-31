@@ -159,6 +159,16 @@
   min-width: 0;
   padding-block: 8px;
 }
+.an-pace {
+  flex: 1;
+  min-width: 0;
+}
+.an-pace small {
+  display: block;
+  color: var(--muted);
+  margin-block: -4px 8px;
+  font-size: 12px;
+}
 .an-metric > * {
   min-width: 0;
   hyphens: auto;
@@ -220,6 +230,20 @@
 }
 .an-sample > span:first-child {
   text-align: start;
+}
+.analysis-dialog .button.an-sample {
+  display: grid;
+  border-radius: 0;
+  padding-block: 10px;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.an-sample .an-decision {
+  grid-column: 1 / -1;
+  text-align: start;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 .an-sample > span:nth-child(4) {
   font-weight: 600;

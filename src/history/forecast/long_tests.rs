@@ -111,6 +111,59 @@ fn before_first_charge_learn_only_validated_horizons() {
 }
 
 #[test]
+fn a_new_gauge_cannot_inherit_an_old_drift_lock_even_after_restart() {
+    for legacy in [false, true] {
+        let mut h = History::default();
+        for i in 0..=10 {
+            h.record(&device(40 - i), START + i64::from(i) * HOUR);
+        }
+        let drift = START + 10 * HOUR + 600;
+        h.record(&device(29), drift);
+        assert_eq!(h.forecast(&device(29), drift).reason, "changed");
+        let s = h.series.get_mut("cell").unwrap();
+        if legacy {
+            // Previous builds broke the chart line but kept the drift flag.
+            s.break_measurement();
+        } else {
+            s.change_source();
+        }
+        let switched = drift + 120;
+        h.record(&device(20), switched);
+        assert_eq!(
+            h.last_sample("cell").unwrap().gap_reason,
+            Some(GapReason::Source)
+        );
+        if !legacy {
+            assert_eq!(h.forecast(&device(20), switched).reason, "samples");
+        }
+        let (chart, models) = h.snapshots();
+        let mut restored: History =
+            serde_json::from_value(serde_json::to_value(chart).unwrap()).unwrap();
+        restored
+            .restore_models(serde_json::from_value(serde_json::to_value(models).unwrap()).unwrap());
+        let count = restored.series["cell"].samples.len();
+        restored.prune(switched);
+        assert_eq!(restored.series["cell"].samples.len(), count);
+        for i in 1..=6 {
+            let now = switched + i * 600;
+            restored.record(&device(20), now);
+            let f = restored.forecast(&device(20), now);
+            assert_eq!(f.reason, "samples");
+            assert_eq!(f.trend.as_ref().unwrap().intervals, 0);
+            assert!(f.hours.is_none() && f.rate.is_none() && f.full_hours.is_none());
+            assert!(f.recent.unwrap().estimate.is_none());
+        }
+        let now = switched + HOUR;
+        for i in 1..=12 {
+            restored.record(&device(20 - i), now + i64::from(i) * 1800);
+        }
+        let f = restored.forecast(&device(8), now + 6 * HOUR);
+        assert_eq!(f.trend.unwrap().intervals, 11);
+        assert_ne!(f.reason, "changed");
+    }
+}
+
+#[test]
 fn drifting_workload_and_unannounced_replacement() {
     let mut h = History::default();
     for i in 0..=30 * 24 {

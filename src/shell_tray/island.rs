@@ -259,6 +259,7 @@ pub(crate) struct Content {
     locale: String,
     observations: Observations,
     full_alerts: bool,
+    condition_met: bool,
     featured: Option<usize>,
     rows: Vec<Row>,
 }
@@ -276,6 +277,7 @@ impl Content {
                 .collect::<std::collections::HashSet<_>>()
         });
         let mut best = None;
+        let mut condition_met = false;
         let mut featured = None;
         let mut rows = Vec::new();
         let mut observations = Observations::default();
@@ -288,10 +290,15 @@ impl Content {
             if !d.connected && !config.show_offline {
                 continue;
             }
-            let (row, percent) = Row::for_island(d, settings, locale, &config.visibility);
+            // A skipped query keeps the previous row and focus. Only actual
+            // reports can open a conditional island or produce transitions.
+            let (row, percent) =
+                Row::for_island(d.presentation(), settings, locale, &config.visibility);
             if row.live {
+                let matches = !d.poll_deferred && row.matches_condition(&config.visibility);
+                condition_met |= matches;
                 let score = (
-                    !row.matches_condition(&config.visibility),
+                    !matches,
                     config.focus.as_ref() != Some(&d.key),
                     // A charging status alone has no rank as a percentage.
                     if row.value.is_empty() {
@@ -324,6 +331,7 @@ impl Content {
             locale: locale.into(),
             observations,
             full_alerts: settings.full,
+            condition_met,
             featured,
             rows,
         }
@@ -339,10 +347,7 @@ impl Content {
         let mode = self.config.visibility.as_str();
         match mode {
             "events" => true,
-            "low" | "charging" => self
-                .featured
-                .and_then(|index| self.rows.get(index))
-                .is_none_or(|r| !r.matches_condition(mode)),
+            "low" | "charging" => !self.condition_met,
             _ => false,
         }
     }

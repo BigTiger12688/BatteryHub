@@ -441,12 +441,12 @@ impl Model {
 }
 
 impl Stats {
-    pub(in crate::battery) fn set_hardware(&mut self, id: (u16, u16)) {
+    pub(in crate::battery) fn set_hardware(&mut self, id: (u16, u16), now: i64) {
         if self.hardware.is_some_and(|p| p != id) {
             *self = Self {
                 scale: std::mem::take(&mut self.scale),
                 identity: std::mem::take(&mut self.identity),
-                changed_at: self.changed_at,
+                changed_at: Some(now),
                 ..Default::default()
             };
         }

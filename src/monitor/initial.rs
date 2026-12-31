@@ -204,6 +204,14 @@ mod tests {
             assert_eq!(item["batteries"][0]["percent"], 9);
             assert_eq!(item["low"], true);
             assert_eq!(item["live"], false);
+            for offset in [20, 80] {
+                let notices = m.receive(feed, vec![Device::deferred(key.into())], T + offset);
+                assert!(notices.is_empty());
+                let d = &m.devices[0];
+                assert_eq!((d.presentation().percent, d.cached_at), (-1, None));
+                assert!(!d.live() && !d.current_battery_report());
+                assert_eq!(m.history.last_sample(key).unwrap().time, T);
+            }
         }
     }
 

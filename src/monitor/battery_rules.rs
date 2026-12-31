@@ -78,6 +78,7 @@ pub fn select<'a, T>(
     if rules.is_empty() {
         return None;
     }
+    let device = device.presentation();
     if let Some(state) = Condition::status(device)
         && let Some(rule) = rules.iter().find(|rule| condition(rule) == state)
     {

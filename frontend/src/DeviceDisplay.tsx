@@ -6,6 +6,7 @@ import {
   Battery, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
+import { waitingForSignal } from "./reading"
 import { PresetPalette } from "./IconPalette"
 import { ImageImport } from "./IconImage"
 import { badgeData, InlineSample, NativeBadgePreview } from "./NativeBadgePreview"
@@ -469,7 +470,7 @@ export function DeviceRow({ d, devices, label = d.title, settings, taskbarLight,
         <span className="grid min-w-0 text-left">
           <span className="truncate" title={label}>{label}</span>
           {!iconsVisible(shown, settings) ? <span className="display-icons-hidden truncate font-normal text-xs text-muted">
-            {t(d.readingReason === "radioSilent" ? "等待设备连接" : d.connected ? "休眠" : "未连接")} · {t("图标已隐藏")}
+            {t(waitingForSignal(d) ? "等待设备连接" : d.connected ? "休眠" : "未连接")} · {t("图标已隐藏")}
           </span> : <span className="truncate font-normal text-xs text-muted" title={where}>{where}</span>}
         </span>
       </Button>

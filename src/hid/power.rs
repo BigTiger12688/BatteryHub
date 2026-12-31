@@ -995,6 +995,7 @@ fn refresh(d: &Device, reading: Reading) -> Device {
         pending_until: None,
         poll_deferred: false,
         idle_guarded: false,
+        retained_display: None,
         replayed: false,
         detail: String::new(),
         charging: reading.charging,

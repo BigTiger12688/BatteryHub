@@ -334,7 +334,7 @@ pub(crate) fn configure_rest(
                 || (d.poll_deferred && !d.idle_retained())
                 || d.inventory_incomplete
                 || d.no_response
-                || !(d.live() || d.sleeping_for_display() || d.idle_retained())
+                || !(d.live() || d.reported_sleep() || d.idle_retained())
                 || d.charging
                 || d.low_signal
                 || d.pending_until.is_some()

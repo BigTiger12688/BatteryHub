@@ -286,6 +286,7 @@ struct Pending {
     recovery: Option<Recovery>,
     plug: Option<i64>,
     top: Option<Rise>,
+    direct_rise: Option<(i32, i64, ObservationWindow)>,
     sustained: Option<Rise>,
     large: Option<Rise>,
 }
@@ -344,6 +345,35 @@ impl Reading {
         let gap = std::mem::take(&mut self.pending.after_gap);
         let elapsed = s.time.saturating_sub(self.time);
         let fresh = elapsed <= (policy.cadence * 3).clamp(60, 600);
+        // A repeated, exact hardware percentage can correct a small rebound
+        // earlier than a noisy voltage curve. Never make a skipped poll a
+        // vote, or let one late packet validate a short cluster.
+        let direct = (1..=2).contains(&change)
+            && policy.exact_percentage
+            && change > policy.noise
+            && !s.calibrated
+            && !s.voltage_only
+            && !cell.charging
+            && !cell.full
+            && !cell.full_signal
+            && !low
+            && cell.percent < 100
+            && cell.percent == s.raw
+            && self.accepted.is_some_and(|base| {
+                !base.charging
+                    && !base.calibrated
+                    && !base.voltage_only
+                    && base.raw == self.value.percent
+            });
+        if !direct
+            || wake
+            || self
+                .pending
+                .direct_rise
+                .is_some_and(|(raw, ..)| raw != s.raw)
+        {
+            self.pending.direct_rise = None;
+        }
         // Retain only compatible voltage evidence across a sleep. A stale
         // plug transition or charging plateau cannot confirm a new one.
         if wake || !fresh {
@@ -565,6 +595,29 @@ impl Reading {
             return VoltageRecovery;
         }
         self.pending.recovery = None;
+        if direct && !wake {
+            let (_, start, votes) = self
+                .pending
+                .direct_rise
+                .get_or_insert_with(|| (s.raw, s.time, ObservationWindow::start(s.time)));
+            // Keep this stricter than the short, confirmed post-charge
+            // tail. Three complete one-minute intervals or five separate
+            // reports across several bursts must agree on the same level.
+            // A burst of fast notifications followed by one much later
+            // packet is not a continuously observed increase, even when
+            // this device normally polls slowly.
+            let late =
+                votes.reports >= 2 && s.time - votes.last > ((votes.last - *start) * 3).max(60);
+            if votes.advance(s.time, fresh && !gap && !late)
+                && !late
+                && ((votes.reports >= 4 && votes.observed >= 180)
+                    || (votes.reports >= 5
+                        && votes.bursts >= 3
+                        && s.time.saturating_sub(*start) >= 300))
+            {
+                return accept(self, cell, Reacquired);
+            }
+        }
         let noise = policy.noise.max(if wake { 1 } else { 0 });
         let large = coarse
             || cell.percent == 100
@@ -1033,7 +1086,10 @@ impl Tracker {
                 state.parts.remove(&c.name);
             }
             if let Some(id) = d.input_id.or(d.usb_id) {
-                stats.set_hardware(id);
+                if stats.hardware.is_some_and(|prior| prior != id) {
+                    state.parts.remove(&c.name);
+                }
+                stats.set_hardware(id, now);
             }
             let part_source = Source {
                 mv: if single { source.mv } else { c.millivolts },

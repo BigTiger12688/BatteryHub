@@ -17,6 +17,7 @@ pub(crate) enum Signal {
 
 impl Signal {
     pub(crate) fn of(d: &Device) -> Self {
+        let d = d.presentation();
         if d.fresh_charge_only() {
             return Self::Charging;
         }

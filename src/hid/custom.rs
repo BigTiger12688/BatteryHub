@@ -838,19 +838,60 @@ impl Profile {
     }
 }
 
-// This budget belongs to the entire worker, not the receiver. If it
-// expires during I/O, neither a late success nor a timeout is a new
-// observation. Retain the attempt time to avoid immediately repeating I/O.
-fn batch_result<T>(
-    result: Option<T>,
+// A failed inventory or an expired I/O budget is not an intentional skip.
+// Keep the attempt time, but never publish the late value or a live frame.
+struct BatchResult {
+    device: Option<Device>,
     denied: bool,
-    finished: Instant,
-    deadline: Instant,
-) -> (Option<T>, bool) {
-    if finished >= deadline {
-        (None, true)
-    } else {
-        (result, denied)
+    unavailable: bool,
+}
+
+impl BatchResult {
+    fn new(device: Option<Device>, denied: bool, finished: Instant, deadline: Instant) -> Self {
+        if finished >= deadline {
+            return Self::unavailable();
+        }
+        Self {
+            device,
+            denied,
+            unavailable: false,
+        }
+    }
+
+    fn unavailable() -> Self {
+        Self {
+            device: None,
+            denied: true,
+            unavailable: true,
+        }
+    }
+
+    fn resolve(
+        self,
+        profile: &Profile,
+        id: &str,
+        known: bool,
+        cached: bool,
+        stamp: super::discovery::ReadStamp,
+    ) -> (Option<Device>, bool) {
+        let current = super::discovery::ReadStamp::capture();
+        let (result, denied) = stamp.reconcile(current, (self.device, self.denied));
+        let row = if (self.unavailable || stamp != current) && (known || cached) {
+            Some(Device::unavailable(format!("custom:{id}")))
+        } else {
+            profile.observed_row(id, result, known, denied)
+        };
+        (row, denied)
+    }
+}
+
+// A bounded worker may already have published some of this batch's results.
+// Only the fallbacks lack a trustworthy inventory, never those observations.
+fn finish_batch(rows: &mut [Device], complete: bool) {
+    if !complete {
+        for row in rows.iter_mut().filter(|d| d.poll_deferred) {
+            row.inventory_incomplete = true;
+        }
     }
 }
 
@@ -1751,12 +1792,13 @@ pub fn poll_changes(
     })
     .unwrap_or_default();
     let official = catalog::enabled();
+    let mut complete = true;
     if !due.is_empty() || !official.is_empty() {
         let hardware = super::hotplug_revision();
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
         let known_for_worker = known.clone();
-        let _ = run_bounded(
+        complete = run_bounded(
             Duration::from_millis(1800),
             super::discovery::api,
             move |api| {
@@ -1764,7 +1806,7 @@ pub fn poll_changes(
                 // A slow enumeration can outlive the caller or straddle a
                 // replug. Never detach a known rule from that stale list.
                 if !stamp.matches_source(hardware, revision) || Instant::now() >= deadline {
-                    return Ok(());
+                    return Ok(false);
                 }
                 // The 1.75s batch must still fit a complete 1.4s query plan
                 // plus handle setup. Passive reads share this worker too.
@@ -1780,7 +1822,10 @@ pub fn poll_changes(
                 );
                 let unavailable = super::discovery::unavailable(api);
                 for job in work_order(&due, library) {
-                    if !stamp.current() || Instant::now() >= deadline {
+                    if !stamp.current() {
+                        return Ok(false);
+                    }
+                    if Instant::now() >= deadline {
                         break;
                     }
                     // Never pause a receive-only channel, negotiated
@@ -1825,17 +1870,18 @@ pub fn poll_changes(
                         e.product == r.profile.ids()
                             && e.collection == (layout.usage_page, layout.usage)
                     });
-                    let result = if busy {
-                        None
+                    let outcome = if busy {
+                        BatchResult::unavailable()
                     } else {
-                        transaction::measured(&r.id, || read_one(api, r, deadline, true)).ok()
+                        let result =
+                            transaction::measured(&r.id, || read_one(api, r, deadline, true)).ok();
+                        BatchResult::new(
+                            result,
+                            crate::hid::traffic::denied(),
+                            Instant::now(),
+                            deadline,
+                        )
                     };
-                    let (result, denied) = batch_result(
-                        result,
-                        busy || crate::hid::traffic::denied(),
-                        Instant::now(),
-                        deadline,
-                    );
                     with_state(|s| {
                         // A changed rule owns its own next attempt. A delayed
                         // completion must not recreate its cleared deadline.
@@ -1843,21 +1889,21 @@ pub fn poll_changes(
                             s.sessions.remove(&r.id);
                             return Ok(());
                         }
-                        let (result, denied) = stamp
-                            .reconcile(super::discovery::ReadStamp::capture(), (result, denied));
-                        let result = r.profile.observed_row(
+                        let (result, denied) = outcome.resolve(
+                            &r.profile,
                             &r.id,
-                            result,
                             known_for_worker.contains(&r.id),
-                            denied,
+                            s.cache.contains_key(&r.id),
+                            stamp,
                         );
                         s.record_poll(r, started, result, denied);
                         Ok(())
                     })?;
                 }
-                Ok(())
+                Ok(stamp.current())
             },
-        );
+        )
+        .unwrap_or(false);
     }
     let mut rows: Vec<Device> = with_state(|s| {
         Ok(s.records
@@ -1878,6 +1924,7 @@ pub fn poll_changes(
     })
     .unwrap_or_default();
     rows.extend(catalog::visible(started, plan, &known));
+    finish_batch(&mut rows, complete);
     rows
 }
 
@@ -2148,9 +2195,17 @@ mod tests {
         state.record_poll(&r, at, Some(good.clone()), false);
         for finished in [end, end + Duration::from_secs(1)] {
             for result in [None, Some(good.clone())] {
-                let (value, deferred) = batch_result(result, false, finished, end);
+                let outcome = BatchResult::new(result, false, finished, end);
+                let (value, deferred) = outcome.resolve(
+                    &r.profile,
+                    &r.id,
+                    false,
+                    state.cache.contains_key(&r.id),
+                    crate::hid::discovery::ReadStamp::capture(),
+                );
                 state.record_poll(&r, at, value, deferred);
-                assert!(state.cache["batch"].1.poll_deferred);
+                let row = &state.cache["batch"].1;
+                assert!(row.poll_deferred && row.inventory_incomplete);
                 assert!(
                     state
                         .due_records(
@@ -2163,8 +2218,57 @@ mod tests {
                 );
             }
         }
-        assert_eq!(batch_result(Some(42), false, at, end), (Some(42), false));
-        assert_eq!(batch_result(None::<u8>, false, at, end), (None, false));
+        for result in [Some(good), None] {
+            let outcome = BatchResult::new(result.clone(), false, at, end);
+            assert_eq!(outcome.device, result);
+            assert!(!outcome.denied && !outcome.unavailable);
+        }
+    }
+
+    #[test]
+    fn failed_inventory_retires_only_fallback_frames_until_a_real_read() {
+        use crate::monitor::{Feed, Monitor};
+        let profile = sample();
+        let plan = QueryPlan::default();
+        let start = Instant::now();
+        let now = 1_760_000_000;
+        for id in ["personal-batch", "official-batch"] {
+            let key = format!("custom:{id}");
+            let previous = Device {
+                key: key.clone(),
+                percent: 74,
+                charging: true,
+                ..Default::default()
+            };
+            let entry = (start, previous.clone());
+            let mut m = Monitor::default();
+            m.receive(Feed::Custom, vec![previous], now);
+            for (step, complete) in [(1, true), (2, false), (3, true)] {
+                let at = start + Duration::from_secs(step * 3600);
+                let time = now + (step * 3600) as i64;
+                let success = Device {
+                    key: "custom:batch-peer".into(),
+                    percent: 62,
+                    ..Default::default()
+                };
+                let mut rows = [
+                    profile.cached_row(id, &entry, at, &plan),
+                    profile.cached_row("batch-peer", &(at, success.clone()), at, &plan),
+                ];
+                finish_batch(&mut rows, complete);
+                assert!(rows[0].poll_deferred);
+                assert_eq!(rows[0].inventory_incomplete, !complete);
+                assert_eq!(rows[1], success);
+                assert!(m.receive(Feed::Custom, rows.into(), time).is_empty());
+                let old = m.devices.iter().find(|d| d.key == key).unwrap();
+                assert!(old.connected && !old.live() && !old.charging);
+                assert_eq!(old.cached_at, Some(now));
+                assert_eq!(old.presentation().charging, step == 1);
+                assert_eq!(old.presentation().live(), step == 1);
+                assert_eq!(m.history.latest_sample_at(&key), Some(now));
+                assert_eq!(m.minimum(), Some(62));
+            }
+        }
     }
 
     #[test]

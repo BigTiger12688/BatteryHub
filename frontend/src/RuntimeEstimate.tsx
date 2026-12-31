@@ -1,6 +1,8 @@
 import { Clock3 } from "lucide-react"
+import { motion } from "motion/react"
 import { t, dateLocale } from "./i18n"
 import type { Device, Forecast } from "./model"
+import { usePlotEntry } from "./useMotion"
 
 // Round only at the display boundary. The number of digits reflects the
 // observation window, never a ticking stopwatch between device reports.
@@ -42,11 +44,26 @@ function nextCharge(f: Forecast) {
   return low === high ? low : low + "–" + high
 }
 
+// Always keep the destination visible. A milestone is neither a shutdown
+// deadline nor the user's usual recharge point.
+export function recentRuntime(f?: Forecast) {
+  const m = f?.recent?.estimate
+  if (!m || !f || f.charging || f.toFull != null || f.hours != null || f.reason !== "samples") return
+  const target = new Intl.NumberFormat(dateLocale(), { style: "percent" }).format(m.target / 100)
+  const rtl = ["ar", "fa", "he"].includes(dateLocale())
+  const label = t("预计降至 %s").replace("%s", rtl ? "\u2066" + target + "\u2069" : target)
+  const low = runtimeDuration(m.lowHours)
+  const high = runtimeDuration(m.highHours)
+  const value = low === high ? low : rtl ? "\u2067" + low + "–" + high + "\u2069" : low + "–" + high
+  return { label, value, text: label + " · " + value }
+}
+
 // Current-session ETA and the historical full-charge benchmark are
 // independent. Never substitute one for the other when a session restarts.
 export function runtimeMetrics(f: Forecast, component?: string) {
   const part = component ? " · " + component : ""
   const current = runtimeValue(f)
+  const recent = recentRuntime(f)
   const missing = f.reason === "externalPower" ? t("已接通电源") : f.reason === "unknownPower" ? t("电源状态未知")
     : f.guidance && f.guidance.state !== "cycles" ? pendingEstimate(f.guidance.state)
     : f.reason === "samples" && !f.charging && f.observedHours > 0 ? t("学习中") + " · " + t("样本不足")
@@ -62,6 +79,7 @@ export function runtimeMetrics(f: Forecast, component?: string) {
   const habit = f.learning && !f.learning.partOnly && f.toFull == null && !f.charging
     ? [[t("预计下次充电") + part, nextCharge(f) || t("样本不足")]] : []
   return [
+    ...(recent ? [[recent.label + part, recent.value]] : []),
     ...drain,
     ...habit,
     [(f.charging || f.toFull != null ? t("预计充满") : t("预计剩余") + endpoint) + part, current || missing],
@@ -70,19 +88,21 @@ export function runtimeMetrics(f: Forecast, component?: string) {
 }
 
 export function RuntimeEstimate({ d, part }: { d: Device; part?: string }) {
+  const entry = usePlotEntry()
   const f = d.forecast
-  if (!d.live || d.holding || !f || f.toFull === 0) return null
+  if (!d.live || d.holding || d.pendingReading || d.cachedAt != null || !f || f.toFull === 0) return null
   const value = runtimeValue(f)
   const next = nextCharge(f)
-  if (!value && !next) return null
-  const text = next ? t("约 %s 后充电").replace("%s", next)
+  const recent = recentRuntime(f)
+  if (!value && !next && !recent) return null
+  const text = recent ? recent.text : next ? t("约 %s 后充电").replace("%s", next)
     : f.endpoint > 0 && f.toFull == null ? "→ " + f.endpoint + "% · " + value
     : (f.toFull != null ? t("约 %s 充满") : t("约剩 %s")).replace("%s", value)
   return (
-    <span className="runtime-estimate" title={[part, text].filter(Boolean).join(" · ")}>
+    <motion.span {...entry} key={text} className="runtime-estimate" title={[part, text].filter(Boolean).join(" · ")}>
       <Clock3 size={13} aria-hidden />
       {part && <bdi>{part}</bdi>}
       <span>{text}</span>
-    </span>
+    </motion.span>
   )
 }

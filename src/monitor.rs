@@ -444,7 +444,7 @@ impl Settings {
         if !d.connected {
             pref.and_then(|p| p.show_offline_icons)
                 .unwrap_or(self.show_offline_icons)
-        } else if d.sleeping_for_display() {
+        } else if d.sleeping_for_display() && !d.holding() {
             pref.and_then(|p| p.show_sleeping_icons)
                 .unwrap_or(self.show_sleeping_icons)
         } else {
@@ -1276,6 +1276,47 @@ impl Feed {
 const SLEEP_HOLD_SEC: i64 = 60;
 
 impl Device {
+    // Keep one immutable frame across consecutive skips. The observation
+    // itself must still be retired for alerts, learning, history and exports.
+    fn retain_display(&mut self) {
+        if self.retained_display.is_none()
+            && self.live()
+            && self.current_battery_report()
+            && !self.holding()
+            && !self.receiver_only
+            && self.pending_until.is_none()
+        {
+            self.retained_display = Some(std::sync::Arc::new(self.clone()));
+        }
+    }
+
+    /// Display only. Consumers deciding whether to poll, notify or log
+    /// must always use the original device and its actual observation time.
+    pub fn presentation(&self) -> &Self {
+        if let Some(previous) = self.retained_display.as_deref()
+            && self.poll_deferred
+            && self.connected
+            && !self.asleep
+            && !self.radio_silent
+            && !self.no_response
+            && !self.inventory_incomplete
+            && !self.receiver_only
+            && !self.cached_property
+            && self.pending_until.is_none()
+            && self.cached_at.is_some_and(|at| at > 0)
+            && previous.key == self.key
+            && previous.percent == self.percent
+            && previous.level == self.level
+            && previous.live()
+            && previous.current_battery_report()
+            && same_route(previous, self)
+        {
+            previous
+        } else {
+            self
+        }
+    }
+
     /// We deliberately stopped polling an established link. A passive power
     /// event may still update its status, never the age of the retained level.
     pub fn idle_retained(&self) -> bool {
@@ -1291,6 +1332,7 @@ impl Device {
 }
 
 fn disconnect(mut d: Device) -> Device {
+    d.retained_display = None;
     d.idle_guarded = false;
     d.sleep_hold_until = None;
     d.pending_until = None;
@@ -1725,8 +1767,10 @@ impl Monitor {
                 match absence(d) {
                     Absence::Unconfirmed => continue,
                     Absence::Unavailable => {
-                        if !input.iter().any(|row| row.key == d.key) {
-                            input.push(Device::deferred(d.key.clone()));
+                        if let Some(row) = input.iter_mut().find(|row| row.key == d.key) {
+                            row.inventory_incomplete = true;
+                        } else {
+                            input.push(Device::unavailable(d.key.clone()));
                         }
                         continue;
                     }
@@ -1796,6 +1840,7 @@ impl Monitor {
         let known = Positions::new(&before);
         let mut replayed = HashSet::new();
         let mut deferred = HashSet::new();
+        let mut unavailable = HashSet::new();
         let mut simultaneous = HashSet::new();
         input.retain_mut(|d| {
             // A stale worker finishing after a rule handoff cannot become
@@ -1876,6 +1921,9 @@ impl Monitor {
                 }
                 if d.poll_deferred {
                     deferred.insert(d.key.clone());
+                    if d.inventory_incomplete || d.no_response || d.radio_silent || d.asleep {
+                        unavailable.insert(d.key.clone());
+                    }
                 }
                 // Bare scheduler placeholders and absent siblings of a partial
                 // event are not actual reads from the measurement cache.
@@ -1919,13 +1967,25 @@ impl Monitor {
                 && absent
             {
                 replayed.insert(old.key.clone());
+                if unavailable.contains(&old.key) {
+                    old.retained_display = None;
+                } else {
+                    old.retain_display();
+                }
                 old.idle_guarded = guarded;
                 if old.live() || old.current_battery_report() || old.fresh_charge_only() {
                     // This query supplied no gauge. Do not use the unobserved
                     // interval to estimate charge rate or invent an unplug.
                     self.history.interrupt_charge_rate(&old.key);
                     self.charge.interrupt(old);
-                    if let Some(last) = self.last.get(&old.key) {
+                    // A component-only frame (for example, the case while
+                    // both buds are absent) supersedes the previous summary.
+                    // A skip must not resurrect a different part's level.
+                    if !old.live() && old.current_battery_report() {
+                        old.percent = -1;
+                        old.level.clear();
+                        old.cached_at = None;
+                    } else if let Some(last) = self.last.get(&old.key) {
                         last.restore(old);
                     } else {
                         old.percent = -1;
@@ -1940,6 +2000,7 @@ impl Monitor {
         // another interface. It is only a fallback for an absent device.
         for d in &mut input {
             replayed.remove(&d.key);
+            d.retained_display = None;
             d.idle_guarded = false;
             if matches!(feed, Feed::Standard | Feed::Custom) {
                 crate::hid::traffic::cancel_rest(&d.key);
@@ -2434,6 +2495,7 @@ impl Monitor {
             if !held.contains(&d.key) || !d.live() || d.charging || d.low_signal {
                 continue;
             }
+            d.retain_display();
             self.history.interrupt_charge_rate(&d.key);
             self.charge.interrupt(d);
             if let Some(last) = self.last.get(&d.key) {
@@ -2599,7 +2661,7 @@ impl Monitor {
         self.devices
             .iter()
             .filter(|d| source.owns(d))
-            .map(|d| Device::deferred(d.key.clone()))
+            .map(|d| Device::unavailable(d.key.clone()))
             .collect()
     }
 
@@ -2733,6 +2795,7 @@ impl Monitor {
             None
         };
         self.visible()
+            .map(Device::presentation)
             .filter(|d| d.live() || d.holding())
             .filter(|d| self.settings.in_tray(d))
             .map(|d| {
@@ -2953,11 +3016,13 @@ impl Monitor {
             if let Some(parts) = report["batteries"].as_array_mut() {
                 for p in parts {
                     let name = p["part"].as_str().unwrap_or("");
+                    let average = self.history.average_drain(key, name, now);
                     p["forecast"] = if name.is_empty() && forecast.part.is_empty() {
                         serde_json::json!(forecast)
                     } else {
                         serde_json::json!(self.history.part_forecast(d, name, now))
                     };
+                    p["averageDrainRate"] = average.into();
                 }
             }
         }
@@ -3663,6 +3728,55 @@ mod tests {
         assert!(m.cache[0].0.is_empty());
     }
     #[test]
+    fn recent_radio_silence_expires_without_retiming_the_gauge_or_learning() {
+        for kind in ["keyboard", "mouse", "controller", "headset"] {
+            let mut m = Monitor::default();
+            m.settings.show_sleeping_icons = false;
+            m.settings.show_offline_icons = true;
+            let live = Device {
+                key: "receiver".into(),
+                kind: kind.into(),
+                percent: 20,
+                grace_sec: 150,
+                usb_id: Some((1, 2)),
+                ..Default::default()
+            };
+            let silent = Device {
+                connected: false,
+                radio_silent: true,
+                percent: -1,
+                ..live.clone()
+            };
+            let start = 1_760_000_000;
+            m.accept(vec![live.clone()], start);
+            for age in [10, 13, 73, 149, 150, 300] {
+                let now = start + age;
+                assert!(m.accept(vec![silent.clone()], now).is_empty());
+                let d = &m.devices[0];
+                let expected_sleep = (13..150).contains(&age);
+                assert_eq!(d.sleeping_for_display(), expected_sleep, "{kind} {now}");
+                assert_eq!(m.settings.icons_visible(d), !expected_sleep || d.holding());
+                assert!(!d.live() && !d.current_battery_report() && !d.reported_sleep());
+                assert_eq!((d.percent, d.cached_at), (20, Some(start)));
+                assert_eq!(m.history.last_sample(&d.key).unwrap().time, start);
+                let row = &m.status()["devices"][0];
+                assert_eq!(row["asleep"], expected_sleep);
+                assert_eq!(row["readingAgeSeconds"], age);
+            }
+            m.accept(
+                vec![Device {
+                    percent: 19,
+                    ..live
+                }],
+                start + 301,
+            );
+            let d = &m.devices[0];
+            assert!(d.live() && !d.sleeping_for_display() && m.settings.icons_visible(d));
+            assert_eq!((d.percent, m.last[&d.key].time), (19, Some(start + 301)));
+        }
+    }
+
+    #[test]
     fn radio_confirmation_distinguishes_a_link_reply_from_a_missing_reply() {
         let mut m = Monitor::default();
         let d = Device {
@@ -3686,8 +3800,10 @@ mod tests {
             assert_eq!(row["readingState"], "lastKnown");
             assert_eq!(row["readingReason"], "radioSilent");
             assert_eq!(row["lastReadingAt"], 100);
-            assert_eq!(row["asleep"], false);
+            assert_eq!(row["asleep"], now >= 112);
+            assert_eq!(row["holding"], now < 170);
             let device = &m.devices[0];
+            assert!(!device.reported_sleep());
             assert!(device.radio_silent && !device.no_response && !device.live());
             assert_eq!(device.external_reading()["readingReason"], "radioSilent");
         }
@@ -3911,6 +4027,8 @@ mod tests {
         let d = m.devices.iter().find(|d| d.key == live.key).unwrap();
         assert!(d.idle_retained() && !d.live());
         assert_eq!((d.percent, d.cached_at), (71, Some(now)));
+        assert_eq!(d.presentation().percent, 71);
+        assert!(d.presentation().live() && !d.live());
         assert_eq!(m.history.summary(d, now + 60, 1).count, 1);
         assert!(
             m.devices

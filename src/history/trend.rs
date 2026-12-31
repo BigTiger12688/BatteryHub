@@ -261,12 +261,38 @@ impl Trend {
         }
         Some((DAY as f64 / (sum / weight), resolution / weight))
     }
-    fn shift(&mut self) {
+    fn reset_pace(&mut self, changed: bool) {
         self.steps.clear();
         self.tick = Test::default();
         self.checks = Default::default();
-        self.changed = true;
+        self.changed = changed;
         self.anchor = None;
+    }
+    // Percentage steps on either side of a gauge change are not comparable.
+    // Pause alone leaves the old validation lock and pace in place. Keep
+    // historical daily counters, but train and validate the new scale afresh.
+    pub(super) fn new_source(&mut self) {
+        self.pause(false);
+        self.reset_pace(false);
+        self.unplugged = None;
+        self.jump = None;
+    }
+
+    pub(super) fn isolate_legacy_source(&mut self, at: i64) {
+        if self.is_ordinal() || !self.steps.iter().any(|&(time, ..)| time < at) {
+            return;
+        }
+        // Older files kept intervals from the previous source. Do not
+        // discard independent, newer observations or bridge the boundary.
+        self.steps.retain(|&(time, ..)| time >= at);
+        self.checks = Default::default();
+        self.tick = Test::default();
+        self.changed = false;
+        if self.last.is_none_or(|(time, _)| time < at) {
+            self.new_source();
+        } else if self.anchor.is_some_and(|t| t < at) {
+            self.anchor = None;
+        }
     }
     // A sustained upward discontinuity without a reported charge can
     // indicate a battery swap. A single rebound never discards the model.
@@ -389,7 +415,11 @@ impl Trend {
                     );
                     let ratio = span as f64 / f64::from(drop) / baseline;
                     if !(0.45..=2.2).contains(&ratio) {
-                        self.shift();
+                        // A noisy sequence with no reliable baseline cannot
+                        // establish a *change* in consumption. Discard the
+                        // invalid run without inventing a prior prediction.
+                        let had_baseline = self.rate(now).is_some();
+                        self.reset_pace(had_baseline);
                     }
                 }
                 self.steps.push_back((now, drop, span));

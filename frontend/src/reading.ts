@@ -38,11 +38,26 @@ export function formatReading({ level, percent, charging, full, reportedFull, ba
 }
 
 export function waitingForSignal(d: Device): boolean {
-  return !d.live && d.readingReason === "radioSilent"
+  // The receiver's raw reason survives the short confirmation window
+  // and a subsequent sleep classification. Neither is a first connection.
+  return !d.live && !d.asleep && !d.holding && d.readingReason === "radioSilent"
 }
 
-export function iconReading(d: Device): string {
-  if (waitingForSignal(d) && !d.holding) return t("等待设备连接")
+// Rendering only. Do not replace the snapshot used by diagnostics, history
+// or notifications. A cached percentage alone cannot authorize this view.
+export function presentation(d: Device): Device {
+  const frame = d.retainedDisplay
+  if (!frame || d.live || d.asleep || !d.connected || d.holding ||
+      d.readingState !== "lastKnown" || d.readingReason !== "deferred" ||
+      d.cachedAt == null || d.cachedAt <= 0 || d.percent < 0 || d.percent > 100 ||
+      frame.percent !== d.percent || frame.level !== d.level) return d
+  return { ...d, ...frame, retainedDisplay: undefined, live: true,
+    lastReadingAt: d.lastReadingAt ?? d.cachedAt, cachedAt: undefined }
+}
+
+export function iconReading(device: Device): string {
+  const d = presentation(device)
+  if (waitingForSignal(d)) return t("等待设备连接")
   if (!d.connected) return t("未连接")
   if (!d.live && !d.holding && !d.asleep && d.readingReason === "deferred") {
     return d.cachedAt != null && d.percent >= 0 && d.percent <= 100

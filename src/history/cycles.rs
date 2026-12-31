@@ -392,6 +392,15 @@ impl Cycles {
         }
     }
 
+    // Even one observed disconnect followed by recharge is a reason not
+    // to promise a lower milestone. It cannot establish a shutdown ETA.
+    pub(super) fn above_recent_endpoints(&self, target: i32, now: i64) -> bool {
+        self.recent
+            .iter()
+            .filter(|c| c.usable(now))
+            .all(|c| target > i32::from(c.end))
+    }
+
     fn baseline(&self, now: i64) -> Option<(f64, f64, u8)> {
         let n = self.required(now)?;
         let sample = &self.recent[3 - n..];

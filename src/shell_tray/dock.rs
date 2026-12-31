@@ -115,6 +115,7 @@ impl Badge {
     }
 
     fn build(d: &Device, s: &Settings, game_label: Option<&str>) -> Self {
+        let d = d.presentation();
         let device = s.devices.get(&d.key);
         let pref = device.filter(|_| game_label.is_none());
         let composition = if game_label.is_some() {
@@ -1913,14 +1914,7 @@ mod tests {
             assert_eq!(badge.mark, None);
             assert!(!badge.current);
             assert_eq!(badge.underline, None);
-            assert_eq!(
-                badge.signal,
-                if radio_silent {
-                    icons::Signal::Held
-                } else {
-                    icons::Signal::Sleeping
-                }
-            );
+            assert_eq!(badge.signal, icons::Signal::Sleeping);
             assert_eq!(reading(quiet, &m.settings), "—");
             assert_eq!(Badge::build(quiet, &m.settings, Some("value")).value, "—");
             assert_eq!(m.minimum(), None);
@@ -1947,6 +1941,36 @@ mod tests {
             assert!(awake.current);
             assert_eq!(awake.underline, Some(27));
         }
+    }
+
+    #[test]
+    fn skipped_query_preserves_taskbar_and_game_badges_without_reviving_the_sample() {
+        let mut m = batteryhub::monitor::Monitor::default();
+        m.settings.dock_default_style = Some("inline".into());
+        m.settings.game_overlay.style = "ring".into();
+        let mut live = mouse(20);
+        live.input_id = Some((10, 20));
+        let deferred = Device {
+            cached_at: Some(100),
+            poll_deferred: true,
+            idle_guarded: true,
+            retained_display: Some(std::sync::Arc::new(live.clone())),
+            ..live.clone()
+        };
+        let palette = GamePalette::resolve(&m.settings);
+        let badge = Badge::from_monitor(&live, &m);
+        assert_eq!(badge.underline, Some(20));
+        assert_eq!(Badge::from_monitor(&deferred, &m), badge);
+        let game = Badge::game(&live, &m, palette);
+        assert_eq!(game.gauge, game::Gauge::Ring(20));
+        assert_eq!(Badge::game(&deferred, &m, palette), game);
+        m.settings.edit(&live.key).dock_layout = Some(example_layout(96, 32, "reading"));
+        assert_eq!(
+            Badge::from_monitor(&deferred, &m),
+            Badge::from_monitor(&live, &m)
+        );
+        assert!(!deferred.live() && !deferred.current_battery_report());
+        assert_eq!(deferred.cached_at, Some(100));
     }
 
     #[test]

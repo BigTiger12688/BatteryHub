@@ -117,7 +117,10 @@ impl Shared {
 
 pub(super) fn badges(m: &Monitor) -> Vec<Badge> {
     let palette = crate::shell_tray::dock::GamePalette::resolve(&m.settings);
+    // Keep HUD tiles stable across skipped polls. Edge warnings below use
+    // only actual reports from the monitor.
     m.visible()
+        .map(batteryhub::Device::presentation)
         .filter(|d| d.live() && m.settings.game_overlay.includes(&d.key))
         .map(|d| Badge::game(d, m, palette))
         .collect()
@@ -1312,6 +1315,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn skipped_query_preserves_hud_tiles_without_triggering_an_edge_warning() {
+        use batteryhub::Device;
+        let mut m = Monitor::default();
+        m.devices = vec![
+            Device {
+                key: "keyboard".into(),
+                kind: "keyboard".into(),
+                percent: 3,
+                ..Default::default()
+            },
+            Device {
+                key: "mouse".into(),
+                kind: "mouse".into(),
+                percent: 72,
+                ..Default::default()
+            },
+        ];
+        let before = badges(&m);
+        assert_eq!(before.len(), 2);
+        assert_eq!(warnings(&m).count(), 1);
+        let d = &mut m.devices[0];
+        d.retained_display = Some(std::sync::Arc::new(d.clone()));
+        d.poll_deferred = true;
+        d.cached_at = Some(100);
+        assert_eq!(badges(&m), before);
+        assert_eq!(warnings(&m).count(), 0);
+        m.settings.game_overlay.devices = Some(vec!["keyboard".into()]);
+        assert_eq!(badges(&m), before[..1]);
+        m.devices[0].connected = false;
+        assert!(badges(&m).is_empty());
     }
 
     #[test]

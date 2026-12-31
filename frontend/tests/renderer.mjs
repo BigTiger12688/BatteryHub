@@ -285,7 +285,7 @@ function installMock() {
         if (args.name==="requestDevices") return []
         if (args.name==="analysis") {
           window.analysis++
-          return {batteries:[]}
+          return window.analysisReport ?? {batteries:[]}
         }
         if (args.name==="usbpcapStatus") return "ready"
         if (args.name==="deviceTargets") return [{key:"fake",title:"Test capture"}]
@@ -3982,6 +3982,19 @@ async function checkAlertMotion() {
   }
 }
 
+// A skipped query retains the prior gauge for display only. The raw sample
+// still has its original clock and reports lastKnown to non-display readers.
+const retainedGauge = {percent:74,level:"",charging:false,full:false,hardwareLow:false}
+const currentGauge = {
+  ...retainedGauge, connected:true, live:true, asleep:false, holding:false, pendingReading:false,
+  readingReason:"reported", readingState:"current", lastReadingAt:1700000000, readingAgeSeconds:0,
+  cachedAt:undefined, retainedDisplay:undefined,
+}
+const skippedGauge = {
+  ...currentGauge, live:false, readingReason:"deferred", readingState:"lastKnown",
+  cachedAt:currentGauge.lastReadingAt, readingAgeSeconds:480, retainedDisplay:retainedGauge,
+}
+
 async function checkControlMotion() {
   const {page, errors} = await rendererPage(outDir, {viewport:{width:1120,height:758}, reducedMotion:"no-preference"})
   await page.goto("http://127.0.0.1/index.html")
@@ -4107,12 +4120,33 @@ async function checkControlMotion() {
   await page.locator("html[data-motion=reduced][data-gaming]").waitFor()
   await click(nav("设置"),false)
   await theme.waitFor()
+  await page.evaluate(d=>window.setDeviceState(1,d),currentGauge)
   await set({game_mode:"off"})
   await page.locator("html[data-motion=full]:not([data-gaming])").waitFor()
   await click(nav("设备总览"))
   await page.locator('.shell[data-page="overview"] .tile-inner').first().waitFor()
   assert.equal(await nav("设备总览").getAttribute("aria-current"),"page")
-  await page.evaluate(()=>window.setDeviceState(1,{percent:24,charging:true}))
+  await device.locator('.runtime-reading strong[aria-label="74%"]').waitFor()
+  const normal = await device.locator(".state").innerText()
+  // A change to the title confirms the deferred snapshot has rendered even
+  // though the state, gauge and reading should all have stayed the same.
+  await page.evaluate(d=>{
+    window.animatedControls.clear()
+    window.setDeviceState(1,{...d,title:"Skipped 1"})
+  },skippedGauge)
+  await device.getByText("Skipped 1",{exact:true}).waitFor()
+  assert.equal(await device.locator(".state").innerText(),normal)
+  assert.doesNotMatch(await device.innerText(),/上次电量|休眠|分钟前/)
+  assert.equal(await device.locator(".runtime-reading strong").textContent(),"74%")
+  assert.equal(await device.locator(".charge-track > span").evaluate(el=>el.style.width),"74%")
+  assert.equal(await device.locator(".charge-delta").textContent(),"")
+  const restarted = await page.evaluate(async ()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+    return [...window.animatedControls].filter(name=>
+      name==="state" || name==="device-symbol" || name.startsWith("charge-"))
+  })
+  assert.deepEqual(restarted,[])
+  await page.evaluate(d=>window.setDeviceState(1,{...d,title:"Test 1",percent:24,charging:true}),currentGauge)
   await page.waitForFunction(()=>document.querySelector("[data-device-key=k1] .charge-delta")?.textContent)
   await page.waitForFunction(()=>["charge-point","charge-aura","charge-sweep","charge-flow"].every(name=>window.animatedControls.has(name)))
   await page.evaluate(()=>window.hide(true))
@@ -4202,15 +4236,41 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.match(await pending.innerText(), /上次电量/)
     assert.match(await pending.innerText(), /设备未响应.*8\s*分钟前/)
     assert.equal(await pending.locator(".gauge").count(),0)
-    await page.evaluate(()=>window.setDeviceState(0,{readingReason:"deferred",pendingReading:false}))
+    await page.evaluate(d=>window.setDeviceState(0,d),currentGauge)
+    const ring = pending.locator('.gauge[aria-label="74%"] .gauge-fill')
+    await ring.waitFor()
+    const label = await pending.locator(".runtime-line").innerText()
+    await page.evaluate(d=>window.setDeviceState(0,{...d,title:"Skipped 0"}),skippedGauge)
+    await pending.getByText("Skipped 0",{exact:true}).waitFor()
+    assert.equal(await pending.locator(".runtime-line").innerText(),label)
+    assert.equal(await ring.getAttribute("stroke-dasharray"),"74 100")
+    assert.doesNotMatch(await pending.innerText(),/上次电量|休眠|分钟前/)
+    await page.evaluate(()=>window.setDeviceState(0,{
+      retainedDisplay:undefined,title:"Test 0",percent:83,charging:true,hardwareLow:true,lastReadingAt:undefined,
+    }))
     await pending.getByText(/已连接.*8\s*分钟前/).waitFor()
     assert.match(await pending.innerText(), /上次电量/)
     assert.doesNotMatch(await pending.innerText(), /推迟查询|休眠|充电中/)
     assert.equal(await pending.locator(".gauge").count(),0)
     await page.evaluate(()=>window.setDeviceState(0,{asleep:true}))
     await pending.getByText(/休眠/).waitFor()
-    await page.evaluate(()=>window.setDeviceState(0,{asleep:false}))
-    await page.evaluate(()=>window.setDeviceState(0,{readingReason:"radioSilent",connected:false,pendingReading:false}))
+    // A responsive receiver can report radio silence while the monitor
+    // still has a dated gauge. Only a confirmed sleep gets the moon.
+    await page.evaluate(()=>window.setDeviceState(0,{
+      readingReason:"radioSilent",connected:true,asleep:false,holding:true,
+      charging:false,hardwareLow:false,pendingReading:false,percent:20,
+    }))
+    await pending.getByText(/休眠/).waitFor({state:"hidden"})
+    assert.doesNotMatch(await pending.innerText(), /等待设备连接/)
+    await page.evaluate(()=>window.setDeviceState(0,{asleep:true}))
+    await pending.getByText(/休眠/).waitFor()
+    assert.doesNotMatch(await pending.innerText(), /等待设备连接/)
+    await page.evaluate(()=>window.setDeviceState(0,{holding:false}))
+    await pending.getByText("上次电量",{exact:true}).waitFor()
+    await pending.getByText(/休眠.*8\s*分钟前/).waitFor()
+    assert.match(await pending.innerText(), /20%/)
+    assert.doesNotMatch(await pending.innerText(), /等待设备连接/)
+    await page.evaluate(()=>window.setDeviceState(0,{connected:false,asleep:false}))
     await pending.getByText(/等待设备连接/).waitFor()
     assert.match(await pending.innerText(), /等待设备连接.*8\s*分钟前/)
     assert.doesNotMatch(await pending.innerText(), /设备未响应|休眠/)
@@ -4330,6 +4390,23 @@ async function measure(folder, alert, check, previewScale=0) {
         cyclesRequired:null,charge:{points:2,minPoints:3,minutes:8,minMinutes:10,rise:2,minRise:3}},
     }}))
     await progress.getByText(/充电读数 2 \/ 3/).waitFor()
+    // A changed gauge scale starts a new segment, not an indefinitely
+    // changing workload. Multiple identical reports are still one day.
+    await page.evaluate(()=>window.setDeviceState(2,{forecast:{
+      reason:"samples",charging:false,cycles:0,guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+      recent:{days:1,minDays:5,drop:0,minDrop:4,estimate:null},
+    }}))
+    await progress.getByText(/有记录的天数 1 \/ 5/).waitFor()
+    assert.doesNotMatch(await progress.innerText(),/重新评估中|预计降至/)
+    await page.evaluate(()=>window.setDeviceState(2,{forecast:{
+      reason:"samples",charging:false,cycles:0,guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+      recent:{days:7,minDays:5,drop:6,minDrop:4,estimate:{target:70,lowHours:68,highHours:149}},
+    }}))
+    const milestone = focused.locator('[data-kind="runtime"]')
+    await milestone.getByText("预计降至 70%").waitFor()
+    assert.match(await milestone.innerText(), /3天–6天/)
+    assert.doesNotMatch(await milestone.innerText(), /预计剩余|样本不足/)
+    assert(await milestone.locator(".studio-detail-value").evaluate(el=>el.scrollWidth<=el.clientWidth))
     await page.evaluate(() => {
       delete window.preferences.theme_dark
       window.setDeviceState(2,{forecast:undefined})
@@ -4356,6 +4433,17 @@ async function measure(folder, alert, check, previewScale=0) {
     // centre. A live zero still needs a real zero mark, not a stale clock.
     const dial=focused.locator('[data-meter="ring"]')
     const digit=focused.locator('[data-kind="reading"] > span')
+    await page.evaluate(d=>window.setDeviceState(2,d),currentGauge)
+    await focused.locator('[data-kind="reading"] > span[title="74%"]').waitFor()
+    await page.evaluate(d=>window.setDeviceState(2,{...d,title:"Skipped 2"}),skippedGauge)
+    await page.locator('.studio-popup[aria-label="Skipped 2"]').waitFor()
+    assert.equal(await digit.innerText(),"74%")
+    assert.equal(await dial.locator(".lucide-history").count(),0)
+    assert.doesNotMatch(await focused.innerText(),/上次电量|休眠|分钟前/)
+    await page.evaluate(()=>window.setDeviceState(2,{
+      retainedDisplay:undefined,title:"Test 2",readingState:undefined,readingReason:undefined,
+      lastReadingAt:undefined,readingAgeSeconds:undefined,
+    }))
     for (const n of [8,84,100]) {
       await page.evaluate(n=>window.setDeviceState(2,{live:false,connected:false,cachedAt:1700000000,percent:n}),n)
       await focused.getByLabel("上次电量 "+n+"%",{exact:true}).waitFor()
@@ -4541,6 +4629,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.getByRole("heading",{name:"Loaded detail"}).waitFor()
       await page.evaluate(()=>window.setDeviceState(1,{forecast:{
         reason:"samples", cycles:0, guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+        recent:{days:3,minDays:5,drop:2,minDrop:4,estimate:null},
         learning:{charges:2,requiredCharges:4,tests:1,requiredTests:2,chargeDrop:42,requiredDrop:90},
         trend:{dischargeDays:5,minDays:4,intervals:11,minIntervals:10,span:21,minSpan:10,
           tick:[12,1],minChecks:3,eligibleChecks:1},
@@ -4548,6 +4637,8 @@ async function measure(folder, alert, check, previewScale=0) {
       const why = page.locator(".device-dialog .runtime-guidance")
       await why.getByRole("button").click()
       await why.getByText(/无需刻意耗尽电量/).waitFor()
+      assert.match(await why.locator("[data-recent-guidance]").innerText(),/3 \/ 5/)
+      assert.match(await why.locator("[data-recent-guidance]").innerText(),/2 \/ 4/)
       assert.match(await why.innerText(),/2 \/ 4/)
       assert.match(await why.innerText(),/1 \/ 2/)
       assert.match(await why.innerText(),/42 \/ 90/)
@@ -4655,6 +4746,15 @@ async function measure(folder, alert, check, previewScale=0) {
           await page.evaluate(()=>{ delete window.historySummary })
         }
       }
+      await page.evaluate(() => {
+        const held = {time:1700000000, raw:75, candidate:75, display:74, mv:3917,
+          calibrated:false, charging:false, reason:"confirmRise", phase:"idle"}
+        window.analysisReport = {batteries:[{
+          part:"", scale:"Percent", samples:7345, held:8, averageDrainRate:0.041, drainSeconds:null,
+          recent:[held, {...held,time:1700000060,raw:76,candidate:76,display:75,reason:"reacquired"}],
+          nonCharging:{rawRises:15,candidateRises:15,displayedRises:1},
+        }]}
+      })
       await page.locator('[data-device-key="k0"]').click({button:"right"})
       await page.getByRole("menuitem",{name:"电量分析"}).click()
       await page.waitForFunction(()=>window.analysis===1)
@@ -4663,6 +4763,16 @@ async function measure(folder, alert, check, previewScale=0) {
       assert.equal(await page.evaluate(()=>window.analysis),1)
       await page.evaluate(()=>window.hide(false))
       await page.waitForFunction(()=>window.analysis===2)
+      await page.locator(".an-pace").getByText("近期平均放电速度",{exact:true}).waitFor()
+      assert.match(await page.locator(".an-pace").innerText(), /0\.041/)
+      assert.doesNotMatch(await page.locator(".an-reason").innerText(), /暂时保留上次读数/)
+      await page.getByRole("tab",{name:"采样记录"}).click()
+      const rise = page.locator("button.an-sample").filter({hasText:"读数回升，确认前保留原值"})
+      await rise.waitFor()
+      assert.match(await rise.innerText(),/75%[\s\S]*未使用[\s\S]*74%/)
+      await rise.click()
+      await page.locator(".an-reason").getByText("读数回升，确认前保留原值",{exact:true}).waitFor()
+      await page.evaluate(()=>{delete window.analysisReport})
       await page.evaluate(()=>{ window.fakeCapture=true; window.fire("route","capture"); window.fire("changed") })
       const draft=page.locator(".usb-sender textarea")
       await draft.fill("01 00 03")

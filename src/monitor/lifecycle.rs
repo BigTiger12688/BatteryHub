@@ -1601,6 +1601,9 @@ fn idle_guarded_replays_keep_a_dated_level_without_polling_or_learning() {
             let d = &m.devices[0];
             assert!(d.idle_retained() && !d.live() && !d.current_battery_report());
             assert_eq!((d.percent, d.cached_at), (65, Some(START)));
+            assert!(d.presentation().live());
+            assert_eq!(d.presentation().percent, 65);
+            assert!(d.presentation().retained_display.is_none());
             assert_eq!(m.reading_revision(), revision + 1);
             assert_eq!(m.minimum(), None);
             assert!(!m.needs_confirmation(feed));
@@ -1613,6 +1616,7 @@ fn idle_guarded_replays_keep_a_dated_level_without_polling_or_learning() {
             assert_eq!(public["lastReadingAt"], START);
             assert_eq!(public["readingAgeSeconds"], dt);
             assert!(public.get("idleGuarded").is_none());
+            assert!(public.get("retainedDisplay").is_none());
         }
         assert!(m.cache[feed as usize].0.is_empty());
         if feed == Feed::Custom {
@@ -1624,9 +1628,55 @@ fn idle_guarded_replays_keep_a_dated_level_without_polling_or_learning() {
             let next = row(key, 1, START + 7202, 64);
             assert!(m.receive_power(vec![next], START + 7202).is_empty());
             assert!(!m.devices[0].idle_guarded && m.devices[0].live());
+            assert!(m.devices[0].retained_display.is_none());
             assert_eq!(m.last[key].time, Some(START + 7202));
             assert_eq!(m.minimum(), Some(64));
         }
+    }
+}
+
+#[test]
+fn only_an_intentional_skip_can_preserve_an_existing_frame() {
+    for key in [KEYS[0], KEYS[2]] {
+        let feed = Feed::of(key);
+        let mut m = Monitor::default();
+        let mut d = row(key, 1, START, 74);
+        d.detail = "last real observation".into();
+        m.receive(feed, vec![d], START);
+        let before = m.devices[0].clone();
+        m.receive(feed, vec![Device::deferred(key.into())], START + 5);
+        let skipped = &m.devices[0];
+        assert_eq!(skipped.presentation(), &before);
+        assert!(!skipped.live() && skipped.detail.is_empty());
+        assert_eq!(skipped.cached_at, Some(START));
+        let reject = |change: fn(&mut Device)| {
+            let mut current = skipped.clone();
+            change(&mut current);
+            assert!(std::ptr::eq(&current, current.presentation()));
+        };
+        reject(|d| d.asleep = true);
+        reject(|d| d.radio_silent = true);
+        reject(|d| d.connected = false);
+        reject(|d| d.no_response = true);
+        reject(|d| d.input_id = Some((1, 1)));
+        reject(|d| d.cached_at = None);
+        reject(|d| d.percent = 60);
+        reject(|d| d.retained_display = None);
+        if feed == Feed::Standard {
+            let mut batch = vec![Device::deferred(key.into())];
+            m.devices[0].usb_id = Some((1, 1));
+            m.include_detached(&mut batch, |_| crate::hid::Absence::Unavailable);
+            assert!(batch[0].inventory_incomplete);
+            m.devices[0].usb_id = None;
+        }
+        m.receive(feed, vec![Device::unavailable(key.into())], START + 6);
+        m.receive(feed, vec![Device::deferred(key.into())], START + 7);
+        let d = &m.devices[0];
+        assert!(d.retained_display.is_none() && !d.presentation().live());
+        assert_eq!(d.cached_at, Some(START));
+        m.receive(feed, vec![row(key, 1, START + 8, 73)], START + 8);
+        assert_eq!(m.devices[0].presentation().percent, 73);
+        assert!(m.devices[0].live() && m.devices[0].retained_display.is_none());
     }
 }
 

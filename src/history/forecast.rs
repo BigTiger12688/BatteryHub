@@ -3,7 +3,9 @@ use super::*;
 use crate::Component;
 
 mod guidance;
+mod recent;
 pub use guidance::Guidance;
+pub use recent::Recent;
 #[cfg(test)]
 mod long_tests;
 #[cfg(test)]
@@ -15,6 +17,8 @@ pub struct Forecast {
     pub part: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<Guidance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recent: Option<Recent>,
     pub runtime_checks: cycles::Validation,
     pub trend: Option<trend::Report>,
     pub learning: Option<habits::Learning>,
@@ -362,12 +366,12 @@ impl History {
         for c in parts {
             aggregate = true;
             if let Some(s) = self.series.get_mut(&part_id(&d.key, &c.name)) {
-                s.break_measurement();
+                s.change_source();
                 changed = true;
             }
         }
         if aggregate && let Some(s) = self.series.get_mut(&d.key) {
-            s.break_measurement();
+            s.change_source();
             changed = true;
         }
         // Mark the conflict before feeding this frame. Preserve chart readings,
@@ -386,7 +390,7 @@ impl History {
             let s = self.series.entry(id).or_default();
             let unresolved = disputed || (charging && s.unresolved_curve);
             if s.unresolved_curve != unresolved {
-                s.break_measurement();
+                s.change_source();
                 s.model_start = now;
                 // Do not reconstruct the disputed segment from the chart later.
                 s.trend.get_or_insert_default();
@@ -465,15 +469,21 @@ impl History {
         f.charging = charging;
         let allow =
             series.is_some_and(|s| !s.interrupted && !s.unresolved_curve) && !charging && !full;
+        // A status update or another cell's packet cannot refresh this
+        // gauge's prediction. Keep the historical diagnostics available.
+        let fresh = !d.status_only()
+            && !d.poll_deferred
+            && !d.inventory_incomplete
+            && !d.reception.as_ref().is_some_and(|r| r.repeated(part));
         f.trend = series
             .and_then(|s| s.trend.as_ref())
-            .map(|t| t.report(now, pct, allow));
+            .map(|t| t.report(now, pct, allow && fresh));
         let verified = f.trend.as_ref().is_some_and(|t| t.projection.is_some());
         let drift = f.trend.as_ref().is_some_and(|t| t.stage == "changed");
         if let Some(s) = series
             && let Some(h) = &s.habits
         {
-            f.learning = Some(h.stats(now, pct, allow && !drift, verified));
+            f.learning = Some(h.stats(now, pct, allow && fresh && !drift, verified));
             f.updated = s.last_observed.map(|p| p.time);
         }
         if full {
@@ -483,11 +493,32 @@ impl History {
         }
         if let Some(s) = series {
             s.estimate(&mut f, now, pct, charging);
-            if drift && allow {
+            if !fresh {
+                // An independent part may still have a valid forecast, but
+                // a replay must not keep this part's deadline alive.
+                f.hours = None;
+                f.low_hours = None;
+                f.high_hours = None;
+                f.to_full = None;
+                f.confidence = 0;
+                f.reason = "gap";
+            } else if drift && allow {
                 f.reason = "changed";
             }
             s.cycles.qualify(&mut f, pct, now);
             s.cycles.review(&mut f, now);
+            // Short-range battery milestones have their own endpoint. Never
+            // feed them back to the lifetime or recharge validators.
+            if allow
+                && f.hours.is_none()
+                && f.full_hours.is_none()
+                && f.reason == "samples"
+                && !f.runtime_checks.withheld
+                && fresh
+                && !f.learning.as_ref().is_some_and(|l| l.next.is_some())
+            {
+                f.recent = recent::measure(s, pct, now);
+            }
             // Keep retrospective diagnostics but withhold all extrapolations.
             if s.unresolved_curve {
                 f.rate = None;
@@ -573,6 +604,7 @@ impl History {
             // A voluntary charge of one component is not a device-wide event.
             // Keep historical stats but only invite training per component.
             if multiple {
+                value.recent = None;
                 value.trend = None;
                 if let Some(l) = &mut value.learning {
                     l.next = None;
@@ -794,6 +826,14 @@ impl Series {
         self.estimate(&mut f, now, pct, false);
         self.cycles.qualify(&mut f, pct, now);
         self.cycles.freeze(slot, &f, now);
+    }
+
+    fn change_source(&mut self) {
+        self.break_measurement();
+        if let Some(t) = &mut self.trend {
+            t.new_source();
+        }
+        self.learned = Default::default();
     }
 
     pub(super) fn break_measurement(&mut self) {

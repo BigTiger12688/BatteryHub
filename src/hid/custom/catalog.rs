@@ -636,8 +636,8 @@ impl Catalog {
                     let seen = known_ids.contains(&r.id) || self.cache.contains_key(&r.id);
                     self.forget_runtime(&r.id);
                     if seen {
-                        self.cache
-                            .insert(r.id.clone(), (started, r.profile.deferred_row(&r.id, true)));
+                        let row = Device::unavailable(format!("custom:{}", r.id));
+                        self.cache.insert(r.id.clone(), (started, row));
                     }
                 }
                 continue;
@@ -1209,7 +1209,7 @@ pub(super) fn poll_one(
     } else {
         super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
     };
-    let (result, denied) = batch_result(
+    let outcome = BatchResult::new(
         result,
         crate::hid::traffic::denied(),
         Instant::now(),
@@ -1217,17 +1217,20 @@ pub(super) fn poll_one(
     );
     // Preferences alone do not prove that this rule ever matched.
     let seen = !standard && known_ids.contains(&rule.id);
-    let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
+    let preference =
+        outcome.denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
     let _ = locked(|lib| {
         if revision != native::revision() {
             lib.sessions.remove(&rule.id);
             return Ok(());
         }
-        let (result, denied) = stamp.reconcile(
-            crate::hid::discovery::ReadStamp::capture(),
-            (result, denied),
+        let (result, denied) = outcome.resolve(
+            &rule.profile,
+            &rule.id,
+            seen,
+            lib.cache.contains_key(&rule.id),
+            stamp,
         );
-        let result = rule.profile.observed_row(&rule.id, result, seen, denied);
         lib.record_poll(rule, started, result, denied, preference);
         Ok(())
     });
@@ -1594,13 +1597,21 @@ mod tests {
         lib.record_poll(&rule, at, Some(restored), false, false);
         assert!(row(&lib, at).live());
         let next = at + Duration::from_secs(60);
-        let (late, deferred) = batch_result(Some(row(&lib, at)), false, next, next);
+        let outcome = BatchResult::new(Some(row(&lib, at)), false, next, next);
+        let (late, deferred) = outcome.resolve(
+            &rule.profile,
+            &rule.id,
+            true,
+            false,
+            crate::hid::discovery::ReadStamp::capture(),
+        );
         lib.record_poll(&rule, next, late, deferred, false);
         assert!(lib.cache[&rule.id].1.poll_deferred);
         assert_eq!(lib.attempted[&rule.id], next);
         for time in [next, next + Duration::from_secs(180)] {
             let marker = row(&lib, time);
             assert!(marker.replayed && marker.name.is_empty() && !marker.live());
+            assert!(marker.inventory_incomplete);
         }
         lib.record_poll(&rule, next, None, false, true);
         assert!(lib.cache.is_empty());

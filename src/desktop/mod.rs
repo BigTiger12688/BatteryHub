@@ -803,7 +803,8 @@ fn snapshot_data(
                 row["historyAt"] = at.into();
             }
             let in_details = !hover && detail_key.as_deref() == Some(d.key.as_str());
-            if (need_forecasts || (in_details && m.settings.record)) && d.live() {
+            let show_forecast = need_forecasts || (in_details && m.settings.record);
+            if show_forecast && d.live() {
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
@@ -816,6 +817,28 @@ fn snapshot_data(
             }
             row["holding"] = d.holding().into();
             m.describe_reading(d, now, &mut row);
+            // Only the desktop renderer gets the previous frame. The raw
+            // reading and its original timestamp stay available to diagnostics.
+            let view = d.presentation();
+            if !std::ptr::eq(view, d) && d.cached_at.is_some_and(|at| at <= now) {
+                let mut frame = json!({
+                    "percent": view.percent, "level": view.level, "detail": view.detail,
+                    "millivolts": view.millivolts, "charging": view.charging,
+                    "full": view.full, "inferredFull": view.inferred_full,
+                    "hardwareLow": batteryhub::monitor::hardware_warning(view),
+                    "batteries": view.batteries, "health": view.health(),
+                    "systemPower": view.system_power,
+                });
+                if !view.batteries.is_empty() {
+                    frame["reportedFull"] = (view.reported_full() == Some(true)).into();
+                }
+                if show_forecast {
+                    // Keep the gauge without freezing the forecast clock.
+                    // Freshness checks must expire even during a long idle.
+                    frame["forecast"] = json!(m.forecast(view, now));
+                }
+                row["retainedDisplay"] = frame;
+            }
             if let Some((v, p)) = d.usb_id.or(d.input_id) {
                 row["captureProduct"] = json!(format!("{v:04X}:{p:04X}"));
             }

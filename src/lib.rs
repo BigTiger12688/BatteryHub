@@ -152,6 +152,10 @@ pub struct Device {
     /// This attachment is waiting for its own input, not a failed poll.
     #[serde(skip)]
     pub idle_guarded: bool,
+    /// Session-only view of the last real report before an intentional skip.
+    /// Never serialized as telemetry or restored from a previous run.
+    #[serde(skip)]
+    pub retained_display: Option<std::sync::Arc<Device>>,
     /// No successful inventory to support an inference from an absent product.
     #[serde(skip)]
     pub inventory_incomplete: bool,
@@ -234,6 +238,7 @@ impl Default for Device {
             recheck_at: None,
             poll_deferred: false,
             idle_guarded: false,
+            retained_display: None,
             inventory_incomplete: false,
             input_id: None,
             battery_identity: None,
@@ -298,6 +303,13 @@ impl Device {
             replayed: true,
             poll_deferred: true,
             ..Default::default()
+        }
+    }
+
+    pub(crate) fn unavailable(key: String) -> Self {
+        Self {
+            inventory_incomplete: true,
+            ..Self::deferred(key)
         }
     }
 
@@ -400,14 +412,26 @@ impl Device {
         row["asleep"] = d.sleeping_for_display().into();
     }
 
-    /// Share the snapshot's sleep classification with native tray and taskbar filters.
+    /// A quiet receiver alone is not proof of sleep. The monitor promotes it
+    /// to connected + asleep only for a dated gauge within the route's grace
+    /// period and after confirmation. Preserve radioSilent as the raw reason.
+    /// The short display hold controls sorting and gauge visibility separately.
     pub fn sleeping_for_display(&self) -> bool {
         self.connected
             && self.asleep
             && !self.poll_deferred
             && !self.no_response
-            && !self.radio_silent
-            && !self.holding()
+            && (!self.radio_silent
+                || (!self.receiver_only
+                    && !self.inventory_incomplete
+                    && self.input_id.or(self.usb_id).is_some()
+                    && self.cached_at.is_some_and(|at| at > 0)
+                    && (0..=100).contains(&self.percent)))
+    }
+
+    /// A presentation inference must never authorize a change in polling.
+    pub(crate) fn reported_sleep(&self) -> bool {
+        !self.radio_silent && !self.holding() && self.sleeping_for_display()
     }
 
     pub(crate) fn awaiting_level(&self) -> bool {
@@ -749,11 +773,11 @@ impl FollowUp {
                     } else {
                         windows_devices::scan_for(targets)
                     };
-                    result.unwrap_or_else(|| keys.into_iter().map(Device::deferred).collect())
+                    result.unwrap_or_else(|| keys.into_iter().map(Device::unavailable).collect())
                 };
                 if !headset.is_empty() {
                     headset::append_with_fallback(&mut rows, || {
-                        headset.into_iter().map(Device::deferred).collect()
+                        headset.into_iter().map(Device::unavailable).collect()
                     });
                 }
                 rows
@@ -772,14 +796,14 @@ impl FollowUp {
             devices.extend(hid.with_fallback(|| {
                 std::mem::take(&mut self.hid_keys)
                     .into_iter()
-                    .map(Device::deferred)
+                    .map(Device::unavailable)
                     .collect()
             }));
         }
         if let Some(rows) = rows {
             match rows {
                 Ok(rows) => devices.extend(rows),
-                Err(_) => devices.extend(self.windows.keys().cloned().map(Device::deferred)),
+                Err(_) => devices.extend(self.windows.keys().cloned().map(Device::unavailable)),
             }
         }
         self.complete(devices)

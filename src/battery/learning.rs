@@ -142,6 +142,7 @@ pub(super) struct Stats {
 #[derive(Default)]
 pub(super) struct Policy {
     pub cadence: i64,
+    pub exact_percentage: bool,
     pub step: i32,
     pub noise: i32,
     pub voltage_noise: i32,
@@ -278,6 +279,12 @@ impl Stats {
     pub fn policy(&self, p: &Profile) -> Policy {
         let estimate = |w: &Window| w.median(4).unwrap_or(0) as i32;
         Policy {
+            exact_percentage: self.numeric()
+                && !matches!(
+                    p.settings.reported_level,
+                    super::options::GaugeKind::CoarsePercentage
+                        | super::options::GaugeKind::VoltageOnly
+                ),
             cadence: self
                 .intervals
                 .median(5)
@@ -304,7 +311,7 @@ impl Stats {
                 .clamp(0, 50) as i32,
             plug_jump: estimate(&self.plug_jumps).clamp(0, 25),
             unplug_jump: self.charge_stops.median(4).unwrap_or(10).clamp(4, 10) as i32,
-            drain_seconds: self.rates.drain_seconds(),
+            drain_seconds: self.rates.live_drain_seconds(),
             charge_seconds: self.rates.charge_seconds(),
             step_seconds: self.step_times.median(4).unwrap_or(0),
             charge_step: self.charge_steps.median(4).map(|v| v.clamp(1, 20) as i32),
@@ -395,8 +402,12 @@ impl Stats {
         let measured = self.numeric() && !s.voltage_only;
         let old = self.previous.replace(s);
         let wake = std::mem::take(&mut self.asleep);
-        self.rates
-            .observe(old, s, wake, self.numeric(), self.intervals.median(5));
+        if let Some(step) = self
+            .rates
+            .observe(old, s, wake, measured, self.intervals.median(5))
+        {
+            self.record_drop(s.time, step);
+        }
         if let Some(o) = old.filter(|o| (1..SESSION).contains(&s.time.saturating_sub(o.time))) {
             let change = s.raw - o.raw;
             if !wake
@@ -435,25 +446,6 @@ impl Stats {
                     && s.phase != Phase::Confirmed
                     && o.phase != Phase::Confirmed
                 {
-                    // Include a real, repeated coarse step after it has
-                    // survived confirmation, never a one-packet outlier.
-                    if o.reason == Reason::ConfirmDrop
-                        && s.raw == o.raw
-                        && let Some(b) = self.before
-                        && !b.charging
-                        && (1..=50).contains(&(b.raw - o.raw))
-                    {
-                        self.record_drop(s.time, (b.raw - o.raw) as u16);
-                    }
-                    // The return from a transient rise is not a discharge step.
-                    if (-50..0).contains(&change)
-                        && !matches!(s.reason, Reason::ConfirmDrop | Reason::SourceChange)
-                        && !self
-                            .before
-                            .is_some_and(|b| !b.charging && o.raw > b.raw && s.raw <= b.raw)
-                    {
-                        self.record_drop(s.time, (-change) as u16);
-                    }
                     if s.mv > 0 && o.mv > 0 && change == 0 {
                         self.voltage_changes
                             .push(s.mv.abs_diff(o.mv).min(500) as u16);
@@ -650,7 +642,7 @@ impl Study {
         self.0
             .get(key)
             .and_then(|parts| parts.get(part))
-            .map(|s| (s.rates.drain_seconds(), s.steps.median(4)))
+            .map(|s| (s.rates.live_drain_seconds(), s.steps.median(4)))
             .unwrap_or_default()
     }
     pub fn clear(&mut self, key: Option<&str>) {
@@ -685,6 +677,7 @@ impl Study {
         if let Some(parts) = self.0.get_mut(key) {
             for stats in parts.values_mut() {
                 if sleeping {
+                    stats.rates.pause();
                     stats.adaptive.pause(true);
                     stats.anchors.pause();
                     stats.run = None;

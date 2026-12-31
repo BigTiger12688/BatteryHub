@@ -467,6 +467,19 @@ impl History {
             s.trend = data.trend;
             s.habits = data.habits;
             s.cycles = data.cycles;
+            // Older models retained the previous gauge's pace after switching
+            // sources. Inspect the chart once at load, never on each poll.
+            if let Some(t) = &mut s.trend
+                && let Some(boundary) = s.samples.iter().rev().find(|p| {
+                    p.gap
+                        && p.gap_reason == Some(GapReason::Source)
+                        && valid_time(p.time)
+                        && p.time >= s.model_start
+                        && (0..=100).contains(&p.percent)
+                })
+            {
+                t.isolate_legacy_source(boundary.time);
+            }
         }
     }
 
@@ -556,7 +569,9 @@ impl History {
             let trend = series.trend.get_or_insert_with(|| {
                 let mut t = trend::Trend::default();
                 for p in &series.samples {
-                    if p.gap {
+                    if p.gap_reason == Some(GapReason::Source) {
+                        t.new_source();
+                    } else if p.gap {
                         t.pause(false);
                     }
                     t.feed(p.percent, p.charging, p.time);

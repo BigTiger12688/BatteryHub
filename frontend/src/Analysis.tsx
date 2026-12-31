@@ -2,6 +2,8 @@ import { RuntimeGuidance } from "./RuntimeGuidance"
 import { pollVisible } from "./visibility"
 import { useEffect, useRef, useState } from "react"
 import { Button, Modal, Tabs } from "@heroui/react"
+import { motion } from "motion/react"
+import { usePlotEntry } from "./useMotion"
 import {
   Activity,
   ArrowLeft,
@@ -90,6 +92,7 @@ type Study = {
   fullSignal: boolean
   nonCharging: { rawRises: number; candidateRises: number; displayedRises: number }
   drainSeconds: Stat
+  averageDrainRate?: Stat
   chargeSeconds: Stat
   rejectedDrops: number
   sourceHolds: number
@@ -111,6 +114,9 @@ function phase(s: Sample) {
   return s.charging ? t("充电中") : t("未充电")
 }
 function explanation(s: Sample) {
+  if (s.reason === "confirmRise" && !s.charging && s.display < s.candidate)
+    return t("读数回升，确认前保留原值")
+  if (s.reason === "reacquired") return t("采用新的稳定读数")
   if (s.phase === "likely") return t("充电已停止，满格读数保持稳定。")
   if (s.phase === "confirmed" || s.phase === "settling") return phase(s)
   if (s.reason === "confirmRise") return t("等待确认电量回升")
@@ -121,10 +127,16 @@ function explanation(s: Sample) {
   if (s.reason === "voltageRecovery") return t("电压回升，原始电量未变")
   if (s.reason === "plugTransition") return t("正在核对充电时的跳变")
   if (s.rejectedCurve != null) return t("采用设备上报值")
-  if (s.reason === "reacquired") return t("采用新的稳定读数")
   if (s.calibrated || s.voltageOnly || s.reason === "calibration") return t("按电压曲线换算")
   return t("采用设备上报值")
 }
+function decision(s: Sample) {
+  const why = explanation(s)
+  if (s.display === s.candidate || s.reason === "reacquired" ||
+      (s.reason === "confirmRise" && !s.charging && s.display < s.candidate)) return why
+  return why + " · " + t("暂时保留上次读数")
+}
+const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
 function values(s: Sample, scale: string) {
   const fmt = (percent: number, level?: string) =>
     level || scale === "Percent" ? formatReading({ percent, level, full: s.phase === "confirmed" }) : t("未知")
@@ -246,7 +258,6 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
     : !value && f?.trend && !f.charging ? t("正在收集放电记录")
     : !value || !f?.confidence ? ""
     : f?.confidence === 2 ? t("可信度高") : t("可信度中等")
-  const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
   return (
     <>
       <div className="an-line an-title">
@@ -310,6 +321,8 @@ export function Analysis({
   const generation = useRef(0)
   const body = useRef<HTMLDivElement>(null)
   const series = data.find((x) => x.part === (part ?? forecast?.part)) ?? data[0]
+  const entry = usePlotEntry()
+  const average = record && series?.averageDrainRate != null && series.averageDrainRate > 0 ? series.averageDrainRate : null
   const samples = series?.recent ?? []
   const s = series?.part === part && pinned ? pinned : samples.at(-1)
   const online = d.live && (!series?.part || d.batteries?.some((c) => c.name === series.part && c.online))
@@ -354,7 +367,7 @@ export function Analysis({
   const sec = (n: Stat) => (n == null ? t("样本不足") : n + " " + t("秒"))
   const rate = (seconds: Stat) =>
     seconds && seconds > 0
-      ? (3600 / seconds).toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
+      ? speed(3600 / seconds)
       : t("样本不足")
   const fields = [t("原始电量"), t("电压校准"), t("最终显示")]
   const voltage = series?.voltage
@@ -481,8 +494,7 @@ export function Analysis({
                               </b>
                               {s.phase !== "confirmed" && s.phase !== "settling" && (
                                 <p>
-                                  {d.systemPower ? t("多块电池由 Windows 汇总。这里直接显示系统电量，不做二次校准。") : explanation(s)}
-                                  {s.display !== s.candidate && " · " + t("暂时保留上次读数")}
+                                  {d.systemPower ? t("多块电池由 Windows 汇总。这里直接显示系统电量，不做二次校准。") : decision(s)}
                                 </p>
                               )}
                               {s.phase === "plateau" && <p>{t("仍在充电，满格不代表已充满。")}</p>}
@@ -501,7 +513,11 @@ export function Analysis({
                             <>
                               <div>
                                 <BatteryMedium />
-                                <Metric name={t("放电速度")} value={rate(series.drainSeconds)} />
+                                <div className="an-pace">
+                                  <Metric name={average == null ? t("放电速度") : t("近期平均放电速度")}
+                                    value={average == null ? rate(series.drainSeconds) : speed(average)} />
+                                  {average != null && <motion.small {...entry}>{t("含待机时间，按实际记录的电量变化计算")}</motion.small>}
+                                </div>
                               </div>
                               <div>
                                 <BatteryCharging />
@@ -645,10 +661,11 @@ export function Analysis({
                       </div>
                     )}
                     {rows.map((r) => (
-                      <button
+                      <Button
+                        variant="ghost"
                         className="an-sample"
                         key={r.time}
-                        onClick={() => {
+                        onPress={() => {
                           choose(series.part)
                           pin(r)
                           setTab("analysis")
@@ -665,7 +682,10 @@ export function Analysis({
                           <span key={i}>{v}</span>
                         ))}
                         <ChevronRight size={14} />
-                      </button>
+                        {r.display !== r.candidate && (
+                          <motion.span className="an-decision" {...entry}>{decision(r)}</motion.span>
+                        )}
+                      </Button>
                     ))}
                     {samples.length > 0 && !rows.length && <p className="an-empty">{t("无采样")}</p>}
                   </Tabs.Panel>

@@ -1,6 +1,8 @@
 import { Button, Disclosure, Tooltip } from "@heroui/react"
 import { Check, Info } from "lucide-react"
-import { pendingEstimate } from "./RuntimeEstimate"
+import { motion } from "motion/react"
+import { usePlotEntry } from "./useMotion"
+import { pendingEstimate, recentRuntime } from "./RuntimeEstimate"
 import type { Forecast } from "./model"
 import { dateLocale, localeCode, t } from "./i18n"
 
@@ -41,6 +43,12 @@ function explain(g: Guide, state = g.state) {
 // Only the predictor knows which observations survived the quality checks.
 // Display the relevant denominator, never the number of raw history rows.
 function progress(f: Forecast, g: Guide) {
+  const r = f.recent
+  if (r && !r.estimate && g.state === "cycles") {
+    if (r.days < r.minDays) return t("有记录的天数") + " " + ratio(r.days, r.minDays)
+    if (r.drop < r.minDrop) return ratio(r.drop, r.minDrop) + " " + t("个百分点")
+    return t("正在验证耗电规律")
+  }
   if (g.state === "cycles") return t("有效周期 %s").replace("%s", ratio(f.cycles, g.cyclesRequired))
   if (g.state === "charging" && g.charge) {
     const c = g.charge
@@ -60,7 +68,9 @@ export function RuntimeHint({ forecast: f, inspect, part }: { forecast: Forecast
   const status = progress(f, g)
   const text = pendingEstimate(g.state)
   const value = [part, text, status].filter(Boolean).join(" · ")
-  const hint = [explain(g), g.state === "cycles" && t("照常使用和充电即可，无需刻意耗尽电量。")].filter(Boolean).join(" ")
+  const hint = f.recent && g.state === "cycles"
+    ? [t("按近期使用习惯，估算电量降到目标值所需的时间。无需充电记录，不代表到关机的时间。"), t("还需多天的耗电速度相近，并通过历史回测。")].join(" ")
+    : [explain(g), g.state === "cycles" && t("照常使用和充电即可，无需刻意耗尽电量。")].filter(Boolean).join(" ")
   const content = <>
     <span className="studio-estimate-copy">
       <span>{text}</span>
@@ -98,6 +108,7 @@ function Goal({ label, have, need, verified = true }: {
 }
 
 export function RuntimeGuidance({ forecast: f, part }: { forecast?: Forecast; part?: string }) {
+  const entry = usePlotEntry()
   const g = f?.guidance
   if (!f || !g) return null
   const c = g.charge
@@ -107,7 +118,7 @@ export function RuntimeGuidance({ forecast: f, part }: { forecast?: Forecast; pa
   const recentMissing = habit && habit.tests >= habit.requiredTests && habit.recentTests < habit.requiredRecentTests
   const trend = discharge && !f.trend?.projection && f.trend
   if (g.state === "ready" && !cycles && !habit && !trend) return null
-  const primary = progress(f, g)
+  const primary = recentRuntime(f)?.text ?? progress(f, g)
   const current = g.state !== "ready" && (!cycles || g.state !== g.cycleState)
   return (
     <Disclosure className="runtime-guidance min-w-0 rounded-xl bg-surface-secondary wrap-anywhere"
@@ -123,6 +134,18 @@ export function RuntimeGuidance({ forecast: f, part }: { forecast?: Forecast; pa
       <Disclosure.Content>
         <Disclosure.Body className="space-y-3 px-3 pb-3 text-xs leading-relaxed text-muted">
           {part && <strong className="block text-foreground"><bdi>{part}</bdi></strong>}
+          {discharge && f.recent && <motion.section {...entry} data-recent-guidance>
+            <h4 className="font-semibold text-foreground">{t("近期用量预估")}</h4>
+            <p>{t("按近期使用习惯，估算电量降到目标值所需的时间。无需充电记录，不代表到关机的时间。")}</p>
+            {!f.recent.estimate && <>
+              <dl>
+                <Goal label={t("有记录的天数")} have={f.recent.days} need={f.recent.minDays} />
+                <Goal label={t("放电跨度（百分点）")} have={f.recent.drop} need={f.recent.minDrop} />
+              </dl>
+              <p>{t("还需多天的耗电速度相近，并通过历史回测。")}</p>
+              <p>{t("如果连续使用期间电量稳定下降，也可提前给出短期预估。")}</p>
+            </>}
+          </motion.section>}
           {current && <section>
             <h4 className="font-semibold text-foreground">{t(f.charging ? "预计充满" : "预计剩余")}</h4>
             <p>{explain(g)}</p>

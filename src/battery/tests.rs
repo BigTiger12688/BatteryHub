@@ -16,6 +16,121 @@ fn sample(t: &mut Tracker, now: i64, percent: i32) -> i32 {
 }
 
 #[test]
+fn exact_small_raw_rises_recover_across_real_use_without_counting_skips() {
+    for level in [43, 64, 82, 97] {
+        let mut t = Tracker::default();
+        assert_eq!(sample(&mut t, 0, level), level);
+        for time in [60, 120, 120, 180] {
+            assert_eq!(sample(&mut t, time, level + 1), level);
+        }
+        assert_eq!(sample(&mut t, 240, level + 1), level + 1);
+        let mut t = Tracker::default();
+        assert_eq!(sample(&mut t, 0, level), level);
+        for time in 1..=499 {
+            t.interrupt(&row("unlisted", level));
+            if time % 100 == 0 {
+                assert_eq!(sample(&mut t, time, level + 1), level);
+            }
+        }
+        assert_eq!(sample(&mut t, 500, level + 1), level + 1);
+        assert_eq!(sample(&mut t, 510, level), level);
+    }
+}
+
+#[test]
+fn early_recovery_requires_independent_direct_percentage_reports() {
+    let mut t = Tracker::default();
+    for i in 0..=6 {
+        assert_eq!(sample(&mut t, i * 60, 73), 73);
+    }
+    // The last packet is within three normal polling intervals, but
+    // cannot establish three minutes of agreement with a two-second burst.
+    for at in [420, 421, 422, 600] {
+        assert_eq!(sample(&mut t, at, 74), 73);
+    }
+    assert_eq!(sample(&mut t, 601, 72), 72);
+
+    for label in [true, false] {
+        let mut t = Tracker::default();
+        for at in [0, 60, 120, 180, 240] {
+            let raw = if at == 0 { 73 } else { 74 };
+            let mut d = row("unlisted", raw);
+            if label {
+                d.level = format!("~{raw}%");
+            } else {
+                d.calibration = Some(
+                    options::Options {
+                        reported_level: options::GaugeKind::StatusOnly,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            t.adjust(&mut d, at);
+            assert_eq!(d.percent, 73);
+        }
+    }
+}
+
+#[test]
+fn transient_dips_and_retraced_plateaus_never_train_a_gauge_step() {
+    for sequence in [
+        [80, 74, 80, 80],
+        [80, 85, 85, 80],
+        [96, 100, 100, 96],
+        [96, 99, 98, 97],
+    ] {
+        let mut t = Tracker::default();
+        for (i, raw) in sequence.into_iter().cycle().take(40).enumerate() {
+            sample(&mut t, i as i64 * 30, raw);
+        }
+        assert_eq!(t.study.runtime_hint("unlisted", ""), (None, None));
+    }
+}
+
+#[test]
+fn saved_rate_is_diagnostic_only_until_new_live_steps_confirm_it() {
+    let mut t = Tracker::default();
+    for i in 0..=10 {
+        sample(&mut t, i * 60, 85 - (i / 2) as i32);
+    }
+    assert_eq!(t.study.runtime_hint("unlisted", ""), (Some(120), Some(1)));
+    let mut restored = Tracker {
+        study: serde_json::from_slice(&serde_json::to_vec(&t.study).unwrap()).unwrap(),
+        ..Default::default()
+    };
+    restored.restore("unlisted", 80, 600);
+    assert_eq!(restored.study.report()["batteries"][0]["drainSeconds"], 120);
+    assert_eq!(restored.study.runtime_hint("unlisted", ""), (None, Some(1)));
+    assert_eq!(sample(&mut restored, 605, 75), 75);
+}
+
+#[test]
+fn a_new_hardware_id_cannot_inherit_the_old_display_or_votes() {
+    for reboot in [false, true] {
+        let mut t = Tracker::default();
+        for i in 0..=6 {
+            let mut d = row("reused", 80 - i);
+            d.input_id = Some((0xfffe, 1));
+            t.adjust(&mut d, i64::from(i) * 60);
+        }
+        if reboot {
+            t = Tracker {
+                study: serde_json::from_slice(&serde_json::to_vec(&t.study).unwrap()).unwrap(),
+                ..Default::default()
+            };
+            t.restore("reused", 74, 360);
+        }
+        let mut replacement = row("reused", 76);
+        replacement.input_id = Some((0xfffe, 2));
+        t.adjust(&mut replacement, 365);
+        assert_eq!(replacement.percent, 76);
+        assert!(t.study.replaced("reused", "", 365));
+        assert_eq!(t.study.runtime_hint("reused", ""), (None, None));
+    }
+}
+
+#[test]
 fn transient_rises_never_reach_the_meter_at_any_percentage_or_poll_rate() {
     for base in 0..100 {
         for period in [1, 3, 5, 15, 60, 300] {

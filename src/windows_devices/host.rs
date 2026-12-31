@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Power::{
 
 pub const KEY: &str = "windows:system-battery";
 pub fn deferred() -> Device {
-    Device::deferred(KEY.into())
+    Device::unavailable(KEY.into())
 }
 const NO_BATTERY: u8 = 128;
 const UNKNOWN: u8 = 255;

@@ -394,7 +394,7 @@ impl ReceiverSchedule {
         // A busy interface is not proof of disconnection. Keep the deadline
         // so a sharing violation cannot spin up a tight retry loop.
         self.links.remove(&key);
-        Device::deferred(key)
+        Device::unavailable(key)
     }
     // Missing descriptor data is not a change of decoder. Keep the last
     // selected rule and never switch queries based on a partial inventory.
@@ -424,7 +424,7 @@ impl ReceiverSchedule {
         self.attempts
             .keys()
             .cloned()
-            .map(Device::deferred)
+            .map(Device::unavailable)
             .collect()
     }
     pub fn poll(&mut self, plan: &QueryPlan, force: bool) -> Vec<Device> {
@@ -496,7 +496,7 @@ impl ReceiverSchedule {
                     || super::custom::override_for(input).is_some())
             {
                 present.insert(key.clone());
-                out.push(Device::deferred(key));
+                out.push(Device::unavailable(key));
             }
         }
         for ((vid, pid), (input, receivers)) in attached {
@@ -839,6 +839,7 @@ mod tests {
         for t in [103, 106] {
             m.receive(Feed::Scheduled, schedule.unavailable(), t);
             assert_eq!(m.devices[0].cached_at, Some(100));
+            assert!(!m.devices[0].presentation().live());
             assert!(m.devices[0].connected && !m.devices[0].live());
             assert!(!m.needs_confirmation(Feed::Scheduled));
         }

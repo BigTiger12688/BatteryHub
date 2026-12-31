@@ -1,10 +1,15 @@
 //! Learn time to a voluntary recharge independently of time to depletion.
 //! A trace is one battery, never a rolling minimum of multiple batteries.
 use super::*;
+#[cfg(test)]
+mod tests;
+
 const KEEP: usize = 10;
 const TRAIN: usize = 3;
 const CHECKS: usize = 3;
 const RECENT_CHECKS: usize = 2;
+const FINE_DEPTH: i32 = 50;
+const FINE_CHARGES: usize = 2 + RECENT_CHECKS;
 const MIN_CURRENT_STEPS: u8 = 3;
 const MIN_CURRENT_DROP: i32 = 6;
 const WINDOW: i64 = MODEL_WINDOW;
@@ -203,17 +208,51 @@ impl Trace {
     }
 }
 
-// A pair can seed a shadow prediction only on deep, finely observed
-// discharges with nearly identical endpoints. It cannot publish an ETA.
+// A one-point gauge can provide a repeatable discharge profile in less
+// than a fortnight. Check each shared band: identical overall durations can
+// hide opposite workloads at the top and bottom of the gauge.
+fn consistent_fine_history(history: &VecDeque<Episode>) -> bool {
+    if history.len() < 2 {
+        return false;
+    }
+    let first = &history[0];
+    history.iter().all(|e| {
+        e.low > 0
+            && e.drop() >= FINE_DEPTH
+            && e.largest == 1
+            && i32::from(e.steps) == e.drop()
+            && e.top.abs_diff(first.top) <= 1
+            && e.low.abs_diff(first.low) <= 1
+            && e.online * 10 >= e.seconds() * 9
+            && e.tail * 20 <= e.seconds()
+            && e.seconds().abs_diff(first.seconds()) * 20 <= first.seconds()
+            && e.score
+                .is_none_or(|(error, hit)| hit && (-10..=10).contains(&error))
+            && e.bands.iter().enumerate().all(|(i, &seconds)| {
+                let n = overlap(e.low, e.top, i);
+                let reference = overlap(first.low, first.top, i);
+                n == 0
+                    || reference == 0
+                    || (0.9..=1.1).contains(
+                        &(f64::from(seconds) * f64::from(reference)
+                            / (f64::from(first.bands[i]) * f64::from(n))),
+                    )
+            })
+    })
+}
+
+// A pair can seed a shadow prediction. It cannot publish an ETA.
 fn training_size(history: &VecDeque<Episode>) -> usize {
-    if history.len() == 2
-        && history
-            .iter()
-            .all(|e| e.steps >= 25 && e.drop() >= 50 && i64::from(e.seconds()) >= 14 * DAY)
+    if history.len() != 2 {
+        return TRAIN;
+    }
+    let slow = history
+        .iter()
+        .all(|e| e.steps >= 25 && e.drop() >= 50 && i64::from(e.seconds()) >= 14 * DAY)
         && (history[0].low - history[1].low).abs() <= 2
         && (0.9..=1.1)
-            .contains(&(f64::from(history[0].seconds()) / f64::from(history[1].seconds())))
-    {
+            .contains(&(f64::from(history[0].seconds()) / f64::from(history[1].seconds())));
+    if slow || consistent_fine_history(history) {
         2
     } else {
         TRAIN
@@ -281,8 +320,24 @@ fn candidate(history: &VecDeque<Episode>, t: &Trace) -> Option<(u32, u32)> {
     let last = middle(recent);
     let elapsed = f64::from(e.seconds());
     let tail = f64::from(e.tail);
-    if !(0.75..=1.25).contains(&(elapsed / past))
-        || !(0.7..=1.3).contains(&((e.between(e.low, e.low + width)? + tail) / last))
+    let overall = elapsed / past;
+    let recent_span = e.between(e.low, e.low + width)?;
+    let latest = (recent_span + tail) / last;
+    if !(0.75..=1.25).contains(&overall) || !(0.7..=1.3).contains(&latest) {
+        return None;
+    }
+    // Compare completed ticks with completed ticks. A normal wait for the
+    // next one-point change should not make an early prediction flicker.
+    // Old traces can have missing checks. Count verified outcomes, not
+    // just charges, before relaxing the early prediction limits.
+    if (history.len() < TRAIN + CHECKS
+        || history.iter().filter(|old| old.score.is_some()).count() < CHECKS)
+        && consistent_fine_history(history)
+        && (e.largest != 1
+            || e.online * 10 < e.seconds() * 9
+            || !(0.9..=1.1).contains(&((elapsed - tail) / past))
+            || !(0.9..=1.1).contains(&(recent_span / last))
+            || tail * f64::from(width) > 1.5 * last)
     {
         return None;
     }
@@ -483,6 +538,10 @@ impl Habits {
                 *n += overlap(e.low, e.top, i);
                 *seconds += f64::from(e.bands[i]);
             }
+        }
+        // Only completed, confirmed recharges can validate a prediction.
+        // Both frozen checkpoints from the same discharge share one score.
+        for e in &self.recent {
             if let Some((v, hit)) = e.score {
                 let scale = (2 * i64::from(e.seconds())).max(30 * DAY);
                 let w = 1. / (1. + now.saturating_sub(e.end).max(0) as f64 / scale as f64);
@@ -514,8 +573,12 @@ impl Habits {
                 .all(|e| i64::from(e.seconds()) >= 14 * DAY && e.steps >= 20)
             && l.coverage == Some(100.)
             && errors.iter().all(|e| e.abs() <= 10.);
-        l.required_tests = if mature { 2 } else { CHECKS };
-        l.required_charges = if mature { 4 } else { TRAIN + CHECKS };
+        let fine = consistent_fine_history(&self.recent);
+        (l.required_charges, l.required_tests) = if fine || mature {
+            (FINE_CHARGES, RECENT_CHECKS)
+        } else {
+            (TRAIN + CHECKS, CHECKS)
+        };
         let depth = self
             .recent
             .iter()
@@ -527,7 +590,11 @@ impl Habits {
         // Unlike l.points, only discharges ending in a confirmed recharge
         // count against this gate. Ongoing traces and fragments never vote.
         l.charge_drop = self.recent.iter().map(Episode::drop).sum();
-        l.required_drop = (depth * 3).clamp(90, 150);
+        l.required_drop = if fine {
+            FINE_DEPTH * FINE_CHARGES as i32
+        } else {
+            (depth * 3).clamp(90, 150)
+        };
         let accuracy_ok = l.error.is_some_and(|v| v <= 20.)
             && l.bias.is_some_and(|v| v.abs() <= 12.)
             && hits * 4 >= errors.len() * 3

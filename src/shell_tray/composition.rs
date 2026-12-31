@@ -22,6 +22,7 @@ pub(super) fn labeled_level(d: &Device, s: &Settings) -> String {
 }
 
 pub(super) fn reading(d: &Device, s: &Settings) -> String {
+    let d = d.presentation();
     if !d.connected && !d.radio_silent {
         return "×".into();
     }
@@ -38,9 +39,10 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
 /// input device waits for a gauge. Only an actual sleep report earns the moon.
 pub(super) fn taskbar_cache_signal(d: &Device) -> Option<super::icons::Signal> {
     use super::icons::Signal;
-    // Both a deliberate idle wait and the gap after Raw Input retain a
-    // dated gauge. Ordinary deferrals (for example a busy interface) do
-    // not grant this exception. Never replace a fresh component or charge.
+    let d = d.presentation();
+    // A retained presentation already supplies the original gauge. Only
+    // fall back to a dated value for sleep, idle or the gap after Raw Input.
+    // Never replace a fresh component or charge.
     let awaiting_gauge =
         d.input_id.is_some() && !d.charging && !d.cached_property && d.batteries.is_empty();
     (d.connected
@@ -96,6 +98,7 @@ impl Composition {
     }
 
     pub(crate) fn use_device_at_levels(&mut self, d: &Device, s: &Settings, levels: [i32; 3]) {
+        let d = d.presentation();
         self.available = d.live() || d.holding();
         self.signal = super::icons::Signal::of(d);
         self.reading = reading(d, s);
@@ -277,6 +280,16 @@ mod tests {
         assert!(low.iter().all(|c| c.image.as_ref() == Some(&artwork)));
         d.charging = true;
         let charging = all(&d, &s);
+        let skipped = Device {
+            charging: false,
+            poll_deferred: true,
+            cached_at: Some(100),
+            retained_display: Some(Arc::new(d.clone())),
+            ..d.clone()
+        };
+        assert_eq!(all(&skipped, &s), charging);
+        assert_eq!(reading(&skipped, &s), "10%");
+        assert!(!skipped.live() && !skipped.charging);
         assert!(
             charging
                 .iter()

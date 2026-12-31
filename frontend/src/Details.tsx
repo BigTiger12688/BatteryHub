@@ -2,7 +2,7 @@ import { RuntimeGuidance } from "./RuntimeGuidance"
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useRef, useState, type KeyboardEvent } from "react"
-import { cellName, cellReading, cellReporting, cellUnavailable, formatReading } from "./reading"
+import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, presentation } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { BluetoothInfo, ReceptionInfo } from "./ReceptionInfo"
 import { DeviceAppearance, Placement } from "./DeviceDisplay"
@@ -24,7 +24,7 @@ export function Details({
   capture,
   captureBusy,
   snap,
-  d,
+  d: observation,
   close,
   history,
 }: {
@@ -35,6 +35,7 @@ export function Details({
   captureBusy?: boolean
   history: () => void
 }) {
+  const d = presentation(observation)
   const [showStudy,study]=useState(false)
   // Position can change from the taskbar while this dialog remains open.
   // Save only the fields explicitly edited in this session.
@@ -60,7 +61,7 @@ export function Details({
     : []
   const pairingNames = previous.length ? designNames(snap.devices) : undefined
   const subtitle = d.via + " · " + deviceStatus
-  if(showStudy) return <Analysis d={d} back={()=>study(false)} close={() => { study(false); leave(close) }}
+  if(showStudy) return <Analysis d={observation} back={()=>study(false)} close={() => { study(false); leave(close) }}
     record={snap.settings.record} subtitle={subtitle}/>
   const reading = d.live
     ? formatReading(d)

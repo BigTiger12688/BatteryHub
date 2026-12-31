@@ -42,6 +42,56 @@ fn identical_bluetooth_names_can_be_selected_and_focused_independently() {
 }
 
 #[test]
+fn skipped_poll_keeps_the_featured_gauge_and_order_without_confirming_a_link() {
+    let mut m = Monitor::default();
+    m.settings.island.focus = Some("keyboard".into());
+    m.devices = vec![sample("keyboard", 71), sample("mouse", 42)];
+    let before = Content::capture(&m, "en");
+    let d = &mut m.devices[0];
+    d.retained_display = Some(std::sync::Arc::new(d.clone()));
+    d.poll_deferred = true;
+    d.cached_at = Some(100);
+    let mut skipped = Content::capture(&m, "en");
+    assert_eq!(skipped.rows, before.rows);
+    assert_eq!(skipped.featured, Some(0));
+    assert!(before.same_compact(&skipped));
+    assert!(!skipped.confirmed_link("keyboard"));
+    assert!(skipped.changes_from(&before).is_empty());
+
+    m.devices[0].retained_display = None;
+    let stale = Content::capture(&m, "en");
+    assert_eq!(stale.rows[stale.featured.unwrap()].key, "mouse");
+    assert_eq!(stale.rows[1].gauge, None);
+}
+
+#[test]
+fn retained_gauges_cannot_trigger_conditional_visibility_or_outrank_a_real_match() {
+    for mode in ["low", "charging"] {
+        let mut m = Monitor::default();
+        m.settings.island.visibility = mode.into();
+        m.settings.island.focus = Some("preferred".into());
+        let mut preferred = sample("preferred", 4);
+        preferred.charging = mode == "charging";
+        m.devices = vec![preferred.clone(), sample("other", 72)];
+        let before = Content::capture(&m, "en");
+        assert!(!before.transient());
+        let d = &mut m.devices[0];
+        d.retained_display = Some(std::sync::Arc::new(preferred));
+        d.poll_deferred = true;
+        d.cached_at = Some(100);
+        d.charging = false;
+        let skipped = Content::capture(&m, "en");
+        assert_eq!(skipped.rows, before.rows);
+        assert!(skipped.transient());
+        m.devices[1].percent = 7;
+        m.devices[1].charging = mode == "charging";
+        let next = Content::capture(&m, "en");
+        assert!(!next.transient());
+        assert_eq!(next.rows[next.featured.unwrap()].key, "other");
+    }
+}
+
+#[test]
 fn conditional_islands_ignore_old_values_and_prefer_an_eligible_battery() {
     let mut m = Monitor::default();
     m.settings.island.visibility = "low".into();
