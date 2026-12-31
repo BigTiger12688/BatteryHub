@@ -38,16 +38,16 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
 /// input device waits for a gauge. Only an actual sleep report earns the moon.
 pub(super) fn taskbar_cache_signal(d: &Device) -> Option<super::icons::Signal> {
     use super::icons::Signal;
-    // Raw Input clears asleep before a new report can arrive. The preserved
-    // sample still predates that input. Never replace a fresh charge status
-    // or a component report with the old aggregate.
+    // Both a deliberate idle wait and the gap after Raw Input retain a
+    // dated gauge. Ordinary deferrals (for example a busy interface) do
+    // not grant this exception. Never replace a fresh component or charge.
     let awaiting_gauge =
         d.input_id.is_some() && !d.charging && !d.cached_property && d.batteries.is_empty();
     (d.connected
         && (d.asleep || awaiting_gauge)
         && !d.holding()
         && !d.receiver_only
-        && !d.poll_deferred
+        && (!d.poll_deferred || d.idle_retained())
         && !d.inventory_incomplete
         && d.pending_until.is_none()
         && d.level != "Charging"

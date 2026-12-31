@@ -1950,6 +1950,59 @@ mod tests {
     }
 
     #[test]
+    fn idle_guard_shows_the_dated_gauge_in_presets_and_custom_readings() {
+        for kind in ["keyboard", "mouse"] {
+            let mut s = Settings {
+                dock_default_style: Some("inline".into()),
+                ..Default::default()
+            };
+            let mut d = Device {
+                kind: kind.into(),
+                key: format!("sim:{kind}"),
+                input_id: Some((10, 20)),
+                cached_at: Some(100),
+                poll_deferred: true,
+                idle_guarded: true,
+                percent: 75,
+                ..Default::default()
+            };
+            let saved = Badge::new(&d, &s).tagged(Some("K75"));
+            assert_eq!(saved.value, "~75%");
+            assert_eq!(saved.signal, icons::Signal::Held);
+            assert!(!saved.current && saved.mark.is_none() && saved.underline.is_none());
+            assert_eq!(saved.severity, Severity::Normal);
+            assert_eq!(reading(&d, &s), "—");
+            assert_eq!(Badge::build(&d, &s, Some("value")).value, "—");
+            d.idle_guarded = false;
+            let unknown = Badge::new(&d, &s).tagged(Some("K75"));
+            assert_eq!(unknown.value, "—");
+            for dpi in [96, 120, 144, 168, 192] {
+                let (w, h) = saved.size(dpi, 128);
+                for light in [false, true] {
+                    let frame = saved.render(w, h, light, false, false);
+                    assert_ne!(frame, unknown.render(w, h, light, false, false));
+                    assert_eq!(
+                        saved.preview_at((w, h), light, false),
+                        Badge::preview_pixels(w, h, &frame)
+                    );
+                }
+            }
+            d.idle_guarded = true;
+            s.edit(&d.key).dock_layout = Some(example_layout(96, 32, "reading"));
+            let custom = Badge::new(&d, &s).composition.unwrap();
+            assert_eq!(custom.reading, "~75%");
+            assert_eq!(custom.pct, Some(75));
+            assert!(!custom.available);
+            assert_eq!(custom.severity, Severity::Normal);
+            d.cached_at = None;
+            assert_eq!(Badge::new(&d, &s).composition.unwrap().reading, "—");
+            d.cached_at = Some(100);
+            d.connected = false;
+            assert_eq!(Badge::new(&d, &s).composition.unwrap().reading, "×");
+        }
+    }
+
+    #[test]
     fn local_input_keeps_the_dated_taskbar_value_until_a_gauge_replaces_it() {
         let s = Settings::default();
         let mut d = mouse(29);

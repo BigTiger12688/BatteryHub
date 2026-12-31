@@ -458,6 +458,9 @@ impl Device {
 
     fn live_source(&self) -> bool {
         self.connected
+            // An idle wait delivered no sample. A legacy record without
+            // a timestamp must not become current just because it has a %.
+            && !(self.idle_guarded && self.poll_deferred)
             && !self.radio_silent
             && !self.no_response
             && !self.cached_property

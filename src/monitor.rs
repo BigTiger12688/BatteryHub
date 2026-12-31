@@ -1278,7 +1278,7 @@ const SLEEP_HOLD_SEC: i64 = 60;
 impl Device {
     /// We deliberately stopped polling an established link. A passive power
     /// event may still update its status, never the age of the retained level.
-    pub(crate) fn idle_retained(&self) -> bool {
+    pub fn idle_retained(&self) -> bool {
         self.idle_guarded
             && self.poll_deferred
             && self.connected
