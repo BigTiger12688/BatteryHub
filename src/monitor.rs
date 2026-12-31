@@ -1476,6 +1476,9 @@ pub struct Monitor {
     // never count as confirmation that a previously active device went away.
     checking: [BTreeMap<String, i64>; 4],
     observed_inputs: HashSet<String>,
+    // Only a real online reply without a gauge can arm an input follow-up.
+    // A cached level restored for display is not evidence of recovery.
+    level_wakes: BTreeMap<String, links::LevelWake>,
     // Fast retries are only warranted after conflicting activity and link
     // reports, not for every keyboard that sends battery levels infrequently.
     link_retries: HashSet<String>,
@@ -2247,6 +2250,7 @@ impl Monitor {
         self.devices = retain;
         if feed == Feed::Standard {
             self.link_retries.retain(|key| replayed.contains(key));
+            self.track_level_wakes(&pending, &replayed, &before);
         } else if feed == Feed::Custom {
             // A real report or a removed rule supersedes an input wake.
             self.custom_wakes
@@ -2264,7 +2268,9 @@ impl Monitor {
                 // scan. Keep that wake once; the same recent input must not
                 // accelerate every subsequent negative reply.
                 self.link_wakes.retain(|key| {
-                    replayed.contains(key) || (first_quiet.contains(key) && matched.contains(key))
+                    replayed.contains(key)
+                        || (first_quiet.contains(key) && matched.contains(key))
+                        || self.level_wakes.contains_key(key)
                 });
             }
         }
@@ -2347,6 +2353,7 @@ impl Monitor {
     // An input confirms a link only. A previously cached percentage must
     // never contribute to history, alerts or the tray minimum as a result.
     fn apply_activity(&mut self, active: &HashSet<String>) -> bool {
+        self.wake_pending_levels(active);
         let mut changed = false;
         for d in &mut self.devices {
             if !active.contains(&d.key) || d.live() {
@@ -2398,13 +2405,7 @@ impl Monitor {
 
     pub(crate) fn resume_idle_session(&mut self, stamp: Option<u32>) {
         for key in crate::hid::traffic::take_session_wakes(&self.devices, stamp) {
-            if self
-                .devices
-                .iter()
-                .any(|d| d.key == key && self.settings.visible(d) && !self.passive_query(d))
-            {
-                self.queue_input_wake(key);
-            }
+            self.queue_input_wake(key);
         }
     }
 
@@ -2414,7 +2415,19 @@ impl Monitor {
         }
     }
 
-    fn queue_input_wake(&mut self, key: String) {
+    fn queue_input_wake(&mut self, key: String) -> bool {
+        // The device may have been hidden or switched to passive monitoring
+        // since either the per-device or session-level wait was armed.
+        if !self
+            .devices
+            .iter()
+            .any(|d| d.key == key && self.settings.visible(d) && !self.passive_query(d))
+        {
+            self.link_retries.remove(&key);
+            self.link_wakes.remove(&key);
+            self.custom_wakes.remove(&key);
+            return false;
+        }
         match Feed::of(&key) {
             Feed::Standard => {
                 self.link_retries.insert(key.clone());
@@ -2423,8 +2436,9 @@ impl Monitor {
             Feed::Custom => {
                 self.custom_wakes.entry(key).or_default();
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     fn passive_query(&self, d: &Device) -> bool {
@@ -2564,14 +2578,17 @@ impl Monitor {
         changes: &std::collections::BTreeSet<(u16, u16)>,
         discover_windows: bool,
     ) -> crate::FollowUp {
+        let now = Instant::now();
         self.follow_up_matching(changes, discover_windows, |d| {
             self.confirming(Feed::Standard, &d.key)
                 || (self.settings.visible(d)
+                    && !self.passive_query(d)
                     && (self.link_retries.contains(&d.key)
                         || wake
                             && !d.idle_guarded
                             && !d.receiver_only
                             && !d.live()
+                            && !self.recent_level_wake(&d.key, now)
                             && self.observed_inputs.contains(&d.key)))
         })
     }
@@ -2630,6 +2647,8 @@ impl Monitor {
     /// Stored offline devices from previous sessions shouldn't cause extra
     /// scans. Only watch inputs seen by the standard poller this session.
     pub fn needs_wake_scan(&self) -> bool {
+        // Keep sampling the session clock even during the one-shot cooldown.
+        // A device present in HID inventory may never produce unique Raw Input.
         self.visible()
             .any(|d| !d.receiver_only && !d.live() && self.observed_inputs.contains(&d.key))
     }
@@ -2757,6 +2776,7 @@ impl Monitor {
         self.charge.study.clear(Some(key));
         self.study_saved = 0;
         self.observed_inputs.remove(key);
+        self.level_wakes.remove(key);
         self.link_retries.remove(key);
         self.link_wakes.remove(key);
         self.custom_wakes.remove(key);

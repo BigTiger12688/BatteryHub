@@ -153,6 +153,7 @@ fn listen_until<T>(
 ) -> Option<T> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut frame = [0u8; 1024];
+    let mut unmatched = false;
     loop {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             if account_timeout {
@@ -171,6 +172,10 @@ fn listen_until<T>(
         }
         if let Some(value) = decode(&frame[..size]) {
             return Some(value);
+        }
+        if !unmatched {
+            traffic::unmatched_frame();
+            unmatched = true;
         }
     }
 }
@@ -416,6 +421,7 @@ pub fn scan() -> Vec<Device> {
 pub struct InventoryChecks {
     rechecks: Option<HashSet<String>>,
     regular: bool,
+    live: BTreeMap<String, (u16, u16)>,
 }
 
 impl From<Option<HashSet<String>>> for InventoryChecks {
@@ -423,6 +429,7 @@ impl From<Option<HashSet<String>>> for InventoryChecks {
         Self {
             regular: rechecks.is_some(),
             rechecks,
+            live: BTreeMap::new(),
         }
     }
 }
@@ -435,6 +442,26 @@ impl Refresh {
         regular: bool,
     ) -> InventoryChecks {
         let mut keys = monitor.inventory_rechecks();
+        let mut live = BTreeMap::new();
+        if regular {
+            for d in &monitor.devices {
+                if let Some(pair) = d.usb_id
+                    && crate::monitor::Feed::of(&d.key) == crate::monitor::Feed::Standard
+                    && !keys.contains(&d.key)
+                    && !self.includes(pair)
+                    && !links.contains(&pair)
+                    && d.live()
+                    && d.current_battery_report()
+                    && d.batteries.is_empty()
+                    && !d.status_only()
+                    && !d.charging
+                    && !d.low_signal
+                    && d.percent > (monitor.settings.display_levels(&d.key)[0] + 2).min(100)
+                {
+                    live.insert(d.key.clone(), pair);
+                }
+            }
+        }
         if !regular {
             let changed = |pair| self.includes(pair) || links.contains(&pair);
             for d in &monitor.devices {
@@ -460,6 +487,7 @@ impl Refresh {
         InventoryChecks {
             regular,
             rechecks: Some(keys),
+            live,
         }
     }
 }
@@ -475,12 +503,25 @@ pub(crate) fn scan_pass(focus: Option<traffic::Focus>, checks: InventoryChecks) 
         {
             if checks.regular {
                 power::regular_inventory(keys.clone());
+                traffic::live_routes(checks.live);
             }
             traffic::protect_idle(keys);
         }
         traffic::focus(focus);
         traffic::inventory(deadline, Duration::from_secs(3));
-        events::in_scan(|| poll(tx))
+        let complete = events::in_scan(|| poll(tx.clone()));
+        if complete {
+            // Preserve the preceding observation and its original clock. Any
+            // actual reply from a sibling wins over this empty placeholder.
+            for key in traffic::covered_routes() {
+                let _ = tx.send(Device {
+                    key,
+                    replayed: true,
+                    ..Default::default()
+                });
+            }
+        }
+        complete
     })
 }
 
@@ -626,6 +667,51 @@ pub fn dump() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_routine_inventory_can_share_a_recent_healthy_hid_reading() {
+        let mut m = crate::monitor::Monitor::default();
+        let pair = (7, 44);
+        let good = Device {
+            key: "target-healthy".into(),
+            usb_id: Some(pair),
+            percent: 75,
+            ..Default::default()
+        };
+        m.devices = vec![
+            good.clone(),
+            Device {
+                key: "target-low".into(),
+                percent: 1,
+                ..good.clone()
+            },
+            Device {
+                key: "target-charge".into(),
+                charging: true,
+                ..good.clone()
+            },
+            Device {
+                key: "target-cached".into(),
+                cached_at: Some(100),
+                ..good.clone()
+            },
+            Device {
+                key: "target-waiting".into(),
+                percent: -1,
+                ..good.clone()
+            },
+        ];
+        let ordinary = Refresh::default().inventory_checks(&m, &BTreeSet::new(), true);
+        assert_eq!(ordinary.live, [(good.key, pair)].into());
+        for checks in [
+            InventoryChecks::default(),
+            Refresh::default().inventory_checks(&m, &BTreeSet::new(), false),
+            Refresh::from(true).inventory_checks(&m, &BTreeSet::new(), true),
+            Refresh::default().inventory_checks(&m, &[pair].into(), true),
+        ] {
+            assert!(checks.live.is_empty());
+        }
+    }
 
     #[test]
     fn idle_guarded_inventory_only_bypasses_the_matching_event_or_cable_peer() {

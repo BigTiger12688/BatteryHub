@@ -693,7 +693,7 @@ impl PollBudget {
         self.observe(now, input_stamp(), m, feed);
         self.apply_game(m, feed);
         if feed == crate::monitor::Feed::Standard {
-            let recent = crate::activity::recent_keys(&m.devices);
+            let recent = crate::activity::recent_keys(&m.devices, &mut self.used);
             for d in &m.devices {
                 let policy = crate::hid::custom::power_policy(d);
                 let game = self.can_slow(m, d, policy).then_some(self.game);
@@ -706,9 +706,14 @@ impl PollBudget {
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
+            // Before the first real input a listener can only justify a
+            // bounded break. Never pass this hint to the general timers,
+            // device visibility, or the session idle calculation.
+            let listening = self.startup_listeners(now, m, &recent);
             let guarded = crate::hid::traffic::configure_rest(
                 m,
                 &quiet,
+                &listening,
                 self.delay(feed, Duration::from_secs(m.settings.interval)),
                 self.last.filter(|_| self.idle).map(|v| v.0),
             );
@@ -822,6 +827,39 @@ impl PollBudget {
                     || d.batteries
                         .iter()
                         .any(|b| b.reporting() && (b.charging || b.low_signal || b.percent <= low)))
+    }
+
+    fn startup_listeners(
+        &self,
+        now: Instant,
+        m: &crate::monitor::Monitor,
+        recent: &std::collections::HashSet<String>,
+    ) -> BTreeMap<(u16, u16), Instant> {
+        if !m.settings.adaptive_poll || self.last.is_none() {
+            return BTreeMap::new();
+        }
+        m.devices
+            .iter()
+            .filter_map(|d| {
+                let pair = d.input_id?;
+                if !matches!(d.kind.as_str(), "keyboard" | "mouse")
+                    || !d.connected
+                    || d.asleep
+                    || d.via != crate::hid::WIRELESS
+                    || !(d.live() || d.idle_retained())
+                    || recent.contains(&d.key)
+                    || Self::urgent(m, d)
+                    || Self::targeted(m, d)
+                {
+                    return None;
+                }
+                let since = crate::activity::listening_since(d, &m.devices)?;
+                // The admission check below runs at the physical deadline.
+                // Arm this hint one budget tick early to cover staggered scans.
+                (now.saturating_duration_since(since) >= Duration::from_secs(59))
+                    .then_some((pair, since))
+            })
+            .collect()
     }
 
     // Suppress only supplemental requests. Keep the normal inventory scan

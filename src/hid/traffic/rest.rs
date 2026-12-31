@@ -1,5 +1,5 @@
 //! An idle device need not answer a command just to prove that it is idle.
-//! Use the device's own input, or the session clock before its first input.
+//! Use the device's own input, or a bounded listener hint before first input.
 //! Never infer the connection state from this hint.
 use super::{Product, revision, state};
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     monitor::{Feed, Monitor},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -25,9 +25,12 @@ pub(super) struct Rest {
     custom: bool,
     sleeping: bool,
     continuous: bool,
-    // A session-only wait ends on *any* input. Never let a later budget
-    // tick overwrite the stamp against which we actually deferred a read.
+    // A session-only wait ends on any input unless we can safely transfer
+    // an unrelated wake back to the same bounded per-device listener.
     session_stamp: Option<u32>,
+    // A registered input path has not yet proved it can deliver events.
+    // Never use that evidence alone for an open-ended wait.
+    listener_since: Option<Instant>,
     held: bool,
     awaiting: Option<Instant>,
 }
@@ -36,6 +39,7 @@ impl Rest {
     pub(super) fn cancel(&mut self) {
         self.continuous = false;
         self.session_stamp = None;
+        self.listener_since = None;
         self.quiet = None;
         self.held_round = None;
         self.held = false;
@@ -60,6 +64,7 @@ impl Rest {
         }
         self.hardware = super::super::hotplug_revision();
         self.last_regular = Some(Instant::now());
+        self.listener_since = None;
         self.held = false;
         self.held_round = None;
         self.awaiting = None;
@@ -87,7 +92,9 @@ impl Rest {
             return false;
         };
         if self.continuous {
-            return self.attachment == Some((pair, stamp)) && self.quiet.is_some();
+            return self.attachment == Some((pair, stamp))
+                && self.quiet.is_some()
+                && (self.listener_since.is_none() || self.bounded_break(seconds, age));
         }
         // Without a usable gauge never enter an open-ended wait. Preserve
         // the bounded retry policy for sleepers and transient status frames.
@@ -104,6 +111,31 @@ impl Rest {
                             .saturating_mul(2)
                             .saturating_sub(Duration::from_millis(500))))
             && age.saturating_add(period) <= Duration::from_secs(cap)
+    }
+
+    // No independent input yet. A matching command that timed out and
+    // recovered justifies two skipped polls, repeated evidence up to four.
+    // Keep the next normal deadline inside five minutes. A first-try success
+    // (or loss of the gauge) immediately resets the evidence in record().
+    fn bounded_break(&self, seconds: u64, age: Duration) -> bool {
+        let rounds = match self.recovered {
+            0 => return false,
+            1 => 3,
+            _ => 5,
+        };
+        // Personal rules have an independent interval, sometimes much
+        // shorter than the standard inventory. Never borrow its deadline.
+        let period = if self.custom {
+            self.period
+        } else {
+            self.period.max(Duration::from_secs(seconds))
+        };
+        if period.is_zero() {
+            return false;
+        }
+        let limit = period.saturating_mul(rounds).min(Duration::from_secs(300));
+        // Use a small scheduling tolerance, never an extra polling interval.
+        age.saturating_add(period) <= limit.saturating_add((period / 8).min(Duration::from_secs(3)))
     }
 
     // A different headset being plugged in must not revoke the keyboard's
@@ -139,6 +171,28 @@ impl Rest {
 
     fn session_changed(&self, current: Option<u32>) -> bool {
         self.awaiting.is_some() && self.session_stamp.is_some() && self.session_stamp != current
+    }
+
+    // The mouse can end session idle before the keyboard has ever typed.
+    // Transfer the remaining wait only for a known, unrelated wake. Do not
+    // reset either clock: a later keypress must still interrupt the wait.
+    fn resume_listener(
+        &mut self,
+        since: Instant,
+        other_input: bool,
+        interval: Option<u64>,
+        now: Instant,
+    ) {
+        if other_input
+            && self.session_stamp.is_some()
+            && self.awaiting.is_some_and(|start| since <= start)
+            && let Some(last) = self.last_regular
+            && let Some(seconds) = interval.filter(|s| *s > 0)
+            && self.bounded_break(seconds, now.saturating_duration_since(last))
+        {
+            self.session_stamp = None;
+            self.listener_since = Some(since);
+        }
     }
 
     pub(super) fn automatic_poll(&self, pair: Product, key: &str) -> bool {
@@ -177,6 +231,10 @@ impl Rest {
             && !self.eligible(pair, stamp, interval, now.saturating_duration_since(last)))
             || match self.session_stamp {
                 Some(stamp) => crate::idle::input_stamp() != Some(stamp),
+                None if let Some(since) = self.listener_since => {
+                    now.saturating_duration_since(since) < Duration::from_secs(60)
+                        || !crate::activity::quiet_listener(pair, kind, since)
+                }
                 None => !crate::activity::quiet_source(pair, kind),
             }
         {
@@ -194,11 +252,12 @@ impl Rest {
 pub(crate) fn configure_rest(
     m: &Monitor,
     quiet: &BTreeSet<Product>,
+    listening: &BTreeMap<Product, Instant>,
     period: Duration,
     idle_session: Option<u32>,
 ) -> BTreeSet<Product> {
     let mut eligible = Vec::new();
-    if m.settings.adaptive_poll && !quiet.is_empty() {
+    if m.settings.adaptive_poll && (!quiet.is_empty() || !listening.is_empty()) {
         for d in &m.devices {
             let Some(pair) = d.input_id else { continue };
             let kind = match d.kind.as_str() {
@@ -207,7 +266,7 @@ pub(crate) fn configure_rest(
                 _ => continue,
             };
             let feed = Feed::of(&d.key);
-            if !quiet.contains(&pair)
+            if (!quiet.contains(&pair) && !listening.contains_key(&pair))
                 || !matches!(feed, Feed::Standard | Feed::Custom)
                 || d.via != crate::hid::WIRELESS
                 || d.receiver_only
@@ -231,16 +290,20 @@ pub(crate) fn configure_rest(
                 let continuous = (d.live() || d.idle_retained())
                     && (0..=100).contains(&d.percent)
                     && d.percent > (m.settings.display_levels(&d.key)[0] + 2).min(100);
-                let session_stamp = if crate::activity::can_identify(d, &m.devices) {
-                    None
-                } else if continuous
-                    && idle_session.is_some()
-                    && crate::activity::unobserved_receiver(d, &m.devices)
-                {
-                    idle_session
-                } else {
-                    continue;
-                };
+                let (session_stamp, listener_since) =
+                    if quiet.contains(&pair) && crate::activity::can_identify(d, &m.devices) {
+                        (None, None)
+                    } else if continuous
+                        && idle_session.is_some()
+                        && quiet.contains(&pair)
+                        && crate::activity::unobserved_receiver(d, &m.devices)
+                    {
+                        (idle_session, None)
+                    } else if continuous && let Some(&since) = listening.get(&pair) {
+                        (None, Some(since))
+                    } else {
+                        continue;
+                    };
                 eligible.push((
                     d.key.as_str(),
                     pair,
@@ -249,27 +312,54 @@ pub(crate) fn configure_rest(
                     feed == Feed::Custom,
                     continuous,
                     session_stamp,
+                    listener_since,
                 ));
             }
         }
     }
+    // Resolve the source before acquiring the traffic lock. The absence
+    // of a matching keyboard event alone cannot identify a mouse wake.
+    let sources = if idle_session.is_none() && !listening.is_empty() {
+        crate::activity::wake_sources(&m.devices)
+    } else {
+        None
+    };
     let mut guarded = BTreeSet::new();
     let mut st = state();
+    let interval = st.adaptive;
     let stamp = revision();
     for (key, stats) in &mut st.stats {
         let rest = &mut stats.rest;
         rest.sync_attachment(stamp);
         rest.quiet = None;
-        if let Some(&(_, pair, kind, asleep, custom, continuous, session_stamp)) = eligible
-            .iter()
-            .find(|&&(k, p, ..)| k == key && rest.attachment.is_some_and(|(pair, _)| pair == p))
+        if let Some(&(_, pair, kind, asleep, custom, continuous, session_stamp, listener_since)) =
+            eligible
+                .iter()
+                .find(|&&(k, p, ..)| k == key && rest.attachment.is_some_and(|(pair, _)| pair == p))
         {
-            if rest.awaiting.is_none() {
-                rest.session_stamp = session_stamp;
-            } else if rest.session_stamp != session_stamp {
+            if listener_since.is_some() && rest.recovered == 0 {
                 continue;
             }
-            rest.period = period.max(stats.cadence.unwrap_or_default());
+            if let Some(since) = listener_since {
+                rest.resume_listener(
+                    since,
+                    sources.as_ref().is_some_and(|keys| !keys.contains(key)),
+                    interval,
+                    Instant::now(),
+                );
+            }
+            if rest.awaiting.is_none() || (rest.listener_since.is_some() && session_stamp.is_some())
+            {
+                rest.session_stamp = session_stamp;
+                rest.listener_since = listener_since;
+            } else if rest.session_stamp != session_stamp || rest.listener_since != listener_since {
+                continue;
+            }
+            rest.period = if custom {
+                stats.cadence.unwrap_or_default()
+            } else {
+                period.max(stats.cadence.unwrap_or_default())
+            };
             rest.continuous = continuous;
             rest.custom = custom;
             rest.quiet = Some(kind);
@@ -390,6 +480,33 @@ mod tests {
     }
 
     #[test]
+    fn session_resume_keeps_only_the_remainder_of_a_verified_unrelated_wait() {
+        let start = Instant::now();
+        for (other, registered, age, recovered, transfer) in [
+            (true, 0, 130, 2, true),
+            (false, 0, 130, 2, false),
+            (true, 65, 130, 2, false),
+            (true, 0, 130, 0, false),
+            (true, 0, 310, 2, false),
+        ] {
+            let mut r = Rest {
+                recovered,
+                period: Duration::from_secs(60),
+                session_stamp: Some(2),
+                awaiting: Some(start + Duration::from_secs(60)),
+                last_regular: Some(start),
+                ..Default::default()
+            };
+            let at = start + Duration::from_secs(registered);
+            r.resume_listener(at, other, Some(60), start + Duration::from_secs(age));
+            assert_eq!(r.session_changed(Some(3)), !transfer);
+            assert_eq!(r.listener_since, transfer.then_some(at));
+            assert_eq!(r.awaiting, Some(start + Duration::from_secs(60)));
+            assert_eq!(r.last_regular, Some(start));
+        }
+    }
+
+    #[test]
     fn two_collections_are_one_round_and_a_real_observation_disarms_the_wake() {
         let mut r = Rest::default();
         let at = Instant::now();
@@ -459,6 +576,42 @@ mod tests {
                 r.cancel();
                 assert!(!r.guarded(stamp));
                 assert!(!r.eligible(pair, stamp, Some(60), Duration::from_secs(60)));
+            }
+        }
+    }
+
+    #[test]
+    fn cold_listeners_require_recovery_and_recheck_even_without_an_input() {
+        let pair = (9, 7);
+        let stamp = (1, 2);
+        for kind in ["keyboard", "mouse"] {
+            for custom in [false, true] {
+                let mut r = Rest::default();
+                let eligible =
+                    |r: &Rest, secs| r.eligible(pair, stamp, Some(60), Duration::from_secs(secs));
+                for (retry, last_hold) in [(false, 0), (true, 120), (true, 240), (false, 0)] {
+                    r.finish(pair, stamp, retry);
+                    r.listener_since = Some(Instant::now());
+                    r.custom = custom;
+                    r.period = Duration::from_secs(60);
+                    r.quiet = Some(kind);
+                    r.continuous = true;
+                    for age in [60, 120, 180, 240, 300, 3600] {
+                        assert_eq!(eligible(&r, age), age <= last_hold);
+                    }
+                    assert!(!r.eligible(pair, stamp, Some(300), Duration::from_secs(300)));
+                    if custom && retry {
+                        r.period = Duration::from_secs(5);
+                        assert!(eligible(&r, 10));
+                        assert!(!eligible(&r, 25));
+                        r.period = Duration::ZERO;
+                        assert!(!eligible(&r, 5));
+                    }
+                    assert!(!r.eligible(pair, (1, 3), Some(60), Duration::from_secs(60)));
+                    assert!(!r.eligible((8, 7), stamp, Some(60), Duration::from_secs(60)));
+                    r.cancel();
+                    assert!(r.listener_since.is_none());
+                }
             }
         }
     }

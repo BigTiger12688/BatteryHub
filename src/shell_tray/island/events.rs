@@ -278,7 +278,7 @@ impl Event {
             Self::Status(Status::Sleeping) => translate(locale, "休眠", "Asleep"),
             Self::Wake => translate(locale, "已唤醒", "Woke up"),
             Self::Status(Status::SignalLost) => {
-                translate(locale, "等待无线信号", "Waiting for signal")
+                translate(locale, "等待设备连接", "Waiting for device")
             }
             Self::Status(Status::Error) => translate(locale, "设备错误", "Device error"),
             Self::Charging => translate(locale, "充电中", "Charging"),

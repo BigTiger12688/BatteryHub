@@ -632,7 +632,7 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
 }
 
 // Raw Input registrations are process-wide. Leave any existing owner alone.
-fn register_activity(window: HWND) {
+fn register_activity(window: HWND) -> [bool; 2] {
     use windows_sys::Win32::UI::Input::*;
     let size = size_of::<RAWINPUTDEVICE>() as u32;
     let mut slots = [RAWINPUTDEVICE::default(); 32];
@@ -642,14 +642,14 @@ fn register_activity(window: HWND) {
     unsafe {
         let n = GetRegisteredRawInputDevices(slots.as_mut_ptr(), &mut count, size);
         let Some(existing) = slots.get(..n as usize) else {
-            return;
+            return [false; 2];
         };
-        for usage in [2, 6] {
+        [2, 6].map(|usage| {
             if existing
                 .iter()
                 .any(|r| r.usUsagePage == 1 && (r.usUsage == 0 || r.usUsage == usage))
             {
-                continue;
+                return false;
             }
             let registration = RAWINPUTDEVICE {
                 usUsagePage: 1,
@@ -657,8 +657,8 @@ fn register_activity(window: HWND) {
                 dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
                 hwndTarget: window,
             };
-            RegisterRawInputDevices(&registration, 1, size);
-        }
+            RegisterRawInputDevices(&registration, 1, size) != 0
+        })
     }
 }
 
@@ -812,13 +812,31 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, null_mut());
             }
         }
-        let _session = (!demo).then(|| super::session_power::Notifications::register(window));
         let mut sources = batteryhub::activity::Sources::default();
-        let _inventory = (!demo).then(batteryhub::hid::watch_inventory);
-        let notifications = (!demo).then(|| host_power::Notifications::register(window));
         if !demo {
-            register_activity(window);
+            sources.bind_window(window as usize, register_activity(window));
+            // DEVNOTIFY can queue arrivals for existing devices. Drain just
+            // these notifications before the initial inventory can run.
+            let mut arrival = MSG::default();
+            while PeekMessageW(
+                &mut arrival,
+                window,
+                WM_INPUT_DEVICE_CHANGE,
+                WM_INPUT_DEVICE_CHANGE,
+                PM_REMOVE,
+            ) != 0
+            {
+                if arrival.message == WM_QUIT {
+                    PostQuitMessage(arrival.wParam as i32);
+                    break;
+                }
+                sources.remove(arrival.lParam as usize);
+            }
         }
+        let _inventory = (!demo).then(batteryhub::hid::watch_inventory);
+        // Session registration releases the startup inventory barrier.
+        let _session = (!demo).then(|| super::session_power::Notifications::register(window));
+        let notifications = (!demo).then(|| host_power::Notifications::register(window));
         let mut msg = MSG::default();
         let bar = app.state::<desk_bar::Bar>();
         let mut game_key = desk_bar::GameKeyEdge::default();

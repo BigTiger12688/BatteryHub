@@ -1,5 +1,6 @@
 //! Local, short-lived link evidence. Never read a key, button or coordinate.
 //! Raw Input and the battery interface can be different HID collections.
+mod listener;
 use crate::Device;
 use std::{
     collections::{HashMap, HashSet},
@@ -53,23 +54,16 @@ impl Inventory {
     }
 
     pub(crate) fn install(self) {
+        // Query user32 outside the tracker lock. The control window may
+        // receive input or a removal while the inventory is being built.
+        let sources = listener::capture(&self);
         if let Ok(mut t) = TRACKER.lock() {
-            let old = std::mem::replace(&mut t.inventory, self);
-            let Tracker {
-                inventory,
-                recent,
-                observed,
-            } = &mut *t;
-            observed.retain(|path, _| {
-                inventory
-                    .paths
-                    .get(path)
-                    .is_some_and(|group| old.paths.get(path) == Some(group))
-            });
-            recent.retain(|(path, _), at| {
-                at.elapsed() < SCAN_WAKE
-                    && (old.paths.is_empty() || old.paths.get(path) == inventory.paths.get(path))
-            });
+            t.install(
+                self,
+                sources,
+                Instant::now(),
+                crate::hid::hotplug_revision(),
+            );
         }
     }
 
@@ -91,12 +85,37 @@ impl Inventory {
 #[derive(Default)]
 struct Tracker {
     inventory: Inventory,
+    listener: listener::Listener,
     recent: HashMap<(String, &'static str), Instant>,
+    // Short-lived identity for events which preceded HID enumeration.
+    early: HashMap<String, (usize, u64)>,
     // Only retain whether the current attachment has produced Raw Input.
     // An inventory entry alone does not prove that wake hints are available.
     observed: HashMap<String, &'static str>,
 }
 impl Tracker {
+    fn record(
+        &mut self,
+        path: &str,
+        kind: &'static str,
+        handle: usize,
+        now: Instant,
+        hardware: u64,
+    ) {
+        self.recent
+            .retain(|_, at| now.saturating_duration_since(*at) < SCAN_WAKE);
+        if self.inventory.paths.contains_key(path) {
+            if self.observed.get(path) != Some(&kind) {
+                self.observed.insert(path.to_owned(), kind);
+            }
+        } else {
+            self.early
+                .retain(|p, _| self.recent.keys().any(|(r, _)| p == r));
+            self.early.insert(path.to_owned(), (handle, hardware));
+        }
+        self.recent.insert((path.to_owned(), kind), now);
+    }
+
     // Absence of input is useful evidence only after we have actually
     // seen this attachment generate an identifiable input event.
     fn recent_activity(&self, pair: Product, now: Instant) -> Option<bool> {
@@ -134,10 +153,14 @@ impl Tracker {
         !devices
             .iter()
             .any(|other| d.key != other.key && self.inventory.group(other) == Some(group))
-            && !self
-                .observed
-                .keys()
-                .any(|path| self.inventory.paths.get(path).is_some_and(|id| id == group))
+            && self.unobserved_group(group, now)
+    }
+
+    fn unobserved_group(&self, group: &str, now: Instant) -> bool {
+        !self
+            .observed
+            .keys()
+            .any(|path| self.inventory.paths.get(path).is_some_and(|id| id == group))
             && self.recent.iter().all(|((path, _), at)| {
                 now.saturating_duration_since(*at) >= FRESH
                     || self.inventory.paths.get(path).is_some_and(|id| id != group)
@@ -219,11 +242,26 @@ pub(crate) fn active(devices: &[Device]) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-pub(crate) fn recent_keys(devices: &[Device]) -> HashSet<String> {
-    TRACKER
-        .lock()
-        .map(|t| t.recent_keys(devices, Instant::now()))
-        .unwrap_or_default()
+pub(crate) fn recent_keys(
+    devices: &[Device],
+    used: &mut std::collections::BTreeMap<String, Instant>,
+) -> HashSet<String> {
+    let now = Instant::now();
+    input_times(devices)
+        .into_iter()
+        .filter_map(|(key, at)| {
+            // An input can become attributable only after a slow first
+            // inventory. Anchor the idle window without reviving the link.
+            if now.saturating_duration_since(at) < FRESH {
+                Some(key)
+            } else {
+                used.entry(key)
+                    .and_modify(|old| *old = (*old).max(at))
+                    .or_insert(at);
+                None
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn input_times(devices: &[Device]) -> HashMap<String, Instant> {
@@ -260,6 +298,22 @@ pub(crate) fn unobserved_receiver(device: &Device, devices: &[Device]) -> bool {
         .try_lock()
         .is_ok_and(|t| t.unobserved_receiver(device, devices, Instant::now()))
 }
+/// A route exists even before its first event. This is a scheduling
+/// hint only: it cannot establish that a device is awake or connected.
+pub(crate) fn listening_since(device: &Device, devices: &[Device]) -> Option<Instant> {
+    TRACKER.try_lock().ok()?.listening_since(
+        device,
+        devices,
+        Instant::now(),
+        crate::hid::hotplug_revision(),
+    )
+}
+
+pub(crate) fn quiet_listener(pair: Product, kind: &str, since: Instant) -> bool {
+    TRACKER.try_lock().is_ok_and(|t| {
+        t.quiet_listener(pair, kind, Instant::now(), crate::hid::hotplug_revision()) == Some(since)
+    })
+}
 pub(crate) fn recent_activity(pair: Product) -> Option<bool> {
     TRACKER
         .try_lock()
@@ -274,14 +328,23 @@ pub fn changed() -> bool {
 #[derive(Default)]
 pub struct Sources {
     handles: HashMap<usize, (Option<String>, Instant)>,
+    window: usize,
 }
 impl Sources {
+    /// Call after registering Raw Input on the control window. Registration
+    /// is checked per usage; another window's subscription cannot qualify.
+    pub fn bind_window(&mut self, window: usize, subscriptions: [bool; 2]) {
+        self.window = window;
+        if let Ok(mut t) = TRACKER.lock() {
+            t.listener.bind(window);
+            t.listener.subscriptions = subscriptions;
+        }
+    }
+
     pub fn remove(&mut self, handle: usize) {
-        if let Some((Some(path), _)) = self.handles.remove(&handle)
-            && let Ok(mut t) = TRACKER.lock()
-        {
-            t.recent.retain(|(p, _), _| p != &path);
-            t.observed.remove(&path);
+        let path = self.handles.remove(&handle).and_then(|(path, _)| path);
+        if let Ok(mut t) = TRACKER.lock() {
+            t.remove(handle, path.as_deref());
         }
     }
 
@@ -348,33 +411,23 @@ impl Sources {
         let now = Instant::now();
         crate::screen::human_input();
         let handle = header.hDevice as usize;
-        let Some(path) = self.sampled_path(handle, now, || {
-            let mut buf = [0u16; 1024];
-            let mut n = buf.len() as u32;
-            // SAFETY: RIDI_DEVICENAME sizes are in UTF-16 code units.
-            let len = unsafe {
-                GetRawInputDeviceInfoW(
-                    header.hDevice,
-                    RIDI_DEVICENAME,
-                    buf.as_mut_ptr().cast(),
-                    &mut n,
-                )
-            };
-            let name = buf.get(..len as usize)?;
-            Some(path_key(
-                String::from_utf16_lossy(name).trim_end_matches('\0'),
-            ))
-        }) else {
+        let Some(path) = self.sampled_path(handle, now, || listener::name(handle)) else {
             return;
         };
         if let Ok(mut t) = TRACKER.lock() {
-            t.recent
-                .retain(|_, at| now.saturating_duration_since(*at) < SCAN_WAKE);
-            if t.inventory.paths.contains_key(path) && t.observed.get(path) != Some(&kind) {
-                t.observed.insert(path.to_owned(), kind);
-            }
-            t.recent.insert((path.to_owned(), kind), now);
+            t.record(path, kind, handle, now, crate::hid::hotplug_revision());
             CHANGED.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for Sources {
+    fn drop(&mut self) {
+        if self.window != 0
+            && let Ok(mut t) = TRACKER.lock()
+            && t.listener.window == self.window
+        {
+            t.listener.bind(0);
         }
     }
 }

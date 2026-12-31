@@ -237,7 +237,7 @@ mod tests {
                 for (zh, en) in [
                     ("已断开", "Disconnected"),
                     ("休眠", "Asleep"),
-                    ("等待无线信号", "Waiting for signal"),
+                    ("等待设备连接", "Waiting for device"),
                     ("设备错误", "Device error"),
                 ] {
                     let text = translate(locale, zh, en);

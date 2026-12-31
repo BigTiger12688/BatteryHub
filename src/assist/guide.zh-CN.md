@@ -71,6 +71,8 @@ firstReplyExtraMs（0–1000，默认 0）允许支持重试的 HID 电量命令
 
 按 transport.stages[] 的 stage 分开看目录查询 directory、电量查询 measurement 和其他命令 other。先报首轮超时数 firstTimeouts 和尝试数 firstAttempts，再对照 activeTimeouts/activeAttempts 与 idleTimeouts/idleAttempts。无法归因的尝试不分组，分母为 0 时结果未知。重发前采纳的迟到回复可以同时计入 firstTimeouts 和 firstResponses。lastFirstResponseMs 是最近一次重发前收到匹配回复的耗时。阶段中的 firstReplyExtraMs 是上次实际从第二次等待调给首次等待的毫秒数，可能小于配置值。核对最近的命令间隔 gapMs、是否正在试用新的等待时间或命令间隔 trial，以及累计回退次数 rollbacks。说明当前策略、证据和拟调整的字段。不要由时间相关性推断故障原因，也不要自动启用修改。
 
+可选的 unmatchedFirstAttempts 统计首次发包后、重发或收到有效回复前，至少收到一条不匹配报文的请求次数。同一请求只记一次。它可能与 firstTimeouts 重叠，不能据此判断用户操作过设备，或设备被唤醒。
+
 transport 中，lateReplies 是采纳的迟到回复数，suppressedRetries 是策略省去的重试次数。retriedReads 是发生重试并完成的读取轮数，recoveredReads 是其中读到电量的轮数，不能据此断定回复来自哪一次发包。longReads 是耗时至少一秒的轮数。缺少的统计项按未知处理。
 
 使用 deviceLibrary 和 task=local:system 离线检查兼容性。省略 rule 查看引擎能力和暂缓的更新。指定规则编号可获取生效文件和修订号。带上同一编号和 file 对象可预览修改，传 previous=true 可查看上一份可单独恢复的兼容配置。先检查 issues 中的 missing 和 kept。预览不读取硬件、不保存规则，不能把预览通过当成实机已读到电量。

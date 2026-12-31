@@ -13,12 +13,20 @@ pub(in crate::hid) enum Stage {
     Other,
 }
 
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Sample {
     stage: Stage,
     first_attempts: u64,
     first_timeouts: u64,
+    // Includes unrelated packets, not necessarily malformed reports.
+    // Count affected requests, never retain the packet or its contents.
+    #[serde(skip_serializing_if = "is_zero")]
+    unmatched_first_attempts: u64,
     retries: u64,
     late_replies: u64,
     suppressed_retries: u64,
@@ -74,6 +82,7 @@ impl Totals {
         };
         m.first_attempts += next.first_attempts;
         m.first_timeouts += next.first_timeouts;
+        m.unmatched_first_attempts += next.unmatched_first_attempts;
         m.retries += next.retries;
         m.late_replies += next.late_replies;
         m.suppressed_retries += next.suppressed_retries;
@@ -136,9 +145,6 @@ impl Recorder {
         let m = &mut cmd.sample;
         if retry {
             m.retries += 1;
-            // Require both events on this command. Independent aggregated
-            // timeout and retry counts cannot establish their correlation.
-            self.measurement_retried |= m.stage == Stage::Measurement && m.first_timeouts > 0;
         } else {
             m.first_attempts = 1;
             match activity() {
@@ -159,12 +165,25 @@ impl Recorder {
             m.idle_timeouts = m.idle_attempts;
         }
     }
+    fn unmatched(&mut self) {
+        let cmd = &mut self.current;
+        if !cmd.answered && cmd.sent.is_some() && cmd.sample.retries == 0 {
+            cmd.sample.unmatched_first_attempts = 1;
+        }
+    }
     pub(super) fn reply(&mut self, late: bool) {
         let cmd = &mut self.current;
         let Some(ms) = cmd.elapsed() else { return };
         let m = &mut cmd.sample;
         m.late_replies += u64::from(late);
         if !cmd.answered {
+            // Correlate the timeout, retry and accepted response on one
+            // command. Other reports on this collection aren't a battery
+            // reply or proof of user input. Keep them diagnostic only.
+            self.measurement_retried |= m.stage == Stage::Measurement
+                && m.first_timeouts > 0
+                && m.retries > 0
+                && m.active_attempts == 0;
             cmd.answered = true;
             // After a resend the original request cannot be identified.
             if m.retries == 0 {
@@ -225,6 +244,9 @@ pub(in crate::hid) fn stage_rollback() {
 }
 pub(in crate::hid) fn stage_reply() {
     recording(|r| r.reply(false));
+}
+pub(in crate::hid) fn unmatched_frame() {
+    recording(Recorder::unmatched);
 }
 
 #[cfg(test)]
@@ -327,6 +349,39 @@ mod tests {
     }
 
     #[test]
+    fn a_matched_recovery_does_not_depend_on_unrelated_hid_reports() {
+        for (active, unmatched, late) in [
+            (Some(true), false, false),
+            (Some(false), true, false),
+            (None, true, false),
+            (None, false, true),
+            (None, false, false),
+            (Some(false), false, false),
+        ] {
+            let mut r = Recorder::default();
+            r.select(Stage::Measurement);
+            r.write(false, || active);
+            if unmatched {
+                r.unmatched();
+                r.unmatched();
+            }
+            r.timeout();
+            if late {
+                r.reply(true);
+            } else {
+                r.write(true, || None);
+                r.reply(false);
+            }
+            assert_eq!(r.measurement_retried(), active != Some(true) && !late);
+            assert_eq!(
+                r.current.sample.unmatched_first_attempts,
+                u64::from(unmatched)
+            );
+            assert_eq!(r.current.sample.first_timeouts, 1);
+        }
+    }
+
+    #[test]
     fn idle_evidence_must_come_from_the_same_measurement_command() {
         let mut r = Recorder::default();
         for stage in [Stage::Directory, Stage::Other] {
@@ -344,6 +399,16 @@ mod tests {
         r.write(false, || None);
         r.timeout();
         r.write(true, || None);
+        assert!(!r.measurement_retried());
+        r.select(Stage::Other);
+        r.write(false, || None);
+        r.reply(false);
+        assert!(!r.measurement_retried());
+        r.select(Stage::Measurement);
+        r.write(false, || None);
+        r.timeout();
+        r.write(true, || None);
+        r.reply(false);
         assert!(r.measurement_retried());
     }
 
@@ -355,6 +420,10 @@ mod tests {
         let d: Diagnostic = serde_json::from_value(json!({"stages":[row]})).unwrap();
         let saved = json!(d);
         assert_eq!(saved["stages"][0]["firstAttempts"], 2);
+        assert!(saved["stages"][0].get("unmatchedFirstAttempts").is_none());
+        let counted = json!({"stages":[{"stage":"measurement","unmatchedFirstAttempts":1}]});
+        let counted: Diagnostic = serde_json::from_value(counted).unwrap();
+        assert_eq!(json!(counted)["stages"][0]["unmatchedFirstAttempts"], 1);
         assert!(saved["stages"][0].get("path").is_none());
         assert!(saved["stages"][0].get("raw").is_none());
         assert!(serde_json::from_value::<Diagnostic>(json!({"stages":[row, row]})).is_err());

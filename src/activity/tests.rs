@@ -2,6 +2,155 @@ use super::*;
 
 const GROUP: &str = "{12345678-1234-1234-1234-123456789ABC}";
 
+fn keyboard_inventory() -> Inventory {
+    let mut inventory = Inventory::default();
+    inventory.add("keyboard", GROUP, Some((7, 9)));
+    inventory.add("battery", GROUP, Some((7, 10)));
+    inventory.add(
+        "mouse",
+        "{22345678-1234-1234-1234-123456789ABC}",
+        Some((8, 2)),
+    );
+    inventory
+}
+
+fn listening(at: Instant) -> listener::Snapshot {
+    listener::Snapshot {
+        revision: 1,
+        hardware: 7,
+        paths: [(
+            "keyboard".into(),
+            listener::Route {
+                handle: 4,
+                kind: "keyboard",
+                since: at,
+            },
+        )]
+        .into(),
+    }
+}
+
+#[test]
+fn early_input_is_promoted_only_for_the_same_live_raw_interface() {
+    let device = row("board", "keyboard", (7, 10));
+    let devices = std::slice::from_ref(&device);
+    let now = Instant::now();
+    for (handle, hardware, kind, delay, matched) in [
+        (4, 7, "keyboard", Duration::from_secs(2), true),
+        (4, 7, "keyboard", FRESH, true),
+        (4, 7, "keyboard", SCAN_WAKE, false),
+        (5, 7, "keyboard", Duration::ZERO, false),
+        (4, 6, "keyboard", Duration::ZERO, false),
+        (4, 7, "mouse", Duration::ZERO, false),
+    ] {
+        let mut t = Tracker::default();
+        t.listener.bind(1);
+        t.record("keyboard", kind, handle, now, hardware);
+        assert!(!t.can_identify(&device, devices));
+        let end = now + delay;
+        t.install(keyboard_inventory(), Some(listening(end)), end, 7);
+        assert_eq!(t.can_identify(&device, devices), matched);
+        assert_eq!(
+            t.input_times(devices, end).get(&device.key),
+            matched.then_some(&now)
+        );
+        assert_eq!(
+            t.recent_keys(devices, end).contains(&device.key),
+            matched && delay < FRESH
+        );
+        assert!(t.early.is_empty());
+    }
+}
+
+#[test]
+fn an_enumerated_listener_is_not_input_and_the_first_event_ends_its_wait() {
+    let device = row("board", "keyboard", (7, 10));
+    let devices = std::slice::from_ref(&device);
+    let at = Instant::now();
+    let later = at + Duration::from_secs(65);
+    let mut t = Tracker::default();
+    t.listener.bind(1);
+    t.install(keyboard_inventory(), None, at, 7);
+    assert!(t.listening_since(&device, devices, at, 7).is_none());
+    t.install(keyboard_inventory(), Some(listening(at)), at, 7);
+    t.install(keyboard_inventory(), Some(listening(later)), later, 7);
+    assert_eq!(t.listening_since(&device, devices, later, 7), Some(at));
+    assert_eq!(t.recent_activity((7, 10), later), None);
+    assert!(t.active(devices, later).is_empty());
+    assert!(!t.quiet_source((7, 10), "keyboard", later));
+    t.record("mouse", "mouse", 6, later, 7);
+    assert_eq!(t.quiet_listener((7, 10), "keyboard", later, 7), Some(at));
+    t.record("unknown", "mouse", 7, later, 7);
+    assert!(t.quiet_listener((7, 10), "keyboard", later, 7).is_none());
+    let first = later + FRESH;
+    assert_eq!(t.listening_since(&device, devices, first, 7), Some(at));
+    t.record("keyboard", "keyboard", 4, first, 7);
+    assert!(t.quiet_listener((7, 10), "keyboard", first, 7).is_none());
+    assert_eq!(t.input_times(devices, first).get(&device.key), Some(&first));
+    assert!(t.can_identify(&device, devices));
+    assert!(
+        t.listening_since(&device, devices, first + FRESH, 7)
+            .is_none()
+    );
+    assert!(t.quiet_source((7, 10), "keyboard", first + FRESH));
+}
+
+#[test]
+fn listener_rejects_wrong_kind_shared_container_and_duplicate_physical_products() {
+    let now = Instant::now();
+    let board = row("board", "keyboard", (7, 10));
+    let mouse = row("other", "mouse", (7, 9));
+    let mut t = Tracker::default();
+    t.listener.bind(1);
+    t.install(keyboard_inventory(), Some(listening(now)), now, 7);
+    assert!(
+        t.listening_since(&mouse, std::slice::from_ref(&mouse), now, 7)
+            .is_none()
+    );
+    for kind in ["keyboard", "mouse", "headset"] {
+        let other = row("other", kind, (7, 9));
+        assert!(
+            t.listening_since(&board, &[board.clone(), other], now, 7)
+                .is_none()
+        );
+    }
+    let mut inventory = keyboard_inventory();
+    inventory.add(
+        "copy",
+        "{22345678-1234-1234-1234-123456789ABC}",
+        Some((7, 10)),
+    );
+    t.install(inventory, Some(listening(now)), now, 7);
+    assert!(
+        t.listening_since(&board, std::slice::from_ref(&board), now, 7)
+            .is_none()
+    );
+}
+
+#[test]
+fn removal_and_reused_paths_cannot_inherit_a_listening_period() {
+    let at = Instant::now();
+    let now = at + Duration::from_secs(70);
+    let mut t = Tracker::default();
+    t.listener.bind(1);
+    let hint = |t: &Tracker| t.quiet_listener((7, 10), "keyboard", now, 7);
+    t.install(keyboard_inventory(), Some(listening(at)), at, 7);
+    assert_eq!(hint(&t), Some(at));
+    assert!(t.quiet_listener((7, 10), "keyboard", now, 8).is_none());
+    t.remove(4, None);
+    assert!(hint(&t).is_none());
+    t.install(keyboard_inventory(), Some(listening(at)), now, 7);
+    assert!(hint(&t).is_none());
+    let mut replacement = listening(now);
+    replacement.revision = 2;
+    t.install(keyboard_inventory(), Some(replacement), now, 7);
+    assert_eq!(hint(&t), Some(now));
+    t.record("keyboard", "keyboard", 4, now, 7);
+    t.remove(4, Some("keyboard"));
+    assert!(t.observed.is_empty() && t.recent.is_empty());
+    assert!(hint(&t).is_none());
+}
+
 #[test]
 fn cold_session_requires_a_unique_receiver_and_no_unresolved_recent_input() {
     let mut t = Tracker::default();

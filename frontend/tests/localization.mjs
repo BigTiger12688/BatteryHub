@@ -77,6 +77,9 @@ try {
     await prepare(locale)
     assert.equal(localeCode(),locale)
     assert.equal(document.documentElement.lang,locale)
+    // A receiver waiting for its first connection has no previous link to restore.
+    assert.notEqual(t("等待设备连接"), t("等待重连"), locale)
+    assert.notEqual(t("等待设备连接"), t("等待重新连接"), locale)
     const guide = guidePages(locale, t)
     assert.deepEqual(shape(guide), shape(englishPages), locale + " help headings, lists or paragraphs")
     if (!locale.startsWith("zh")) {
@@ -107,6 +110,7 @@ try {
   for (const [a, b] of [
     ["完整", "已充满"], ["离线试算", "测试反馈"], ["仅状态", "仅收到状态"], ["电量档位", "电量"],
     ["请求序号位置", "请求位置"], ["不校验", "不限"], ["进度条", "电量条"],
+    ["等待设备连接", "等待无线信号"], ["上次电量", "推迟查询"], ["等待读数", "设备未响应"],
   ]) {
     assert(catalog.has(a) && catalog.has(b), a + " / " + b)
     assert.notEqual(catalog.get(a), catalog.get(b), a + " / " + b)

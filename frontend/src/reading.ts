@@ -42,8 +42,12 @@ export function waitingForSignal(d: Device): boolean {
 }
 
 export function iconReading(d: Device): string {
-  if (waitingForSignal(d) && !d.holding) return t("等待无线信号")
+  if (waitingForSignal(d) && !d.holding) return t("等待设备连接")
   if (!d.connected) return t("未连接")
+  if (!d.live && !d.holding && !d.asleep && d.readingReason === "deferred") {
+    return d.cachedAt != null && d.percent >= 0 && d.percent <= 100
+      ? t("上次电量") + " " + formatReading(d) : t("等待读数")
+  }
   if (!d.live && !d.holding) return d.asleep ? t("休眠") : t("暂无读数")
   return (d.holding && !d.level ? "≈" : "") + formatReading(d)
 }

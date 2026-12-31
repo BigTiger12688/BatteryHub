@@ -234,6 +234,9 @@ struct Trace {
     sleeping: bool,
     probe: Option<i64>,
     changed: Option<i64>,
+    // Lower endpoint and time of the last one-point transition. This is
+    // transient scheduling evidence, never part of a battery reading.
+    adjacent_step: Option<(i32, i64)>,
     last_passive: Option<i64>,
     passive_streak: u32,
     broadcast: Option<std::time::Instant>,
@@ -383,7 +386,42 @@ impl Meter {
         let continuous = s.last != 0 && (0..=300).contains(&gap);
         let changed =
             d.percent != s.pct || d.level != s.level || parts != s.part || source != s.source;
-        if continuous && (changed || charging) {
+        // A wireless gauge can alternate between two neighbouring values
+        // while idle. Keep the entire first priority window but do not keep
+        // renewing it on reversals across that very same boundary. Always
+        // process the actual report below, including its original percent.
+        let mut reversal = false;
+        if !continuous
+            || !valid
+            || status_only
+            || d.via != crate::hid::WIRELESS
+            || d.input_id.is_none()
+            || !matches!(d.kind.as_str(), "mouse" | "keyboard")
+            || !d.batteries.is_empty()
+            || !s.part.is_empty()
+            || !d.level.is_empty()
+            || !s.level.is_empty()
+            || source != s.source
+            || !matches!(
+                source,
+                GaugeKind::Percentage | GaugeKind::FuelGauge | GaugeKind::Unknown
+            )
+            || !(1..100).contains(&d.percent)
+            || !(1..100).contains(&s.pct)
+        {
+            s.adjacent_step = None;
+        } else if changed {
+            if d.percent.abs_diff(s.pct) == 1 {
+                let lower = d.percent.min(s.pct);
+                reversal = s
+                    .adjacent_step
+                    .is_some_and(|(prev, at)| prev == lower && (1..=300).contains(&(t - at)));
+                s.adjacent_step = Some((lower, t));
+            } else {
+                s.adjacent_step = None;
+            }
+        }
+        if continuous && (changed || charging) && !reversal {
             s.changed = Some(t);
         }
         if !continuous || !valid || changed {
@@ -810,6 +848,72 @@ mod tests {
             key: "trace".into(),
             percent,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn adjacent_reversals_do_not_keep_an_idle_receiver_urgent_forever() {
+        for kind in ["mouse", "keyboard"] {
+            let mut meter = Meter::default();
+            for (time, pct, since) in [
+                (0, 61, None),
+                (62, 62, Some(62)),
+                (124, 61, Some(62)),
+                (186, 62, Some(62)),
+                (248, 61, Some(62)),
+                (310, 60, Some(310)),
+                (372, 61, Some(310)),
+                (434, 64, Some(434)),
+                (496, 63, Some(496)),
+                (746, 63, Some(496)),
+                (808, 64, Some(808)),
+            ] {
+                let d = Device {
+                    via: crate::hid::WIRELESS.into(),
+                    kind: kind.into(),
+                    input_id: Some((1, 2)),
+                    ..raw(pct)
+                };
+                meter.observe_level(&d, DAY + time, true, GaugeKind::Percentage);
+                assert_eq!(meter.trace.changed, since.map(|s| DAY + s));
+                assert_eq!(meter.trace.pct, pct);
+                assert_eq!(meter.trace.last, DAY + time);
+            }
+        }
+    }
+
+    #[test]
+    fn important_changes_and_uncertain_sources_keep_priority_across_a_reversal() {
+        for cause in [
+            "charging", "low", "source", "part", "unknown", "level", "other",
+        ] {
+            let mut meter = Meter::default();
+            let mut d = Device {
+                via: crate::hid::WIRELESS.into(),
+                input_id: Some((1, 2)),
+                kind: "keyboard".into(),
+                ..raw(54)
+            };
+            meter.observe_level(&d, DAY, true, GaugeKind::Percentage);
+            d.percent = 55;
+            meter.observe_level(&d, DAY + 60, true, GaugeKind::Percentage);
+            d.percent = 54;
+            let mut source = GaugeKind::Percentage;
+            match cause {
+                "charging" => d.charging = true,
+                "low" => d.low_signal = true,
+                "source" => source = GaugeKind::VoltageOnly,
+                "part" => d.batteries.push(crate::Component {
+                    percent: 54,
+                    ..Default::default()
+                }),
+                "unknown" => d.input_id = None,
+                "level" => d.level = "Low".into(),
+                _ => d.kind = "headset".into(),
+            }
+            meter.observe_level(&d, DAY + 120, true, source);
+            assert_eq!(meter.trace.changed, Some(DAY + 120), "{cause}");
+            assert!(meter.trace.adjacent_step.is_none());
         }
     }
 

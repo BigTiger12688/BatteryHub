@@ -17,6 +17,7 @@ pub(super) use directory::{Directory, directory};
 use serde::{Deserialize, Serialize};
 pub(super) use stages::{
     Stage, stage, stage_command, stage_extra, stage_gap, stage_reply, stage_rollback,
+    unmatched_frame,
 };
 use std::{
     cell::RefCell,
@@ -82,6 +83,9 @@ struct Stats {
     bad: u32,
     until: Option<Instant>,
     last_attempt: Option<Instant>,
+    // One successful targeted read may overlap the next ordinary inventory.
+    // The route includes the physical collection and slot, not just its PID.
+    targeted_gauge: Option<(String, super::discovery::ReadStamp, u64)>,
     // Only schedule, never route, on this evidence. Two independent slow
     // rounds are required and a faster round clears it immediately.
     slow_source: Option<(Product, (u64, u64))>,
@@ -94,6 +98,36 @@ struct Stats {
     bluetooth: bool,
 }
 impl Stats {
+    fn covers_inventory(&mut self, batch: &Batch, now: Instant) -> bool {
+        // The wake timer and regular inventory run on separate deadlines.
+        // Allow a little scheduling skew, bounded to 5% of the device's
+        // actual interval and never more than three seconds.
+        let overlap = self.cadence.map_or(Duration::from_secs(1), |period| {
+            (period / 20).min(Duration::from_secs(3))
+        });
+        if self.skipped
+            || overlap.is_zero()
+            || self.urgent
+            || self.game.is_some()
+            || batch.remote
+            || batch.supplement
+            || batch.directory.is_some()
+            || self
+                .last_attempt
+                .is_none_or(|last| now.saturating_duration_since(last) > overlap)
+        {
+            return false;
+        }
+        let Some((route, stamp, session)) = &self.targeted_gauge else {
+            return false;
+        };
+        if route != &batch.route || *session != batch.session || !stamp.current() {
+            return false;
+        }
+        self.targeted_gauge = None;
+        true
+    }
+
     fn defer_ms(&self, mode: Interaction, policy: PowerPolicy) -> u32 {
         match mode {
             Interaction::Passive => 0,
@@ -469,6 +503,7 @@ struct Batch {
     policy: PowerPolicy,
     started: Option<Instant>,
     session: u64,
+    targeted_at: Option<super::discovery::ReadStamp>,
     transferred: bool,
     retry_pending: bool,
     decision: Option<Admission>,
@@ -496,6 +531,7 @@ impl Batch {
             policy,
             started: None,
             session: crate::screen::epoch(),
+            targeted_at: (!refresh_inventory()).then(super::discovery::ReadStamp::capture),
             transferred: false,
             retry_pending: false,
             decision: None,
@@ -524,6 +560,18 @@ impl Batch {
         }
         let mut wait = 0;
         if let Some(m) = st.stats.get_mut(k) {
+            if m.targeted_gauge.is_some()
+                && !manual_active(now, st.manual)
+                && INVENTORY.with_borrow_mut(|pass| {
+                    if pass.live.get(k) == Some(&self.pair) && m.covers_inventory(self, now) {
+                        pass.covered.insert(k.to_owned());
+                        return true;
+                    }
+                    false
+                })
+            {
+                return (Admission::NotDue, 0);
+            }
             if !self.remote
                 && !self.supplement
                 && !focused()
@@ -777,6 +825,20 @@ impl Batch {
                 Report::Missing => Kind::Failed,
             };
             let elapsed = start.elapsed();
+            // A late result cannot establish coverage for a reattached unit
+            // or a new rule, even if Windows reused the collection path.
+            m.targeted_gauge = self
+                .targeted_at
+                .filter(|stamp| {
+                    report == Report::Gauge
+                        && !self.remote
+                        && !self.supplement
+                        && self.transferred
+                        && self.directory.is_none()
+                        && !self.route.is_empty()
+                        && stamp.current()
+                })
+                .map(|stamp| (self.route.clone(), stamp, self.session));
             if !self.remote && !self.supplement && self.transferred {
                 let stamp = revision();
                 m.rest.finish(
@@ -961,7 +1023,21 @@ pub(super) fn due(pair: Product, key: &str) -> bool {
             .is_none_or(|f| f.pairs.contains(&pair) && !f.untouched.contains(key))
     })
 }
+// Installed only on the short-lived worker for a routine timer. A missing
+// endpoint never enters admission and therefore cannot be covered.
+#[derive(Default)]
+struct Inventory {
+    live: Map<Product>,
+    covered: BTreeSet<String>,
+}
+pub(super) fn live_routes(routes: Map<Product>) {
+    INVENTORY.with_borrow_mut(|pass| pass.live = routes);
+}
+pub(super) fn covered_routes() -> BTreeSet<String> {
+    INVENTORY.take().covered
+}
 thread_local! {
+    static INVENTORY: RefCell<Inventory> = RefCell::new(Inventory::default());
     // Set only on the short-lived custom poll worker, never on editor probes.
     pub(super) static IDLE_CUSTOM: std::cell::Cell<Option<Product>> = const { std::cell::Cell::new(None) };
     static IDLE_EXEMPT: RefCell<Option<std::collections::HashSet<String>>> = const { RefCell::new(None) };
@@ -1349,6 +1425,69 @@ mod tests {
             assert!(m.skipped);
             assert_eq!((m.failures, m.sends, m.deferred, m.bad), (0, 0, 1, 0));
             assert!(matches!(sibling.enter(&mut st, now).0, Admission::Ready));
+        }
+    }
+
+    #[test]
+    fn adjacent_timer_reuses_one_targeted_read_only_on_its_original_route() {
+        let now = Instant::now();
+        let key = "targeted-route-overlap";
+        let pair = (0xee10, 0x1111);
+        let mut b = Batch::new(pair, "endpoint:1".into(), Some(key), Default::default());
+        let mut st = State::default();
+        let stamp = super::super::discovery::ReadStamp::capture();
+        let entry = (b.route.clone(), stamp, b.session);
+        let m = st.meter(key).unwrap();
+        m.last_attempt = Some(now);
+        m.targeted_gauge = Some(entry.clone());
+        // A first scan, manual refresh or event has no timer coverage.
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        live_routes([(key.into(), pair)].into());
+        b.route = "endpoint:2".into();
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        b.route = entry.0.clone();
+        b.session = entry.2.wrapping_add(1);
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        b.session = entry.2;
+        st.manual = Some(now);
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        st.manual = None;
+        st.meter(key).unwrap().urgent = true;
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        st.meter(key).unwrap().urgent = false;
+        assert!(matches!(b.enter(&mut st, now).0, Admission::NotDue));
+        assert_eq!(covered_routes(), [key.to_owned()].into());
+        assert!(!st.stats[key].skipped && st.in_flight.is_empty());
+        live_routes([(key.into(), pair)].into());
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        st.meter(key).unwrap().targeted_gauge = Some(entry.clone());
+        assert!(matches!(
+            b.enter(&mut st, now + Duration::from_secs(2)).0,
+            Admission::Ready
+        ));
+        assert!(covered_routes().is_empty());
+        st.in_flight.clear();
+        for (secs, age_ms, covered) in [
+            (60, 2100, true),
+            (60, 3001, false),
+            (300, 3100, false),
+            (5, 251, false),
+            (5, 240, true),
+        ] {
+            let m = st.meter(key).unwrap();
+            m.cadence = Some(Duration::from_secs(secs));
+            m.targeted_gauge = Some(entry.clone());
+            live_routes([(key.into(), pair)].into());
+            let decision = b.enter(&mut st, now + Duration::from_millis(age_ms)).0;
+            assert_eq!(decision == Admission::NotDue, covered);
+            assert_eq!(covered_routes().contains(key), covered);
+            st.in_flight.clear();
         }
     }
 

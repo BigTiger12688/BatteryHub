@@ -299,6 +299,7 @@ impl Monitor {
         self.initial_zeros.remove(old);
         self.interrupted.remove(old);
         self.observed_inputs.remove(old);
+        self.level_wakes.remove(old);
         self.link_retries.remove(old);
         self.link_wakes.remove(old);
         self.alerts.forget(old);

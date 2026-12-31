@@ -561,7 +561,7 @@ fn island_link_edges_survive_hidden_rows_and_intermediate_samples() {
                 radio_silent: true,
                 ..sample("a", -1)
             },
-            Some("Waiting for signal"),
+            Some("Waiting for device"),
         ),
         (
             Device {

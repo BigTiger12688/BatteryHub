@@ -306,6 +306,7 @@ export type HidStage = {
   stage: "directory" | "measurement" | "other"
   firstAttempts: number
   firstTimeouts: number
+  unmatchedFirstAttempts?: number
   firstResponses: number
   lastFirstResponseMs?: number
   firstReplyExtraMs: number

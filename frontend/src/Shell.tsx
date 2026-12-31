@@ -131,6 +131,34 @@ function Tool({
   )
 }
 
+function SidebarButton({ label, current, press, children }: {
+  label: string
+  current: boolean
+  press: () => void
+  children: React.ReactNode
+}) {
+  const text = useRef<HTMLSpanElement>(null)
+  const [needsHint, setNeedsHint] = useState(false)
+  useLayoutEffect(() => {
+    const el = text.current!
+    // Follow the actual label across compact mode, DPI and language changes.
+    const measure = () => setNeedsHint(!el.clientWidth || el.scrollWidth > el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [label])
+  return (
+    <Tooltip delay={550} isDisabled={!needsHint}>
+      <Button variant="ghost" aria-label={label} aria-current={current ? "page" : undefined} onPress={press}>
+        {children}
+        <span ref={text} className="nav-label">{label}</span>
+      </Button>
+      {needsHint && <Tooltip.Content placement="right">{label}</Tooltip.Content>}
+    </Tooltip>
+  )
+}
+
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [resuming, setResuming] = useState(false)
@@ -381,12 +409,7 @@ function App() {
         </div>
         <nav>
           {pages.map(([id, label, Icon]) => (
-            <Tooltip key={id} delay={550}>
-            <Button variant="ghost"
-              aria-label={t(label)}
-              aria-current={id === page ? "page" : undefined}
-              onPress={() => route(id)}
-            >
+            <SidebarButton key={id} label={t(label)} current={id === page} press={() => route(id)}>
               {id === page && (
                 <motion.span
                   key={mode}
@@ -396,10 +419,7 @@ function App() {
                 />
               )}
               <Icon size={18} strokeWidth={1.85} />
-              <span className="nav-label">{t(label)}</span>
-            </Button>
-            <Tooltip.Content placement="right">{t(label)}</Tooltip.Content>
-            </Tooltip>
+            </SidebarButton>
           ))}
         </nav>
         {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}

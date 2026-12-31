@@ -8,6 +8,80 @@ use std::{
 
 const WAKE_DELAY: Duration = Duration::from_millis(400);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LevelWake {
+    Waiting,
+    Used(Instant),
+}
+
+impl Monitor {
+    // Only the reader can establish an online link with a missing gauge.
+    // Use its pre-cache verdict so a dated percentage doesn't hide that case.
+    pub(super) fn track_level_wakes(
+        &mut self,
+        pending: &HashSet<String>,
+        replayed: &HashSet<String>,
+        before: &[Device],
+    ) {
+        self.level_wakes
+            .retain(|key, _| replayed.contains(key) || pending.contains(key));
+        for d in &self.devices {
+            if !pending.contains(&d.key) {
+                continue;
+            }
+            if d.input_id.is_none()
+                || !matches!(d.kind.as_str(), "mouse" | "keyboard")
+                || d.receiver_only
+                || d.no_response
+                || d.poll_deferred
+                || d.inventory_incomplete
+                || d.recheck_at.is_some()
+                || !d.connected
+                || d.asleep
+                || d.live()
+            {
+                self.level_wakes.remove(&d.key);
+                continue;
+            }
+            if !before
+                .iter()
+                .any(|old| old.key == d.key && super::same_route(old, d))
+            {
+                self.level_wakes.remove(&d.key);
+            }
+            self.level_wakes
+                .entry(d.key.clone())
+                .or_insert(LevelWake::Waiting);
+        }
+    }
+
+    pub(super) fn wake_pending_levels(&mut self, active: &HashSet<String>) {
+        for key in active {
+            if self.level_wakes.get(key) != Some(&LevelWake::Waiting)
+                || self.confirming(Feed::Standard, key)
+            {
+                continue;
+            }
+            // Consume the hint even if the next real query is also pending.
+            // Repeated key presses must not turn into a polling loop.
+            if !self.devices.iter().any(|d| d.key == *key && d.idle_guarded)
+                && self.queue_input_wake(key.clone())
+            {
+                self.level_wakes
+                    .insert(key.clone(), LevelWake::Used(Instant::now()));
+            }
+        }
+    }
+
+    // WakeScan already debounces independent session resumes. Bridge only the
+    // overlap with the extra, source-specific read, which can happen without
+    // any session-wide idle gap. Expiry alone never schedules a query.
+    pub(super) fn recent_level_wake(&self, key: &str, now: Instant) -> bool {
+        matches!(self.level_wakes.get(key), Some(LevelWake::Used(at))
+            if now.saturating_duration_since(*at) < Duration::from_secs(15))
+    }
+}
+
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Reason {
     Confirm,
@@ -68,11 +142,15 @@ impl LinkSchedule {
             }
             let visible = m.settings.visible(d);
             let retrying = visible && m.retrying_link(&d.key);
-            let eligible = visible && !d.live() && m.observed_inputs.contains(&d.key);
+            let eligible =
+                visible && !d.live() && !d.receiver_only && m.observed_inputs.contains(&d.key);
             // A quiet receiver can already have a targeted wake queued when
             // the user switches it to passive monitoring. Drop the timer as
             // well as refusing the actual write.
-            if !confirming && (retrying || eligible || prior.is_some()) && m.passive_query(d) {
+            if !confirming
+                && (m.retrying_link(&d.key) || eligible || prior.is_some())
+                && (!visible || m.passive_query(d))
+            {
                 self.pending.remove(&d.key);
                 m.link_retries.remove(&d.key);
                 continue;
@@ -80,8 +158,9 @@ impl LinkSchedule {
             let waking = prior.is_some_and(|(kind, _)| kind == Reason::Wake);
             // A global wake may come from another mouse. Keep the fallback
             // for ordinary offline rows, but require this guarded input's ID.
-            let resumed_here =
-                resumed && sources.map_or(!d.idle_guarded, |keys| keys.contains(&d.key));
+            let resumed_here = resumed
+                && !m.recent_level_wake(&d.key, now)
+                && sources.map_or(!d.idle_guarded, |keys| keys.contains(&d.key));
             let reason = if confirming {
                 Reason::Confirm
             } else if (retrying && (waking || m.link_wakes.contains(&d.key)))
@@ -107,6 +186,18 @@ impl LinkSchedule {
             // Leave inventory and physical changes free to run meanwhile.
             let due = match (reason, d.recheck_at) {
                 (Reason::Confirm, Some(at)) => due.max(at),
+                // Keep the regular clock fixed. Only merge an ordinary follow-up
+                // into it when doing so costs at most one wake settling delay.
+                (Reason::Wake | Reason::Retry, _)
+                    if due < inventory
+                        && inventory.duration_since(due) <= WAKE_DELAY
+                        && !d.charging
+                        && !d.low_signal
+                        && d.pending_until.is_none()
+                        && !m.pending_gauge(&d.key) =>
+                {
+                    inventory
+                }
                 _ => due,
             };
             if prior != Some((reason, due)) {
@@ -166,6 +257,232 @@ mod tests {
             low_signal: true,
             charging: true,
             ..Default::default()
+        }
+    }
+
+    fn waiting(key: &str, kind: &str, slot: u16) -> Device {
+        Device {
+            connected: true,
+            radio_silent: false,
+            charging: false,
+            low_signal: false,
+            percent: -1,
+            grace_sec: 1800,
+            ..quiet(key, kind, slot)
+        }
+    }
+
+    #[test]
+    fn online_input_recovers_only_its_own_missing_level_once() {
+        for kind in ["keyboard", "mouse"] {
+            let mut m = Monitor::default();
+            let mut jobs = LinkSchedule::default();
+            let t = Instant::now();
+            let inventory = t + Duration::from_secs(60);
+            let a = waiting("a", kind, 0);
+            let b = waiting("b", kind, 1);
+            let active = |_: &[Device]| HashSet::from(["a".into()]);
+            m.receive_with_activity(
+                Feed::Standard,
+                vec![a.clone(), b.clone()],
+                100,
+                active,
+                |_| false,
+            );
+            assert!(m.last.is_empty() && m.minimum().is_none());
+            assert_eq!(m.inventory_rechecks(), HashSet::from(["a".into()]));
+            let due = jobs.next(&mut m, t, false, inventory);
+            assert_eq!(due, t + WAKE_DELAY);
+            let plan = jobs.plan(&m, due, &BTreeSet::new(), false);
+            assert_eq!(plan.hid.pairs, [(7, 0)].into());
+            assert!(plan.hid.untouched.contains("b"));
+            m.receive_with_activity(
+                Feed::Standard,
+                plan.complete(vec![a.clone()]),
+                101,
+                active,
+                |_| false,
+            );
+            assert!(!m.needs_link_retry());
+            let sources = active(&m.devices);
+            assert_eq!(
+                jobs.update(&mut m, due, true, Some(&sources), inventory),
+                inventory
+            );
+            assert!(!m.apply_activity(&active(&m.devices)));
+            assert_eq!(jobs.next(&mut m, due, false, inventory), inventory);
+            assert!(m.last.is_empty() && m.minimum().is_none());
+
+            // A new loss after genuine recovery may arm one new follow-up.
+            let fresh = Device {
+                percent: 68,
+                ..a.clone()
+            };
+            m.accept(vec![fresh, b.clone()], 102);
+            m.accept(vec![a, b], 103);
+            assert!(!m.apply_activity(&HashSet::from(["a".into()])));
+            assert_eq!(jobs.next(&mut m, due, false, inventory), due + WAKE_DELAY);
+            let row = m.devices.iter().find(|d| d.key == "a").unwrap();
+            assert_eq!(row.cached_at, Some(102));
+            assert!(!row.live());
+            assert_eq!(m.last["a"].time, Some(102));
+        }
+    }
+
+    #[test]
+    fn pending_levels_ignore_unrelated_input_and_obey_existing_policies() {
+        let mut m = Monitor::default();
+        let mut jobs = LinkSchedule::default();
+        let t = Instant::now();
+        let inventory = t + Duration::from_secs(60);
+        let mut rows: Vec<_> = ["a", "b", "c", "d", "e"]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, key)| waiting(key, "keyboard", slot as u16))
+            .collect();
+        m.settings.edit("b").query_mode = crate::energy::Interaction::Passive;
+        m.settings.edit("c").hidden = true;
+        rows[3].receiver_only = true;
+        rows[4].recheck_at = Some(t + Duration::from_secs(6));
+        m.receive_with_activity(Feed::Standard, rows, 100, |_| HashSet::new(), |_| false);
+        assert_eq!(
+            jobs.update(&mut m, t, true, Some(&["other".into()].into()), inventory),
+            t + Duration::from_secs(6)
+        );
+        let others = ["b", "c", "d", "e"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(!m.apply_activity(&others));
+        assert!(!m.needs_link_retry());
+        assert!(!m.apply_activity(&["a".into()].into()));
+        assert_eq!(jobs.next(&mut m, t, false, inventory), t + WAKE_DELAY);
+        let plan = jobs.plan(&m, t + WAKE_DELAY, &BTreeSet::new(), false);
+        assert_eq!(plan.hid.pairs, [(7, 0)].into());
+        assert!(plan.hid.untouched.contains("e"));
+    }
+
+    #[test]
+    fn missing_levels_keep_the_session_fallback_without_unique_raw_input() {
+        for ambiguous in [false, true] {
+            let mut m = Monitor::default();
+            let mut jobs = LinkSchedule::default();
+            let t = Instant::now();
+            let inventory = t + Duration::from_secs(60);
+            let mut rows = vec![waiting("a", "keyboard", 0), waiting("guarded", "mouse", 1)];
+            if ambiguous {
+                rows.push(waiting("second", "keyboard", 0));
+            }
+            m.receive_with_activity(Feed::Standard, rows, 100, |_| HashSet::new(), |_| false);
+            m.devices
+                .iter_mut()
+                .find(|d| d.key == "guarded")
+                .unwrap()
+                .idle_guarded = true;
+            assert!(m.needs_wake_scan());
+            assert!(!m.needs_link_retry());
+            assert_eq!(m.follow_up(true).hid.pairs, [(7, 0)].into());
+            assert_eq!(jobs.next(&mut m, t, false, inventory), inventory);
+            // A debounced session resume with no attributable Raw Input is
+            // still a recovery opportunity. It supplies no gauge or identity.
+            let due = jobs.update(&mut m, t, true, None, inventory);
+            assert_eq!(due, t + WAKE_DELAY);
+            assert_eq!(jobs.next(&mut m, t, false, inventory), due);
+            let plan = jobs.plan(&m, due, &BTreeSet::new(), false);
+            assert_eq!(plan.hid.pairs, [(7, 0)].into());
+            assert!(plan.hid.untouched.contains("guarded"));
+            assert_eq!(plan.hid_keys.len(), if ambiguous { 2 } else { 1 });
+            assert!(m.last.is_empty() && m.minimum().is_none());
+        }
+    }
+
+    #[test]
+    fn failed_input_recovery_allows_a_later_resume_but_never_polls_on_cooldown_expiry() {
+        let mut m = Monitor::default();
+        let mut jobs = LinkSchedule::default();
+        let row = waiting("a", "keyboard", 0);
+        let active = |_: &[Device]| HashSet::from(["a".into()]);
+        m.receive_with_activity(Feed::Standard, vec![row.clone()], 100, active, |_| false);
+        let LevelWake::Used(t) = m.level_wakes["a"] else {
+            panic!("not queued")
+        };
+        let inventory = t + Duration::from_secs(60);
+        let due = jobs.next(&mut m, t, false, inventory);
+        assert_eq!(due, t + WAKE_DELAY);
+        let plan = jobs.plan(&m, due, &BTreeSet::new(), false);
+        m.receive_with_activity(
+            Feed::Standard,
+            plan.complete(vec![row]),
+            101,
+            active,
+            |_| false,
+        );
+        assert!(m.needs_wake_scan() && !m.needs_link_retry());
+        assert_eq!(
+            jobs.update(&mut m, t + Duration::from_secs(14), true, None, inventory),
+            inventory
+        );
+        let later = t + Duration::from_secs(15);
+        assert!(!m.apply_activity(&active(&m.devices)));
+        assert_eq!(jobs.next(&mut m, later, false, inventory), inventory);
+        assert_eq!(
+            jobs.update(&mut m, later, true, None, inventory),
+            later + WAKE_DELAY
+        );
+        assert!(m.last.is_empty() && m.minimum().is_none());
+    }
+
+    #[test]
+    fn adjacent_inventory_absorbs_a_wake_without_moving_a_confirmation_or_hotplug() {
+        let mut m = Monitor::default();
+        let mut jobs = LinkSchedule::default();
+        let t = Instant::now();
+        let inventory = t + Duration::from_millis(700);
+        m.accept(
+            vec![waiting("a", "mouse", 0), waiting("b", "keyboard", 1)],
+            100,
+        );
+        assert!(!m.apply_activity(&["a".into()].into()));
+        assert_eq!(jobs.next(&mut m, t, false, inventory), inventory);
+        let event = jobs.plan(&m, t + WAKE_DELAY, &[(7, 1)].into(), false);
+        assert_eq!(event.hid.pairs, [(7, 1)].into());
+        assert!(event.hid.untouched.contains("a"));
+        assert_eq!(m.inventory_rechecks(), ["a".to_owned()].into());
+        jobs.inventory(inventory);
+        m.accept(
+            vec![
+                Device {
+                    percent: 65,
+                    ..waiting("a", "mouse", 0)
+                },
+                waiting("b", "keyboard", 1),
+            ],
+            101,
+        );
+        assert!(!m.needs_link_retry());
+        m.checking[Feed::Standard as usize].insert("b".into(), 101);
+        assert_eq!(
+            jobs.next(&mut m, t, false, t + Duration::from_millis(2200)),
+            t + Duration::from_secs(2)
+        );
+    }
+
+    #[test]
+    fn an_idle_wake_respects_a_policy_changed_while_waiting() {
+        for key in ["idle-input", "custom:abcd1234"] {
+            for hidden in [false, true] {
+                let mut m = Monitor::default();
+                m.devices.push(waiting(key, "keyboard", 0));
+                assert!(m.queue_input_wake(key.into()));
+                if hidden {
+                    m.settings.edit(key).hidden = true;
+                } else {
+                    m.settings.edit(key).query_mode = crate::energy::Interaction::Passive;
+                }
+                assert!(!m.queue_input_wake(key.into()));
+                assert!(m.link_wakes.is_empty() && m.link_retries.is_empty());
+                assert!(m.custom_wakes.is_empty());
+            }
         }
     }
 

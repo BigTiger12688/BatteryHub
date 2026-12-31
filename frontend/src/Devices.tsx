@@ -58,11 +58,13 @@ export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean })
 }
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
 export function status(d: Device, levels: Levels, compact = false) {
-  if (waitingForSignal(d)) return t("等待无线信号")
+  if (waitingForSignal(d)) return t("等待设备连接")
   if (!d.connected) return t("未连接")
   if (!d.live) {
     if (d.readingReason === "noResponse") return t("设备未响应")
-    if (d.readingReason === "deferred") return t("推迟查询")
+    // Deferral is a scheduling decision. Keep the known link state and
+    // let the reading itself show its original age, even across polls.
+    if (d.readingReason === "deferred" && !d.asleep && d.cachedAt == null) return t("等待读数")
     if (d.readingReason === "charging") return t("充电中")
     if (d.readingReason === "pending") return t("等待读数")
     if (d.readingReason === "waiting" && !d.batteries?.some(c => c.online)) return t("等待读数")
