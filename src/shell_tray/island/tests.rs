@@ -613,6 +613,81 @@ fn island_link_edges_survive_hidden_rows_and_intermediate_samples() {
 }
 
 #[test]
+fn identical_names_keep_independent_link_events_across_reordering() {
+    let mut m = Monitor::default();
+    m.devices = vec![sample("a", 62), sample("b", 62)];
+    for d in &mut m.devices {
+        d.name = "Wireless mouse".into();
+    }
+    let online = Content::capture(&m, "en");
+    m.devices[0].connected = false;
+    m.devices[1].asleep = true;
+    m.devices.reverse();
+    let mut inactive = Content::capture(&m, "en");
+    let changes = inactive.changes_from(&online);
+    assert_eq!(changes.len(), 2);
+    let gone = changes.iter().find(|p| p.0.key == "a").unwrap();
+    let asleep = changes.iter().find(|p| p.0.key == "b").unwrap();
+    assert_eq!(gone.0.name, asleep.0.name);
+    assert_eq!(gone.0.subtitle, "Disconnected");
+    assert_eq!(asleep.0.subtitle, "Asleep");
+    assert!(!gone.same_source(asleep));
+
+    m.devices[0].asleep = false;
+    let mut awake = Content::capture(&m, "en");
+    let changes = awake.changes_from(&inactive);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0.subtitle, "Woke up");
+    assert!(changes[0].same_source(asleep));
+    assert!(asleep.refreshed(&awake).is_none());
+    assert_eq!(gone.refreshed(&awake).as_ref(), Some(gone));
+}
+
+#[test]
+fn charging_replaces_a_link_event_only_when_charge_alerts_are_enabled() {
+    for (asleep, label) in [(true, "Woke up"), (false, "Connected")] {
+        for on_charge in [false, true] {
+            let mut m = Monitor::default();
+            m.settings.island.on_charge = on_charge;
+            m.devices = vec![Device {
+                connected: asleep,
+                asleep,
+                ..sample("a", -1)
+            }];
+            let inactive = Content::capture(&m, "en");
+            m.devices[0] = sample("a", 62);
+            let mut online = Content::capture(&m, "en");
+            let changes = online.changes_from(&inactive);
+            assert_eq!(changes.len(), 1);
+            let link = &changes[0];
+            assert_eq!(link.0.subtitle, label);
+
+            m.devices[0].charging = true;
+            m.devices[0].percent = 63;
+            let mut charging = Content::capture(&m, "en");
+            let changes = charging.changes_from(&online);
+            if on_charge {
+                assert!(link.refreshed(&charging).is_none());
+                assert_eq!(changes.len(), 1);
+                assert!(changes[0].same_source(link));
+                assert_eq!(changes[0].0.subtitle, "Charging");
+            } else {
+                assert!(changes.is_empty());
+                let current = link.refreshed(&charging).unwrap();
+                assert!(current.same_source(link));
+                assert_eq!(current.0.subtitle, label);
+                assert_eq!(current.0.gauge, Some(63));
+                assert!(current.0.charging);
+                let stopped = current.refreshed(&online).unwrap();
+                assert_eq!(stopped.0.subtitle, label);
+                assert!(!stopped.0.charging);
+                assert!(current.refreshed(&inactive).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn island_charge_transitions_do_not_follow_percentage_or_guess_full() {
     let mut m = Monitor::default();
     m.devices = vec![sample("a", 78)];

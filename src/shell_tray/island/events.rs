@@ -4,7 +4,10 @@ use super::{
     BatteryIsland, Content, Device, Row, Settings, component_name, part_reading, single_line,
     translate,
 };
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Power {
@@ -72,6 +75,22 @@ impl State {
         ))
     }
 
+    fn for_part(part: &batteryhub::Component) -> Option<Self> {
+        match part.status.as_str() {
+            "sleeping" => Some(State::Sleeping),
+            "error" => Some(State::Error),
+            "unknown" => None,
+            "offline" => Some(State::Offline),
+            _ if !part.online => Some(State::Offline),
+            _ if part.reporting() => Some(State::power(
+                part.full,
+                part.inferred_full,
+                part.charging || part.level == "Charging",
+            )),
+            _ => None,
+        }
+    }
+
     fn power(full: bool, inferred: bool, charging: bool) -> Self {
         Self::Online(if full {
             Power::Full
@@ -91,10 +110,77 @@ struct Sample {
     // baseline for the next comparison, not as a new reading to display.
     last: Option<State>,
     current: bool,
+    initial_gap: bool,
     row: Row,
 }
 
 type Source = (String, Option<String>);
+
+// Several monitor publications can share one desktop wakeup. Retain only
+// the last two distinct confirmed states, never a cached gauge or a card.
+#[derive(Default)]
+pub(crate) struct LinkHistory(BTreeMap<Source, (State, Option<State>, Instant)>);
+
+impl LinkHistory {
+    pub fn record(&mut self, m: &super::Monitor, now: Instant, waiting: impl Fn(&str) -> bool) {
+        let duration = Duration::from_secs(u64::from(m.settings.island.duration_sec));
+        self.0.retain(|_, (_, _, at)| *at + duration > now);
+        let mut record = |id: Source, state: State| {
+            let entry = self.0.entry(id).or_insert((state, None, now));
+            if matches!((entry.0, state), (State::Online(_), State::Online(_))) {
+                // A charging flag in the wake report's follow-up must not
+                // displace the last link transition before the GUI reads it.
+                entry.0 = state;
+            } else if entry.0 != state {
+                *entry = (state, Some(entry.0), now);
+            }
+        };
+        let selected = m.settings.island.devices.as_ref().map(|ids| {
+            ids.iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        for d in m.visible().filter(|d| {
+            selected
+                .as_ref()
+                .is_none_or(|ids| ids.contains(d.key.as_str()))
+        }) {
+            let Some(state) = State::for_device(d) else {
+                continue;
+            };
+            // Restored inventory is offline until its own worker has run.
+            if state == State::Offline && waiting(&d.key) {
+                continue;
+            }
+            record((d.key.clone(), None), state);
+            if matches!(state, State::Online(_)) {
+                for part in &d.batteries {
+                    if let Some(state) = State::for_part(part) {
+                        record((d.key.clone(), Some(part.name.clone())), state);
+                    }
+                }
+            }
+        }
+    }
+
+    fn previous(
+        &self,
+        source: &Source,
+        current: Option<State>,
+        now: Instant,
+        duration: Duration,
+    ) -> Option<State> {
+        let &(last, prior, at) = self.0.get(source)?;
+        if now >= at + duration {
+            return None;
+        }
+        if Some(last) == current {
+            prior
+        } else {
+            Some(last)
+        }
+    }
+}
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(super) struct Observations(
@@ -143,6 +229,7 @@ impl Observations {
             Sample {
                 last: state,
                 current: state.is_some(),
+                initial_gap: false,
                 row: parent,
             },
         );
@@ -150,19 +237,7 @@ impl Observations {
             return;
         }
         for part in &d.batteries {
-            let state = match part.status.as_str() {
-                "sleeping" => Some(State::Sleeping),
-                "error" => Some(State::Error),
-                "unknown" => None,
-                "offline" => Some(State::Offline),
-                _ if !part.online => Some(State::Offline),
-                _ if part.reporting() => Some(State::power(
-                    part.full,
-                    part.inferred_full,
-                    part.charging || part.level == "Charging",
-                )),
-                _ => None,
-            };
+            let state = State::for_part(part);
             let mut device = part_reading(d, part);
             device.icon = d.icon;
             let mut row = Row::capture(&device, settings, locale);
@@ -176,6 +251,7 @@ impl Observations {
                 Sample {
                     last: state,
                     current: state.is_some(),
+                    initial_gap: false,
                     row,
                 },
             );
@@ -284,8 +360,17 @@ impl Pulse {
         }
         let source = &self.1;
         let sample = next.observations.0.get(source)?;
-        (sample.current && !sample.row.muted && sample.last == Some(*state))
-            .then(|| Self::event(source, *state, *event, sample, &next.locale))
+        let current = sample.last?;
+        let still_online = matches!(event, Event::Connected | Event::Wake)
+            && matches!(current, State::Online(_))
+            && !next.config.on_charge;
+        (sample.current && !sample.row.muted && (current == *state || still_online))
+            .then(|| Self::event(source, current, *event, sample, &next.locale))
+    }
+
+    #[cfg(test)]
+    pub fn label(&self) -> &str {
+        &self.0.subtitle
     }
 
     pub fn same_source(&self, other: &Self) -> bool {
@@ -310,19 +395,72 @@ impl Content {
         })
     }
 
+    pub fn confirmed_link(&self, key: &str) -> bool {
+        matches!(
+            self.observations.baseline(&(key.to_owned(), None)),
+            Some(State::Online(_) | State::Sleeping | State::SignalLost)
+        )
+    }
+
+    #[cfg(test)]
     pub fn changes_from(&mut self, old: &Self) -> Vec<Pulse> {
+        self.changes_since(Some(old), &LinkHistory::default(), Instant::now(), |_| {
+            false
+        })
+    }
+
+    pub fn changes_since(
+        &mut self,
+        old: Option<&Self>,
+        history: &LinkHistory,
+        now: Instant,
+        initializing: impl Fn(&str) -> bool,
+    ) -> Vec<Pulse> {
         let c = &self.config;
+        let duration = Duration::from_secs(u64::from(c.duration_sec));
+        let Some(old) = old else {
+            for ((key, _), sample) in &mut self.observations.0 {
+                sample.initial_gap = !sample.current && initializing(key);
+            }
+            return Vec::new();
+        };
         // Selecting other devices establishes a new baseline. Appearance and
         // placement changes must not hide a real transition in the same frame.
         if c.devices != old.config.devices || c.enabled != old.config.enabled {
             return Vec::new();
         }
         self.observations.bridge_gaps(&old.observations);
+        // A confirmed receiver interruption resets every child. Do not
+        // interpret the first cell reports after it as power transitions.
+        let reset: std::collections::BTreeSet<_> = history
+            .0
+            .iter()
+            .filter(|((_, part), (last, prior, at))| {
+                part.is_none()
+                    && *at + duration > now
+                    && (!matches!(last, State::Online(_)) || prior.is_some())
+            })
+            .map(|((key, _), _)| key.as_str())
+            .collect();
+        self.observations
+            .1
+            .retain(|(key, _), _| !reset.contains(key.as_str()));
         let mut changes = Vec::new();
         for (source, sample) in &mut self.observations.0 {
-            let previous = old.observations.baseline(source);
+            if source.1.is_some() && reset.contains(source.0.as_str()) {
+                continue;
+            }
+            let intermediate = history.previous(source, sample.last, now, duration);
+            let previous = intermediate.or_else(|| old.observations.baseline(source));
+            let initial = initializing(&source.0)
+                || old
+                    .observations
+                    .0
+                    .get(source)
+                    .is_some_and(|s| s.initial_gap);
             if !sample.current {
                 sample.last = previous;
+                sample.initial_gap = initial && matches!(previous, None | Some(State::Offline));
                 continue;
             }
             let Some(state) = sample.last else { continue };
@@ -332,6 +470,12 @@ impl Content {
             // First observation of a component establishes its baseline. A
             // reconnect of the parent must not generate one pulse per cell.
             if previous.is_none() && (source.1.is_some() || !matches!(state, State::Online(_))) {
+                continue;
+            }
+            // The first confirmed report (including sleep or radio loss)
+            // replaces a saved offline placeholder without generating an edge.
+            if initial && intermediate.is_none() && matches!(previous, None | Some(State::Offline))
+            {
                 continue;
             }
             let event = match (previous, state) {

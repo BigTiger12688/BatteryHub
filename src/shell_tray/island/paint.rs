@@ -8,6 +8,38 @@ use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke,
 
 mod status;
 
+// Measure once when creating the artwork. Long translations must fit
+// the same pill on every display, including fractional scale factors.
+fn welcome_label(g: &Geometry, text: &str) -> status::Label {
+    let room = g.peek.w - g.px(24);
+    for font in (11..=16).rev() {
+        let label = status::Label::new(g, text, g.peek.w * 2, font);
+        if label.ink <= room {
+            return label;
+        }
+    }
+    status::Label::new(g, text, room, 11)
+}
+
+#[test]
+fn welcome_fits_all_languages() {
+    for dpi in [96, 120, 144, 168, 192] {
+        let g = Geometry::fit(&Default::default(), 4, dpi, 1600, 900).unwrap();
+        for &(locale, _) in batteryhub::localize::builtin_languages() {
+            let text = super::translate(locale, "欢迎使用 BatteryHub", "Welcome to BatteryHub");
+            let label = welcome_label(&g, text);
+            assert!(
+                label.ink > 0 && label.ink <= g.peek.w - g.px(24),
+                "{locale} {dpi}"
+            );
+            assert!(
+                status::Label::new(&g, text, g.peek.w * 2, 11).ink <= g.peek.w - g.px(24),
+                "{locale} {dpi}"
+            );
+        }
+    }
+}
+
 type Rgb = [u8; 3];
 
 fn ink([r, g, b]: Rgb, alpha: u8) -> Paint<'static> {
@@ -367,6 +399,16 @@ impl Layer<'_> {
         let g = self.g;
         let px = |v| g.px(v);
         let cy = g.peek.h / 2;
+        if content.welcome {
+            let text = super::translate(
+                &content.locale,
+                "欢迎使用 BatteryHub",
+                "Welcome to BatteryHub",
+            );
+            let label = welcome_label(g, text);
+            label.draw(self, (g.peek.w - label.ink) / 2, cy, self.palette.ink);
+            return;
+        }
         let left = px(66);
         let right = g.peek.w - px(21);
         let Some(row) = row else {

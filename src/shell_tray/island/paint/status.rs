@@ -101,17 +101,17 @@ impl Layer<'_> {
     }
 }
 
-struct Label {
+pub(super) struct Label {
     mask: Vec<u8>,
     width: i32,
     height: i32,
-    ink: i32,
+    pub(super) ink: i32,
 }
 
 impl Label {
     // Measure the same antialiased glyphs that we will paint. A name that
     // would overrun even the second layout is ellipsized by DrawTextW here.
-    fn new(g: &Geometry, text: &str, width: i32, font: i32) -> Self {
+    pub(super) fn new(g: &Geometry, text: &str, width: i32, font: i32) -> Self {
         let height = g.px(24);
         let mask = text_mask(
             "",
@@ -136,7 +136,7 @@ impl Label {
             ink,
         }
     }
-    fn draw(&self, layer: &mut Layer<'_>, x: i32, cy: i32, color: Rgb) {
+    pub(super) fn draw(&self, layer: &mut Layer<'_>, x: i32, cy: i32, color: Rgb) {
         layer.mask(
             Placement {
                 x,

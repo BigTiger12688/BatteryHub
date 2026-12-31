@@ -2,7 +2,7 @@
 //! use the same monitored samples; none of the island's interactions poll HID.
 mod events;
 use events::Observations;
-pub(crate) use events::Pulse;
+pub(crate) use events::{LinkHistory, Pulse};
 mod layout;
 mod paint;
 
@@ -251,6 +251,7 @@ impl Row {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Content {
     pub config: BatteryIsland,
+    pub welcome: bool,
     pub motion: String,
     theme: (Option<bool>, String, String),
     empty: String,
@@ -311,6 +312,7 @@ impl Content {
         let featured = featured.and_then(|key| rows.iter().position(|r| r.key == key));
         Self {
             config: config.clone(),
+            welcome: false,
             motion: settings.motion.clone(),
             theme: (
                 settings.dark,
@@ -350,7 +352,9 @@ impl Content {
     }
 
     pub(crate) fn same_compact(&self, next: &Self) -> bool {
-        self.theme == next.theme
+        self.welcome == next.welcome
+            && (!self.welcome || self.locale == next.locale)
+            && self.theme == next.theme
             && self.config.appearance == next.config.appearance
             && self.empty == next.empty
             && self.unavailable == next.unavailable

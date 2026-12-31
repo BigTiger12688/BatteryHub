@@ -14,7 +14,7 @@ use batteryhub::monitor::DockPosition;
 use placement::{Place, Target};
 use screens::{Bounds, Screen};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ptr::{null, null_mut},
     sync::{
         Mutex,
@@ -47,6 +47,7 @@ pub(super) struct Bar {
     game_chord: AtomicU32,
     quick: Mutex<Option<island::quick::Request>>,
     shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
+    island_links: Mutex<IslandReports>,
     island_notices: Mutex<Vec<(Instant, u8, super::battery_alerts::Notice)>>,
     thread: AtomicU32,
     buttons: Mutex<ButtonScan>,
@@ -360,6 +361,79 @@ pub(super) fn retry_shortcuts(app: AppHandle) {
 
 fn wake(bar: &Bar) {
     post(bar, WAKE);
+}
+
+#[derive(Default)]
+struct IslandReports {
+    history: crate::shell_tray::island::LinkHistory,
+    deferred: BTreeSet<String>,
+    resolved: BTreeSet<String>,
+}
+
+impl Bar {
+    // The monitor deliberately preserves a saved offline row when an initial
+    // query was deferred. Track only those explicit placeholders, not every
+    // offline device, until a real report or an inventory confirms absence.
+    pub(super) fn note_inventory(
+        &self,
+        feed: super::Feed,
+        batch: super::Batch,
+        first: bool,
+        rows: &[batteryhub::Device],
+    ) {
+        let mut reports = self.island_links.lock().unwrap_or_else(|e| e.into_inner());
+        let deferred =
+            |d: &batteryhub::Device| d.inventory_incomplete || d.replayed || d.poll_deferred;
+        let before = reports.resolved.len();
+        if first {
+            reports
+                .deferred
+                .extend(rows.iter().filter(|d| deferred(d)).map(|d| d.key.clone()));
+        } else if !reports.deferred.is_empty() {
+            let IslandReports {
+                deferred: waiting,
+                resolved,
+                ..
+            } = &mut *reports;
+            waiting.retain(|key| {
+                if let Some(d) = rows.iter().find(|d| d.key == *key) {
+                    if deferred(d) {
+                        return true;
+                    }
+                    resolved.insert(key.clone());
+                    return false;
+                }
+                batch != super::Batch::Inventory || super::Feed::of(key) != feed
+            });
+        }
+        // An empty inventory still advances startup. A desktop wake suffices,
+        // without rebuilding all tray icons or updating the main WebView.
+        if first || reports.resolved.len() != before {
+            wake(self);
+        }
+    }
+}
+
+// Called under the monitor lock, before another feed can replace this reading.
+pub(super) fn record_island_links(app: &AppHandle, rt: &Runtime, m: &batteryhub::monitor::Monitor) {
+    let bar = app.state::<Bar>();
+    let mut reports = bar.island_links.lock().unwrap_or_else(|e| e.into_inner());
+    let c = &m.settings.island;
+    if !(c.on_connect || c.on_sleep || c.on_charge)
+        || batteryhub::screen::paused()
+        || game::hide_all_outputs(rt, &m.settings)
+    {
+        reports.history = Default::default();
+        return;
+    }
+    let waiting = rt.initial_feeds.load(Ordering::Acquire);
+    let IslandReports {
+        history, deferred, ..
+    } = &mut *reports;
+    history.record(m, Instant::now(), |key| {
+        (waiting != 0 && waiting & super::feed_bit(super::Feed::of(key)) != 0)
+            || deferred.contains(key)
+    });
 }
 
 pub(super) fn notify_island(

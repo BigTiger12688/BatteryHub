@@ -47,6 +47,8 @@ struct Runtime {
     refresh: AtomicU64,
     manual: AtomicU64,
     polling: AtomicBool,
+    island_at_launch: bool,
+    initial_feeds: AtomicU64,
     stopped: AtomicBool,
     game_active: AtomicBool,
     game_session: Mutex<game::Session>,
@@ -194,7 +196,34 @@ fn game_suspends_idle_disconnect_without_replacing_the_preference() {
     assert_eq!(idle_minutes(&m, false), 0);
 }
 
-fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool) {
+// The inventory workers and the host gauge start independently. An empty
+// inventory is a completed baseline too, unlike a targeted or passive update.
+const fn feed_bit(feed: Feed) -> u64 {
+    1 << feed as u32
+}
+const INITIAL_FEEDS: u64 = feed_bit(Feed::Standard)
+    | feed_bit(Feed::Scheduled)
+    | feed_bit(Feed::Custom)
+    | feed_bit(Feed::SystemPower);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Batch {
+    Passive,
+    Targeted,
+    Inventory,
+}
+
+impl Runtime {
+    fn first_inventory(&self, feed: Feed, batch: Batch) -> bool {
+        let bit = feed_bit(feed);
+        batch == Batch::Inventory
+            && self.initial_feeds.load(Ordering::Relaxed) & bit != 0
+            && self.initial_feeds.fetch_and(!bit, Ordering::Release) & bit != 0
+    }
+}
+
+fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, batch: Batch) {
+    let partial = batch == Batch::Passive;
     let rt = app.state::<Runtime>();
     let (alerts, changed) = {
         let mut m = rt.guard();
@@ -205,6 +234,11 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
             return;
         }
         let before = m.reading_revision();
+        let ready = rt.first_inventory(feed, batch);
+        if m.settings.island.enabled {
+            app.state::<desk_bar::Bar>()
+                .note_inventory(feed, batch, ready, &rows);
+        }
         let now = Utc::now().timestamp();
         let events = if partial {
             m.receive_power(rows, now)
@@ -226,7 +260,11 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
         {
             desk_bar::notify_island(app, &m.settings, &alerts);
         }
-        (alerts, before != m.reading_revision())
+        let changed = before != m.reading_revision();
+        if changed && m.settings.island.enabled {
+            desk_bar::record_island_links(app, &rt, &m);
+        }
+        (alerts, changed)
     };
     if (feed == Feed::Standard && !partial) || changed {
         present(app)
@@ -360,6 +398,9 @@ fn poller(app: AppHandle, feed: Feed) {
                 let recovered = batteryhub::activity::changed() && m.reconcile_activity();
                 let expired = m.expire_sleep_holds(Utc::now().timestamp());
                 next = link_schedule.next(&mut m, Instant::now(), resumed, inventory_due);
+                if (recovered || expired) && m.settings.island.enabled {
+                    desk_bar::record_island_links(&app, &rt, &m);
+                }
                 recovered || expired
             } else {
                 false
@@ -402,7 +443,7 @@ fn poller(app: AppHandle, feed: Feed) {
                     };
                     rows.extend(batteryhub::windows_devices::pending_events());
                     if !rows.is_empty() {
-                        handle_readings(&app, feed, rows, true);
+                        handle_readings(&app, feed, rows, Batch::Passive);
                     }
                 }
                 // Keep passive input, wake and link notifications responsive.
@@ -508,7 +549,16 @@ fn poller(app: AppHandle, feed: Feed) {
                 continue;
             }
             if let Ok(rows) = result {
-                handle_readings(&app, feed, rows, false)
+                handle_readings(
+                    &app,
+                    feed,
+                    rows,
+                    if early {
+                        Batch::Targeted
+                    } else {
+                        Batch::Inventory
+                    },
+                )
             } else {
                 let text = batteryhub::localize::translate(
                     &rt.locale(),
@@ -1995,12 +2045,19 @@ fn intercept_close(label: &str) -> bool {
 
 fn desktop_runtime(m: Monitor, launch_history: bool) -> Runtime {
     let demo = m.demo;
+    let island_at_launch = m.settings.island.enabled;
     Runtime {
         monitor: Mutex::new(m),
         checks: Mutex::new(updates::Checks::load(demo)),
         refresh: AtomicU64::new(1),
         manual: AtomicU64::new(0),
         polling: AtomicBool::new(false),
+        island_at_launch,
+        initial_feeds: AtomicU64::new(if demo || !island_at_launch {
+            0
+        } else {
+            INITIAL_FEEDS
+        }),
         stopped: AtomicBool::new(false),
         game_active: AtomicBool::new(false),
         game_session: Mutex::default(),

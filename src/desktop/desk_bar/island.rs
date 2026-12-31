@@ -4,6 +4,7 @@ mod alerts;
 #[cfg(test)]
 mod alerts_tests;
 mod interaction;
+use crate::desktop::{Feed, INITIAL_FEEDS, feed_bit};
 use alerts::{Alert, Queued};
 #[cfg(test)]
 mod native_test;
@@ -74,6 +75,8 @@ fn absolute(work: Bounds, local: Placement) -> Bounds {
 pub(super) struct Island {
     view: Option<Content>,
     initialized: bool,
+    starting_until: Option<Instant>,
+    pending_feeds: u64,
     screen: Option<Screen>,
     geometry: Option<Geometry>,
     surface: Option<Surface>,
@@ -100,6 +103,9 @@ impl Island {
 
     fn reset_interaction(&mut self) {
         self.pulse = None;
+        if let Some(view) = &mut self.view {
+            view.welcome = false;
+        }
         self.changes.clear();
         self.alert = None;
         self.ui = Interaction::default();
@@ -289,20 +295,37 @@ impl Island {
     }
 
     fn refresh(&mut self, rt: &Runtime, bar: &super::Bar, now: Instant) {
-        // Never wait for the monitor while holding the pending-event lock.
-        let pending =
-            std::mem::take(&mut *bar.island_notices.lock().unwrap_or_else(|e| e.into_inner()));
+        // Match publication order so states, warnings and inventory completion
+        // describe the same frame, even when workers finish concurrently.
         let m = rt.guard();
+        let mut pending =
+            std::mem::take(&mut *bar.island_notices.lock().unwrap_or_else(|e| e.into_inner()));
+        let (links, resolved) = {
+            let mut reports = bar.island_links.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                std::mem::take(&mut reports.history),
+                std::mem::take(&mut reports.resolved),
+            )
+        };
+        let waiting = rt.initial_feeds.load(Ordering::Acquire);
         if !m.settings.island.enabled || game::hide_all_outputs(rt, &m.settings) {
             drop(m);
             *self = Self {
                 initialized: true,
+                pending_feeds: waiting,
                 ..Default::default()
             };
             return;
         }
         let locale = super::super::language(&m.settings);
         let mut next = Content::capture(&m, &locale);
+        if !self.initialized && !m.demo && rt.island_at_launch {
+            self.starting_until = Some(now + Duration::from_secs(6));
+            self.pending_feeds = INITIAL_FEEDS;
+        }
+        if self.view.as_ref().is_none_or(|v| v.motion != next.motion) {
+            self.animate = motion(&next.motion);
+        }
         self.initialized = true;
         let reconfigure = self
             .view
@@ -313,7 +336,37 @@ impl Island {
             // their original deadlines belong to the monitored devices.
             self.reset_surface_interaction();
         }
-        self.refresh_alerts(&mut next, now, pending, &m, &locale);
+        // The greeting has a deadline. Each worker keeps its own baseline
+        // even if it reports after that deadline, or has no devices at all.
+        let previous = std::mem::replace(&mut self.pending_feeds, waiting);
+        let initializing = |key: &str| {
+            (previous != 0 && previous & feed_bit(Feed::of(key)) != 0) || resolved.contains(key)
+        };
+        let changes = next.changes_since(self.view.as_ref(), &links, now, initializing);
+        if previous != 0 || !resolved.is_empty() {
+            let first = |key: &str| {
+                initializing(key) && self.view.as_ref().is_none_or(|v| !v.confirmed_link(key))
+            };
+            pending.retain(|(_, _, n)| !first(n.device_key()));
+            pending.extend(super::super::battery_alerts::Notice::startup_low(
+                &m, &locale, now, first,
+            ));
+        }
+        self.refresh_alerts(&mut next, now, pending, &m, &locale, changes);
+        if self.ui.open || self.ui.pulsing() || !self.changes.is_empty() {
+            self.starting_until = None;
+        } else if self
+            .starting_until
+            .is_some_and(|end| now >= end || waiting == 0)
+        {
+            self.starting_until = None;
+            if self.ui.can_show() {
+                next.welcome = true;
+                let duration = Duration::from_secs(u64::from(next.config.duration_sec.min(3)));
+                self.ui.show(now, now + duration, self.animate);
+                self.art = None;
+            }
+        }
         drop(m);
         if reconfigure {
             self.surface = None;
@@ -434,15 +487,42 @@ impl Island {
     pub fn tick(&mut self, app: &AppHandle, notified: bool, toggle: bool) -> u32 {
         let now = Instant::now();
         let rt = app.state::<Runtime>();
-        if notified || !self.initialized {
+        if batteryhub::screen::paused() {
+            // The first normal inventory refresh after resume will rebuild
+            // the baseline. Never play a locked session's queue on unlock.
+            let bar = app.state::<super::Bar>();
+            let _m = rt.guard();
+            bar.island_notices
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            *bar.island_links.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+            drop(_m);
+            *self = Self {
+                initialized: self.initialized && self.starting_until.is_none(),
+                pending_feeds: rt.initial_feeds.load(Ordering::Acquire),
+                ..Default::default()
+            };
+            return u32::MAX;
+        }
+        if notified || !self.initialized || self.starting_until.is_some_and(|end| now >= end) {
             self.refresh(&rt, &app.state::<super::Bar>(), now)
         }
         let Some(view) = &self.view else {
             return u32::MAX;
         };
         let transient = view.transient();
-        if transient && !toggle && !self.ui.pulsing() && !self.ui.open && self.surface.is_none() {
-            return u32::MAX;
+        let startup_wait = self.starting_until.map_or(u32::MAX, |end| {
+            end.saturating_duration_since(now).as_millis().max(1) as u32
+        });
+        if transient
+            && !toggle
+            && !self.ui.pulsing()
+            && !self.ui.open
+            && self.surface.is_none()
+            && self.changes.is_empty()
+        {
+            return startup_wait;
         }
         let duration = view.config.duration_sec;
         if self.geometry.is_none() || self.screen.is_none() || notified {
@@ -502,6 +582,11 @@ impl Island {
             if phase == 0. {
                 self.page = 0
             }
+            if let Some(view) = &mut self.view
+                && std::mem::take(&mut view.welcome)
+            {
+                self.art = None;
+            }
             if self.pulse.take().is_some() {
                 self.art = None;
                 self.alert = None
@@ -512,14 +597,14 @@ impl Island {
             return delay;
         }
         if transient && phase == 0. && !self.ui.pulsing() && !self.ui.open {
-            return u32::MAX;
+            return startup_wait;
         }
         let retry = if self.ui.inside && !self.tracking {
             100
         } else {
             u32::MAX
         };
-        delay.min(transition).min(retry)
+        delay.min(transition).min(retry).min(startup_wait)
     }
 }
 

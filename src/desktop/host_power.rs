@@ -1,6 +1,8 @@
 //! Power notifications and manual refresh only wake the system gauge.
 //! There is no call to USB enumeration, input registration or the radio scheduler.
-use super::{AppHandle, Duration, Feed, Manager, Ordering, Runtime, handle_readings, thread};
+use super::{
+    AppHandle, Batch, Duration, Feed, Manager, Ordering, Runtime, handle_readings, thread,
+};
 use std::sync::{
     OnceLock,
     mpsc::{self, RecvTimeoutError, SyncSender},
@@ -74,8 +76,13 @@ pub(super) fn start(app: AppHandle) {
                 let wait = match batteryhub::windows_devices::host::read() {
                     Some(rows) => {
                         let present = !rows.is_empty();
-                        if present || known {
-                            handle_readings(&app, Feed::SystemPower, rows, false);
+                        if present
+                            || known
+                            || rt.initial_feeds.load(Ordering::Acquire)
+                                & super::feed_bit(Feed::SystemPower)
+                                != 0
+                        {
+                            handle_readings(&app, Feed::SystemPower, rows, Batch::Inventory);
                         }
                         known = present;
                         // Normally the two registered Windows events arrive first.
@@ -85,7 +92,7 @@ pub(super) fn start(app: AppHandle) {
                     None => {
                         if known {
                             let stale = batteryhub::windows_devices::host::deferred();
-                            handle_readings(&app, Feed::SystemPower, vec![stale], false);
+                            handle_readings(&app, Feed::SystemPower, vec![stale], Batch::Targeted);
                         }
                         30
                     }

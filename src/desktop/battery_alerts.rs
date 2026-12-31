@@ -167,8 +167,49 @@ impl Notice {
         self.key == other.key && self.part == other.part
     }
 
-    // The island mirrors only actual monitor alerts. Never generate a second
-    // threshold decision or treat an estimated full charge as a measured one.
+    pub(super) fn device_key(&self) -> &str {
+        &self.key
+    }
+
+    // Startup is a visual summary only. Reuse the standard eligibility
+    // checks without changing discharge state or playing any extra sounds.
+    pub(super) fn startup_low(
+        m: &Monitor,
+        locale: &str,
+        now: std::time::Instant,
+        first: impl Fn(&str) -> bool,
+    ) -> Vec<(std::time::Instant, u8, Self)> {
+        let s = &m.settings;
+        let mut result = Vec::new();
+        if !s.island.on_low || !s.low_alerts {
+            return result;
+        }
+        for d in m
+            .visible()
+            .filter(|d| first(&d.key) && s.island.includes(&d.key))
+        {
+            for reading in d.current_batteries() {
+                let event = match reading.low_severity(s.display_levels(&d.key)) {
+                    Severity::Normal => continue,
+                    Severity::Low => Alert::Low,
+                    Severity::Critical => Alert::Critical,
+                    Severity::Emergency => Alert::Emergency,
+                };
+                let part;
+                let device = if let Some((_, cell)) = reading.component {
+                    part = part_reading(d, cell);
+                    &part
+                } else {
+                    d
+                };
+                let notice = Self::new(locale, s, device, event);
+                if notice.still_applies(s, device) {
+                    result.push((now, event.priority(), notice));
+                }
+            }
+        }
+        result
+    }
 
     pub(super) fn island_priority(&self, s: &Settings) -> Option<u8> {
         let c = &s.island;
