@@ -141,7 +141,9 @@ jobs:
         env:
           TAG: ${{ github.event.workflow_run.head_branch }}
         run: |
-          rustup default stable
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE) { throw 'Cannot install the project toolchain' }
+          rustc --version
           ./scripts/store-package.ps1 -Tag $env:TAG
           cargo test --locked --features ms-store --bin BatteryHub
           if ($LASTEXITCODE) { throw 'Store tests failed' }

@@ -185,10 +185,11 @@ Give the task code only to a trusted client. It can access full vendor reports, 
 
 BatteryHub targets **Windows x64**. The background monitor and CLI use Rust. The desktop app uses Tauri 2, React 19, TypeScript, HeroUI v3 and Tailwind CSS 4. Follow the [Tauri prerequisites for Windows](https://v2.tauri.app/start/prerequisites/) to install Visual Studio C++ Build Tools, the Windows SDK, the WebView2 Runtime and the stable Rust MSVC toolchain. To match CI, use Node.js 22.x (at least 22.12) and npm.
 
-Run these commands from the repository root. After changing the frontend, regenerate `frontend/dist` before building with Cargo so the executable embeds the updated assets.
+Run these commands from the repository root. Rustup reads `rust-toolchain.toml` to install the same Rust, Clippy and rustfmt versions used by CI. Other projects keep their default toolchain. After changing the frontend, regenerate `frontend/dist` before building with Cargo so the executable embeds the updated assets.
 
 ```powershell
-rustup component add rustfmt clippy
+rustup toolchain install --no-self-update
+rustc --version
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
 cargo fmt --all --check

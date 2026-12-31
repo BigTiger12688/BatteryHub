@@ -1055,8 +1055,10 @@ mod tests {
                     assert!(pixels[..top] == live.rgba()[..top], "{kind} at {side}");
                     assert!(
                         pixels[gap..]
-                            .chunks_exact(4)
-                            .zip(live.rgba()[gap..].chunks_exact(4))
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(live.rgba()[gap..].as_chunks::<4>().0)
                             .all(|(a, b)| a == b || (a[3] == 0 && b[3] == 0)),
                         "{kind} rail at {side}"
                     );
@@ -1108,7 +1110,12 @@ mod tests {
                     let clear = render(Some(0));
                     let opaque = render(Some(100));
                     let alpha = |pixels: &[u8]| {
-                        pixels.chunks_exact(4).map(|p| u32::from(p[3])).sum::<u32>()
+                        pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| u32::from(p[3]))
+                            .sum::<u32>()
                     };
                     assert!(
                         alpha(&clear) < alpha(&implicit) && alpha(&implicit) < alpha(&opaque),
@@ -1161,8 +1168,10 @@ mod tests {
                     let split = c.render_on(side as u32, side as u32, light);
                     assert!(
                         split
-                            .chunks_exact(4)
-                            .zip(live.rgba().chunks_exact(4))
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(live.rgba().as_chunks::<4>().0)
                             .all(|(a, b)| a == b || (a[3] == 0 && b[3] == 0)),
                         "{side} {light} {pct:?}"
                     );

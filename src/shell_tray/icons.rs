@@ -579,7 +579,7 @@ mod tests {
                     );
                     if pct.is_some() {
                         // A warning changes the outline ink but never the silhouette.
-                        let mask: Vec<u8> = top.chunks_exact(4).map(|px| px[3]).collect();
+                        let mask: Vec<u8> = top.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
                         // Neutral strokes have a 230/255 alpha cap; compare coverage
                         // independently of the warning ink's native opacity.
                         let alpha = if meter.severity == Severity::Normal
@@ -608,9 +608,14 @@ mod tests {
                         );
                     }
                     if let Some(ink) = warning_stroke(meter.severity, light) {
-                        assert!(top.chunks_exact(4).any(|px| px[..3] == ink && px[3] > 128));
+                        assert!(
+                            top.as_chunks::<4>()
+                                .0
+                                .iter()
+                                .any(|px| px[..3] == ink && px[3] > 128)
+                        );
                         let track = super::foreground(light);
-                        for p in rail.chunks_exact(4).filter(|p| p[3] != 0) {
+                        for p in rail.as_chunks::<4>().0.iter().filter(|p| p[3] != 0) {
                             for i in 0..3 {
                                 assert!(
                                     (ink[i].min(track[i])..=ink[i].max(track[i])).contains(&p[i])

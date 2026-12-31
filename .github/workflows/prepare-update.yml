@@ -56,11 +56,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - name: Select stable Rust
+      - name: Select project Rust toolchain
         run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add clippy rustfmt
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE) { throw 'Cannot install the project toolchain' }
+          rustc --version
       - uses: actions/setup-python@v5
         if: inputs.product == 'software'
         with:

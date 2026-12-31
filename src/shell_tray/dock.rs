@@ -1244,12 +1244,11 @@ mod tests {
                         let plain = Badge::new(&mouse(pct), &s);
                         let pixels = badge.render(w, h, light, false, false);
                         assert_ne!(pixels, plain.render(w, h, light, false, false));
-                        assert!(
-                            pixels
-                                .chunks_exact(4)
-                                .enumerate()
-                                .any(|(i, p)| i as i32 % w >= layout.text && p[3] > 100)
-                        );
+                        assert!(pixels.as_chunks::<4>().0.iter().enumerate().any(|(i, p)| i
+                            as i32
+                            % w
+                            >= layout.text
+                            && p[3] > 100));
                     }
                 }
             }
@@ -1387,7 +1386,7 @@ mod tests {
                     let mut reading = Vec::new();
                     for (y, row) in pixels.chunks_exact(w as usize * 4).enumerate() {
                         let (icon, number) = row.split_at(start * 4);
-                        if icon.chunks_exact(4).any(|p| p[3] > 64) {
+                        if icon.as_chunks::<4>().0.iter().any(|p| p[3] > 64) {
                             ink.push(y);
                         }
                         reading.extend_from_slice(number);
@@ -1425,7 +1424,11 @@ mod tests {
                 let b = Badge::new(&mouse(pct), &s);
                 let (w, h) = b.size(dpi, 100);
                 let rgba = b.render(w, h, true, false, false);
-                rgba.chunks_exact(4).map(|p| p[3] > 128).collect::<Vec<_>>()
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[3] > 128)
+                    .collect::<Vec<_>>()
             };
             assert_eq!(bounds(20), bounds(76));
             assert_eq!(bounds(20), bounds(32));

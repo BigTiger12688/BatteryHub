@@ -185,10 +185,11 @@ diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独�
 
 目标平台为 **Windows x64**。后台与命令行使用 Rust，桌面端采用 Tauri 2、React 19、TypeScript、HeroUI v3 和 Tailwind CSS 4。按 [Tauri Windows 环境说明](https://v2.tauri.app/start/prerequisites/) 安装 Visual Studio C++ Build Tools、Windows SDK、WebView2 运行时和稳定版 Rust MSVC 工具链。建议使用与 CI 一致的 Node.js 22.x（至少 22.12）及 npm。
 
-在仓库根目录运行以下命令。修改前端后，先重新生成 `frontend/dist`，再用 Cargo 构建嵌入前端资源的程序。
+在仓库根目录运行以下命令。rustup 会按照 `rust-toolchain.toml` 安装与 CI 相同的 Rust、Clippy 和 rustfmt，其他项目的默认版本不变。修改前端后，先重新生成 `frontend/dist`，再用 Cargo 构建嵌入前端资源的程序。
 
 ```powershell
-rustup component add rustfmt clippy
+rustup toolchain install --no-self-update
+rustc --version
 npm --prefix frontend ci --no-audit --no-fund
 npm --prefix frontend run build
 cargo fmt --all --check

@@ -72,7 +72,12 @@ fn optical_marks_keep_solid_cores_and_distinct_states() {
                         let body =
                             emblem(w, h, [22, 26, 34], symbol(name), signal, true, (100, round));
                         let pixels = body.rgba();
-                        let solid = pixels.chunks_exact(4).filter(|p| p[3] >= 220).count();
+                        let solid = pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .filter(|p| p[3] >= 220)
+                            .count();
                         assert!(
                             solid >= (w * h) / 18,
                             "weak {name} {w}x{h} {signal:?}: {solid}"
@@ -116,8 +121,13 @@ fn keyboard_keys_never_touch_the_frame() {
                         true,
                         (weight, round),
                     );
-                    let mut ink: Vec<_> =
-                        body.rgba().chunks_exact(4).map(|p| p[3] >= 128).collect();
+                    let mut ink: Vec<_> = body
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|p| p[3] >= 128)
+                        .collect();
                     // Four-connected components: one frame, at least three keys,
                     // and a separate space bar. A fused key removes a component.
                     let mut groups = 0;
@@ -196,7 +206,13 @@ fn compact_marks_keep_distinct_silhouettes_and_solid_mouse_sides() {
                 true,
                 (100, true),
             );
-            let alpha: Vec<_> = image.rgba().chunks_exact(4).map(|px| px[3]).collect();
+            let alpha: Vec<_> = image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[3])
+                .collect();
             assert!(shapes.insert(alpha.clone()), "{name} at {side}");
             if name == "mouse" {
                 let row = &alpha[n * n / 2..n * n / 2 + n];
@@ -315,7 +331,7 @@ fn transparent_rails_and_warning_colours_remain_legible() {
                     .on_light(light)
                     .image(side);
                     assert!(distinct.insert(img.rgba().to_vec()));
-                    let px = img.rgba().chunks_exact(4);
+                    let px = img.rgba().as_chunks::<4>().0.iter();
                     assert!(px.clone().any(|p| p[3] == 0));
                     assert!(
                         px.clone()
