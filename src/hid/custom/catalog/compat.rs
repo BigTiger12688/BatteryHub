@@ -34,6 +34,7 @@ pub(super) const CAPABILITIES: &[&str] = &[
     "protocol.prime",
     "protocol.transaction",
     "battery.calibration",
+    "power.idleWatch",
     "profile",
     "binding",
 ];
@@ -137,6 +138,12 @@ pub(super) fn requirements(v: &Value) -> BTreeSet<String> {
     }
     if v.get("poll").is_some() {
         add("hid.poll")
+    }
+    if [&v["powerPolicy"], &v["profile"]["powerPolicy"]]
+        .iter()
+        .any(|policy| policy.get("idleWatch").is_some())
+    {
+        add("power.idleWatch")
     }
     let cfg = &v["config"];
     for (field, capability) in [
@@ -447,6 +454,16 @@ mod tests {
                 assert!(CAPABILITIES.contains(&cap.as_str()), "{cap}");
             }
         }
+    }
+    #[test]
+    fn idle_watch_is_declared_only_for_rules_using_the_field() {
+        assert!(CAPABILITIES.contains(&"power.idleWatch"));
+        let policy = json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":"events"});
+        let file = json!({"powerPolicy":policy});
+        assert!(requirements(&file).contains("power.idleWatch"));
+        assert!(requirements(&json!({"profile":file})).contains("power.idleWatch"));
+        let old = json!({"powerPolicy":{"mode":"adaptive","idleIntervalSec":30}});
+        assert!(!requirements(&old).contains("power.idleWatch"));
     }
     #[test]
     fn waiting_for_signal_is_a_separate_receiver_capability() {

@@ -4,7 +4,7 @@
 use super::{Product, revision, state};
 use crate::{
     Device,
-    energy::Mode,
+    energy::{IdleWatch, Mode},
     monitor::{Feed, Monitor},
 };
 use std::{
@@ -25,11 +25,16 @@ pub(super) struct Rest {
     custom: bool,
     sleeping: bool,
     continuous: bool,
+    // An event wait also requires a currently healthy, unique raw-input
+    // subscription at the instant a write would otherwise be admitted.
+    events: bool,
+    timed: bool,
+    monitored: Option<&'static str>,
     // A session-only wait ends on any input unless we can safely transfer
     // an unrelated wake back to the same bounded per-device listener.
     session_stamp: Option<u32>,
     // A registered input path has not yet proved it can deliver events.
-    // Never use that evidence alone for an open-ended wait.
+    // Auto also needs evidence from this receiver's battery exchange.
     listener_since: Option<Instant>,
     held: bool,
     awaiting: Option<Instant>,
@@ -38,6 +43,9 @@ pub(super) struct Rest {
 impl Rest {
     pub(super) fn cancel(&mut self) {
         self.continuous = false;
+        self.events = false;
+        self.timed = false;
+        self.monitored = None;
         self.session_stamp = None;
         self.listener_since = None;
         self.quiet = None;
@@ -94,7 +102,20 @@ impl Rest {
         if self.continuous {
             return self.attachment == Some((pair, stamp))
                 && self.quiet.is_some()
-                && (self.listener_since.is_none() || self.bounded_break(seconds, age));
+                && if self.timed {
+                    if self.listener_since.is_some() {
+                        self.bounded_break(seconds, age)
+                    } else {
+                        let period = if self.custom {
+                            self.period
+                        } else {
+                            self.period.max(Duration::from_secs(seconds))
+                        };
+                        !period.is_zero() && age.saturating_add(period) <= Duration::from_secs(300)
+                    }
+                } else {
+                    self.events || self.listener_since.is_none() || self.bounded_break(seconds, age)
+                };
         }
         // Without a usable gauge never enter an open-ended wait. Preserve
         // the bounded retry policy for sleepers and transient status frames.
@@ -150,12 +171,7 @@ impl Rest {
             return;
         }
         let hardware = super::super::hotplug_revision();
-        let count = hardware.saturating_sub(self.hardware);
-        if old.1 == stamp.1
-            && count > 0
-            && stamp.0.checked_sub(old.0) == Some(count)
-            && !super::super::Refresh::since(false, self.hardware, hardware).includes(pair)
-        {
+        if unrelated(pair, old, stamp, self.hardware, hardware) {
             self.hardware = hardware;
             self.attachment = Some((pair, stamp));
         } else {
@@ -163,10 +179,26 @@ impl Rest {
         }
     }
 
-    fn guarded(&self, stamp: (u64, u64)) -> bool {
+    pub(super) fn guarded(&self, stamp: (u64, u64)) -> bool {
         self.continuous
             && self.awaiting.is_some()
             && self.attachment.is_some_and(|(_, s)| s == stamp)
+    }
+
+    pub(super) fn event_wait(&self, stamp: (u64, u64)) -> bool {
+        self.events && self.guarded(stamp)
+    }
+    pub(super) fn failed_listener(&mut self, stamp: (u64, u64)) -> Option<Product> {
+        let (pair, old) = self.attachment?;
+        if old != stamp
+            || !self.events
+            || self.awaiting.is_none()
+            || crate::activity::listener_healthy(pair, self.monitored?)
+        {
+            return None;
+        }
+        self.cancel();
+        Some(pair)
     }
 
     fn session_changed(&self, current: Option<u32>) -> bool {
@@ -213,6 +245,18 @@ impl Rest {
                         .is_some_and(|kind| crate::activity::quiet_source(pair, kind))
             })
     }
+    pub(super) fn safe_supplement_hold(&self, pair: Product) -> bool {
+        self.events
+            && self.continuous
+            && self.attachment == Some((pair, revision()))
+            && self.quiet.is_some_and(|kind| {
+                crate::activity::listener_healthy(pair, kind)
+                    && self.listener_since.map_or_else(
+                        || crate::activity::quiet_source(pair, kind),
+                        |since| crate::activity::quiet_listener(pair, kind, since),
+                    )
+            })
+    }
     pub(super) fn should_hold(
         &mut self,
         pair: Product,
@@ -224,6 +268,10 @@ impl Rest {
         let (Some(kind), Some(last)) = (self.quiet, self.last_regular) else {
             return false;
         };
+        if self.events && !crate::activity::listener_healthy(pair, kind) {
+            self.cancel();
+            return false;
+        }
         let round = super::SCAN_END.get();
         let held_here =
             round.is_some() && self.held_round == round && self.attachment == Some((pair, stamp));
@@ -232,7 +280,7 @@ impl Rest {
             || match self.session_stamp {
                 Some(stamp) => crate::idle::input_stamp() != Some(stamp),
                 None if let Some(since) = self.listener_since => {
-                    now.saturating_duration_since(since) < Duration::from_secs(60)
+                    (!self.events && now.saturating_duration_since(since) < Duration::from_secs(60))
                         || !crate::activity::quiet_listener(pair, kind, since)
                 }
                 None => !crate::activity::quiet_source(pair, kind),
@@ -247,6 +295,19 @@ impl Rest {
     }
 }
 
+pub(super) fn unrelated(
+    pair: Product,
+    old: (u64, u64),
+    stamp: (u64, u64),
+    previous: u64,
+    hardware: u64,
+) -> bool {
+    let count = hardware.saturating_sub(previous);
+    old.1 == stamp.1
+        && count > 0
+        && stamp.0.checked_sub(old.0) == Some(count)
+        && !super::super::Refresh::since(false, previous, hardware).includes(pair)
+}
 // Called from the existing budget tick. Resolve all preferences outside
 // the traffic lock. Never replace a verified per-device wait with a global one.
 pub(crate) fn configure_rest(
@@ -290,9 +351,16 @@ pub(crate) fn configure_rest(
                 let continuous = (d.live() || d.idle_retained())
                     && (0..=100).contains(&d.percent)
                     && d.percent > (m.settings.display_levels(&d.key)[0] + 2).min(100);
+                let healthy = crate::activity::listener_healthy(pair, kind);
                 let (session_stamp, listener_since) =
                     if quiet.contains(&pair) && crate::activity::can_identify(d, &m.devices) {
                         (None, None)
+                    } else if continuous
+                        && healthy
+                        && policy.idle_watch != IdleWatch::Timed
+                        && let Some(&since) = listening.get(&pair)
+                    {
+                        (None, Some(since))
                     } else if continuous
                         && idle_session.is_some()
                         && quiet.contains(&pair)
@@ -313,6 +381,8 @@ pub(crate) fn configure_rest(
                     continuous,
                     session_stamp,
                     listener_since,
+                    policy.idle_watch,
+                    healthy,
                 ));
             }
         }
@@ -330,16 +400,48 @@ pub(crate) fn configure_rest(
     let stamp = revision();
     for (key, stats) in &mut st.stats {
         let rest = &mut stats.rest;
+        let previous = rest.attachment;
         rest.sync_attachment(stamp);
-        rest.quiet = None;
-        if let Some(&(_, pair, kind, asleep, custom, continuous, session_stamp, listener_since)) =
-            eligible
-                .iter()
-                .find(|&&(k, p, ..)| k == key && rest.attachment.is_some_and(|(pair, _)| pair == p))
+        if let Some((pair, old)) = previous
+            && old != stamp
+            && rest.attachment == Some((pair, stamp))
         {
-            if listener_since.is_some() && rest.recovered == 0 {
+            stats.watch.retain_attachment(pair, old, stamp);
+        }
+        rest.quiet = None;
+        if let Some(&(
+            _,
+            pair,
+            kind,
+            asleep,
+            custom,
+            continuous,
+            session_stamp,
+            listener_since,
+            mode,
+            healthy,
+        )) = eligible
+            .iter()
+            .find(|&&(k, p, ..)| k == key && rest.attachment.is_some_and(|(pair, _)| pair == p))
+        {
+            let verified = session_stamp.is_none() && listener_since.is_none();
+            let events = continuous
+                && healthy
+                && session_stamp.is_none()
+                && allow_events(mode, verified, stats.watch.sensitive(pair, stamp));
+            if listener_since.is_some() && rest.recovered == 0 && !events {
                 continue;
             }
+            if events && verified {
+                stats.watch.remember(pair, kind, stamp, verified);
+            }
+            if events {
+                rest.session_stamp = None;
+                rest.listener_since = listener_since;
+            }
+            rest.monitored = events.then_some(kind);
+            rest.events = events;
+            rest.timed = mode == IdleWatch::Timed;
             if let Some(since) = listener_since {
                 rest.resume_listener(
                     since,
@@ -370,6 +472,16 @@ pub(crate) fn configure_rest(
         }
     }
     guarded
+}
+
+// Never interpret a timeout alone as "asleep". For adaptive cold starts
+// require an actual matched recovery as well as a reliable input route.
+fn allow_events(mode: IdleWatch, observed: bool, sensitive: bool) -> bool {
+    match mode {
+        IdleWatch::Auto => observed || sensitive,
+        IdleWatch::Events => true,
+        IdleWatch::Timed => false,
+    }
 }
 
 // This path cannot depend on a Raw Input event, an open standard-device
@@ -439,6 +551,7 @@ pub(crate) fn take_input_wakes(devices: &[Device]) -> Vec<String> {
                 return false;
             }
             rest.cancel();
+            m.watch.waking = true;
             !paused
                 && m.policy.interaction != super::Interaction::Passive
                 && rest.attachment.is_some_and(|(pair, s)| {
@@ -455,6 +568,73 @@ pub(crate) fn take_input_wakes(devices: &[Device]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_wait_has_no_fourth_poll_and_cannot_survive_listener_loss() {
+        let stamp = (12, 9);
+        let pair = (0xfe01, 0xc200);
+        let now = Instant::now();
+        for custom in [true, false] {
+            for kind in ["mouse", "keyboard"] {
+                for observed in [false, true] {
+                    let mut r = Rest {
+                        attachment: Some((pair, stamp)),
+                        continuous: true,
+                        custom,
+                        quiet: Some(kind),
+                        monitored: Some(kind),
+                        awaiting: Some(now),
+                        period: Duration::from_secs(60),
+                        recovered: 1,
+                        listener_since: (!observed).then_some(now),
+                        events: allow_events(IdleWatch::Auto, observed, true),
+                        ..Default::default()
+                    };
+                    assert!(r.event_wait(stamp));
+                    assert!(!r.event_wait((13, 9)));
+                    for round in 1..=1440 {
+                        assert!(r.eligible(pair, stamp, Some(60), Duration::from_secs(round * 60)));
+                    }
+                    assert!(!r.eligible((pair.0, 9), stamp, Some(60), Duration::ZERO));
+                    assert!(!r.eligible(pair, (12, 10), Some(60), Duration::ZERO));
+                    assert!(!r.eligible(pair, stamp, None, Duration::ZERO));
+                    assert_eq!(r.failed_listener(stamp), Some(pair));
+                    assert_eq!(r.failed_listener(stamp), None);
+                    assert!(!r.event_wait(stamp));
+                    assert!(!r.eligible(pair, stamp, Some(60), Duration::ZERO));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_needs_evidence_and_timed_waits_respect_the_actual_interval() {
+        assert!(!allow_events(IdleWatch::Auto, false, false));
+        assert!(allow_events(IdleWatch::Auto, true, false));
+        assert!(allow_events(IdleWatch::Events, false, false));
+        assert!(!allow_events(IdleWatch::Timed, true, true));
+        let mut r = Rest {
+            attachment: Some(((1, 2), (1, 2))),
+            quiet: Some("mouse"),
+            continuous: true,
+            timed: true,
+            awaiting: Some(Instant::now()),
+            ..Default::default()
+        };
+        let ok = |r: &Rest, age| r.eligible((1, 2), (1, 2), Some(60), Duration::from_secs(age));
+        assert!(!r.event_wait((1, 2)));
+        assert!(ok(&r, 239));
+        assert!(!ok(&r, 299));
+        r.custom = true;
+        r.period = Duration::from_secs(5);
+        assert!(ok(&r, 294));
+        assert!(!ok(&r, 296));
+        r.listener_since = Some(Instant::now());
+        assert!(!ok(&r, 5));
+        r.recovered = 1;
+        assert!(ok(&r, 10));
+        assert!(!ok(&r, 15));
+    }
 
     #[test]
     fn session_wake_requires_an_actual_deferral_and_never_replaces_raw_input() {

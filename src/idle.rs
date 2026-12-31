@@ -663,11 +663,12 @@ impl PollBudget {
         m: &mut crate::monitor::Monitor,
         feed: crate::monitor::Feed,
         active: bool,
-    ) {
+    ) -> bool {
         self.update_game(now, m, feed, active);
-        if feed == crate::monitor::Feed::Standard && !m.demo && m.settings.adaptive_poll {
-            m.resume_idle_session(self.last.map(|v| v.0));
-        }
+        feed == crate::monitor::Feed::Standard
+            && !m.demo
+            && m.settings.adaptive_poll
+            && m.resume_idle_session(self.last.map(|v| v.0))
     }
     pub fn update(
         &mut self,
@@ -706,8 +707,8 @@ impl PollBudget {
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
-            // Before the first real input a listener can only justify a
-            // bounded break. Never pass this hint to the general timers,
+            // A listener alone is not evidence of battery or link state.
+            // Never pass this hint to the general timers,
             // device visibility, or the session idle calculation.
             let listening = self.startup_listeners(now, m, &recent);
             let guarded = crate::hid::traffic::configure_rest(
@@ -821,12 +822,51 @@ impl PollBudget {
             && !d.asleep
             && (d.charging || d.pending_until.is_some() || m.pending_gauge(&d.key)))
             || (d.live() || d.idle_retained())
-                && (crate::energy::changing(&d.key)
+                && ((crate::energy::changing(&d.key)
+                    && !(m.settings.adaptive_poll
+                        && crate::energy::minor_change(&d.key)
+                        && Self::event_idle(m, d)))
                     || d.low_signal
                     || d.percent <= low
                     || d.batteries
                         .iter()
                         .any(|b| b.reporting() && (b.charging || b.low_signal || b.percent <= low)))
+    }
+
+    // A timer is not evidence of activity. Once the short input burst
+    // has ended, a healthy source can wait for its next real event even
+    // if the global 60-second quiet threshold has not yet elapsed.
+    fn event_idle(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
+        let Some(pair) = d.input_id else { return false };
+        if d.via != crate::hid::WIRELESS
+            || !matches!(d.kind.as_str(), "keyboard" | "mouse")
+            || !matches!(
+                crate::monitor::Feed::of(&d.key),
+                crate::monitor::Feed::Standard | crate::monitor::Feed::Custom
+            )
+            || !(d.live() || d.idle_retained())
+            || d.receiver_only
+            || d.inventory_incomplete
+            || d.no_response
+            || d.asleep
+            || d.charging
+            || d.low_signal
+            || d.pending_until.is_some()
+            || !d.batteries.is_empty()
+            || d.percent <= m.settings.display_levels(&d.key)[0] + 2
+            || !crate::activity::listener_healthy(pair, &d.kind)
+            || !crate::activity::can_identify(d, &m.devices)
+            || !crate::activity::quiet_source(pair, &d.kind)
+            || m.devices.iter().any(|other| {
+                other.key != d.key && (other.usb_id == Some(pair) || other.input_id == Some(pair))
+            })
+        {
+            return false;
+        }
+        let policy = crate::hid::custom::power_policy(d);
+        policy.prefer_activity
+            && policy.mode == crate::energy::Mode::Adaptive
+            && policy.idle_watch != crate::energy::IdleWatch::Timed
     }
 
     fn startup_listeners(
@@ -856,7 +896,9 @@ impl PollBudget {
                 let since = crate::activity::listening_since(d, &m.devices)?;
                 // The admission check below runs at the physical deadline.
                 // Arm this hint one budget tick early to cover staggered scans.
-                (now.saturating_duration_since(since) >= Duration::from_secs(59))
+                (now.saturating_duration_since(since) >= Duration::from_secs(59)
+                    || crate::hid::custom::power_policy(d).idle_watch
+                        != crate::energy::IdleWatch::Timed)
                     .then_some((pair, since))
             })
             .collect()
@@ -899,7 +941,7 @@ impl PollBudget {
                 .map_or(self.idle || d.idle_retained(), |t| {
                     now.saturating_duration_since(*t) >= Duration::from_secs(60)
                 });
-            if idle
+            if (idle || (!recent.contains(&d.key) && Self::event_idle(m, d)))
                 && !Self::urgent(m, d)
                 && !Self::targeted(m, d)
                 && crate::hid::custom::power_policy(d).mode != crate::energy::Mode::Normal

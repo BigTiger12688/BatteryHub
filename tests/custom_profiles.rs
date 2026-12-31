@@ -30,11 +30,16 @@ fn renamed_sample(kind: &str) -> Value {
 // Use the files distributed with BatteryHub. Neither import nor replay grants
 // permission to send a vendor request, even after an export and a new import.
 fn receiver_profiles() -> [Value; 2] {
-    [
+    let mut profiles = [
         include_str!("../docs/custom-device.multi-report.json"),
         include_str!("../docs/custom-device.lark-a2.json"),
     ]
-    .map(|raw| command("validate", json!({"json":raw})).unwrap())
+    .map(|raw| command("validate", json!({"json":raw})).unwrap());
+    // Keep one legacy rule and one explicit policy through disk reopen,
+    // export, deletion, re-import and the original packet replay.
+    profiles[0]["powerPolicy"] =
+        json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":"events"});
+    profiles
 }
 
 fn check_reimport(row: &Value, expected: &Value) {
@@ -154,7 +159,10 @@ fn personal_profile_roundtrip() {
         r["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         r["config"]["graceSec"] = json!(77);
         r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73,"interaction":"gentle","maxDeferralMs":100,
-            "backoffSec":120,"preferActivity":false,"firstReplyExtraMs":1000});
+            "backoffSec":120,"preferActivity":false,"idleWatch":"events","firstReplyExtraMs":1000});
+        let mut invalid = r.clone();
+        invalid["powerPolicy"]["idleWatch"] = json!("invalid");
+        assert!(command("rulePreview", json!({"rule":id,"file":invalid})).is_err());
         let mut bad = r.clone();
         bad["powerPolicy"]["backoffSec"] = json!(121);
         assert!(command("ruleEdit", json!({"rule":id,"file":bad})).is_err());
@@ -175,6 +183,7 @@ fn personal_profile_roundtrip() {
         assert_eq!(policy.max_deferral_ms, 100);
         assert_eq!(policy.backoff_sec, 120);
         assert!(!policy.prefer_activity);
+        assert_eq!(policy.idle_watch, batteryhub::energy::IdleWatch::Events);
         assert_eq!(policy.first_reply_extra_ms, 1000);
         assert_eq!(export(id)["powerPolicy"], json!(policy));
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 5);

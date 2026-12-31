@@ -484,7 +484,55 @@ enum Request {
     Link,
     Battery,
 }
+
+// A native stream can publish just after a periodic check. Observe only
+// independent, decoded frames, never replies to our own pending transaction.
+// Three matching gaps cover scheduling jitter, not a missing observation.
+#[derive(Default)]
+struct PushCadence {
+    owner: String,
+    last: Option<Instant>,
+    gap: Duration,
+    streak: u8,
+}
+impl PushCadence {
+    fn report(&mut self, key: &str, now: Instant) {
+        if self.owner != key {
+            *self = Self {
+                owner: key.into(),
+                last: Some(now),
+                ..Default::default()
+            };
+            return;
+        }
+        let Some(last) = self.last.replace(now) else {
+            return;
+        };
+        let gap = now.saturating_duration_since(last);
+        if gap < Duration::from_millis(100) || gap > super::traffic::STABLE_LIMIT {
+            self.streak = 0;
+        } else if self.gap.abs_diff(gap) <= (gap / 8).min(Duration::from_millis(250)) {
+            self.streak = self.streak.saturating_add(1);
+        } else {
+            self.streak = 1;
+        }
+        self.gap = gap;
+    }
+    fn grace(&self, now: Instant, period: Duration, fresh: Duration) -> Option<Duration> {
+        // This delays only the next optional write. A 5s push interval
+        // does not make a 2s-old sample current again.
+        let jitter = (period / 8).min(Duration::from_millis(250)).min(fresh);
+        if self.streak < 3 || self.gap.abs_diff(period) > jitter {
+            return None;
+        }
+        let late = now
+            .saturating_duration_since(self.last?)
+            .checked_sub(period)?;
+        jitter.checked_sub(late).filter(|d| !d.is_zero())
+    }
+}
 struct Stream {
+    push: PushCadence,
     stable: super::session::Stability<(u8, bool, bool, Option<bool>)>,
     period: Duration,
     plan: Plan,
@@ -497,6 +545,7 @@ struct Stream {
 impl Stream {
     fn new(plan: Plan) -> Self {
         Self {
+            push: Default::default(),
             period: Duration::from_millis(plan.stream.period_ms.into()),
             stable: Default::default(),
             plan,
@@ -517,6 +566,7 @@ impl Stream {
         {
             self.link = Some((now, up));
             if !up {
+                self.push = Default::default();
                 self.stable = Default::default();
                 self.period = Duration::from_millis(self.plan.stream.period_ms.into());
                 self.battery = None;
@@ -641,9 +691,13 @@ fn watch(
             let mut pending_query: Option<(String, Instant)> = None;
             let mut batch = None;
             let mut deferred_since = None;
+            let mut grace = None;
             while worker.running() && !ignored(id.0, id.1) {
-                let Ok(n) = device.read_timeout(&mut frame, state.plan.stream.read_ms.into())
-                else {
+                let read_ms = i32::from(state.plan.stream.read_ms);
+                let timeout = grace.take().map_or(read_ms, |d: Duration| {
+                    read_ms.min((d.as_millis() as i32).max(1))
+                });
+                let Ok(n) = device.read_timeout(&mut frame, timeout) else {
                     break;
                 };
                 if !worker.running() {
@@ -662,9 +716,17 @@ fn watch(
                         if pending_query.take().is_none()
                             && let Some(key) = worker.independent(now)
                         {
+                            if sample.as_ref().is_some_and(|r| r.charging || r.low) {
+                                state.push = Default::default();
+                            } else {
+                                state.push.report(&key, now);
+                            }
                             observe(&key, Event::Passive);
+                        } else {
+                            state.push = Default::default();
                         }
                     } else if receiver && state.link == Some((now, false)) {
+                        state.push = Default::default();
                         // A negative link answer is valid, not a transport failure.
                         super::traffic::finish(None, super::traffic::Report::Status);
                         drop(batch.take());
@@ -724,8 +786,23 @@ fn watch(
                     && let Ok(mut traffic) = worker.traffic.lock()
                     && let Some(key) = traffic.key.as_ref()
                 {
-                    state.reschedule(super::traffic::stream_timing(key, state.plan.policy));
+                    let timing = super::traffic::stream_timing(key, state.plan.policy);
+                    state.reschedule(timing);
+                    let push_due = !passive
+                        && state.waiting.is_none()
+                        && state.ready(now)
+                        && state.plan.policy.prefer_activity
+                        && state.plan.policy.idle_watch != crate::energy::IdleWatch::Timed
+                        && state.push.owner == *key
+                        && state.link.is_none_or(|(_, up)| up)
+                        && timing.is_some();
                     traffic.period = Some(state.period.as_millis() as u16);
+                    if push_due
+                        && let Some(left) = state.push.grace(now, state.period, state.plan.fresh())
+                    {
+                        grace = Some(left);
+                        continue;
+                    }
                     if !passive && state.ready(now) && state.scan_covers(&traffic, now) {
                         deferred_since = None;
                         continue;
@@ -787,6 +864,7 @@ fn watch(
                     let Some(key) = key.filter(|_| batch.is_some()) else {
                         continue;
                     };
+                    state.push = Default::default();
                     if !worker.running() {
                         super::traffic::cancel_supplement();
                         break;
@@ -953,6 +1031,32 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn passive_cadence_only_bridges_short_jitter_without_extending_sample_lifetime() {
+        let mut p = PushCadence::default();
+        let start = Instant::now();
+        let gap = Duration::from_secs(5);
+        let fresh = Duration::from_secs(2);
+        for i in 0..3 {
+            p.report("a", start + gap * i);
+            assert!(p.grace(start + gap * (i + 1), gap, fresh).is_none());
+        }
+        p.report("a", start + gap * 3);
+        let due = start + gap * 4;
+        assert_eq!(p.grace(due, gap, fresh), Some(Duration::from_millis(250)));
+        assert_eq!(
+            p.grace(due + Duration::from_millis(200), gap, fresh),
+            Some(Duration::from_millis(50))
+        );
+        assert!(
+            p.grace(due + Duration::from_millis(250), gap, fresh)
+                .is_none()
+        );
+        assert!(p.grace(due, gap, Duration::ZERO).is_none());
+        assert!(p.grace(due, fresh, fresh).is_none());
+        p.report("b", due);
+        assert!(p.grace(due + gap, gap, fresh).is_none());
+    }
     #[test]
     #[ignore = "Requires a supported receiver with a secondary HID status stream"]
     fn attached_scan_and_supplement_have_distinct_schedules() {

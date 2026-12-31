@@ -65,11 +65,17 @@ diagnostics.devices[].screen 僅統計該次執行。quietQueries 是可獨立�
 
 HID 的 powerPolicy.retryMode 預設為 adaptive，選 configured 可停用學習。lateReplyMs（0–500，預設 125）限制重送前額外等候符合條件回覆的毫秒數，0 表示不額外等待。commandGapMs（0–250，預設 0）指定確認接收器目錄後或個人規則收到上一步有效回覆後的查詢間隔，單位為毫秒，0 表示由模式決定。兩者都受原有時限約束，不會為單次查詢增加重試。
 
-powerPolicy.preferActivity 預設 true，獨立於 retryMode。啟用自適應輪詢且 mode=adaptive 時，例行掃描可暫緩非緊急的無線鍵鼠查詢。須能唯一比對裝置輸入，且已有休眠證據或多次電量查詢在重試後恢復。自然輸入可觸發複查，不增加探測，保留被動監聽。沒有輸入無法證明休眠，輸入也無法確認電量。對於穩定的無線鍵鼠，自訂規則僅在主動讀取且無須維持工作階段時才延長查詢間隔。定時接收器仍依自己的時程複查。
+powerPolicy.preferActivity 預設為 true，獨立於 retryMode。啟用自適應輪詢且 mode=adaptive、preferActivity=true 時，裝置庫和個人規則都可使用 powerPolicy.idleWatch。預設 auto 依據裝置活動、監聽可靠性和回應紀錄自動判斷。timed 保留定期複查。events 讓符合條件的閒置裝置等待能確認來源的輸入或獨立回報。監聽失效、電量偏低或收到充電訊號時仍可能需要複查。裝置充電卻未發出通知時，可能延後發現變化。保留被動監聽和上次實際讀數的時間。沒有輸入或 eventWait 為真都無法證明裝置已休眠，輸入本身也無法確認新電量。
+
+先查看 current.powerPolicy 和 adaptivePoll。僅預覽閒置選項時使用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"idleWatch":"events"}}}。匯出的規則在 idleWatch 為 auto 時省略此欄位。
+
+選用的 transport.idleStats 依觸發原因統計傳送批次。timerReads、wakeReads、priorityReads 分別代表定時、喚醒和優先讀取，watchdogReads 是 timerReads 的子集，不能重複相加。idleHolds 統計閒置停查次數，coveredPolls 統計已有近期讀數涵蓋的輪詢次數，passiveReports 統計被動回報次數，eventWait 表示記錄當時是否正在等待事件。缺少的資料視為未知。比較時請保持相同觀察時長，區分使用和閒置時間，不能據此推算耗電量。
 
 firstReplyExtraMs（0–1000，預設 0）允許支援重試的 HID 電量命令把第二次等候的部分時間留給首次回覆，總時限不變，對單次查詢無效。retryMode=configured 時 0 維持原時序，非零指定可調撥的毫秒數。adaptive 時 0 允許自動調整。手動、緊急和遊戲保護期間不額外延長首次等候，也不進行自動試驗。
 
 依 transport.stages[] 的 stage 分開檢視目錄查詢 directory、電量查詢 measurement 和其他命令 other。先說明首輪逾時次數 firstTimeouts 和嘗試次數 firstAttempts，再比較 activeTimeouts/activeAttempts 與 idleTimeouts/idleAttempts。無法歸因的嘗試不列入分組，分母為 0 時結果未知。重送前採用的延遲回覆可以同時計入 firstTimeouts 和 firstResponses。lastFirstResponseMs 是最近一次重送前收到符合條件回覆的耗時。階段中的 firstReplyExtraMs 是上次實際從第二次等候調給首次等候的毫秒數，可能小於設定值。核對最近的命令間隔 gapMs、是否正在試用新的等候時間或命令間隔 trial，以及累計還原次數 rollbacks。說明目前原則、證據與擬調整的欄位。請勿根據時間相關性推斷故障原因，也不要自動啟用修改。
+
+選用的 unmatchedFirstAttempts 統計首次傳送後、重送或收到有效回覆前，至少收到一筆不相符報告的請求次數。每筆請求僅記一次。此數字可能與 firstTimeouts 重疊，不能據此判定使用者操作過裝置或裝置曾被喚醒。
 
 transport 中，lateReplies 是採用的延遲回覆數，suppressedRetries 是依原則省下的重試次數。retriedReads 是發生重試並完成的讀取輪數，recoveredReads 是其中讀到電量的輪數，無法據此斷定回覆來自哪一次傳送。longReads 是耗時至少一秒的輪數。缺少的統計項目視為未知。
 

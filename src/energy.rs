@@ -33,6 +33,21 @@ pub enum RetryMode {
     Configured,
 }
 
+/// Optional idle behavior for adaptive rules with per-device activity enabled.
+/// Never overrides explicit passive monitoring, a lost listener or urgent reads.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IdleWatch {
+    #[default]
+    Auto,
+    Timed,
+    Events,
+}
+
+fn automatic_watch(value: &IdleWatch) -> bool {
+    *value == IdleWatch::Auto
+}
+
 fn adaptive_retry(value: &RetryMode) -> bool {
     *value == RetryMode::Adaptive
 }
@@ -120,6 +135,12 @@ pub struct PowerPolicy {
     pub prefer_activity: bool,
     #[serde(
         default,
+        skip_serializing_if = "automatic_watch",
+        deserialize_with = "policy_option"
+    )]
+    pub idle_watch: IdleWatch,
+    #[serde(
+        default,
         skip_serializing_if = "zero_ms",
         deserialize_with = "first_reply_extra"
     )]
@@ -191,6 +212,7 @@ impl Default for PowerPolicy {
             late_reply_ms: default_late_reply(),
             command_gap_ms: 0,
             prefer_activity: default_prefer_activity(),
+            idle_watch: IdleWatch::default(),
             first_reply_extra_ms: 0,
         }
     }
@@ -234,12 +256,24 @@ struct Trace {
     sleeping: bool,
     probe: Option<i64>,
     changed: Option<i64>,
+    // A later one-point step must not hide an ongoing priority window.
+    important: Option<i64>,
     // Lower endpoint and time of the last one-point transition. This is
     // transient scheduling evidence, never part of a battery reading.
     adjacent_step: Option<(i32, i64)>,
     last_passive: Option<i64>,
     passive_streak: u32,
     broadcast: Option<std::time::Instant>,
+}
+impl Trace {
+    fn changing(&self, at: i64) -> bool {
+        self.changed.is_some_and(|t| (0..120).contains(&(at - t)))
+    }
+    fn minor_change(&self, at: i64) -> bool {
+        self.changing(at)
+            && self.adjacent_step.is_some()
+            && self.important.is_none_or(|t| at - t >= 120)
+    }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -251,6 +285,14 @@ struct Meter {
     query: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<crate::hid::traffic::Diagnostic>,
+    // Local-only evidence for restarting an idle receiver. Omitted from
+    // both the per-device report and the diagnostic export.
+    #[serde(
+        default,
+        deserialize_with = "read_hint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    idle_hint: Option<crate::hid::traffic::Checkpoint>,
     base_interval: Option<u64>,
     interval: Option<u64>,
     conserving: bool,
@@ -262,6 +304,13 @@ struct Meter {
     deferred: Option<std::time::Instant>,
     #[serde(skip)]
     input_snapshot: bool,
+}
+// A changed or damaged optional scheduler hint must not invalidate the
+// communication history of every device in the same checkpoint.
+fn read_hint<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<crate::hid::traffic::Checkpoint>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(input)?).ok())
 }
 #[derive(Default)]
 struct Book {
@@ -391,6 +440,7 @@ impl Meter {
         // renewing it on reversals across that very same boundary. Always
         // process the actual report below, including its original percent.
         let mut reversal = false;
+        let mut single_step = false;
         if !continuous
             || !valid
             || status_only
@@ -413,6 +463,11 @@ impl Meter {
         } else if changed {
             if d.percent.abs_diff(s.pct) == 1 {
                 let lower = d.percent.min(s.pct);
+                // Crossing another percentage boundary inside the same
+                // window could be sustained discharge, even one step at a time.
+                single_step = s
+                    .adjacent_step
+                    .is_none_or(|(prev, at)| t > at && (prev == lower || t - at >= 120));
                 reversal = s
                     .adjacent_step
                     .is_some_and(|(prev, at)| prev == lower && (1..=300).contains(&(t - at)));
@@ -423,6 +478,9 @@ impl Meter {
         }
         if continuous && (changed || charging) && !reversal {
             s.changed = Some(t);
+        }
+        if !valid || (continuous && changed && !single_step) {
+            s.important = Some(t);
         }
         if !continuous || !valid || changed {
             s.stable = 0;
@@ -577,19 +635,29 @@ pub fn observe(key: &str, event: Event) {
         return;
     }
     if matches!(event, Event::Passive) {
-        crate::hid::traffic::passive(key);
+        crate::hid::traffic::passive(key, false);
     }
     if let Some(m) = book().entry(key) {
         m.event(event, now())
     }
 }
+pub(crate) fn remote_event(key: &str) {
+    crate::hid::traffic::passive(key, true);
+    if let Some(m) = book().entry(key) {
+        m.event(Event::Passive, now())
+    }
+}
 pub(crate) fn broadcast(key: &str, at: std::time::Instant) {
-    if let Some(m) = book().entry(key)
-        && m.trace.broadcast.is_none_or(|old| at > old)
     {
+        let mut b = book();
+        let Some(m) = b.entry(key) else { return };
+        if m.trace.broadcast.is_some_and(|old| at <= old) {
+            return;
+        }
         m.trace.broadcast = Some(at);
         m.event(Event::Passive, now());
     }
+    crate::hid::traffic::passive(key, true);
 }
 fn source(d: &Device) -> GaugeKind {
     if !d.live() || d.replayed {
@@ -648,8 +716,13 @@ pub(crate) fn changing(key: &str) -> bool {
     book()
         .meters
         .get(key)
-        .and_then(|m| m.trace.changed)
-        .is_some_and(|t| (0..120).contains(&(now() - t)))
+        .is_some_and(|m| m.trace.changing(now()))
+}
+pub(crate) fn minor_change(key: &str) -> bool {
+    book()
+        .meters
+        .get(key)
+        .is_some_and(|m| m.trace.minor_change(now()))
 }
 pub(crate) fn learned(key: &str, policy: PowerPolicy) -> u64 {
     book()
@@ -709,9 +782,13 @@ pub fn start(record: bool) {
     if b.started {
         return;
     }
+    let mut hints = Vec::new();
     if record {
         b.meters = read(&crate::monitor::data_dir());
-        for m in b.meters.values_mut() {
+        for (key, m) in &mut b.meters {
+            if let Some(hint) = m.idle_hint.take() {
+                hints.push((key.clone(), hint));
+            }
             m.transport = None;
             m.screen = None;
             m.conserving = false;
@@ -721,6 +798,12 @@ pub fn start(record: bool) {
     }
     b.started = true;
     b.recording = record;
+    // Never hold the energy lock while entering traffic. Counters and
+    // physical attachment state belong to the previous process.
+    drop(b);
+    for (key, hint) in hints {
+        crate::hid::traffic::restore_hint(&key, hint);
+    }
 }
 impl Book {
     fn reconnect(&mut self, old: &str, new: &str) {
@@ -750,11 +833,13 @@ impl Book {
 }
 
 pub(crate) fn reconnect(old: &str, new: &str) {
+    crate::hid::traffic::forget_hints(Some(old));
     book().reconnect(old, new);
 }
 
 pub(crate) fn forget(key: Option<&str>) {
     crate::screen::forget(key);
+    crate::hid::traffic::forget_hints(key);
     let mut b = book();
     if let Some(k) = key {
         b.meters.remove(k);
@@ -776,6 +861,12 @@ pub(crate) fn persist(dir: &Path, record: bool, force: bool) -> std::io::Result<
             b.meters.clear();
             b.saved = 0;
             b.dirty = true;
+            drop(b);
+            crate::hid::traffic::forget_hints(None);
+            b = book();
+            if b.recording != record {
+                return Ok(());
+            }
         }
         if !record {
             if force || b.saved == 0 {
@@ -801,6 +892,7 @@ pub(crate) fn persist(dir: &Path, record: bool, force: bool) -> std::io::Result<
         drop(b);
         for (k, m) in &mut entries {
             m.transport = crate::hid::traffic::snapshot(k);
+            m.idle_hint = crate::hid::traffic::checkpoint(k);
             m.screen = crate::screen::summary(k);
         }
         entries
@@ -883,6 +975,57 @@ mod tests {
     }
 
     #[test]
+    fn idle_hints_are_local_and_an_unreadable_hint_does_not_erase_counters() {
+        let mut m = Meter::default();
+        m.event(Event::Query, DAY);
+        let mut doc = json!(m);
+        assert!(doc.get("idle_hint").is_none());
+        doc["idle_hint"] = json!({"pair":[1,2],"kind":"mouse","at":DAY,"route":"local-only"});
+        let m: Meter = serde_json::from_value(doc.clone()).unwrap();
+        assert!(m.idle_hint.is_some());
+        let summary = m.report(DAY).unwrap();
+        assert_eq!(summary["active"], 1);
+        assert!(!summary.to_string().contains("local-only"));
+        doc["idle_hint"] = json!({"version":"unsupported"});
+        let m: Meter = serde_json::from_value(doc).unwrap();
+        assert!(m.idle_hint.is_none());
+        assert_eq!(m.report(DAY).unwrap()["active"], 1);
+    }
+
+    #[test]
+    fn minor_steps_do_not_mask_a_larger_change_or_consecutive_drops() {
+        for kind in ["keyboard", "mouse"] {
+            let mut m = Meter::default();
+            for (second, value, minor) in [
+                (0, 60, false),
+                (10, 61, true),
+                (40, 60, true),
+                (50, 59, false),
+                (80, 60, false),
+                (100, 55, false),
+                (120, 56, false),
+                (219, 56, false),
+                (220, 56, true),
+                (240, 56, false),
+            ] {
+                let d = Device {
+                    kind: kind.into(),
+                    input_id: Some((1, 2)),
+                    via: crate::hid::WIRELESS.into(),
+                    ..raw(value)
+                };
+                m.observe_level(&d, DAY + second, true, GaugeKind::Percentage);
+                assert_eq!(
+                    m.trace.minor_change(DAY + second),
+                    minor,
+                    "{kind} at {second}"
+                );
+                assert_eq!(m.trace.pct, value);
+            }
+        }
+    }
+
+    #[test]
     fn important_changes_and_uncertain_sources_keep_priority_across_a_reversal() {
         for cause in [
             "charging", "low", "source", "part", "unknown", "level", "other",
@@ -914,6 +1057,12 @@ mod tests {
             meter.observe_level(&d, DAY + 120, true, source);
             assert_eq!(meter.trace.changed, Some(DAY + 120), "{cause}");
             assert!(meter.trace.adjacent_step.is_none());
+            assert!(!meter.trace.minor_change(DAY + 120), "{cause}");
+            d.charging = false;
+            d.low_signal = false;
+            d.percent = 55;
+            meter.observe_level(&d, DAY + 175, true, source);
+            assert!(!meter.trace.minor_change(DAY + 175), "{cause}");
         }
     }
 
@@ -1069,6 +1218,9 @@ mod tests {
         assert_eq!(book().meters[key].trace.passive_streak, 0);
         broadcast(key, at + Duration::from_millis(1));
         assert_eq!(report(key).unwrap()["passive"], 2);
+        let link = serde_json::to_value(crate::hid::traffic::snapshot(key)).unwrap();
+        assert_eq!(link["bluetooth"], true);
+        assert_eq!(link["idleStats"]["passiveReports"], 2);
         forget(Some(key));
     }
 
@@ -1321,9 +1473,11 @@ mod tests {
         let implicit: PowerPolicy = serde_json::from_value(legacy.clone()).unwrap();
         assert_eq!(implicit, PowerPolicy::default());
         assert!(implicit.prefer_activity);
+        assert_eq!(implicit.idle_watch, IdleWatch::Auto);
         assert_eq!(implicit.first_reply_extra_ms, 0);
         let mut explicit = legacy.clone();
         explicit["preferActivity"] = json!(true);
+        explicit["idleWatch"] = json!("auto");
         explicit["firstReplyExtraMs"] = json!(0);
         let policy: PowerPolicy = serde_json::from_value(explicit).unwrap();
         assert_eq!(policy, implicit);
@@ -1331,8 +1485,12 @@ mod tests {
         let mut configured = legacy;
         configured["preferActivity"] = json!(false);
         configured["firstReplyExtraMs"] = json!(1000);
-        let policy: PowerPolicy = serde_json::from_value(configured.clone()).unwrap();
-        assert_eq!(json!(policy), configured);
+        for (name, watch) in [("timed", IdleWatch::Timed), ("events", IdleWatch::Events)] {
+            configured["idleWatch"] = json!(name);
+            let policy: PowerPolicy = serde_json::from_value(configured.clone()).unwrap();
+            assert_eq!(policy.idle_watch, watch);
+            assert_eq!(json!(policy), configured);
+        }
     }
     #[test]
     fn policy_rejects_unknown_modes_out_of_range_and_incomplete_files() {
@@ -1344,6 +1502,9 @@ mod tests {
             json!({"mode":"normal","idleIntervalSec":3,"extra":true}),
             json!({"mode":"adaptive","idleIntervalSec":30,"preferActivity":1}),
             json!({"mode":"adaptive","idleIntervalSec":30,"preferActivity":"false"}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":"always"}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":null}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":{"events":null}}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1001}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":-1}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1.5}),

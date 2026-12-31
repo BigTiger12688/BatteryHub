@@ -1,14 +1,17 @@
-import { ListBox, Select } from "@heroui/react"
+import { Description, ListBox, Select } from "@heroui/react"
+import type { ReactNode } from "react"
 export function RuleChoice({
   label,
   value,
   options,
+  description,
   change,
   disabled = false,
 }: {
   label: string
   value: string
   options: [string, string][]
+  description?: ReactNode
   change: (v: string) => void
   disabled?: boolean
 }) {
@@ -36,6 +39,7 @@ export function RuleChoice({
           ))}
         </ListBox>
       </Select.Popover>
+      {description && <Description className="ps-0 leading-5">{description}</Description>}
     </Select>
   )
 }

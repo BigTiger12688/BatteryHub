@@ -228,7 +228,7 @@ impl Refresh {
             .lock()
             .map_or_else(|_| true.into(), |events| events.since(before, after))
     }
-    pub(super) fn includes(&self, pair: Product) -> bool {
+    pub(crate) fn includes(&self, pair: Product) -> bool {
         self.all || self.products.contains(&pair)
     }
     // Called on the standard worker, without the monitor lock. Full discovery

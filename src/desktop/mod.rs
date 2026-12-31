@@ -317,6 +317,7 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut next = Instant::now();
         let mut normal_deadline = next;
         let mut standard_anchor: Option<Instant> = None;
+        let mut first_inventory = true;
         let mut inventory_due = next;
         let mut link_schedule = LinkSchedule::default();
         let mut revision = 0;
@@ -371,13 +372,14 @@ fn poller(app: AppHandle, feed: Feed) {
             }
             let current_revision = rt.budget_revision.load(Ordering::Acquire);
             let reschedule = budget_revision != current_revision;
+            let mut retired = false;
             if reschedule || now >= check_budget {
                 budget_revision = current_revision;
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
                 let active = rt.game_active.load(Ordering::Acquire);
                 let mut m = rt.guard();
-                budget.update_monitor(now, &mut m, feed, active);
+                retired = budget.update_monitor(now, &mut m, feed, active);
                 if let Some(last) = standard_anchor {
                     let base = Duration::from_secs(m.settings.interval);
                     inventory_due = revise_inventory(
@@ -405,7 +407,7 @@ fn poller(app: AppHandle, feed: Feed) {
             } else {
                 false
             };
-            if changed {
+            if changed || retired {
                 present(&app);
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
@@ -527,8 +529,14 @@ fn poller(app: AppHandle, feed: Feed) {
                             && !resumed;
                         // A wake from a different input or an unrelated
                         // Windows broadcast must not wake guarded receivers.
+                        let initial = std::mem::take(&mut first_inventory);
                         let checks = if standard_anchor.is_some() && !manual_refresh && !returned {
                             triggers.inventory_checks(&rt.guard(), &links, regular)
+                        } else if initial && !manual_refresh {
+                            // Registration invalidates the HID inventory before
+                            // releasing the startup barrier. Stamp hints here.
+                            batteryhub::hid::traffic::prepare_startup(&rt.guard());
+                            batteryhub::hid::InventoryChecks::startup()
                         } else {
                             Default::default()
                         };
@@ -580,7 +588,7 @@ fn poller(app: AppHandle, feed: Feed) {
             // which device is next. A newly charging device must not wait
             // for a previously scheduled long idle deadline.
             let mut m = rt.guard();
-            budget.update_monitor(
+            let retired = budget.update_monitor(
                 Instant::now(),
                 &mut m,
                 feed,
@@ -612,6 +620,10 @@ fn poller(app: AppHandle, feed: Feed) {
                 }
                 // Reconcile per-route timers at the top of the loop, including
                 // new hints received while the previous scan was in flight.
+                drop(m);
+                if retired {
+                    present(&app);
+                }
                 continue;
             }
             drop(m);

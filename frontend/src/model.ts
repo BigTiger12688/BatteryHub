@@ -325,6 +325,16 @@ export type HidStage = {
 export type Transport = {
   bluetooth?: boolean
   stages?: HidStage[]
+  idleStats?: {
+    timerReads: number
+    watchdogReads: number
+    wakeReads: number
+    priorityReads: number
+    idleHolds: number
+    coveredPolls: number
+    passiveReports: number
+    eventWait: boolean
+  }
   paused: boolean
   interaction: Interaction
   lastDurationMs?: number | null

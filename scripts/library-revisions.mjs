@@ -23,6 +23,7 @@ export function requirements(row) {
   if (row.profile) caps.add('profile')
   if (row.driver) caps.add('binding')
   if (row.poll) caps.add('hid.poll')
+  if ([row.powerPolicy,row.profile?.powerPolicy].some(p=>p && Object.hasOwn(p,'idleWatch'))) caps.add('power.idleWatch')
   const c = row.config ?? {}
   for (const field of ['notification','radio','endpoints','wireless']) if (c[field]) caps.add('hid.'+field)
   if (c.transactions) caps.add('protocol.transaction')

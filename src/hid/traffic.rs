@@ -4,9 +4,12 @@
 use super::{DeviceInfo, custom, identity};
 mod directory;
 mod rest;
+mod watch;
 pub(crate) use rest::{
     cancel_rest, configure_rest, idle_guarded, rested, take_input_wakes, take_session_wakes,
 };
+pub use watch::prepare_startup;
+pub(crate) use watch::{Checkpoint, checkpoint, forget_hints, restore_hint, take_due_reads};
 mod stages;
 use crate::{
     energy::{Interaction, PowerPolicy},
@@ -57,6 +60,7 @@ struct Record {
 #[derive(Default)]
 struct Stats {
     rest: rest::Rest,
+    watch: watch::Watch,
     stages: stages::Totals,
     cadence_samples: super::session::Stability<super::scheduled::Levels>,
     sample_revision: (u64, u64),
@@ -98,13 +102,24 @@ struct Stats {
     bluetooth: bool,
 }
 impl Stats {
-    fn covers_inventory(&mut self, batch: &Batch, now: Instant) -> bool {
+    fn covers_inventory(&mut self, batch: &Batch, now: Instant, adaptive: bool) -> bool {
         // The wake timer and regular inventory run on separate deadlines.
         // Allow a little scheduling skew, bounded to 5% of the device's
         // actual interval and never more than three seconds.
-        let overlap = self.cadence.map_or(Duration::from_secs(1), |period| {
+        let mut overlap = self.cadence.map_or(Duration::from_secs(1), |period| {
             (period / 20).min(Duration::from_secs(3))
         });
+        let deadline = self
+            .watch
+            .next_due(batch, self.cadence.filter(|_| adaptive));
+        if deadline.is_some_and(|next| next <= now) {
+            return false;
+        }
+        if let Some(next) = deadline
+            && let Some(last) = self.last_attempt
+        {
+            overlap = next.saturating_duration_since(last);
+        }
         if self.skipped
             || overlap.is_zero()
             || self.urgent
@@ -125,6 +140,7 @@ impl Stats {
             return false;
         }
         self.targeted_gauge = None;
+        self.watch.due = deadline.filter(|&at| at > now);
         true
     }
 
@@ -219,6 +235,8 @@ impl Stats {
 #[derive(Default)]
 struct State {
     stats: Map<Stats>,
+    hints: Map<Checkpoint>,
+    startup: Map<watch::Startup>,
     prefs: Map<Interaction>,
     routes: Map<String>,
     directories: Map<directory::Members>,
@@ -245,6 +263,8 @@ pub(crate) fn has_preference(key: &str) -> bool {
 }
 pub fn configure(s: &Settings) {
     let mut st = state();
+    let changed = st.adaptive != Some(s.interval);
+    st.startup.retain(|key, v| v.reconfigure(key, s, changed));
     st.adaptive = s.adaptive_poll.then_some(s.interval);
     // Saving an unrelated preference (for example a theme) must not
     // discard a pending wake. Mode changes still take effect immediately.
@@ -261,7 +281,8 @@ pub fn configure(s: &Settings) {
     }
     let State { stats, prefs, .. } = &mut *st;
     for (key, m) in stats {
-        if !s.adaptive_poll || old.get(key) != prefs.get(key) {
+        if changed || !s.adaptive_poll || old.get(key) != prefs.get(key) {
+            m.watch.due = None;
             m.rest.cancel();
         }
     }
@@ -415,6 +436,8 @@ pub(crate) fn forget(key: Option<&str>) {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Diagnostic {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_stats: Option<watch::Counters>,
     #[serde(skip_serializing_if = "stages::Totals::is_empty")]
     stages: stages::Totals,
     bluetooth: bool,
@@ -454,6 +477,9 @@ pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
         st.prefs.get(key).copied().unwrap_or_default(),
     );
     Some(Diagnostic {
+        idle_stats: m.watch.counters.snapshot(
+            m.rest.event_wait(revision()) || st.startup.get(key).is_some_and(|s| s.waiting()),
+        ),
         stages: m.stages.clone(),
         bluetooth: m.bluetooth,
         interaction: m.policy.interaction,
@@ -492,6 +518,7 @@ enum Admission {
     Pause,
 }
 struct Batch {
+    reason: watch::Reason,
     stages: stages::Recorder,
     pair: Product,
     remote: bool,
@@ -521,6 +548,7 @@ impl Batch {
             .or_else(|| state().routes.get(&route).cloned());
         Self {
             stages: stages::Recorder::default(),
+            reason: watch::Reason::Timer,
             pair,
             remote: false,
             supplement: false,
@@ -558,32 +586,51 @@ impl Batch {
         if mode == Interaction::Passive {
             return (Admission::Pause, 0);
         }
+        self.reason = self.read_reason(st, now);
+        if !self.remote
+            && !self.supplement
+            && !st.startup.is_empty()
+            && watch::hold_startup(st, self, now)
+        {
+            return (Admission::Hold, 0);
+        }
         let mut wait = 0;
         if let Some(m) = st.stats.get_mut(k) {
+            // The idle wait needs to arm its wake and retire the old
+            // reading even if a recent targeted read also covers the timer.
+            if !self.remote
+                && self.directory.is_none()
+                && m.idle_hold(
+                    self.pair,
+                    k,
+                    self.policy,
+                    now,
+                    st.manual,
+                    st.adaptive,
+                    self.supplement,
+                )
+            {
+                if !self.supplement {
+                    m.watch.due = None;
+                    m.targeted_gauge = None;
+                }
+                m.watch.counters.idle_holds += 1;
+                return (Admission::Hold, 0);
+            }
             if m.targeted_gauge.is_some()
                 && !manual_active(now, st.manual)
                 && INVENTORY.with_borrow_mut(|pass| {
-                    if pass.live.get(k) == Some(&self.pair) && m.covers_inventory(self, now) {
+                    if pass.live.get(k) == Some(&self.pair)
+                        && m.covers_inventory(self, now, st.adaptive.is_some())
+                    {
                         pass.covered.insert(k.to_owned());
+                        m.watch.counters.covered_polls += 1;
                         return true;
                     }
                     false
                 })
             {
                 return (Admission::NotDue, 0);
-            }
-            if !self.remote
-                && !self.supplement
-                && !focused()
-                && self.directory.is_none()
-                && m.can_delay(now, st.manual)
-                && !m.recent
-                && self.policy.prefer_activity
-                && self.policy.mode == crate::energy::Mode::Adaptive
-                && m.rest.automatic_poll(self.pair, k)
-                && m.rest.should_hold(self.pair, now, st.adaptive)
-            {
-                return (Admission::Hold, 0);
             }
             m.policy = self.policy;
             if m.can_delay(now, st.manual) {
@@ -739,6 +786,9 @@ impl Batch {
     }
     fn account_io(&self, m: &mut Stats) {
         self.stages.account(&mut m.stages);
+        if self.sends > 0 && !self.remote {
+            m.watch.counters.read(self.reason);
+        }
         m.sends += self.sends;
         m.retries += self.retries;
         m.late_replies += self.late_replies;
@@ -841,6 +891,7 @@ impl Batch {
                 .map(|stamp| (self.route.clone(), stamp, self.session));
             if !self.remote && !self.supplement && self.transferred {
                 let stamp = revision();
+                m.watch.measured(self, report, stamp);
                 m.rest.finish(
                     self.pair,
                     stamp,
@@ -1037,6 +1088,7 @@ pub(super) fn covered_routes() -> BTreeSet<String> {
     INVENTORY.take().covered
 }
 thread_local! {
+    pub(super) static STARTUP_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INVENTORY: RefCell<Inventory> = RefCell::new(Inventory::default());
     // Set only on the short-lived custom poll worker, never on editor probes.
     pub(super) static IDLE_CUSTOM: std::cell::Cell<Option<Product>> = const { std::cell::Cell::new(None) };
@@ -1307,8 +1359,13 @@ impl Report {
         }
     }
 }
-pub(crate) fn passive(key: &str) {
-    if let Some(m) = state().stats.get_mut(key) {
+pub(crate) fn passive(key: &str, bluetooth: bool) {
+    if let Some(m) = state().meter(key) {
+        if !m.observed {
+            m.observed = true;
+            m.bluetooth = bluetooth;
+        }
+        m.watch.counters.passive_reports += 1;
         m.record(Kind::Passive, None);
     }
 }
@@ -1985,7 +2042,7 @@ mod tests {
             };
             finish_device(Some(key), Some(&reply));
         }
-        passive(key);
+        passive(key, false);
         let d = snapshot(key).unwrap();
         assert_eq!(
             (d.timeouts, d.pending, d.retries, d.sends, d.failures),

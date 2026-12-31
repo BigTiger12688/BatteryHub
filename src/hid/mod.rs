@@ -419,15 +419,25 @@ pub fn scan() -> Vec<Device> {
 /// reuse a recently received stream packet.
 #[derive(Default)]
 pub struct InventoryChecks {
+    startup: bool,
     rechecks: Option<HashSet<String>>,
     regular: bool,
     live: BTreeMap<String, (u16, u16)>,
+}
+impl InventoryChecks {
+    pub fn startup() -> Self {
+        Self {
+            startup: true,
+            ..Default::default()
+        }
+    }
 }
 
 impl From<Option<HashSet<String>>> for InventoryChecks {
     fn from(rechecks: Option<HashSet<String>>) -> Self {
         Self {
             regular: rechecks.is_some(),
+            startup: false,
             rechecks,
             live: BTreeMap::new(),
         }
@@ -485,6 +495,7 @@ impl Refresh {
             }
         }
         InventoryChecks {
+            startup: false,
             regular,
             rechecks: Some(keys),
             live,
@@ -498,6 +509,7 @@ pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
 pub(crate) fn scan_pass(focus: Option<traffic::Focus>, checks: InventoryChecks) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
     run_scan(&BUSY, Duration::from_secs(12), move |tx, deadline| {
+        traffic::STARTUP_SCAN.set(checks.startup && focus.is_none());
         if focus.is_none()
             && let Some(keys) = checks.rechecks
         {

@@ -68,6 +68,7 @@ export type PowerPolicy = {
   maxDeferralMs?: number
   backoffSec?: number
   preferActivity?: boolean
+  idleWatch?: "auto" | "timed" | "events"
   retryMode?: "adaptive" | "configured"
   firstReplyExtraMs?: number
   lateReplyMs?: number

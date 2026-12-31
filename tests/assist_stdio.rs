@@ -115,6 +115,11 @@ fn initialize_and_list_match_local_tool_contract() {
                 assert_eq!(options["commandGapMs"]["maximum"], 250);
                 assert_eq!(options["preferActivity"]["type"], "boolean");
                 assert_eq!(options["preferActivity"]["default"], true);
+                assert_eq!(options["idleWatch"]["default"], "auto");
+                assert_eq!(
+                    options["idleWatch"]["enum"],
+                    json!(["auto", "timed", "events"])
+                );
                 assert_eq!(options["firstReplyExtraMs"]["minimum"], 0);
                 assert_eq!(options["firstReplyExtraMs"]["maximum"], 1000);
                 assert_eq!(options["firstReplyExtraMs"]["default"], 0);
@@ -139,12 +144,14 @@ fn initialize_and_list_match_local_tool_contract() {
                 assert_eq!(power["required"], json!(["mode", "idleIntervalSec"]));
                 assert_eq!(power["additionalProperties"], false);
                 assert_eq!(power["properties"]["preferActivity"]["default"], true);
+                assert_eq!(power["properties"]["idleWatch"]["default"], "auto");
                 assert_eq!(power["properties"]["firstReplyExtraMs"]["maximum"], 1000);
             }
             if item["name"] == "monitorPolicy" {
                 let diagnostics = &schema["properties"]["diagnostics"];
                 assert_eq!(diagnostics["type"], "boolean");
                 let help = diagnostics["description"].as_str().unwrap();
+                assert!(help.contains("transport.idleStats"));
                 assert!(help.contains("devices[].screen") && help.contains("firstLiveMs"));
                 assert!(help.contains("transport.stages[]") && help.contains("firstTimeouts"));
             }
@@ -319,7 +326,7 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
             "params":{"name":"monitorPolicy","arguments":{"task":"local:system","diagnostics":true,"rule":rule,"patch":patch}}})
     };
     let policy = json!({"mode":"fixed","idleIntervalSec":43,"retryMode":"configured","lateReplyMs":0,"commandGapMs":250,
-        "preferActivity":false,"firstReplyExtraMs":1000});
+        "preferActivity":false,"idleWatch":"timed","firstReplyExtraMs":1000});
     let replies = messages(&[
         call(1, "3434:D030", json!({"powerPolicy":policy})),
         call(2, "galaxy", json!({"listen":true,"powerPolicy":policy})),
@@ -387,6 +394,16 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
         ),
         call(25, "3434:D030", json!({"powerPolicy":{"preferActivity":0}})),
         call(26, "3434:D030", json!({"powerPolicy":{"stages":[]}})),
+        call(
+            27,
+            "3434:D030",
+            json!({"powerPolicy":{"idleWatch":"unknown"}}),
+        ),
+        call(
+            28,
+            "3434:D030",
+            json!({"powerPolicy":{"idleWatch":{"timed":null}}}),
+        ),
     ]);
     for (i, r) in replies.iter().enumerate() {
         let answer = &r["result"];
@@ -403,6 +420,7 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
         assert!(value["current"]["powerPolicy"]["maxDeferralMs"].is_u64());
         assert!(value["current"]["powerPolicy"]["backoffSec"].is_u64());
         assert_eq!(value["current"]["powerPolicy"]["preferActivity"], true);
+        assert_eq!(value["current"]["powerPolicy"]["idleWatch"], "auto");
         assert_eq!(value["current"]["powerPolicy"]["firstReplyExtraMs"], 0);
         let file: Value = serde_json::from_str(value["json"].as_str().unwrap()).unwrap();
         assert_eq!(file["powerPolicy"], policy);
@@ -420,12 +438,14 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
     input["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":39,"interaction":"gentle","maxDeferralMs":3000,
         "backoffSec":0,"retryMode":"configured","lateReplyMs":500,"commandGapMs":60,
-        "preferActivity":false,"firstReplyExtraMs":110});
+        "preferActivity":false,"idleWatch":"timed","firstReplyExtraMs":110});
     let original = json!([{"profile":input,"id":"abc123","enabled":false}]).to_string();
     let path = store.join("profiles.json");
     std::fs::write(&path, &original).unwrap();
     let checkpoint = store.join("communication.json");
     let transport = json!({"interaction":"gentle","paused":false,"bluetooth":false,
+        "idleStats":{"timerReads":1,"wakeReads":1,"priorityReads":0,"watchdogReads":1,
+            "idleHolds":4,"coveredPolls":1,"passiveReports":3,"eventWait":true},
         "lastSuccessMs":13, "pending":1, "timeouts":2, "suppressedRetries":1,"retriedReads":1,"recoveredReads":1,"lateReplies":0,"longReads":1,
         "stages":[{"stage":"measurement","firstAttempts":2,"firstTimeouts":1,"retries":1,"lateReplies":0,
             "suppressedRetries":0,"firstResponses":1,"lastFirstResponseMs":13,"lastDurationMs":17,
@@ -436,11 +456,14 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         "deferred":1,"conflicts":0,"backoffMs":0});
     let bin = (chrono::Utc::now().timestamp() / 300).to_string();
     let mut counters = json!({"private-path-never-export":{
+        "idle_hint":{"pair":[1,2],"kind":"keyboard","at":1760000001,"route":"private-path-never-export"},
         "bins":{(bin):[2,1,0,0,1,0]},"rule":"custom:abc123","transport":transport}});
     counters["private-path-never-export"]["transport"]["path"] = json!("private-path-never-export");
     counters["private-path-never-export"]["transport"]["recent"][0]["path"] =
         json!("private-path-never-export");
     counters["private-path-never-export"]["transport"]["stages"][0]["payload"] =
+        json!("private-path-never-export");
+    counters["private-path-never-export"]["transport"]["idleStats"]["privatePath"] =
         json!("private-path-never-export");
     std::fs::write(&checkpoint, counters.to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
@@ -457,7 +480,7 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let request = json!({"rule":"custom:abc123","diagnostics":true,"patch":{"powerPolicy":{"interaction":"passive"}}});
+    let request = json!({"rule":"custom:abc123","diagnostics":true,"patch":{"powerPolicy":{"interaction":"passive","idleWatch":"events"}}});
     child
         .stdin
         .take()
@@ -490,6 +513,7 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
     let preview: Value = serde_json::from_str(reply["json"].as_str().unwrap()).unwrap();
     let mut expected = input["powerPolicy"].clone();
     expected["interaction"] = json!("passive");
+    expected["idleWatch"] = json!("events");
     assert_eq!(preview["powerPolicy"], expected);
     let decode =
         |v: Value| batteryhub::hid::custom::command("validate", json!({"profile":v})).unwrap();

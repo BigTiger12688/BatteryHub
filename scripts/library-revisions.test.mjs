@@ -54,6 +54,20 @@ test('a silent receiver keeps the older input-only profile for earlier engines',
   assert.equal(requirements(old)['hid.waitForSignal'],undefined)
 })
 
+test('an idle watch change keeps a compatible revision for older engines',()=>{
+  for (const profile of [true,false]) {
+    const policy={mode:'adaptive', idleIntervalSec:30}
+    const old={id:'example',...(profile ? {profile:{powerPolicy:policy}} : {powerPolicy:policy})}
+    const current=structuredClone(old)
+    const settings=current.profile??current
+    settings.powerPolicy.idleWatch='events'
+    const [change]=revise({version:10,rules:[old]},{version:11,rules:[current]})
+    assert.equal(change.compat.requires['power.idleWatch'],1)
+    assert.deepEqual(change.compat.previous,[old])
+    assert.equal(requirements(old)['power.idleWatch'],undefined)
+  }
+})
+
 test('legacy aliases migrate once, without modifying released sources',()=>{
   const old={version:10,rules:[{id:'1D57:FA60',name:'Shared'}]}
   const candidate={...old,version:11}

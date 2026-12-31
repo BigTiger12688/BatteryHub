@@ -102,6 +102,32 @@ function PolicySwitch({ label, description, selected, change, disabled }: {
   </motion.div>
 }
 
+function IdleWatch({ policy, change, disabled }: {
+  policy: PowerPolicy; change: (next: PowerPolicy) => void; disabled: boolean
+}) {
+  const entry = useEntry()
+  const field = useRef<HTMLDivElement>(null)
+  const label = t("空闲监测")
+  const value = policy.idleWatch ?? "auto"
+  const hint = value === "timed" ? t("设备空闲时仍定期查询，可能唤醒设备。")
+    : value === "events" ? t("监听可靠时等待设备输入或上报。设备未上报的充电变化可能稍后才显示。")
+    : t("根据设备活动和响应情况决定何时复查。")
+  return <motion.div {...entry} ref={field} className="space-y-1 min-w-0" data-idle-watch>
+    <h3 className="text-sm font-medium">{label}</h3>
+    <RuleChoice label={label} disabled={disabled} value={value}
+      options={[["auto", t("自动")], ["timed", t("定期复查")], ["events", t("等待设备事件")]]}
+      description={<motion.span {...entry} key={value}>{hint}</motion.span>}
+      change={v => {
+        if (v !== "auto" && v !== "timed" && v !== "events") return
+        if (entry) effect(field.current?.querySelector(".select__trigger") ?? null, { opacity: [.65, 1] }, .18)
+        const next = { ...policy }
+        if (v === "auto") delete next.idleWatch
+        else next.idleWatch = v
+        change(next)
+      }} />
+  </motion.div>
+}
+
 function RetryTiming({ policy, change, disabled, firstReplyTiming }: {
   policy: PowerPolicy; change: (next: PowerPolicy) => void; disabled: boolean; firstReplyTiming: boolean
 }) {
@@ -177,6 +203,8 @@ export function PowerEditor({ value, change, disabled, channel = "hid", retryCon
         {mode === "adaptive" && <PolicySwitch label={t("优先在设备活动时查询")} selected={policy.preferActivity ?? true}
           description={t("能识别设备输入时，减少空闲查询。仍接收设备上报并保留必要刷新。")}
           disabled={disabled} change={preferActivity => change({ ...policy, preferActivity })} />}
+        {mode === "adaptive" && policy.preferActivity !== false &&
+          <IdleWatch policy={policy} change={change} disabled={disabled} />}
         <RetryTiming policy={policy} change={change} disabled={disabled} firstReplyTiming={firstReplyTiming} />
       </>}
     </section>
@@ -275,6 +303,44 @@ export function DisplaySleep({ stats }: { stats: NonNullable<Energy["screen"]> }
   </section>
 }
 
+function idleCounters(link: Transport) {
+  const s = link.idleStats
+  if (!s || link.bluetooth) return undefined
+  return {
+    timerReads: s.timerReads, watchdogReads: s.watchdogReads,
+    wakeReads: s.wakeReads, priorityReads: s.priorityReads,
+    idleHolds: s.idleHolds, coveredPolls: s.coveredPolls,
+    passiveReports: s.passiveReports, eventWait: s.eventWait,
+  }
+}
+
+function IdleCounts({ stats }: { stats: NonNullable<Transport["idleStats"]> }) {
+  const entry = useEntry()
+  const number = new Intl.NumberFormat(dateLocale()).format
+  const rows = [
+    ["timerReads", t("定时查询")], ["watchdogReads", t("其中空闲复查")],
+    ["wakeReads", t("事件触发查询")], ["priorityReads", t("优先查询")],
+    ["idleHolds", t("空闲时跳过")], ["coveredPolls", t("合并的轮询")],
+    ["passiveReports", t("设备上报")], ["eventWait", t("等待设备事件")],
+  ] as const
+  return <motion.section {...entry} className="border-t border-separator pt-3 space-y-2 wrap-anywhere" data-idle-stats>
+    <div className="flex flex-wrap justify-between gap-x-3">
+      <strong>{t("空闲监测")}</strong>
+      <span className="text-muted">{t("仅本次运行")}</span>
+    </div>
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-x-5 gap-y-1">
+      {rows.map(([key, label]) => {
+        const value = stats[key]
+        return <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <dt className="text-muted">{label}</dt>
+          <dd className="font-medium tabular-nums"><bdi>{typeof value === "boolean" ? value ? t("是") : t("否")
+            : value == null ? "—" : number(value)}</bdi></dd>
+        </div>
+      })}
+    </dl>
+  </motion.section>
+}
+
 function diagnostics(data: Energy, saved: Interaction) {
   const link = data.transport
   return JSON.stringify({
@@ -300,6 +366,7 @@ function diagnostics(data: Energy, saved: Interaction) {
       lateReplies: link.lateReplies, retriedReads: link.retriedReads, recoveredReads: link.recoveredReads,
       suppressedRetries: link.suppressedRetries, longReads: link.longReads,
       stages: stageSamples(link),
+      idleStats: idleCounters(link),
       recent: recent(link)?.map(({ kind, durationMs }) =>
         typeof durationMs === "number" ? { kind, durationMs } : { kind }),
       sends: link.sends, retries: link.retries, deferred: link.deferred, conflicts: link.conflicts,
@@ -310,6 +377,7 @@ function diagnostics(data: Energy, saved: Interaction) {
 
 function Session({ link }: { link: Transport }) {
   const entry = useEntry()
+  const idle = idleCounters(link)
   const counts = [
     ["sends", t("发送调用")], ["timeouts", link.bluetooth ? t("响应超时") : t("命令超时")],
     ["retries", t("重试次数")], ["suppressedRetries", t("省去的重试"), true],
@@ -335,6 +403,7 @@ function Session({ link }: { link: Transport }) {
         </div>
       ))}
     </dl>
+    {idle && <IdleCounts stats={idle} />}
     <HidStages samples={stageSamples(link)} />
     <Timeline link={link} />
   </motion.section>

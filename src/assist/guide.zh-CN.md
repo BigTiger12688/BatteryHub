@@ -65,7 +65,11 @@ diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独�
 
 HID 的 powerPolicy.retryMode 默认为 adaptive，选 configured 可停用学习。lateReplyMs（0–500，默认 125）限制重发前额外等候匹配回复的毫秒数，0 表示不额外等待。commandGapMs（0–250，默认 0）指定确认接收器目录后或个人规则收到上一步有效回复后的查询间隔，单位为毫秒，0 表示由模式决定。两者都受原有时限约束，不会给单次查询增加重试。
 
-powerPolicy.preferActivity 默认 true，独立于 retryMode。开启自适应轮询且 mode=adaptive 时，常规扫描可暂缓非紧急的无线键鼠查询。须能唯一匹配设备输入，并已有休眠证据或多次电量查询在重试后恢复。自然输入可触发复查，不增加探测，保留被动监听。没有输入不能证明休眠，输入也不能确认电量。对于稳定的无线键鼠，自定义规则只在主动读取且无需维持会话时才延长查询间隔。定时接收器仍按自己的时钟复查。
+powerPolicy.preferActivity 默认为 true，独立于 retryMode。开启自适应轮询且 mode=adaptive、preferActivity=true 时，设备库和个人规则都可以使用 powerPolicy.idleWatch。默认 auto 根据设备活动、监听可靠性和响应记录自动判断。timed 保留定期复查。events 让符合条件的空闲设备等待能确认来源的输入或独立上报。监听失效、低电量或收到充电信号时仍可能需要复查。设备静默充电却不发通知时，可能延后发现变化。保留被动监听和上次真实读数的时间。没有输入或 eventWait 为真都不能证明设备已休眠，输入本身也无法确认新电量。
+
+先查看 current.powerPolicy 和 adaptivePoll。仅预览空闲选项时使用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"idleWatch":"events"}}}。导出的规则在 idleWatch 为 auto 时省略此字段。
+
+可选的 transport.idleStats 按触发原因统计发包批次。timerReads、wakeReads、priorityReads 分别代表定时、唤醒和优先读取，watchdogReads 是 timerReads 的子集，不能重复相加。idleHolds 统计空闲停查次数，coveredPolls 统计已有近期读数覆盖的轮询次数，passiveReports 统计被动报告次数，eventWait 表示记录当时是否正在等待事件。缺失数据视为未知。对比时保持相同观察时长，区分使用和空闲时间，不能据此推算耗电量。
 
 firstReplyExtraMs（0–1000，默认 0）允许支持重试的 HID 电量命令把第二次等待的部分时间留给首次回复，总时限不变，对单次查询无效。retryMode=configured 时 0 保持原时序，非零指定可调拨的毫秒数。adaptive 时 0 允许自动调整。手动、紧急和游戏保护期间不额外延长首次等待，也不做自动试验。
 

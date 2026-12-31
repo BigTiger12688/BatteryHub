@@ -31,6 +31,213 @@ fn listening(at: Instant) -> listener::Snapshot {
 }
 
 #[test]
+fn a_disappearing_route_or_replaced_attachment_revokes_an_observed_source() {
+    let board = row("board", "keyboard", (7, 10));
+    let devices = std::slice::from_ref(&board);
+    let now = Instant::now();
+    for change in ["missing", "stale", "handle", "hardware", "kind", "group"] {
+        let mut t = Tracker::default();
+        t.bind(1, [true; 2]);
+        t.install(keyboard_inventory(), Some(listening(now)), now, 7);
+        t.record("keyboard", "keyboard", 4, now, 7);
+        assert!(t.can_identify(&board, devices));
+        let later = now + Duration::from_secs(1);
+        let mut inventory = keyboard_inventory();
+        let mut source = listening(later);
+        let mut hardware = 7;
+        match change {
+            "missing" => source.paths.clear(),
+            "stale" => source.revision += 1,
+            "handle" => source.paths.get_mut("keyboard").unwrap().handle = 9,
+            "hardware" => {
+                hardware += 1;
+                source.hardware = hardware;
+            }
+            "kind" => source.paths.get_mut("keyboard").unwrap().kind = "mouse",
+            "group" => inventory.add("KEYBOARD", "{22345678-1234-1234-1234-123456789ABC}", None),
+            _ => unreachable!(),
+        }
+        t.install(inventory, Some(source), later, hardware);
+        assert!(!t.can_identify(&board, devices), "{change}");
+        assert!(t.observed.is_empty() && t.recent.is_empty(), "{change}");
+        assert_ne!(t.listener_since((7, 10), "keyboard", hardware), Some(now));
+    }
+}
+
+#[test]
+fn a_confirmed_unrelated_change_preserves_the_receiver_across_enumeration() {
+    let at = Instant::now();
+    let pair = (7, 10);
+    let inventory = || {
+        let mut i = Inventory::default();
+        i.add("keyboard", GROUP, Some(pair));
+        i.add("battery", GROUP, Some(pair));
+        i
+    };
+    for seen in [true, false] {
+        let mut t = Tracker::default();
+        t.bind(1, [true; 2]);
+        t.install(inventory(), Some(listening(at)), at, 7);
+        if seen {
+            t.record("keyboard", "keyboard", 4, at, 7);
+        }
+        let later = at + FRESH;
+        // An unrelated PID (even of the same brand) changed. The budget
+        // checks the listener before the new inventory has been installed.
+        let changes = crate::hid::Refresh::default().with_retries([(7, 11)].into());
+        t.advance(8, &changes);
+        let check = |t: &Tracker| {
+            assert_eq!(t.listener_since(pair, "keyboard", 8), Some(at));
+            assert_eq!(t.quiet_source(pair, "keyboard", later), seen);
+            assert_eq!(
+                t.quiet_listener(pair, "keyboard", later, 8),
+                (!seen).then_some(at)
+            );
+        };
+        check(&t);
+        let mut routes = listening(later);
+        routes.hardware = 8;
+        t.install(inventory(), Some(routes), later, 8);
+        check(&t);
+        t.record("keyboard", "keyboard", 4, later, 8);
+        assert!(t.quiet_listener(pair, "keyboard", later, 8).is_none());
+        assert!(!t.quiet_source(pair, "keyboard", later));
+        assert_eq!(t.recent_activity(pair, later), Some(true));
+    }
+}
+
+#[test]
+fn affected_missing_and_ambiguous_products_require_fresh_input() {
+    let at = Instant::now();
+    let pair = (7, 10);
+    for case in [
+        "same",
+        "gap",
+        "mixed",
+        "missing",
+        "duplicate",
+        "new sibling",
+    ] {
+        let inventory = |after| {
+            let mut i = Inventory::default();
+            i.add("keyboard", GROUP, Some(pair));
+            match case {
+                "mixed" => i.add("other", GROUP, Some((7, 9))),
+                "missing" => i.add("other", GROUP, None),
+                "duplicate" => i.add(
+                    "other",
+                    "{22345678-1234-1234-1234-123456789ABC}",
+                    Some(pair),
+                ),
+                "new sibling" if after => i.add("other", GROUP, Some((7, 9))),
+                _ => {}
+            }
+            i
+        };
+        let mut t = Tracker::default();
+        t.bind(1, [true; 2]);
+        t.install(inventory(false), Some(listening(at)), at, 7);
+        t.record("keyboard", "keyboard", 4, at, 7);
+        let changed = if case == "same" { pair } else { (7, 9) };
+        let changes = crate::hid::Refresh::from(case == "gap").with_retries([changed].into());
+        t.advance(8, &changes);
+        if case != "new sibling" {
+            assert!(t.listener_since(pair, "keyboard", 8).is_none(), "{case}");
+            assert!(t.observed.is_empty() && t.recent.is_empty(), "{case}");
+        }
+        let later = at + FRESH;
+        let mut routes = listening(later);
+        routes.hardware = 8;
+        t.install(inventory(true), Some(routes), later, 8);
+        assert_ne!(t.listener_since(pair, "keyboard", 8), Some(at), "{case}");
+        assert!(t.observed.is_empty() && t.recent.is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn stalled_control_queue_loses_idle_authority_without_posting_more_checks() {
+    let board = row("board", "keyboard", (7, 10));
+    let devices = std::slice::from_ref(&board);
+    let start = Instant::now();
+    for observed in [false, true] {
+        let mut t = Tracker::default();
+        t.bind(9, [true; 2]);
+        t.install(keyboard_inventory(), Some(listening(start)), start, 7);
+        if observed {
+            t.record("keyboard", "keyboard", 4, start, 7);
+        }
+        assert_eq!(t.check_due(start), Some(9));
+        t.checked(10, [true; 2]); // not the registered window
+        for sec in 1..3600 {
+            let now = start + Duration::from_secs(sec);
+            assert_eq!(t.check_due(now), None);
+            assert_eq!(t.listener_since((7, 10), "keyboard", 7).is_some(), sec < 10);
+            if sec >= 10 {
+                assert!(!t.can_identify(&board, devices));
+                assert!(!t.unobserved_receiver(&board, devices, now));
+            }
+        }
+        let later = start + Duration::from_secs(3600);
+        t.checked(9, [true; 2]);
+        assert_eq!(t.check_due(later), Some(9));
+        assert!(t.listener_since((7, 10), "keyboard", 7).is_none());
+        let mut replacement = listening(later);
+        replacement.revision = 3;
+        t.install(keyboard_inventory(), Some(replacement), later, 7);
+        assert_eq!(t.quiet_listener((7, 10), "keyboard", later, 7), Some(later));
+        assert!(!t.can_identify(&board, devices));
+    }
+}
+
+#[test]
+fn losing_a_keyboard_subscription_does_not_cancel_an_unrelated_mouse_wait() {
+    let now = Instant::now();
+    let mut t = Tracker::default();
+    t.bind(9, [true; 2]);
+    let mut source = listening(now);
+    source.paths.insert(
+        "mouse".into(),
+        listener::Route {
+            handle: 5,
+            kind: "mouse",
+            since: now,
+        },
+    );
+    t.install(keyboard_inventory(), Some(source), now, 7);
+    t.record("keyboard", "keyboard", 4, now, 7);
+    t.record("mouse", "mouse", 5, now, 7);
+    assert_eq!(t.check_due(now), Some(9));
+    t.checked(9, [true, false]);
+    assert_eq!(t.listener_since((8, 2), "mouse", 7), Some(now));
+    assert!(t.quiet_source((8, 2), "mouse", now + FRESH));
+    assert!(t.listener_since((7, 10), "keyboard", 7).is_none());
+    assert!(!t.quiet_source((7, 10), "keyboard", now + FRESH));
+    t.bind(0, [false; 2]);
+    assert!(t.observed.is_empty() && t.recent.is_empty());
+    assert!(t.listener_since((8, 2), "mouse", 7).is_none());
+}
+
+#[test]
+fn an_observed_keyboard_on_a_shared_receiver_can_wake_but_not_pause_siblings() {
+    let now = Instant::now();
+    let mut t = Tracker::default();
+    t.bind(1, [true; 2]);
+    t.install(keyboard_inventory(), Some(listening(now)), now, 7);
+    let mut devices = [
+        row("board", "keyboard", (7, 10)),
+        row("audio", "headset", (7, 9)),
+    ];
+    t.record("keyboard", "keyboard", 4, now, 7);
+    assert!(t.active(&devices, now).contains("board"));
+    assert!(!t.can_identify(&devices[0], &devices));
+    // Non-input devices start with only usb_id. Exercise the input-only
+    // variant too, without accidentally discarding both receiver IDs.
+    devices[1].input_id = devices[1].usb_id.take();
+    assert!(!t.can_identify(&devices[0], &devices));
+    assert!(t.can_identify(&devices[0], &devices[..1]));
+}
+
+#[test]
 fn early_input_is_promoted_only_for_the_same_live_raw_interface() {
     let device = row("board", "keyboard", (7, 10));
     let devices = std::slice::from_ref(&device);

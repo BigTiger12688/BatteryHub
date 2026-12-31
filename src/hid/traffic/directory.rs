@@ -9,11 +9,14 @@ pub(in crate::hid) struct Directory {
     receiver: String,
     endpoint: String,
     stamp: ReadStamp,
+    session: u64,
+    started: Instant,
 }
 
 pub(super) struct Members {
     stamp: ReadStamp,
     routes: BTreeSet<String>,
+    overlap: Option<(String, Instant, u64)>,
 }
 
 impl Directory {
@@ -29,6 +32,8 @@ impl Directory {
             receiver,
             endpoint,
             stamp,
+            session: crate::screen::epoch(),
+            started: Instant::now(),
         }
     }
 
@@ -53,11 +58,27 @@ impl Directory {
                 return;
             }
         }
+        // A new slot may be silent until the receiver directory is queried.
+        // At most merge an overlapping timer with an actual recent scan,
+        // and only after seeing the same resolved membership twice. An
+        // input listener can't account for two children on one receiver.
+        let overlap = st
+            .directories
+            .get(&self.receiver)
+            .filter(|old| {
+                self.receiver != self.endpoint
+                    && old.stamp == self.stamp
+                    && routes.len() == 1
+                    && old.routes == routes
+            })
+            .and_then(|_| st.routes.get(routes.first()?))
+            .map(|key| (key.clone(), self.started, self.session));
         st.directories.insert(
             self.receiver,
             Members {
                 stamp: self.stamp,
                 routes,
+                overlap,
             },
         );
     }
@@ -74,6 +95,76 @@ impl Directory {
             return Some(Admission::NotDue);
         }
         self.paused(st, pair, policy)
+            .or_else(|| self.coalesce(st, pair, policy))
+    }
+
+    // Consume the overlap even when a check fails. A failed, interrupted
+    // or forced read must not leave stale permission to skip the next one.
+    fn overlapping_child(&self, st: &mut State, policy: PowerPolicy) -> Option<String> {
+        let members = st.directories.get_mut(&self.receiver)?;
+        let (key, at, session) = members.overlap.take()?;
+        let route = members.routes.first()?;
+        let m = st.stats.get(&key)?;
+        let interval = Duration::from_secs(st.adaptive?);
+        let period = m.cadence.unwrap_or(interval).min(interval);
+        let overlap = (period / 20).min(Duration::from_secs(3));
+        if members.stamp != self.stamp
+            || session != self.session
+            || route.rsplit_once(':')?.0 != self.endpoint
+            || st.routes.get(route) != Some(&key)
+            || overlap.is_zero()
+            || self.started.checked_duration_since(at)? > overlap
+            || policy.mode != crate::energy::Mode::Adaptive
+            || !policy.prefer_activity
+            || policy.idle_watch == crate::energy::IdleWatch::Timed
+            || policy != m.policy
+            || m.bad != 0
+            || m.skipped
+            || m.watch.waking
+            || m.recent
+            || m.game.is_some()
+            || m.bluetooth
+            || !m.can_delay(self.started, st.manual)
+        {
+            return None;
+        }
+        Some(key)
+    }
+
+    fn coalesce(&self, st: &mut State, pair: Product, policy: PowerPolicy) -> Option<Admission> {
+        let key = self.overlapping_child(st, policy)?;
+        // Only regular inventories provide a confirmed live, non-urgent
+        // reading. Link changes, hotplug, manual and direct probes do not.
+        if focused()
+            || SCAN_END.get().is_none()
+            || !INVENTORY.with_borrow(|pass| pass.live.get(&key) == Some(&pair))
+        {
+            return None;
+        }
+        let m = st.stats.get_mut(&key)?;
+        if !m.rest.safe_supplement_hold(pair)
+            || !m.idle_hold(
+                pair,
+                &key,
+                policy,
+                Instant::now(),
+                st.manual,
+                st.adaptive,
+                false,
+            )
+        {
+            return None;
+        }
+        // A directory has no logical key. Retire the child's live reading
+        // just as a hold on its own route would, and arm its input wake.
+        m.watch.due = None;
+        m.targeted_gauge = None;
+        m.watch.counters.idle_holds += 1;
+        m.observed = true;
+        m.skipped = true;
+        m.deferred += 1;
+        m.record(Kind::Backoff, None);
+        Some(Admission::Hold)
     }
 
     fn paused(&self, st: &mut State, pair: Product, policy: PowerPolicy) -> Option<Admission> {
@@ -131,6 +222,92 @@ mod tests {
     const PAIR: Product = (0x1234, 0xABCD);
     fn ticket(unit: &str, endpoint: &str, stamp: ReadStamp) -> Directory {
         Directory::new(unit.into(), endpoint.into(), stamp)
+    }
+
+    fn stable_directory() -> (State, Directory) {
+        let mut st = State {
+            adaptive: Some(60),
+            ..Default::default()
+        };
+        let d = ticket("1234:ABCD@one", "path", ReadStamp::capture());
+        st.routes.insert("path:3".into(), "keyboard".into());
+        st.stats.insert("keyboard".into(), Stats::default());
+        d.clone().save(&mut st, [3]);
+        assert!(d.overlapping_child(&mut st, Default::default()).is_none());
+        d.clone().save(&mut st, [3]);
+        (st, d)
+    }
+
+    #[test]
+    fn discovery_coalesces_at_most_one_nearby_timer_per_actual_directory_read() {
+        for (seconds, ms, expected) in [
+            (5, 250, true),
+            (5, 251, false),
+            (60, 3000, true),
+            (300, 3001, false),
+            (60, 60_000, false),
+        ] {
+            let (mut st, mut d) = stable_directory();
+            st.adaptive = Some(seconds);
+            d.started += Duration::from_millis(ms);
+            assert_eq!(
+                d.overlapping_child(&mut st, Default::default()).as_deref(),
+                expected.then_some("keyboard")
+            );
+            assert!(d.overlapping_child(&mut st, Default::default()).is_none());
+        }
+    }
+
+    #[test]
+    fn a_directory_must_still_discover_siblings_and_honor_priority_changes() {
+        for case in [
+            "new slot",
+            "two known",
+            "unmapped",
+            "remapped",
+            "endpoint",
+            "session",
+            "manual",
+            "urgent",
+            "waking",
+            "failure",
+            "timed",
+            "disabled",
+            "direct",
+        ] {
+            let (mut st, mut d) = stable_directory();
+            let mut policy = PowerPolicy::default();
+            match case {
+                "new slot" => d.clone().save(&mut st, [3, 4]),
+                "two known" => {
+                    st.routes.insert("path:4".into(), "mouse".into());
+                    for _ in 0..2 {
+                        d.clone().save(&mut st, [3, 4]);
+                    }
+                }
+                "unmapped" => st.routes.clear(),
+                "remapped" => {
+                    st.routes.insert("path:3".into(), "other".into());
+                }
+                "endpoint" => d.endpoint.push('2'),
+                "session" => d.session = d.session.wrapping_add(1),
+                "manual" => st.manual = Some(d.started),
+                "urgent" => st.stats.get_mut("keyboard").unwrap().urgent = true,
+                "waking" => st.stats.get_mut("keyboard").unwrap().watch.waking = true,
+                "failure" => st.stats.get_mut("keyboard").unwrap().bad = 1,
+                "timed" => {
+                    policy.idle_watch = crate::energy::IdleWatch::Timed;
+                    st.stats.get_mut("keyboard").unwrap().policy = policy;
+                }
+                "disabled" => st.adaptive = None,
+                "direct" => {
+                    assert!(d.coalesce(&mut st, PAIR, policy).is_none());
+                    assert!(!st.stats["keyboard"].skipped);
+                }
+                _ => unreachable!(),
+            }
+            assert!(d.overlapping_child(&mut st, policy).is_none(), "{case}");
+        }
     }
 
     #[test]

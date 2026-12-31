@@ -12,7 +12,8 @@ impl PowerPolicy {
         json!({"mode":self.mode,"idleIntervalSec":self.idle_interval_sec,
             "interaction":self.interaction,"maxDeferralMs":self.max_deferral_ms,"backoffSec":self.backoff_sec,
             "retryMode":self.retry_mode, "lateReplyMs":self.late_reply_ms,"commandGapMs":self.command_gap_ms,
-            "preferActivity":self.prefer_activity,"firstReplyExtraMs":self.first_reply_extra_ms})
+            "preferActivity":self.prefer_activity,"idleWatch":self.idle_watch,
+            "firstReplyExtraMs":self.first_reply_extra_ms})
     }
 
     /// Apply an AI proposal to the current rule before using the import validator.
@@ -52,6 +53,8 @@ pub(crate) fn power_schema() -> Value {
             "description":"Requested gap after a confirmed directory reply or a validated step in a personal query. Zero uses the mode default. Has no effect on single-stage queries."},
         "preferActivity":{"type":"boolean","default":defaults.prefer_activity,
             "description":"With adaptive polling, mode=adaptive and attributable wireless mouse or keyboard input, reduce optional idle queries. Passive listening continues without extra probes. Quiet input cannot establish sleep."},
+        "idleWatch":{"type":"string","enum":["auto","timed","events"],"default":defaults.idle_watch,
+            "description":"Requires adaptive polling, mode=adaptive and preferActivity=true. Auto uses available activity and response evidence. Timed keeps periodic checks. Events waits for attributable input or independent reports while idle when reliable. Loss of monitoring or urgent changes can resume checks. Changes without a signal may be detected later."},
         "firstReplyExtraMs":{"type":"integer","minimum":0,"maximum":1000,"default":defaults.first_reply_extra_ms,
             "description":"Allow an eligible HID battery command to reserve up to this many milliseconds of its second wait for the first reply. Zero permits adaptive timing or keeps original timing with retryMode=configured. No extra attempts or time. Single-attempt, manual, urgent and game-protected reads skip this extension."}
     }})
@@ -73,6 +76,7 @@ pub(crate) fn schema() -> Value {
             "When requested, read the last saved communication statistics without probing. ",
             "Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs, lastSuccessMs, timeouts, pending, lateReplies, retriedReads, recoveredReads (gauge received in a retried transaction), suppressedRetries, longReads (at least 1 s), recent events (newest first), and remaining backoffMs as of the checkpoint. ",
             "Optional transport.stages[] separates directory, measurement and other commands. Compare firstTimeouts against firstAttempts, activeTimeouts against activeAttempts and idleTimeouts against idleAttempts. Check firstResponses, lastFirstResponseMs, firstReplyExtraMs (actual time borrowed), gapMs, trial and rollbacks. Explain current.powerPolicy and the evidence for any proposed change. Timing alone cannot establish the cause. ",
+            "Optional transport.idleStats counts transmitted batches by trigger (timerReads, wakeReads, priorityReads). watchdogReads is a subset of timerReads. Check idleHolds and coveredPolls separately from passiveReports. eventWait indicates a current wait for events, never proof of hardware sleep. ",
             "Optional devices[].screen covers quietQueries, inputMatches (correlation only), pausedCycles (scheduler cycles), deferred, lastReason (locked/displayOff/disconnected/suspend/inputCorrelation) and firstLiveMs after resume for this session. Missing data means unmeasured."
         )},
         "patch":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{

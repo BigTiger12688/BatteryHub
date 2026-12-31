@@ -2,6 +2,7 @@
 //! Raw Input and the battery interface can be different HID collections.
 mod listener;
 use crate::Device;
+pub use listener::CHECK_LISTENER;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -24,6 +25,9 @@ static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
 pub(crate) struct Inventory {
     paths: HashMap<String, String>,
     products: HashMap<Product, Option<String>>,
+    // A product must identify one physical container and vice versa
+    // before we can exclude it from a hotplug notification.
+    owners: HashMap<String, Option<Product>>,
 }
 
 fn path_key(path: &str) -> String {
@@ -37,7 +41,26 @@ impl Inventory {
     pub(crate) fn add(&mut self, path: &str, group: &str, product: Option<Product>) {
         let valid = crate::windows_devices::pnp::peripheral_container(group);
         if valid {
-            self.paths.insert(path_key(path), group.to_owned());
+            self.owners
+                .entry(group.to_owned())
+                .and_modify(|old| {
+                    if *old != product {
+                        *old = None;
+                    }
+                })
+                .or_insert(product);
+            // Never let the last duplicate path silently take ownership.
+            // An empty group cannot match any validated peripheral.
+            self.paths
+                .entry(path_key(path))
+                .and_modify(|old| {
+                    if old != group {
+                        self.owners.insert(old.clone(), None);
+                        self.owners.insert(group.to_owned(), None);
+                        old.clear()
+                    }
+                })
+                .or_insert_with(|| group.to_owned());
         }
         if let Some(id) = product {
             // Multiple physical units of one product cannot be told apart
@@ -102,13 +125,16 @@ impl Tracker {
         now: Instant,
         hardware: u64,
     ) {
+        self.sync_hardware(hardware);
         self.recent
             .retain(|_, at| now.saturating_duration_since(*at) < SCAN_WAKE);
-        if self.inventory.paths.contains_key(path) {
+        if self.current_route(path, kind, handle, hardware) {
+            self.early.remove(path);
             if self.observed.get(path) != Some(&kind) {
                 self.observed.insert(path.to_owned(), kind);
             }
         } else {
+            self.observed.remove(path);
             self.early
                 .retain(|p, _| self.recent.keys().any(|(r, _)| p == r));
             self.early.insert(path.to_owned(), (handle, hardware));
@@ -139,21 +165,23 @@ impl Tracker {
     }
 
     fn can_identify(&self, device: &Device, devices: &[Device]) -> bool {
-        self.observed.iter().any(|(path, kind)| {
-            *kind == device.kind && self.resolve(devices, path, kind) == Some(device.key.as_str())
-        })
+        self.single_device(device, devices)
+            && self.observed.iter().any(|(path, kind)| {
+                *kind == device.kind
+                    && self.resolve(devices, path, kind) == Some(device.key.as_str())
+            })
     }
 
     // Before the first raw event, only a unique physical receiver can rely
     // on the coarser session clock. Never downgrade an ambiguous raw path.
     fn unobserved_receiver(&self, d: &Device, devices: &[Device], now: Instant) -> bool {
+        if !self.listener.allows(&d.kind) {
+            return false;
+        }
         let Some(group) = self.inventory.group(d) else {
             return false;
         };
-        !devices
-            .iter()
-            .any(|other| d.key != other.key && self.inventory.group(other) == Some(group))
-            && self.unobserved_group(group, now)
+        self.single_device(d, devices) && self.unobserved_group(group, now)
     }
 
     fn unobserved_group(&self, group: &str, now: Instant) -> bool {
@@ -247,6 +275,7 @@ pub(crate) fn recent_keys(
     used: &mut std::collections::BTreeMap<String, Instant>,
 ) -> HashSet<String> {
     let now = Instant::now();
+    listener::check(now);
     input_times(devices)
         .into_iter()
         .filter_map(|(key, at)| {
@@ -283,25 +312,39 @@ pub(crate) fn busy(pair: Product) -> bool {
         })
     })
 }
+// An unrelated plug/unplug can precede the scheduler tick that checks
+// listener health. Reconcile the local journal before declaring a loss.
+fn current_listener() -> Option<std::sync::MutexGuard<'static, Tracker>> {
+    let mut t = TRACKER.lock().ok()?;
+    t.sync_hardware(crate::hid::hotplug_revision());
+    Some(t)
+}
+
 pub(crate) fn quiet_source(pair: Product, kind: &str) -> bool {
-    TRACKER
-        .try_lock()
-        .is_ok_and(|t| t.quiet_source(pair, kind, Instant::now()))
+    // Tracker mutations only edit in-memory maps. All Win32 lookups and
+    // message posting run outside the lock. A transient input callback
+    // racing this check should not cause an otherwise unnecessary query.
+    current_listener().is_some_and(|t| {
+        t.listener_since(pair, kind, crate::hid::hotplug_revision())
+            .is_some()
+            && t.quiet_source(pair, kind, Instant::now())
+    })
 }
 pub(crate) fn can_identify(device: &Device, devices: &[Device]) -> bool {
-    TRACKER
-        .try_lock()
-        .is_ok_and(|t| t.can_identify(device, devices))
+    current_listener().is_some_and(|t| {
+        device.input_id.is_some_and(|pair| {
+            t.listener_since(pair, &device.kind, crate::hid::hotplug_revision())
+                .is_some()
+        }) && t.can_identify(device, devices)
+    })
 }
 pub(crate) fn unobserved_receiver(device: &Device, devices: &[Device]) -> bool {
-    TRACKER
-        .try_lock()
-        .is_ok_and(|t| t.unobserved_receiver(device, devices, Instant::now()))
+    current_listener().is_some_and(|t| t.unobserved_receiver(device, devices, Instant::now()))
 }
 /// A route exists even before its first event. This is a scheduling
 /// hint only: it cannot establish that a device is awake or connected.
 pub(crate) fn listening_since(device: &Device, devices: &[Device]) -> Option<Instant> {
-    TRACKER.try_lock().ok()?.listening_since(
+    current_listener()?.listening_since(
         device,
         devices,
         Instant::now(),
@@ -310,8 +353,22 @@ pub(crate) fn listening_since(device: &Device, devices: &[Device]) -> Option<Ins
 }
 
 pub(crate) fn quiet_listener(pair: Product, kind: &str, since: Instant) -> bool {
-    TRACKER.try_lock().is_ok_and(|t| {
+    current_listener().is_some_and(|t| {
         t.quiet_listener(pair, kind, Instant::now(), crate::hid::hotplug_revision()) == Some(since)
+    })
+}
+/// A cold start may use a prior dated gauge only while this unambiguous
+/// receiver is actually listened to and has not shown any activity.
+pub(crate) fn listener_ready(pair: Product, kind: &str) -> bool {
+    current_listener().is_some_and(|t| {
+        t.quiet_listener(pair, kind, Instant::now(), crate::hid::hotplug_revision())
+            .is_some()
+    })
+}
+pub(crate) fn listener_healthy(pair: Product, kind: &str) -> bool {
+    current_listener().is_some_and(|t| {
+        t.listener_since(pair, kind, crate::hid::hotplug_revision())
+            .is_some()
     })
 }
 pub(crate) fn recent_activity(pair: Product) -> Option<bool> {
@@ -336,8 +393,7 @@ impl Sources {
     pub fn bind_window(&mut self, window: usize, subscriptions: [bool; 2]) {
         self.window = window;
         if let Ok(mut t) = TRACKER.lock() {
-            t.listener.bind(window);
-            t.listener.subscriptions = subscriptions;
+            t.bind(window, subscriptions);
         }
     }
 
@@ -427,7 +483,7 @@ impl Drop for Sources {
             && let Ok(mut t) = TRACKER.lock()
             && t.listener.window == self.window
         {
-            t.listener.bind(0);
+            t.bind(0, [false; 2]);
         }
     }
 }

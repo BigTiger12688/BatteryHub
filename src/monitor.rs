@@ -2403,10 +2403,56 @@ impl Monitor {
         changed
     }
 
-    pub(crate) fn resume_idle_session(&mut self, stamp: Option<u32>) {
+    pub(crate) fn resume_idle_session(&mut self, stamp: Option<u32>) -> bool {
+        let mut held = Vec::new();
+        for (key, pair) in crate::hid::traffic::take_due_reads(std::time::Instant::now(), &mut held)
+        {
+            if let Some(d) = self.devices.iter_mut().find(|d| d.key == key)
+                && d.input_id.is_none_or(|p| p == pair)
+                && d.usb_id.is_none_or(|p| p == pair)
+            {
+                // Routing metadata only. A previous observation cannot
+                // establish that the wireless device is currently online.
+                d.input_id.get_or_insert(pair);
+                self.queue_input_wake(key);
+            }
+        }
         for key in crate::hid::traffic::take_session_wakes(&self.devices, stamp) {
             self.queue_input_wake(key);
         }
+        self.retire_idle(&held)
+    }
+
+    // A shifted timer can expire between full inventories. Retire the
+    // observation now, without marking other devices disconnected.
+    fn retire_idle(&mut self, held: &[String]) -> bool {
+        if held.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for d in &mut self.devices {
+            if !held.contains(&d.key) || !d.live() || d.charging || d.low_signal {
+                continue;
+            }
+            self.history.interrupt_charge_rate(&d.key);
+            self.charge.interrupt(d);
+            if let Some(last) = self.last.get(&d.key) {
+                last.restore(d);
+            } else {
+                d.percent = -1;
+                d.level.clear();
+            }
+            d.idle_guarded = true;
+            d.poll_deferred = true;
+            clear_deferred_telemetry(d);
+            changed = true;
+        }
+        if changed {
+            self.reading_revision = self.reading_revision.wrapping_add(1);
+            self.catalog_dirty = true;
+            self.sort();
+        }
+        changed
     }
 
     fn resume_idle_readings(&mut self) {
@@ -3839,6 +3885,45 @@ mod tests {
         assert_eq!(next.percent, 23);
         assert!(next.gap);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn offset_timer_retires_only_its_device_without_recording_a_cached_sample() {
+        let mut m = Monitor::default();
+        let now = 1_760_000_100;
+        let live = Device {
+            key: "rebased".into(),
+            kind: "keyboard".into(),
+            percent: 71,
+            ..Default::default()
+        };
+        m.accept(
+            vec![
+                live.clone(),
+                Device {
+                    key: "other-unchanged".into(),
+                    ..live.clone()
+                },
+            ],
+            now,
+        );
+        assert!(m.retire_idle(&[live.key.clone(), "absent".into()]));
+        let d = m.devices.iter().find(|d| d.key == live.key).unwrap();
+        assert!(d.idle_retained() && !d.live());
+        assert_eq!((d.percent, d.cached_at), (71, Some(now)));
+        assert_eq!(m.history.summary(d, now + 60, 1).count, 1);
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == "other-unchanged" && d.live())
+        );
+        assert!(!m.retire_idle(std::slice::from_ref(&live.key)));
+        m.accept(vec![live.clone()], now + 61);
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == live.key && d.live() && !d.idle_guarded)
+        );
     }
 
     #[test]

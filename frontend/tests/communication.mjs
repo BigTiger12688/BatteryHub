@@ -31,7 +31,7 @@ import "./styles.css"
 const p = new URLSearchParams(location.search)
 const view = p.get("view"), mode = p.get("mode") || "normal", rule = p.get("rule") || "normal"
 const win = p.get("win")
-const policy = {mode:"adaptive", idleIntervalSec:37}
+const policy = {mode:"adaptive", idleIntervalSec:37, ...(p.has("watch") ? {idleWatch:p.get("watch")} : {})}
 const profile = {name:"Test", kind:"mouse", intervalSec:22, powerPolicy:policy,
   source:{vid:123, pid:456, usagePage:1, usage:3, reportId:2}}
 const measurement = {
@@ -46,6 +46,8 @@ const transport = {
   conflicts:7, slow:2, failures:7, backoffMs:1300,
   ...p.has("oldStats") ? {} : {
     timeouts:16, pending:12, lastSuccessMs:67,
+    idleStats:{timerReads:28,watchdogReads:3,wakeReads:5,priorityReads:6,
+      idleHolds:9,coveredPolls:4,passiveReports:22,eventWait:!p.has("active"),path:"PRIVATE"},
     lateReplies:4, retriedReads:13, recoveredReads:9, suppressedRetries:6, longReads:0,
     stages:p.has("stages") ? [
       {...measurement,stage:"directory",lastFirstResponseMs:undefined,activeAttempts:0,activeTimeouts:0,trial:false},
@@ -214,7 +216,8 @@ try {
     assert.equal(await model.inputValue(),"Edited model")
     assert.doesNotMatch(await page.locator("pre").innerText(),/3151|FF02|FF01/)
   }
-  await details("dark")
+  await details("dark&active")
+  assert.equal(await page.locator("[data-idle-stats] dd").last().textContent(),"否")
   await select("低干扰")
   await page.getByText("持续输入时短暂推迟查询。").waitFor()
   await select("暂停主动查询")
@@ -272,7 +275,11 @@ try {
   assert.equal(await page.evaluate(() => "recent" in JSON.parse(window.copied).session),false)
   assert.equal(await page.evaluate(() => "retriedReads" in JSON.parse(window.copied).session),false)
   assert.equal(await page.evaluate(() => "stages" in JSON.parse(window.copied).session),false)
+  const idleStats = page.locator("[data-idle-stats]")
+  assert.equal(await idleStats.count(),0)
+  assert.equal(await page.evaluate(() => "idleStats" in JSON.parse(window.copied).session),false)
   await details("stages")
+  assert.deepEqual(await idleStats.locator("dd").allTextContents(),["28","3","5","6","9","4","22","是"])
   const stages = page.locator("[data-hid-stages]")
   const cells = label => stages.getByRole("row").filter({hasText:label}).locator("td").allTextContents()
   assert.deepEqual(await cells("首发超时"),["首发超时 / 首发次数","3 / 12","3 / 12","3 / 12"])
@@ -284,6 +291,9 @@ try {
   const report = await page.evaluate(() => window.copied)
   assert.doesNotMatch(report,/PRIVATE/)
   const exported = JSON.parse(report).session.stages
+  assert.deepEqual(JSON.parse(report).session.idleStats,{
+    timerReads:28,watchdogReads:3,wakeReads:5,priorityReads:6,idleHolds:9,coveredPolls:4,passiveReports:22,eventWait:true,
+  })
   assert.deepEqual(exported.map(s=>s.stage),["directory","measurement","other"])
   assert.equal(exported[0].lastFirstResponseMs,undefined)
   assert.equal(exported[1].lastFirstResponseMs,0)
@@ -297,20 +307,45 @@ try {
   assert.equal(await button("恢复读取").count(),0)
   await details("bt&stages")
   assert.equal(await stages.count(),0)
+  assert.equal(await idleStats.count(),0)
   await button("通信策略").click()
   assert.equal(await page.getByRole("option").count(),2)
   await page.keyboard.press("Escape")
+
+  const idleWatch = page.locator("[data-idle-watch]")
+  const watch = async value => {
+    await idleWatch.getByRole("button").click()
+    await page.getByRole("option",{name:value,exact:true}).click()
+  }
+  await open("view=personal&watch=timed")
+  await page.locator("[data-rule-action=edit]").click()
+  await idleWatch.getByText("定期复查",{exact:true}).first().waitFor()
+  await watch("等待设备事件")
+  await idleWatch.getByText(/充电变化/).waitFor()
+  const prefer = page.getByRole("switch",{name:"优先在设备活动时查询"})
+  await prefer.press("Space")
+  assert.equal(await idleWatch.count(),0)
+  await prefer.press("Space")
+  await idleWatch.getByText(/充电变化/).waitFor()
+  assert.equal((await save()).powerPolicy.idleWatch,"events")
+  await open("view=library&watch=events")
+  await idleWatch.getByText(/充电变化/).waitFor()
+  await watch("定期复查")
+  await idleWatch.getByText(/可能唤醒设备/).waitFor()
+  assert.equal((await save()).data.data.file.powerPolicy.idleWatch,"timed")
 
   await open("view=personal")
   await page.locator("[data-rule-action=edit]").click()
   const timing = page.locator("[data-retry-timing]")
   const adaptive = timing.getByRole("switch",{name:"自适应重试"})
-  const prefer = page.getByRole("switch",{name:"优先在设备活动时查询"})
   const extra = timing.getByRole("textbox",{name:"首次回复额外等待"})
   assert.equal(await extra.count(),0)
   assert(await prefer.isChecked())
+  await watch("等待设备事件")
+  await watch("自动")
   await prefer.press("Space")
   assert.equal(await prefer.isChecked(),false)
+  assert.equal(await idleWatch.count(),0)
   assert(await adaptive.isChecked())
   assert.equal(await timing.getByRole("textbox",{name:"重发前等待上限"}).inputValue(),"125")
   assert.equal(await timing.getByRole("textbox",{name:"命令间隔"}).inputValue(),"0")
@@ -356,6 +391,7 @@ try {
   })
   await open("view=library&win=gatt")
   await button("通信策略").click()
+  assert.equal(await idleWatch.count(),0)
   assert.equal(await timing.count(),0)
   assert.equal(await page.getByRole("option").count(),2)
   await page.keyboard.press("Escape")
@@ -450,8 +486,14 @@ try {
     assert.deepEqual(await area.locator("*").evaluateAll(items=>items
       .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2 && !el.closest('[aria-hidden=true]') && el.tagName!=="SELECT")
       .map(el=>el.innerText)),[],lang+" probe overflow")
-    await open("view=library&flow&lang="+lang+(dark ? "&dark" : ""))
+    await open("view=library&flow&lang="+lang+(dark ? "&watch=events&dark" : "&watch=timed"))
     await timing.getByText(local("自适应重试","Adaptive retries"),{exact:true}).waitFor()
+    await idleWatch.getByRole("button",{name:local("空闲监测","Idle monitoring")}).waitFor()
+    const choice = dark ? local("等待设备事件","Wait for device events") : local("定期复查","Periodic checks")
+    assert.equal(await idleWatch.locator(".select__value").innerText(),choice,lang+" idle watch")
+    assert.deepEqual(await idleWatch.locator("*").evaluateAll(nodes => nodes.filter(node =>
+      node.clientWidth>1 && node.scrollWidth>node.clientWidth+2 && !node.closest("[aria-hidden=true]"))
+      .map(node=>node.innerText)),[],lang+" idle watch layout")
     await page.getByText(local("优先在设备活动时查询","Prefer queries while the device is active"),{exact:true}).waitFor()
     await timing.getByRole("textbox",{name:local("首次回复额外等待","Extra wait for the first reply")}).waitFor()
     await timing.getByText(local("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。",
@@ -494,6 +536,7 @@ try {
       : local(...["全局低电通知已关闭，图标仍会更新。","Low battery notifications are off for all devices. Icons will still update."])
     assert.equal(await page.getByText(alertHint,{exact:true}).count(),1,lang+" muted alerts")
     await page.locator("[data-hid-access]").waitFor()
+    await idleStats.getByText(local("其中空闲复查","Of which idle rechecks"),{exact:true}).waitFor()
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
     await page.locator("details summary").first().click()

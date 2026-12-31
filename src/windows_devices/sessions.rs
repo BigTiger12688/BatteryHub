@@ -259,7 +259,7 @@ impl Feed {
         let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(key) = &self.energy_key {
             if m.answered || !self.attempted.load(Ordering::Relaxed) {
-                crate::energy::observe(key, crate::energy::Event::Passive);
+                crate::energy::remote_event(key);
             } else {
                 // End the transaction on the first reply, before the long-lived
                 // notification loop. Listening time is not response latency.

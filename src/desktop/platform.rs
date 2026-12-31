@@ -847,6 +847,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                         game_key.keyboard_activity(&bar, msg.time);
                     }),
                     WM_INPUT_DEVICE_CHANGE => sources.remove(msg.lParam as usize),
+                    batteryhub::activity::CHECK_LISTENER => sources.check_listener(),
                     _ => {}
                 }
             }
