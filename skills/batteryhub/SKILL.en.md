@@ -136,6 +136,10 @@ For client setup, `assist open` returns the guide in `device.guide`. MCP sends t
 
 To propose a rule change use `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}}`. Substitute a library ID or `custom:<id>`. Unspecified settings remain intact. The user reviews and imports the file. `gentle` briefly defers optional background HID queries during sustained input. `passive` pauses active queries and keeps incoming reports. Devices requiring queries may stop updating. See [monitoring policy](../../docs/development.en.md#power-management-and-local-ai-diagnostics).
 
+For HID, powerPolicy.retryMode defaults to adaptive. Use configured to disable learning. lateReplyMs (0–500, default 125) limits extra listening for a matching reply before resending. commandGapMs (0–250, default 0) requests spacing after a confirmed directory reply or between validated steps in a personal query. Zero disables extra listening or leaves spacing to the mode. These options share the existing timeout and never add a retry to a single-attempt rule.
+
+In transport, lateReplies counts accepted late replies and suppressedRetries counts retries skipped by policy. retriedReads counts completed transactions with retries. recoveredReads counts the subset that delivered a battery level. This does not identify which attempt supplied it. longReads counts transactions taking at least one second. Treat absent counters as unknown.
+
 **Use PowerShell if MCP is unavailable.** Prefer the local `assist open` command the user copied from BatteryHub. Check that it points to a trusted BatteryHub executable. The `open` command returns `device` and `tools`. In the example below, `$exe` is the full path to the executable and `$task` is the temporary ID. Pass only the tool name and task ID as positional arguments. For calls with additional parameters, send a single line of UTF-8 JSON on standard input. Omit `task` from the body. The value of `$i` must be a verified candidate index.
 
 ```powershell

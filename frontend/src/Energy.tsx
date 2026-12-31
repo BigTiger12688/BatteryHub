@@ -1,5 +1,6 @@
-import { Button, Disclosure, Label, NumberField } from "@heroui/react"
+import { Button, Disclosure, Label, NumberField, Switch } from "@heroui/react"
 import { Copy, Play, RadioTower } from "lucide-react"
+import { motion, useAnimate } from "motion/react"
 import { useState } from "react"
 import { copy } from "./clipboard"
 import { Feedback } from "./Feedback"
@@ -7,6 +8,7 @@ import { dateLocale, localeCode, t } from "./i18n"
 import type { Energy, Transport, TransportEvent } from "./model"
 import type { Interaction, PowerPolicy } from "./multiProfile"
 import { RuleChoice } from "./RuleChoice"
+import { usePlotEntry as useEntry } from "./useMotion"
 
 function direction() {
   return ["ar", "fa", "he"].includes(localeCode()) ? "rtl" : "ltr"
@@ -49,27 +51,74 @@ function QueryMode({ mode, change, disabled, rule, gentle = true, canResume = fa
   </div>
 }
 
+function useTimingFeedback<T extends HTMLElement>() {
+  const [ref, animate] = useAnimate<T>()
+  const enabled = !!useEntry()
+  function pulse(target: Element = ref.current) {
+    if (enabled && target && !document.hidden)
+      void animate(target, { scale: [.92, 1], opacity: [.75, 1] }, { duration: .16, ease: "easeOut" })
+  }
+  return { ref, pulse }
+}
+
 function Timing({ label, value, min, max, change, disabled, unit = t("秒") }: {
   label: string; value: number; min: number; max: number
   change: (n: number) => void; disabled: boolean; unit?: string
 }) {
+  const { ref, pulse } = useTimingFeedback<HTMLInputElement>()
   return <NumberField minValue={min} maxValue={max} step={1} isDisabled={disabled}
     className="min-w-0 basis-44 grow gap-1" value={value} formatOptions={{ useGrouping: false }}
-    onChange={n => { if (Number.isFinite(n)) change(n) }}>
+    onChange={n => {
+      if (!Number.isFinite(n)) return
+      if (n !== value) pulse()
+      change(n)
+    }}>
     <Label className="text-sm font-medium">
       {label} <bdi className="whitespace-nowrap">(<bdi dir="ltr">{min}–{max}</bdi> {unit})</bdi>
     </Label>
     <NumberField.Group className="w-full min-w-0">
-      <NumberField.DecrementButton />
-      <NumberField.Input className="min-w-0 flex-1 tabular-nums" />
-      <NumberField.IncrementButton />
+      <NumberField.DecrementButton onPressStart={e => pulse(e.target)} />
+      <NumberField.Input ref={ref} className="min-w-0 flex-1 tabular-nums" />
+      <NumberField.IncrementButton onPressStart={e => pulse(e.target)} />
     </NumberField.Group>
   </NumberField>
 }
 
-export function PowerEditor({ value, change, disabled, channel = "hid" }: {
+function RetryTiming({ policy, change, disabled }: {
+  policy: PowerPolicy; change: (next: PowerPolicy) => void; disabled: boolean
+}) {
+  const { ref, pulse } = useTimingFeedback<HTMLSpanElement>()
+  const entry = useEntry()
+  return <motion.section {...entry} data-retry-timing className="border-t border-separator pt-3 space-y-2">
+    <Switch className="[--switch-control-bg:var(--border)]" isSelected={policy.retryMode !== "configured"} isDisabled={disabled}
+      onChange={on => {
+        pulse()
+        change({ ...policy, retryMode: on ? "adaptive" : "configured" })
+      }}>
+      <Switch.Content className="w-full justify-between gap-3">
+        <Label className="min-w-0 text-sm font-medium">{t("自适应重试")}</Label>
+        <Switch.Control ref={ref}><Switch.Thumb /></Switch.Control>
+      </Switch.Content>
+    </Switch>
+    <p className="text-xs leading-5 text-muted">
+      {t("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。")}
+    </p>
+    <div className="flex flex-wrap gap-3 items-end">
+      <Timing label={t("重发前等待上限")} min={0} max={500} unit="ms" value={policy.lateReplyMs ?? 125}
+        disabled={disabled} change={lateReplyMs => change({ ...policy, lateReplyMs })} />
+      <Timing label={t("命令间隔")} min={0} max={250} unit="ms" value={policy.commandGapMs ?? 0}
+        disabled={disabled} change={commandGapMs => change({ ...policy, commandGapMs })} />
+    </div>
+    <p className="text-xs leading-5 text-muted">
+      {t("命令间隔仅用于多步查询。设为 0 时跟随策略。")}
+    </p>
+  </motion.section>
+}
+
+export function PowerEditor({ value, change, disabled, channel = "hid", retryControls = true }: {
   value?: PowerPolicy
   channel?: "hid" | "bluetooth" | "system"
+  retryControls?: boolean
   change: (next: PowerPolicy) => void
   disabled: boolean
 }) {
@@ -112,6 +161,7 @@ export function PowerEditor({ value, change, disabled, channel = "hid" }: {
         {mode === "adaptive" && <>{t("读数稳定时，间隔可延长至 120 秒。")} </>}
         {t("仅影响可调度的主动查询。保留更长的原间隔，充电或低电量时恢复常规轮询。")}
       </p>}
+      {!passive && channel === "hid" && retryControls && <RetryTiming policy={policy} change={change} disabled={disabled} />}
     </section>
   )
 }
@@ -230,6 +280,8 @@ function diagnostics(data: Energy, saved: Interaction) {
       transport: link.bluetooth ? "Bluetooth" : "HID",
       ruleMode: link.interaction, deviceMode: saved, paused: link.paused,
       timeouts: link.timeouts, pending: link.pending, lastSuccessMs: link.lastSuccessMs,
+      lateReplies: link.lateReplies, retriedReads: link.retriedReads, recoveredReads: link.recoveredReads,
+      suppressedRetries: link.suppressedRetries, longReads: link.longReads,
       recent: recent(link)?.map(({ kind, durationMs }) =>
         typeof durationMs === "number" ? { kind, durationMs } : { kind }),
       sends: link.sends, retries: link.retries, deferred: link.deferred, conflicts: link.conflicts,
@@ -239,20 +291,24 @@ function diagnostics(data: Energy, saved: Interaction) {
 }
 
 function Session({ link }: { link: Transport }) {
+  const entry = useEntry()
   const counts = [
-    ["sends", t("发送调用")], ["retries", t("重试次数")], ["deferred", t("推迟次数")],
-    ["conflicts", t("冲突次数")], ["slow", t("慢响应")], ["failures", t("失败次数")],
-    ["timeouts", t("响应超时")], ["pending", t("等待响应")],
+    ["sends", t("发送调用")], ["timeouts", link.bluetooth ? t("响应超时") : t("命令超时")],
+    ["retries", t("重试次数")], ["suppressedRetries", t("省去的重试"), true],
+    ["retriedReads", t("触发重试的读取"), true], ["recoveredReads", t("重试后读到电量"), true],
+    ["pending", t("等待响应")], ["lateReplies", t("重发前收到的迟到回复"), true],
+    ["slow", t("慢响应")], ["longReads", <>{t("读取轮次")} <bdi dir="ltr">(≥1000 ms)</bdi></>, true],
+    ["deferred", t("推迟次数")], ["conflicts", t("冲突次数")],
+    ["failures", t("失败次数")], ["backoffMs", t("剩余退避时间")],
     ["lastDurationMs", t("上次耗时")], ["lastSuccessMs", t("上次成功耗时")],
-    ["backoffMs", t("剩余退避时间")],
   ] as const
-  return <section className="border-t border-separator pt-3 space-y-2">
+  return <motion.section {...entry} className="border-t border-separator pt-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-x-3">
       <strong>{link.bluetooth ? "Bluetooth" : "HID"}</strong>
       <span className="text-muted">{t("仅本次运行")}</span>
     </div>
     <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-x-5 gap-y-1">
-      {counts.map(([key, label]) => (
+      {counts.filter(([key, , optional]) => !optional || link[key] != null).map(([key, label]) => (
         <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-2">
           <dt className="text-muted">{label}</dt>
           <dd className="font-medium">
@@ -262,7 +318,7 @@ function Session({ link }: { link: Transport }) {
       ))}
     </dl>
     <Timeline link={link} />
-  </section>
+  </motion.section>
 }
 
 function AccessCounts({ counts }: { counts: NonNullable<Energy["hidAccess"]> }) {

@@ -67,6 +67,9 @@ export type PowerPolicy = {
   interaction?: Interaction
   maxDeferralMs?: number
   backoffSec?: number
+  retryMode?: "adaptive" | "configured"
+  lateReplyMs?: number
+  commandGapMs?: number
 }
 export type Profile = { powerPolicy?: PowerPolicy; calibration?:Calibration; name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
 

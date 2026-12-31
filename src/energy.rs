@@ -25,6 +25,27 @@ pub enum Interaction {
     Passive,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RetryMode {
+    #[default]
+    Adaptive,
+    Configured,
+}
+
+fn adaptive_retry(value: &RetryMode) -> bool {
+    *value == RetryMode::Adaptive
+}
+fn default_late_reply() -> u32 {
+    125
+}
+fn standard_late_reply(value: &u32) -> bool {
+    *value == default_late_reply()
+}
+fn automatic_gap(value: &u32) -> bool {
+    *value == 0
+}
+
 // Keep existing profile exports and revision checks stable when new options
 // are left at their defaults.
 fn regular(value: &Interaction) -> bool {
@@ -68,6 +89,24 @@ pub struct PowerPolicy {
         deserialize_with = "backoff"
     )]
     pub backoff_sec: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "adaptive_retry",
+        deserialize_with = "policy_option"
+    )]
+    pub retry_mode: RetryMode,
+    #[serde(
+        default = "default_late_reply",
+        skip_serializing_if = "standard_late_reply",
+        deserialize_with = "late_reply"
+    )]
+    pub late_reply_ms: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "automatic_gap",
+        deserialize_with = "command_gap"
+    )]
+    pub command_gap_ms: u32,
 }
 // The public format permits strings only, never externally tagged objects.
 fn policy_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
@@ -92,6 +131,20 @@ fn backoff<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
         Err(serde::de::Error::custom("backoffSec must be 0..120"))
     }
 }
+fn late_reply<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v > 500 {
+        return Err(serde::de::Error::custom("lateReplyMs must be 0..500"));
+    }
+    Ok(v)
+}
+fn command_gap<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v > 250 {
+        return Err(serde::de::Error::custom("commandGapMs must be 0..250"));
+    }
+    Ok(v)
+}
 fn idle_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let v = u32::deserialize(d)?;
     if (3..=120).contains(&v) {
@@ -108,6 +161,9 @@ impl Default for PowerPolicy {
             interaction: Interaction::Normal,
             max_deferral_ms: default_deferral(),
             backoff_sec: default_backoff(),
+            retry_mode: RetryMode::default(),
+            late_reply_ms: default_late_reply(),
+            command_gap_ms: 0,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Send numbered fragments and acknowledge interleaved unsolicited input.
 use super::*;
-use std::time::Instant;
+use crate::hid::traffic;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Stream {
@@ -57,28 +57,46 @@ impl Stream {
         }
         self.ack(r)
     }
-    pub(super) fn run(&self, f: &Flow, d: &HidDevice) -> Option<Device> {
+    pub(super) fn run(&self, f: &Flow, d: &impl retry::Wire) -> Option<Device> {
         let mut state = State::default();
-        let deadline = Instant::now() + Duration::from_millis(f.deadline_ms?.into());
-        let mut next = Instant::now();
+        let stamp = crate::hid::discovery::ReadStamp::capture();
+        let mut next = d.now();
+        let deadline = next + Duration::from_millis(f.deadline_ms?.into());
         let mut index = 0;
+        let mut sent = false;
         let mut buf = [0; 1024];
         let size = f.steps[0].request.len();
-        while Instant::now() < deadline {
+        while d.now() < deadline {
+            traffic::check_deadline()?;
+            if traffic::denied() || !stamp.current() {
+                return None;
+            }
             if let Some(s) = f.steps.get(index) {
-                if Instant::now() >= next {
-                    d.monitor_write(&s.request).ok()?;
-                    next = Instant::now() + Duration::from_millis(s.retry_delay.into())
+                if d.now() >= next {
+                    // A repeated fragment is a retry. Advancing the sequence
+                    // and acknowledging unsolicited input are normal traffic.
+                    traffic::attempt(sent, || d.submit(&s.request))?;
+                    sent = true;
+                    next = d.now() + Duration::from_millis(s.retry_delay.max(1).into())
                 }
             } else if state.done {
                 break;
             } else {
                 next = deadline
             }
-            let wait = next.min(deadline).saturating_duration_since(Instant::now());
-            let n = d
-                .read_timeout(&mut buf, wait.as_millis().max(1) as i32)
-                .ok()?;
+            let wait =
+                traffic::inventory_wait(next.min(deadline).saturating_duration_since(d.now()));
+            if wait.is_zero() {
+                continue;
+            }
+            let n = d.receive(&mut buf, wait.as_millis().max(1) as i32)?;
+            traffic::check_deadline()?;
+            if traffic::denied() || !stamp.current() {
+                return None;
+            }
+            if d.now() >= deadline {
+                break;
+            }
             if n < size || !buf.starts_with(&self.prefix) {
                 continue;
             }
@@ -87,12 +105,14 @@ impl Stream {
                 && r.get(..=self.copy) == self.ack(&s.request)?.get(..=self.copy)
             {
                 index += 1;
-                next = Instant::now()
+                sent = false;
+                next = d.now()
             } else if let Some(ack) = self.feed(&mut state, r) {
-                d.monitor_write(&ack).ok()?;
+                d.submit(&ack)?;
             }
         }
-        if index != f.steps.len() {
+        if index != f.steps.len() || state.data.is_none() {
+            traffic::timeout();
             return None;
         }
         let r = state.data?;

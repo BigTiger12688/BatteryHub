@@ -3,11 +3,11 @@ import type { Device } from "./model"
 import { chargeFrame, currentCharge, motionMode, type MotionMode, type MotionPreference } from "./motionPolicy"
 import "./motion.css"
 
-const reduced = matchMedia("(prefers-reduced-motion: reduce)")
-const prefersLess = () => reduced.matches
+const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")
+const prefersLess = () => reduced?.matches ?? true
 function subscribe(fn: () => void) {
-  reduced.addEventListener("change", fn)
-  return () => reduced.removeEventListener("change", fn)
+  reduced?.addEventListener("change", fn)
+  return () => reduced?.removeEventListener("change", fn)
 }
 
 export const MotionContext = createContext<MotionMode>("off")

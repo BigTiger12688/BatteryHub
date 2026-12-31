@@ -101,6 +101,12 @@ fn initialize_and_list_match_local_tool_contract() {
                 );
                 assert_eq!(options["maxDeferralMs"]["default"], 1200);
                 assert_eq!(options["backoffSec"]["default"], 15);
+                assert_eq!(
+                    options["retryMode"]["enum"],
+                    json!(["adaptive", "configured"])
+                );
+                assert_eq!(options["lateReplyMs"]["default"], 125);
+                assert_eq!(options["commandGapMs"]["maximum"], 250);
             }
             if matches!(item["name"].as_str(), Some("template" | "compose")) {
                 assert_eq!(
@@ -288,7 +294,7 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
         json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
             "params":{"name":"monitorPolicy","arguments":{"task":"local:system","diagnostics":true,"rule":rule,"patch":patch}}})
     };
-    let policy = json!({"mode":"fixed","idleIntervalSec":43});
+    let policy = json!({"mode":"fixed","idleIntervalSec":43,"retryMode":"configured","lateReplyMs":0,"commandGapMs":250});
     let replies = messages(&[
         call(1, "3434:D030", json!({"powerPolicy":policy})),
         call(2, "galaxy", json!({"listen":true,"powerPolicy":policy})),
@@ -331,6 +337,14 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
             json!({"powerPolicy":{"mode":{"adaptive":null}}}),
         ),
         call(17, "galaxy", json!({"powerPolicy":{"backoffSec":3.5}})),
+        call(
+            18,
+            "3434:D030",
+            json!({"powerPolicy":{"retryMode":{"adaptive":null}}}),
+        ),
+        call(19, "3434:D030", json!({"powerPolicy":{"lateReplyMs":501}})),
+        call(20, "3434:D030", json!({"powerPolicy":{"commandGapMs":251}})),
+        call(21, "3434:D030", json!({"powerPolicy":{"commandGapMs":-1}})),
     ]);
     for (i, r) in replies.iter().enumerate() {
         let answer = &r["result"];
@@ -360,13 +374,13 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
     std::fs::create_dir(&store).unwrap();
     let mut input: Value =
         serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
-    input["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":39,"interaction":"gentle","maxDeferralMs":3000,"backoffSec":0});
+    input["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":39,"interaction":"gentle","maxDeferralMs":3000,"backoffSec":0,"retryMode":"configured","lateReplyMs":500,"commandGapMs":60});
     let original = json!([{"profile":input,"id":"abc123","enabled":false}]).to_string();
     let path = store.join("profiles.json");
     std::fs::write(&path, &original).unwrap();
     let checkpoint = store.join("communication.json");
     let transport = json!({"interaction":"gentle","paused":false,"bluetooth":false,
-        "lastSuccessMs":13, "pending":1, "timeouts":2,
+        "lastSuccessMs":13, "pending":1, "timeouts":2, "suppressedRetries":1,"retriedReads":1,"recoveredReads":1,"lateReplies":0,"longReads":1,
         "recent":[{"at":1760000001,"kind":"pending","durationMs":17},{"at":1760000000,"kind":"success","durationMs":13}],
         "lastDurationMs":17,"sends":3,"retries":1,"failures":1,"slow":0,
         "deferred":1,"conflicts":0,"backoffMs":0});

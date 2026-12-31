@@ -63,4 +63,8 @@ diagnostics.devices[].screen 僅統計該次執行。quietQueries 是可獨立�
 
 背景 HID 和藍牙查詢的 interaction 預設為 normal。gentle 僅適用於 HID，在持續輸入時短暫延後非必要查詢，最多 maxDeferralMs 毫秒（100–3000，預設 1200）。passive 暫停主動查詢並保留被動回報與仍有效的通知工作階段，須提醒僅回應查詢的裝置可能停止更新。本機裝置設定可額外延後或暫停，無法解除規則暫停。連續失敗時，最多額外等候 backoffSec 秒（0–120，預設 15，0 關閉）。手動讀取與緊急檢查會略過此退避。與 Windows 工作階段的 retry 分開設定。
 
+HID 的 powerPolicy.retryMode 預設為 adaptive，選 configured 可停用學習。lateReplyMs（0–500，預設 125）限制重送前額外等候符合條件回覆的毫秒數，0 表示不額外等待。commandGapMs（0–250，預設 0）指定確認接收器目錄後或個人規則收到上一步有效回覆後的查詢間隔，單位為毫秒，0 表示由模式決定。兩者都受原有時限約束，不會為單次查詢增加重試。
+
+transport 中，lateReplies 是採用的延遲回覆數，suppressedRetries 是依原則省下的重試次數。retriedReads 是發生重試並完成的讀取輪數，recoveredReads 是其中讀到電量的輪數，無法據此斷定回覆來自哪一次傳送。longReads 是耗時至少一秒的輪數。缺少的統計項目視為未知。
+
 使用 deviceLibrary 和 task=local:system 離線檢查相容性。省略 rule 查看引擎能力和暫緩的更新。指定規則編號可取得生效檔案和修訂號。帶上同一編號和 file 物件可預覽修改，傳 previous=true 可查看上一份可單獨還原的相容設定。先檢查 issues 中的 missing 和 kept。預覽不讀取硬體、不儲存規則，不能把預覽通過當成實機已讀到電量。

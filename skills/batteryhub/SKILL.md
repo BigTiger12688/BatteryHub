@@ -141,6 +141,10 @@ $body | ConvertTo-Json -Compress -Depth 16 | & $exe profile-lab --stdin | Out-St
 
 只修改规则时传 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}}`。换入设备库 ID 或 `custom:<id>`。省略的设置保留原值，返回的文件需用户核对并导入。`gentle` 在持续输入时短暂推迟非必要的后台 HID 查询。`passive` 暂停主动查询并保留被动上报，可能使只响应查询的设备停止更新。详见[通信策略](../../docs/development.md#节能与本机-ai-诊断)。
 
+HID 的 powerPolicy.retryMode 默认为 adaptive，选 configured 可停用学习。lateReplyMs（0–500，默认 125）限制重发前额外等候匹配回复的毫秒数，0 表示不额外等待。commandGapMs（0–250，默认 0）指定确认接收器目录后或个人规则收到上一步有效回复后的查询间隔，单位为毫秒，0 表示由模式决定。两者都受原有时限约束，不会给单次查询增加重试。
+
+transport 中，lateReplies 是采纳的迟到回复数，suppressedRetries 是策略省去的重试次数。retriedReads 是发生重试并完成的读取轮数，recoveredReads 是其中读到电量的轮数，不能据此断定回复来自哪一次发包。longReads 是耗时至少一秒的轮数。缺少的统计项按未知处理。
+
 **没有 MCP 时使用 PowerShell。** 优先使用用户从 BatteryHub 复制的本机 `assist open` 命令，确认目标是可信的 BatteryHub 可执行程序。`open` 返回 `device` 和 `tools`。以下用 `$exe` 表示该可执行程序的完整路径，`$task` 表示临时编号。只传工具名和任务编号，带参数的调用通过标准输入传递单行 UTF-8 JSON，不在正文内重复 `task`。示例中的 `$i` 必须是已核实的候选序号。
 
 ```powershell

@@ -39,6 +39,7 @@ const transport = {
   conflicts:7, slow:2, failures:7, backoffMs:1300,
   ...p.has("oldStats") ? {} : {
     timeouts:16, pending:12, lastSuccessMs:67,
+    lateReplies:4, retriedReads:13, recoveredReads:9, suppressedRetries:6, longReads:0,
     recent:["success","status","pending","timeout","backoff","busy","pause","defer","passive","failed","PRIVATE"].map((kind,i)=>({
       at:1761234567+i, kind, durationMs:i===0?67:undefined, secret:"PRIVATE",
     })),
@@ -215,6 +216,14 @@ try {
   assert.equal(JSON.parse(text).session.sends,120)
   assert.deepEqual(JSON.parse(text).hidAccess,{enumerations:1,opens:4,openFailures:2,slowOpens:1,reads:2,writes:0})
   assert.equal(JSON.parse(text).session.timeouts,16)
+  for (const [key,label,count] of [
+    ["lateReplies","重发前收到的迟到回复",4],["retriedReads","触发重试的读取",13],
+    ["recoveredReads","重试后读到电量",9],["suppressedRetries","省去的重试",6],
+    ["longReads","读取轮次 (≥1000 ms)",0],
+  ]) {
+    assert.equal(JSON.parse(text).session[key],count)
+    assert.equal(await page.getByText(label,{exact:true}).evaluate(dt=>dt.nextElementSibling.textContent),String(count))
+  }
   assert.equal(JSON.parse(text).session.pending,12)
   assert.equal(JSON.parse(text).session.lastSuccessMs,67)
   assert.equal(JSON.parse(text).session.recent.length,10)
@@ -246,8 +255,10 @@ try {
   assert.equal(await page.evaluate(() => JSON.parse(window.copied).session.lastDurationMs),null)
   await details("oldStats")
   assert.equal(await page.getByText("近期通信").count(),0)
+  assert.equal(await page.getByText("触发重试的读取").count(),0)
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => "recent" in JSON.parse(window.copied).session),false)
+  assert.equal(await page.evaluate(() => "retriedReads" in JSON.parse(window.copied).session),false)
   await details("legacy&mode=gentle")
   await select("跟随规则")
   assert.equal((await save()).data.patch.query_mode,"normal")
@@ -261,34 +272,53 @@ try {
 
   await open("view=personal")
   await page.locator("[data-rule-action=edit]").click()
+  const timing = page.locator("[data-retry-timing]")
+  const adaptive = timing.getByRole("switch",{name:"自适应重试"})
+  assert(await adaptive.isChecked())
+  assert.equal(await timing.getByRole("textbox",{name:"重发前等待上限"}).inputValue(),"125")
+  assert.equal(await timing.getByRole("textbox",{name:"命令间隔"}).inputValue(),"0")
+  await adaptive.press("Space")
+  assert.equal(await adaptive.isChecked(),false)
+  await enter("重发前等待上限",0)
+  await enter("命令间隔",35)
   await select("低干扰")
   assert(await button("保存").isEnabled())
   await enter("最长推迟时间",2890)
   await enter("退避上限",0)
   await select("暂停主动查询")
   assert.equal(await page.getByRole("textbox",{name:"退避上限"}).count(),0)
+  assert.equal(await timing.count(),0)
   await select("低干扰")
   assert.deepEqual((await save()).powerPolicy,{
     mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:2890, backoffSec:0,
+    retryMode:"configured", lateReplyMs:0, commandGapMs:35,
   })
   await open("view=library&dark")
   await select("低干扰")
+  await timing.getByText("自适应重试").click()
+  await timing.getByText("自适应重试").click()
+  await enter("重发前等待上限",510)
+  await enter("命令间隔",251)
   await enter("最长推迟时间",99)
   await enter("退避上限",121)
   assert.deepEqual((await save()).data.data.file.powerPolicy,{
     mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:100, backoffSec:120,
+    retryMode:"adaptive", lateReplyMs:500, commandGapMs:250,
   })
   await open("view=library&win=gatt")
   await button("通信策略").click()
+  assert.equal(await timing.count(),0)
   assert.equal(await page.getByRole("option").count(),2)
   await page.keyboard.press("Escape")
   await select("暂停主动查询")
   assert.equal((await save()).data.data.file.powerPolicy.interaction,"passive")
   await open("view=library&win=hidUsage")
   await select("低干扰")
+  assert.equal(await timing.count(),0)
   assert.equal((await save()).data.data.file.powerPolicy.interaction,"gentle")
   await open("view=library&win=batteryClass")
   await button("空闲时的主动查询").waitFor()
+  assert.equal(await timing.count(),0)
   assert.equal(await button("通信策略").count(),0)
   await button("高级设置").click()
   await page.getByText(/batteryClass/).first().waitFor()
@@ -372,6 +402,12 @@ try {
       .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2 && !el.closest('[aria-hidden=true]') && el.tagName!=="SELECT")
       .map(el=>el.innerText)),[],lang+" probe overflow")
     await open("view=library&flow&lang="+lang+(dark ? "&dark" : ""))
+    await timing.getByText(local("自适应重试","Adaptive retries"),{exact:true}).waitFor()
+    await timing.getByText(local("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。",
+      "Adjusts query timing and briefly skips retries after repeated failures. No extra attempts or longer time limits."),{exact:true}).waitFor()
+    assert.deepEqual(await timing.locator("*").evaluateAll(nodes => nodes.filter(node =>
+      node.clientWidth > 1 && node.scrollWidth > node.clientWidth+2 && !node.closest("[aria-hidden=true]"))
+      .map(node=>node.innerText)),[],lang+" retry controls")
     const modes = page.locator('[role="dialog"] .mode-buttons button')
     await modes.nth(1).click()
     assert.equal(await modes.nth(1).getAttribute("aria-pressed"),"true")

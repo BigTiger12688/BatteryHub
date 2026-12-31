@@ -309,6 +309,11 @@ export type Transport = {
   lastDurationMs?: number | null
   lastSuccessMs?: number | null
   timeouts?: number
+  lateReplies?: number
+  retriedReads?: number
+  recoveredReads?: number
+  suppressedRetries?: number
+  longReads?: number
   pending?: number
   recent?: TransportEvent[] | null
   sends: number

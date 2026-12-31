@@ -77,33 +77,21 @@ impl Signature {
         let product = super::super::product(c, "");
         let generic = self.generic.iter().any(|name| product.contains(name));
         let mut name = None;
-        let mut end = None;
+        let output = retry::Output::new(f, &d, None);
         let result = f.execute(|s, q, a, test| {
             if std::ptr::eq(s, &f.steps[0]) {
                 if !self.always && !generic {
                     return Some(vec![]);
                 }
-                return super::super::query(&d, q, s.timeout.into(), |r| {
-                    if !test(r) {
-                        return None;
-                    }
-                    Some((r.to_vec(), self.find(r)?))
-                })
-                .map(|(r, n)| {
-                    name = Some(n);
-                    r
-                });
+                crate::hid::meter::active();
+                let r = output.exchange(s, q, a, &|r| test(r) && self.find(r).is_some())?;
+                name = self.find(&r);
+                return Some(r);
             }
-            let end =
-                *end.get_or_insert(Instant::now() + Duration::from_millis(f.deadline_ms?.into()));
-            let left = end.checked_duration_since(Instant::now())?;
+            f.deadline_ms?;
             let packet = if a % 2 == 1 { &s.alternate[..] } else { q };
-            super::super::query(
-                &d,
-                packet,
-                left.as_millis().clamp(1, s.timeout.into()) as u64,
-                |r| test(r).then(|| r.to_vec()),
-            )
+            crate::hid::meter::active();
+            output.exchange(s, packet, a, test)
         });
         if !super::super::traffic::denied() {
             attempts

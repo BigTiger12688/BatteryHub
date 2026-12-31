@@ -39,6 +39,8 @@ mod probe;
 #[cfg(test)]
 #[path = "flow_request_tests.rs"]
 mod request_tests;
+#[path = "flow_retry.rs"]
+mod retry;
 #[path = "flow_sample.rs"]
 mod sample;
 #[path = "flow_scuf.rs"]
@@ -355,6 +357,22 @@ impl Step {
                 _ => false,
             }
             && self.request.len() <= 1024
+            && self.retry_query.as_ref().is_none_or(|(index, q)| {
+                // A retry may replace an Output, never add a second write or
+                // switch report IDs. Keep read-only Feature retries separate.
+                (1..10).contains(index)
+                    && q.len() == self.request.len()
+                    && q.first() == self.request.first()
+                    && (self.op == Op::Feature
+                        || self.op == Op::Output
+                            && self.alternate.is_empty()
+                            && self.sequence.is_none()
+                            && self.copy.is_empty()
+                            && self.unix_seconds.is_none()
+                            && self.request_sum.is_none()
+                            && self.request_xor.is_none()
+                            && self.crc16.is_none())
+            })
             && (self.op != Op::Blitzwave || matches!(self.request.as_slice(), [2 | 3]))
             && self
                 .masked_echo
@@ -1420,7 +1438,14 @@ impl Flow {
                 s.sequence = b.sequence
             }
             restore(&mut s.alternate, &b.alternate);
-            if let (Some((a, req)), Some((index, base_req))) = (&mut s.retry_query, &b.retry_query)
+            // Output retryQuery used to be inert. Never activate arbitrary
+            // bytes saved in an older override, even with the same report ID.
+            if s.op == Op::Output && b.retry_query.is_some() {
+                if s.request != b.request || s.retry_query != b.retry_query {
+                    return false;
+                }
+            } else if let (Some((a, req)), Some((index, base_req))) =
+                (&mut s.retry_query, &b.retry_query)
                 && a == index
             {
                 restore(req, base_req)
@@ -1757,7 +1782,10 @@ impl Flow {
         clock: impl Fn() -> std::time::Instant,
         mut exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
-        let mut link = settle::Session::new(self, endpoint, clock);
+        let end = self
+            .deadline_ms
+            .map(|ms| clock() + Duration::from_millis(ms.into()));
+        let mut link = settle::Session::new(self, endpoint, &clock);
         let mut slots: Replies = Vec::new();
         let mut framing = None;
         for (i, step) in self.steps.iter().enumerate() {
@@ -1817,12 +1845,21 @@ impl Flow {
                 let retry =
                     |r: &[u8]| !step.retry_on.is_empty() && matches(&[r.to_vec()], &step.retry_on);
                 for a in 0..step.attempts {
-                    if !super::traffic::inventory_live() || crate::hid::traffic::denied() {
+                    if !super::traffic::inventory_live()
+                        || crate::hid::traffic::denied()
+                        || end.is_some_and(|end| clock() >= end)
+                    {
                         return None;
                     }
                     // A renewed request ID must also be the one checked by the echo gate.
                     let revised;
-                    let sent = if step.renew_sequence && a > 0 {
+                    let sent = if step.op == Op::Output
+                        && let Some((index, retry)) = &step.retry_query
+                        && a > 0
+                        && a == *index
+                    {
+                        retry.as_slice()
+                    } else if step.renew_sequence && a > 0 {
                         revised = step.build(&slots)?;
                         revised.as_slice()
                     } else {
@@ -2207,6 +2244,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
 struct Observations {
     name: Option<String>,
     trend: super::special::Trend,
+    retries: super::session::RetryPacing,
 }
 
 static OBSERVED: super::attached::Attached<Observations> = super::attached::Attached::new();
@@ -2538,8 +2576,9 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     } else {
         None
     };
-    let observations = (!flow.identity_names.is_empty() || flow.trend.is_some())
-        .then(|| OBSERVED.get(super::identity::cache_key(info)));
+    let observations =
+        (!flow.identity_names.is_empty() || flow.trend.is_some() || flow.repeatable_output())
+            .then(|| OBSERVED.get(super::identity::cache_key(info)));
     let dev = match crate::hid::access::open(info, api) {
         Ok(d) => d,
         Err(_) => {
@@ -2644,13 +2683,12 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         release: &[],
         delay: 0,
     };
-    let end = flow
-        .deadline_ms
-        .map(|ms| std::time::Instant::now() + Duration::from_millis(ms.into()));
+    let output = retry::Output::new(flow, &dev, observations.as_deref());
     let mut deferred = None;
     let mut asleep = false;
     let mut d = flow
         .execute(|step, q, a, accept| {
+            output.ready()?;
             if step.op != Op::Input || !step.enter.is_empty() || step.send_on.is_some() {
                 super::meter::active();
             }
@@ -2724,22 +2762,8 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 tx.monitor_write(q).ok()?;
                 return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
             }
-            if let Some((negative, delays, short, missing_ok)) = &step.confirm {
-                let send = |ms| super::query(&dev, q, ms, |r| accept(r).then(|| r.to_vec()));
-                let Some(first) = send(step.timeout.into()) else {
-                    return missing_ok.then(Vec::new);
-                };
-                let positive = |r: &Vec<u8>| !matches(std::slice::from_ref(r), negative);
-                if positive(&first) {
-                    return Some(first);
-                }
-                for delay in delays {
-                    super::traffic::wait_for_retry((*delay).into())?;
-                    if let Some(v) = send((*short).into()).filter(positive) {
-                        return Some(v);
-                    }
-                }
-                return None;
+            if step.confirm.is_some() {
+                return output.confirm(step, q, accept);
             }
             if let Some([id, len]) = step.priming {
                 let h = super::sound_pad::Control::open(api, info)?;
@@ -2830,8 +2854,22 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             } else {
                 q
             };
+            let accepted = |r: &[u8]| {
+                accept(r)
+                    && (a > 0
+                        || step.first_reject.is_empty()
+                        || !matches(&[r.to_vec()], &step.first_reject))
+                    && step.vendor_matches(r, info.vendor_id())
+                    || a + 1 == step.attempts
+                        && !step.stale.is_empty()
+                        && matches(&[r.to_vec()], &step.stale)
+            };
+            if step.op == Op::Output && step.fragments.is_none() && step.sleep_frames.is_empty() {
+                return output.exchange(step, q, a, &accepted);
+            }
             if a > 0 && step.retry_delay > 0 {
-                thread::sleep(Duration::from_millis(step.retry_delay.into()));
+                super::traffic::wait_for_retry(step.retry_delay.into())?;
+                output.ready()?;
             }
             if step.op == Op::SetOutput {
                 super::sound_pad::Control::open(api, info)?.output(q)?;
@@ -2842,7 +2880,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             }
             if let Some(s) = &step.fragments {
                 dev.monitor_write(q).ok()?;
-                let data = s.read(&dev, step.timeout, end?)?;
+                let data = output.fragments(s, step.timeout)?;
                 return accept(&data).then_some(data);
             }
             if let Some(b) = &step.burst {
@@ -2865,28 +2903,20 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                     .any(|tests| matches(std::slice::from_ref(&resp), tests));
                 return None;
             }
-            step.transfer(&dev, q, f, a, |r| {
-                accept(r)
-                    && (a > 0
-                        || step.first_reject.is_empty()
-                        || !matches(&[r.to_vec()], &step.first_reject))
-                    && step.vendor_matches(r, info.vendor_id())
-                    || a + 1 == step.attempts
-                        && !step.stale.is_empty()
-                        && matches(&[r.to_vec()], &step.stale)
-            })
+            step.transfer(&dev, q, f, a, accepted)
         })
         .or_else(|| {
-            (asleep || (flow.sleep_on_timeout && !super::traffic::denied())).then(|| Device {
-                no_response: !asleep,
-                key: flow.key.clone(),
-                name: flow.name.clone(),
-                kind: flow.kind.clone(),
-                via: super::WIRELESS.into(),
-                asleep: true,
-                grace_sec: flow.grace.unwrap_or(1800),
-                ..Device::default()
-            })
+            (asleep || (flow.sleep_on_timeout && !output.failed() && !super::traffic::denied()))
+                .then(|| Device {
+                    no_response: !asleep,
+                    key: flow.key.clone(),
+                    name: flow.name.clone(),
+                    kind: flow.kind.clone(),
+                    via: super::WIRELESS.into(),
+                    asleep: true,
+                    grace_sec: flow.grace.unwrap_or(1800),
+                    ..Device::default()
+                })
         })?;
     if let Some(observations) = observations {
         let mut state = observations.lock().ok()?;

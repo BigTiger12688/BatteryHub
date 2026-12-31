@@ -565,6 +565,7 @@ export function RuleDialog({
                 </TextField>
                 <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
                 {params && <PowerEditor value={params.powerPolicy} disabled={busy} channel={queryChannel(rule.engine, params)}
+                  retryControls={rule.engine !== "Windows"}
                   change={powerPolicy => setParams(old => old && ({ ...old, powerPolicy }))} />}
                 {params && <Parameters file={params} change={setParams} />}
               </div>

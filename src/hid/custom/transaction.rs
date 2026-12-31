@@ -644,6 +644,11 @@ impl Profile {
             }
             frames[0] = ack.to_vec();
         }
+        // Only a *new*, validated response can pace another command. A
+        // retained session ACK, passive report or second fragment cannot.
+        let gap =
+            Duration::from_millis(self.power_policy.unwrap_or_default().command_gap_ms.into());
+        let mut previous_reply: Option<Instant> = None;
         for (i, &r) in plan.iter().enumerate() {
             if !frames[i].is_empty() {
                 continue;
@@ -691,6 +696,17 @@ impl Profile {
             }
             guard(deadline)?;
             let end = deadline.min(Instant::now() + Duration::from_millis(query.timeout_ms.into()));
+            if !gap.is_zero()
+                && let Some(last) = previous_reply
+            {
+                let wait = gap
+                    .saturating_sub(last.elapsed())
+                    .min(end.saturating_duration_since(Instant::now()) / 3);
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                    guard(end)?;
+                }
+            }
             if !linked || i == 0 {
                 io.prepare()?;
             }
@@ -737,6 +753,7 @@ impl Profile {
                 }
                 guard(end)?;
                 frames[i] = fragments.finish(stream).ok_or(MISMATCH)?;
+                previous_reply = Some(Instant::now());
                 continue;
             }
             let mut pending = Vec::new();
@@ -768,6 +785,7 @@ impl Profile {
                 guard,
                 Some((&outbound, serial)),
             )?;
+            previous_reply = Some(Instant::now());
         }
         guard(deadline)?;
         Ok(frames)
@@ -1132,6 +1150,23 @@ mod tests {
             ],
             "batteries":[{"name":"Battery","report":1,"offset":3,"mask":65535,"min":0,"max":10000,"encoding":"u16le"}]
         }})
+    }
+
+    #[test]
+    fn personal_gap_does_not_duplicate_a_multi_report_command() {
+        let mut v = dependent_profile();
+        v["powerPolicy"] = json!({"mode":"normal","idleIntervalSec":30,"commandGapMs":12});
+        let p = profile(&v.to_string());
+        let mut io = Mock::default();
+        io.incoming.extend([
+            vec![2, 160, 5, 0],
+            vec![3, 202, 5, 0x1d],
+            vec![3, 201, 5, 0x4c],
+        ]);
+        let start = Instant::now();
+        assert_eq!(run(&p, &mut io).unwrap().percent, 75);
+        assert!(start.elapsed() >= Duration::from_millis(12));
+        assert_eq!(io.sends, [vec![7, 22, 0, 0], vec![9, 64, 5, 69]]);
     }
 
     #[test]

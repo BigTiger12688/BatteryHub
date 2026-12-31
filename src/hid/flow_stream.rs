@@ -1,8 +1,5 @@
 //! Bounded, length-prefixed fragments. No state leaks between receiver slots.
-use super::{HidDevice, read_until};
-use crate::hid::traffic::MonitorIo as _;
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -25,20 +22,6 @@ impl Stream {
             && self.length_mask & self.tag == 0
             && (1..=32).contains(&self.marker.len())
             && self.fields.iter().all(|s| !s.is_empty() && s.len() <= 64)
-    }
-    pub fn read(&self, d: &HidDevice, ms: u16, end: Instant) -> Option<Vec<u8>> {
-        let mut pending = Vec::new();
-        while Instant::now() < end {
-            d.monitor_write(&self.next).ok()?;
-            let wait = end
-                .saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(ms.into()) as u64;
-            if let Some(r) = read_until(d, wait, |r| self.feed(&mut pending, r)) {
-                return Some(r);
-            }
-        }
-        None
     }
     pub fn feed(&self, pending: &mut Vec<u8>, r: &[u8]) -> Option<Vec<u8>> {
         let (&header, chunk) = r.strip_prefix(self.prefix.as_slice())?.split_first()?;

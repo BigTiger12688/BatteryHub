@@ -323,6 +323,20 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
                 && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
         })
         .collect();
+    // Duplicate enumeration entries for the identical collection cannot
+    // represent another physical device. Keep alternate interfaces intact.
+    let mut seen = std::collections::BTreeSet::new();
+    targets.retain(|info| {
+        let path = info.path().to_bytes();
+        path.is_empty()
+            || seen.insert((
+                path,
+                info.interface_number(),
+                info.usage_page(),
+                info.usage(),
+            ))
+    });
+    traffic::order_inventory(&mut targets);
     flow::interval::prefer_status_routes(&mut targets);
     for info in targets {
         if !traffic::inventory_live() {

@@ -59,6 +59,11 @@ struct Stats {
     events: std::collections::VecDeque<Record>,
     sends: u64,
     retries: u64,
+    late_replies: u64,
+    suppressed_retries: u64,
+    retried_reads: u64,
+    recovered_reads: u64,
+    long_reads: u64,
     deferred: u64,
     conflicts: u64,
     slow: u64,
@@ -67,6 +72,10 @@ struct Stats {
     bad: u32,
     until: Option<Instant>,
     last_attempt: Option<Instant>,
+    // Only schedule, never route, on this evidence. Two independent slow
+    // rounds are required and a faster round clears it immediately.
+    slow_source: Option<(Product, (u64, u64))>,
+    slow_run: u8,
     urgent: bool,
     game: Option<GamePerformance>,
     recent: bool,
@@ -98,10 +107,23 @@ impl Stats {
             duration_ms: duration.map(|v| v.as_millis() as u64),
         });
     }
+    fn record_route(&mut self, pair: Product, elapsed: Duration, revision: (u64, u64)) {
+        let source = (pair, revision);
+        if self.slow_source != Some(source) {
+            self.slow_source = Some(source);
+            self.slow_run = 0;
+        }
+        self.slow_run = if elapsed >= Duration::from_secs(1) {
+            self.slow_run.saturating_add(1)
+        } else {
+            0
+        };
+    }
     fn complete(&mut self, elapsed: Duration, outcome: Kind, now: Instant) {
         // Timing is diagnostic only. A slow valid report is still a success.
         // Compare against this logical route's median, not another interface.
         self.record(outcome, Some(elapsed));
+        self.long_reads += u64::from(elapsed >= Duration::from_secs(1));
         let success = matches!(outcome, Kind::Success | Kind::Pending | Kind::Status);
         if matches!(outcome, Kind::Pending) {
             self.pending += 1;
@@ -336,6 +358,16 @@ pub(crate) struct Diagnostic {
     last_duration_ms: Option<u64>,
     sends: u64,
     retries: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    late_replies: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed_retries: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retried_reads: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered_reads: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    long_reads: Option<u64>,
     deferred: u64,
     conflicts: u64,
     slow: u64,
@@ -363,6 +395,11 @@ pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
         last_duration_ms: m.last.map(|v| v.as_millis() as u64),
         sends: m.sends,
         retries: m.retries,
+        late_replies: Some(m.late_replies),
+        suppressed_retries: Some(m.suppressed_retries),
+        retried_reads: Some(m.retried_reads),
+        recovered_reads: Some(m.recovered_reads),
+        long_reads: Some(m.long_reads),
         deferred: m.deferred,
         conflicts: m.conflicts,
         slow: m.slow,
@@ -403,6 +440,8 @@ struct Batch {
     retry_pending: bool,
     decision: Option<Admission>,
     retries: u64,
+    late_replies: u64,
+    suppressed_retries: u64,
     sends: u64,
     done: bool,
     timeouts: u64,
@@ -427,6 +466,8 @@ impl Batch {
             retry_pending: false,
             decision: None,
             retries: 0,
+            late_replies: 0,
+            suppressed_retries: 0,
             sends: 0,
             done: false,
             timeouts: 0,
@@ -601,6 +642,13 @@ impl Batch {
         }
         true
     }
+    fn account_io(&self, m: &mut Stats) {
+        m.sends += self.sends;
+        m.retries += self.retries;
+        m.late_replies += self.late_replies;
+        m.suppressed_retries += self.suppressed_retries;
+        m.timeouts += self.timeouts;
+    }
     fn current_session(&mut self) -> bool {
         if !crate::screen::paused() && self.session == crate::screen::epoch() {
             return true;
@@ -611,8 +659,7 @@ impl Batch {
             if !self.done
                 && let Some(m) = self.key.as_deref().and_then(|key| st.meter(key))
             {
-                m.sends += self.sends;
-                m.retries += self.retries;
+                self.account_io(m);
                 m.deferred += 1;
                 m.record(Kind::Pause, None);
             }
@@ -631,8 +678,7 @@ impl Batch {
         if let Some(m) = self.key.as_deref().and_then(|key| st.meter(key)) {
             m.observed = true;
             m.policy = self.policy;
-            m.sends += self.sends;
-            m.retries += self.retries;
+            self.account_io(m);
             m.deferred += 1;
             m.record(Kind::Defer, None);
         }
@@ -667,12 +713,14 @@ impl Batch {
             m.observed = true;
             m.bluetooth = self.remote;
             m.policy = self.policy;
-            m.sends += self.sends;
-            m.retries += self.retries;
+            self.account_io(m);
             if !self.supplement {
                 m.skipped = false;
             }
-            m.timeouts += self.timeouts;
+            if self.retries > 0 {
+                m.retried_reads += 1;
+                m.recovered_reads += u64::from(report == Report::Gauge);
+            }
             let outcome = match report {
                 Report::Gauge => Kind::Success,
                 Report::Status => Kind::Status,
@@ -680,11 +728,46 @@ impl Batch {
                 Report::Missing if self.timeouts > 0 => Kind::Timeout,
                 Report::Missing => Kind::Failed,
             };
-            m.complete(start.elapsed(), outcome, Instant::now());
+            let elapsed = start.elapsed();
+            if !self.remote && !self.supplement && self.transferred {
+                m.record_route(self.pair, elapsed, revision());
+            }
+            m.complete(elapsed, outcome, Instant::now());
         }
     }
 }
 impl State {
+    fn slow_groups(&self, now: Instant, revision: (u64, u64)) -> BTreeSet<Product> {
+        let mut later = BTreeSet::new();
+        if manual_active(now, self.manual) {
+            return later;
+        }
+        let mut protected = BTreeSet::new();
+        for m in self.stats.values() {
+            let Some((pair, stamp)) = m.slow_source else {
+                continue;
+            };
+            if stamp != revision {
+                continue;
+            }
+            // Keep every interface of one receiver together. A stale group
+            // (e.g. skipped at the previous deadline) regains normal priority.
+            let cadence = m.cadence.unwrap_or(Duration::from_secs(60));
+            if m.urgent
+                || m.game.is_some()
+                || m.last_attempt.is_none_or(|last| {
+                    now.saturating_duration_since(last)
+                        > cadence + (cadence / 2).max(Duration::from_secs(5))
+                })
+            {
+                protected.insert(pair);
+            } else if m.slow_run >= 2 {
+                later.insert(pair);
+            }
+        }
+        later.retain(|id| !protected.contains(id));
+        later
+    }
     fn meter(&mut self, k: &str) -> Option<&mut Stats> {
         if k.len() > 1024
             || k.is_empty()
@@ -802,6 +885,15 @@ pub(super) fn refresh_inventory() -> bool {
 }
 pub(super) fn focus(target: Option<Focus>) {
     FOCUS.replace(target);
+}
+pub(super) fn order_inventory(targets: &mut [&DeviceInfo]) {
+    if targets.len() < 2 || focused() {
+        return;
+    }
+    let later = state().slow_groups(Instant::now(), revision());
+    if !later.is_empty() {
+        targets.sort_by_key(|d| later.contains(&(d.vendor_id(), d.product_id())));
+    }
 }
 pub(super) fn targeted(pair: Product) -> bool {
     FOCUS.with_borrow(|f| f.as_ref().is_none_or(|f| f.pairs.contains(&pair)))
@@ -992,6 +1084,46 @@ pub(crate) fn denied() -> bool {
                     || x.decision.is_some_and(|v| v != Admission::Ready)
             })
         })
+}
+/// The flag protects explicit/urgent reads from speculative adjustments.
+/// Resolve it again before retrying in case a user refresh arrived mid-read.
+pub(super) fn retry_policy() -> (PowerPolicy, bool) {
+    CURRENT.with_borrow(|b| {
+        let Some(batch) = b else {
+            return (PowerPolicy::default(), true);
+        };
+        let st = state();
+        let meter = batch.key.as_ref().and_then(|key| st.stats.get(key));
+        let protected = super::access::probing()
+            || manual_active(Instant::now(), st.manual)
+            || meter.is_some_and(|m| m.urgent || m.game.is_some())
+            || batch.session != crate::screen::epoch();
+        (batch.policy, protected)
+    })
+}
+/// An explicit policy on the resolved profile can tune its commands without
+/// changing the receiver lease, access mode, or any other slot's schedule.
+pub(super) fn child_retry_policy(id: &str) -> (PowerPolicy, bool) {
+    let (parent, protected) = retry_policy();
+    (custom::policy_for_id(id).unwrap_or(parent), protected)
+}
+pub(super) fn late_reply() {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b
+            && x.started.is_some()
+        {
+            x.late_replies += 1;
+        }
+    });
+}
+pub(super) fn suppressed_retry() {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b
+            && x.started.is_some()
+        {
+            x.suppressed_retries += 1;
+        }
+    });
 }
 pub(super) fn timeout() {
     super::access::abnormal();
@@ -1654,12 +1786,73 @@ mod tests {
         forget(Some(key));
     }
     #[test]
+    fn completed_retries_and_long_reads_count_rounds_not_attempts() {
+        let key = "test:traffic:retry-rounds";
+        for report in [Report::Gauge, Report::Status, Report::Missing] {
+            let _guard = known((41, 27), key, Default::default());
+            assert!(io(true));
+            attempt(true, || assert!(io(true)));
+            attempt(true, || assert!(io(true)));
+            finish(None, report);
+        }
+        {
+            let _guard = known((41, 27), key, Default::default());
+            assert!(io(true));
+            timeout();
+            late_reply();
+            finish(None, Report::Gauge);
+        }
+        let s = snapshot(key).unwrap();
+        assert_eq!((s.sends, s.retries, s.failures), (10, 6, 1));
+        assert_eq!(
+            (s.retried_reads, s.recovered_reads, s.late_replies),
+            (Some(3), Some(1), Some(1))
+        );
+        forget(Some(key));
+        let mut m = Stats::default();
+        for ms in [0, 999, 1000, 1234] {
+            m.complete(Duration::from_millis(ms), Kind::Success, Instant::now());
+        }
+        assert_eq!(m.long_reads, 2);
+    }
+    #[test]
+    fn slow_order_is_local_bounded_and_protects_all_slots_of_an_urgent_receiver() {
+        let mut st = State::default();
+        let now = Instant::now();
+        let rev = (2, 9);
+        let id = (2, 3);
+        let sample = |st: &mut State, key: &str, secs| {
+            let m = st.meter(key).unwrap();
+            m.record_route(id, Duration::from_secs(secs), rev);
+            m.last_attempt = Some(now);
+        };
+        sample(&mut st, "a", 1);
+        assert!(st.slow_groups(now, rev).is_empty());
+        sample(&mut st, "a", 2);
+        assert_eq!(st.slow_groups(now, rev), BTreeSet::from([id]));
+        assert!(st.slow_groups(now, (2, 10)).is_empty());
+        assert!(
+            st.slow_groups(now + Duration::from_secs(91), rev)
+                .is_empty()
+        );
+        st.manual = Some(now);
+        assert!(st.slow_groups(now, rev).is_empty());
+        st.manual = None;
+        sample(&mut st, "b", 0);
+        st.meter("b").unwrap().urgent = true;
+        assert!(st.slow_groups(now, rev).is_empty());
+        st.meter("b").unwrap().urgent = false;
+        sample(&mut st, "a", 0);
+        assert!(st.slow_groups(now, rev).is_empty());
+    }
+    #[test]
     fn diagnostic_is_typed_and_contains_no_payload() {
         let d: Diagnostic =
             serde_json::from_value(serde_json::json!({"sends":4,"path":"private","bytes":[1,2,3]}))
                 .unwrap();
         let v = serde_json::to_value(d).unwrap();
         assert_eq!(v["sends"], 4);
+        assert!(v.get("longReads").is_none() && v.get("lateReplies").is_none());
         assert!(v.get("path").is_none() && v.get("bytes").is_none());
     }
     #[test]

@@ -4,6 +4,9 @@ use super::{
     Device, DeviceInfo, HidApi, Reading, WIRELESS, custom::native, engine, lengths, models, product,
 };
 use serde::{Deserialize, Serialize};
+mod exchange;
+use exchange::Stage;
+pub(super) use exchange::retry_window;
 
 type Pair = (u16, u16);
 use std::{collections::BTreeMap, sync::Mutex};
@@ -379,16 +382,19 @@ impl Endpoint {
         file: &str,
         raw: &str,
         mut reject_signature: impl FnMut(),
-        mut ask: impl FnMut(&[u8], u64, &dyn Fn(&[u8]) -> bool, bool) -> Option<Vec<u8>>,
+        mut ask: impl FnMut(&[u8], &[u16], &dyn Fn(&[u8]) -> bool, Stage<'_>) -> Option<Vec<u8>>,
     ) -> Option<Device> {
         // Every directory, battery or fallback request here is independent.
         // The previous request may have consumed the caller's whole budget.
-        let mut ask = |q: &[u8], ms, accept: &dyn Fn(&[u8]) -> bool, paced: bool| {
-            super::traffic::check_deadline()?;
-            ask(q, ms, accept, paced)
-        };
+        let mut ask =
+            |q: &[u8], waits: &[u16], accept: &dyn Fn(&[u8]) -> bool, stage: Stage<'_>| {
+                super::traffic::check_deadline()?;
+                ask(q, waits, accept, stage)
+            };
         let mut wired = self.wired;
         let mut pid = id.1;
+        let mut directory_confirmed = false;
+        let mut timeout = engine::config(file).timeout_ms;
         if let Some(d) = &self.directory {
             let select = |r: &[u8]| d.select(id.0, r);
             let accept = |r: &[u8]| {
@@ -396,8 +402,19 @@ impl Endpoint {
                     && check(r, &d.accept)
                     && (!d.skip_invalid || select(r).is_some())
             };
-            match (0..d.attempts).find_map(|_| ask(&d.request, d.timeout.into(), &accept, false)) {
-                Some(r) => pid = select(&r)?,
+            let waits = [d.timeout; 8];
+            match ask(
+                &d.request,
+                waits.get(..usize::from(d.attempts))?,
+                &accept,
+                Stage::Directory {
+                    adaptive: timeout.is_none(),
+                },
+            ) {
+                Some(r) => {
+                    pid = select(&r)?;
+                    directory_confirmed = true;
+                }
                 None if d.direct_on_timeout => wired = true,
                 None => return None,
             }
@@ -411,7 +428,7 @@ impl Endpoint {
             .key
             .replace("{pid}", &format!("{pid:04X}"))
             .replace("{id}", &engine::key(id));
-        let mut run = |p: &Packet| ask(&p.request, p.timeout.into(), &|r| p.accepts(r), false);
+        let mut run = |p: &Packet| ask(&p.request, &[p.timeout], &|r| p.accepts(r), Stage::Other);
         if let Some(probe) = &self.probe {
             let first = run(probe);
             for b in &self.branches {
@@ -460,7 +477,6 @@ impl Endpoint {
             &plan.template,
             native::report,
         )?;
-        let mut timeout = engine::config(file).timeout_ms;
         if child_route {
             if let Some(binding) = models::lookup(id.0, pid) {
                 name = binding.name.clone()
@@ -488,14 +504,24 @@ impl Endpoint {
                 r.starts_with(&self.prefix) && r.len() > self.prefix.len()
             }
         };
-        let result = plan.waits.iter().find_map(|ms| {
-            ask(
-                &wire.request,
-                timeout.unwrap_or(*ms).into(),
-                &accept,
-                timeout.is_none() && plan.waits.len() == 2,
-            )
-        });
+        let stage = if directory_confirmed {
+            Stage::Measurement {
+                child: &child,
+                child_route,
+                // A prefix or a stock signature can match a non-gauge reply.
+                adaptive: timeout.is_none() && self.prefix.is_empty() && self.signature.is_none(),
+            }
+        } else {
+            Stage::Other
+        };
+        let overrides;
+        let waits = if let Some(ms) = timeout {
+            overrides = [ms; 8];
+            overrides.get(..plan.waits.len())?
+        } else {
+            &plan.waits
+        };
+        let result = ask(&wire.request, waits, &accept, stage);
         let mut device = if result.is_some() || !self.fallback.is_empty() {
             if result.as_deref().is_some_and(stock) {
                 reject_signature();
@@ -511,7 +537,12 @@ impl Endpoint {
             {
                 let mut replies = Vec::new();
                 for p in &self.fallback {
-                    replies.push(ask(&p.request, p.timeout.into(), &|r| p.accepts(r), false)?)
+                    replies.push(ask(
+                        &p.request,
+                        &[p.timeout],
+                        &|r| p.accepts(r),
+                        Stage::Other,
+                    )?)
                 }
                 let b = self.branches.first()?;
                 let r = replies.first()?;
@@ -555,30 +586,8 @@ impl Endpoint {
     }
 }
 
-// Before retransmitting an identical request, spend a small part of the
-// configured retry window listening on the same handle. A late reply must
-// pass the original matcher. This never adds a write or extends the budget.
-pub(super) fn retry_window<T>(
-    ms: u64,
-    mut listen: impl FnMut(u64) -> Option<T>,
-    mut resend: impl FnMut(u64) -> Option<T>,
-) -> Option<T> {
-    if !super::traffic::inventory_live() {
-        return None;
-    }
-    let drain = (ms / 10).min(125);
-    if drain > 0
-        && let Some(value) = listen(drain)
-    {
-        return Some(value);
-    }
-    if !super::traffic::inventory_live() {
-        return None;
-    }
-    resend(ms - drain)
-}
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Device> {
+    let stamp = super::discovery::ReadStamp::capture();
     let id = (info.vendor_id(), info.product_id());
     let file = native::binding(id);
     let sizes = lengths(info)?;
@@ -632,13 +641,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
     if !super::traffic::reserve() {
         return None;
     }
-    // Learn only on multi-stage, retriable, descriptor-selected reads.
-    // Never modify a configured timeout or the number of allowed writes.
-    let handle = (e.directory.is_some() && cfg.timeout_ms.is_none() && !super::access::probing())
+    let handle = (e.directory.is_some() && !super::access::probing())
         .then(|| super::discovery::session(info, api))
         .flatten();
-    let mut unanswered: Option<(Vec<u8>, u64)> = None;
-    let mut directory_done = false;
+    let mut selected = false;
     let result = super::session::transaction(info, api, e.probe.is_none(), |d| {
         e.execute(
             id,
@@ -651,63 +657,18 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
                     rejected.reject(k.clone(), revision, e)
                 }
             },
-            |q, ms, accept, paced| {
-                use super::traffic::MonitorIo as _;
-                let previous = unanswered.take().filter(|(prior, _)| prior == q);
-                let retry = previous.is_some();
-                let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
-                let follow = directory_done && paced;
-                let pacing = handle.as_ref().map(|h| &h.pacing);
-                let credit = if follow && !retry {
-                    pacing
-                        .and_then(|p| p.lock().ok())
-                        .map_or(0, |p| p.credit(revision, q, ms))
-                } else {
-                    0
-                };
-                if follow && !retry && handle.is_some() {
-                    // Discard queued frames from the completed directory command.
-                    // Arm the interrupt read before writing the next request.
-                    if !super::session::ready(d) {
-                        return None;
-                    }
-                }
-                let mut sent = false;
-                let mut send = |wait| {
-                    super::meter::active();
-                    super::traffic::attempt(retry, || d.monitor_write(q)).ok()?;
-                    sent = true;
-                    let value = super::read_until(d, wait, decode);
-                    if value.is_none() {
-                        unanswered = Some((q.to_vec(), credit));
-                    }
-                    value
-                };
-                let started = std::time::Instant::now();
-                let value = if let Some((_, saved)) = previous {
-                    retry_window(
-                        ms + saved,
-                        |t| super::listen_until(d, t, decode, false),
-                        send,
-                    )
-                } else {
-                    send(ms - credit)
-                };
-                if follow
-                    && (retry || value.is_some())
-                    && let Some(mut p) = pacing.and_then(|p| p.lock().ok())
-                {
-                    p.observe(
-                        revision,
-                        q,
-                        retry && sent && value.is_some() && started.elapsed().as_millis() < 350,
-                    );
-                }
-                directory_done = e.directory.is_some() && (directory_done || value.is_some());
-                value
+            |q, waits, accept, stage| {
+                selected |= matches!(stage, Stage::Measurement { .. });
+                exchange::ask(d, handle.as_deref(), stamp, stage, q, waits, accept)
             },
         )
+        .filter(|_| stamp.current())
     });
+    // No child selected this time. A later pairing under the same product
+    // ID must prove its own timing and retry behavior.
+    if !selected && let Some(mut p) = handle.as_ref().and_then(|h| h.measurement.lock().ok()) {
+        *p = Default::default();
+    }
     super::meter::result(info, 0, result.as_ref());
     if result.is_some() && e.usb_only {
         super::safety::detected(id.0, id.1)
@@ -718,6 +679,24 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
 #[cfg(test)]
 mod tests {
     use super::*;
+    impl Endpoint {
+        // Feed the descriptor parser one synthetic reply per declared attempt.
+        fn replay(
+            &self,
+            id: Pair,
+            file: &str,
+            raw: &str,
+            reject: impl FnMut(),
+            mut ask: impl FnMut(&[u8], u64, &dyn Fn(&[u8]) -> bool, Stage<'_>) -> Option<Vec<u8>>,
+        ) -> Option<Device> {
+            self.execute(id, file, raw, reject, |q, waits, accept, stage| {
+                waits.iter().find_map(|ms| {
+                    super::super::traffic::check_deadline()?;
+                    ask(q, (*ms).into(), accept, stage)
+                })
+            })
+        }
+    }
     fn ep(pid: u16, page: u16) -> Endpoint {
         engine::config(&engine::key((0x3434, pid)))
             .endpoints
@@ -731,7 +710,7 @@ mod tests {
         mut ask: impl FnMut(&[u8], u64) -> Option<Vec<u8>>,
     ) -> Option<Device> {
         let id = (0x3434, pid);
-        ep(pid, page).execute(
+        ep(pid, page).replay(
             id,
             &engine::key(id),
             "Keychron Link",
@@ -842,6 +821,40 @@ mod tests {
         assert_eq!(calls, [400]);
     }
     #[test]
+    fn only_a_routed_child_can_override_the_receiver_policy() {
+        for routed in [true, false] {
+            let mut e = ep(0xd030, 0xff60);
+            for plan in &mut e.reads {
+                plan.use_child = routed;
+            }
+            let pending = e
+                .execute(
+                    (0x3434, 0xd030),
+                    "3434:D030",
+                    "",
+                    || {},
+                    |_, waits, _, stage| match stage {
+                        Stage::Directory { .. } => {
+                            assert_eq!(waits, [300, 300]);
+                            Some(vec![178, 1, 52, 52, 160, 8, 1])
+                        }
+                        Stage::Measurement {
+                            child, child_route, ..
+                        } => {
+                            assert_eq!(child, "3434:08A0");
+                            assert_eq!(child_route, routed);
+                            assert_eq!(waits, [1300, 1500]);
+                            None
+                        }
+                        Stage::Other => panic!("missing directory context"),
+                    },
+                )
+                .unwrap();
+            assert!(!pending.live());
+            assert_eq!(pending.library_id.is_some(), routed);
+        }
+    }
+    #[test]
     fn child_and_receiver_precedence_is_scoped_to_compatible_templates() {
         let mut lib = engine::Snapshot::default();
         let parent = "3434:D030";
@@ -901,7 +914,7 @@ mod tests {
             .unwrap()
             .waits = vec![712];
         let mut sent = vec![];
-        e.execute(
+        e.replay(
             (0x3434, 0xd030),
             "3434:D030",
             "",
@@ -962,7 +975,7 @@ mod tests {
         let mut cache = Rejections::default();
         let mut timeouts = 0;
         assert!(
-            e.execute(
+            e.replay(
                 id,
                 &key,
                 "",
@@ -978,7 +991,7 @@ mod tests {
         let mut raw = vec![0; 32];
         raw[..4].copy_from_slice(&[32, 1, 0, 64]);
         let test = |data: &[u8], cache: &mut Rejections| {
-            e.execute(
+            e.replay(
                 id,
                 &key,
                 "",
@@ -1018,7 +1031,7 @@ mod tests {
             assert!(!e.matches(3, (0xff60, 97), (size, 32, 0)));
             let read = |bad_page: bool| {
                 let mut count = 0;
-                let value = e.execute(
+                let value = e.replay(
                     id,
                     &key,
                     "",

@@ -63,4 +63,8 @@ diagnostics.devices[].screen 仅统计该次运行。quietQueries 是可单独�
 
 后台 HID 和蓝牙查询的 interaction 默认 normal。gentle 仅适用于 HID，在持续输入时短暂推迟非必要查询，最多 maxDeferralMs 毫秒（100–3000，默认 1200）。passive 暂停主动查询并保留被动上报和仍有效的通知会话，须提醒仅响应查询的设备可能停止更新。本机设备设置可额外推迟或暂停，无法解除规则暂停。连续失败时，最多额外等待 backoffSec 秒（0–120，默认 15，0 关闭）。手动读取和紧急检查跳过该退避。与 Windows 会话的 retry 分开设置。
 
+HID 的 powerPolicy.retryMode 默认为 adaptive，选 configured 可停用学习。lateReplyMs（0–500，默认 125）限制重发前额外等候匹配回复的毫秒数，0 表示不额外等待。commandGapMs（0–250，默认 0）指定确认接收器目录后或个人规则收到上一步有效回复后的查询间隔，单位为毫秒，0 表示由模式决定。两者都受原有时限约束，不会给单次查询增加重试。
+
+transport 中，lateReplies 是采纳的迟到回复数，suppressedRetries 是策略省去的重试次数。retriedReads 是发生重试并完成的读取轮数，recoveredReads 是其中读到电量的轮数，不能据此断定回复来自哪一次发包。longReads 是耗时至少一秒的轮数。缺少的统计项按未知处理。
+
 使用 deviceLibrary 和 task=local:system 离线检查兼容性。省略 rule 查看引擎能力和暂缓的更新。指定规则编号可获取生效文件和修订号。带上同一编号和 file 对象可预览修改，传 previous=true 可查看上一份可单独恢复的兼容配置。先检查 issues 中的 missing 和 kept。预览不读取硬件、不保存规则，不能把预览通过当成实机已读到电量。
