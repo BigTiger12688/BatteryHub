@@ -1875,6 +1875,36 @@ mod tests {
     }
 
     #[test]
+    fn local_input_keeps_the_dated_taskbar_value_until_a_gauge_replaces_it() {
+        let s = Settings::default();
+        let mut d = mouse(29);
+        d.input_id = Some((10, 20));
+        d.cached_at = Some(100);
+        d.asleep = true;
+        let quiet = Badge::new(&d, &s);
+        d.asleep = false;
+        let waking = Badge::new(&d, &s);
+        assert_eq!(waking.value, "~29%");
+        assert_eq!(waking.signal, icons::Signal::Held);
+        assert!(!waking.current && !d.live());
+        assert_eq!(waking.size(96, 64), quiet.size(96, 64));
+        assert_eq!(reading(&d, &s), "—");
+        d.charging = true;
+        d.charge_with_retained_level = true;
+        let charging = Badge::new(&d, &s);
+        assert_eq!(charging.value, "—");
+        assert_eq!(charging.mark, Some(Mark::Charging));
+        d.charging = false;
+        d.charge_with_retained_level = false;
+        d.batteries.push(batteryhub::Component::default());
+        assert_eq!(Badge::new(&d, &s).value, "—");
+        d.batteries.clear();
+        d.cached_at = None;
+        d.percent = 27;
+        assert_eq!(Badge::new(&d, &s).value, "27%");
+    }
+
+    #[test]
     fn a_sleeping_badge_needs_a_dated_gauge_and_never_reuses_an_alert_or_a_sort_weight() {
         let mut s = Settings::default();
         let mut d = mouse(4);

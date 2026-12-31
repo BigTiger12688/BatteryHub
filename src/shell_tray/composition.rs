@@ -34,12 +34,17 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
     single_line(text.trim_start_matches("⚡ ").trim_start_matches("✓ "))
 }
 
-/// Show a dated observation while the gauge sleeps. A silent receiver
-/// or a missed reply can retain a value, but neither proves actual sleep.
+/// Show a dated observation while the gauge sleeps and while a returning
+/// input device waits for a gauge. Only an actual sleep report earns the moon.
 pub(super) fn taskbar_cache_signal(d: &Device) -> Option<super::icons::Signal> {
     use super::icons::Signal;
+    // Raw Input clears asleep before a new report can arrive. The preserved
+    // sample still predates that input. Never replace a fresh charge status
+    // or a component report with the old aggregate.
+    let awaiting_gauge =
+        d.input_id.is_some() && !d.charging && !d.cached_property && d.batteries.is_empty();
     (d.connected
-        && d.asleep
+        && (d.asleep || awaiting_gauge)
         && !d.holding()
         && !d.receiver_only
         && !d.poll_deferred
@@ -49,10 +54,10 @@ pub(super) fn taskbar_cache_signal(d: &Device) -> Option<super::icons::Signal> {
         && (0..=100).contains(&d.percent)
         && d.cached_at
             .is_some_and(|at| at > 0 && at <= chrono::Utc::now().timestamp()))
-    .then_some(if d.radio_silent || d.no_response {
-        Signal::Held
-    } else {
+    .then_some(if d.sleeping_for_display() {
         Signal::Sleeping
+    } else {
+        Signal::Held
     })
 }
 
