@@ -206,6 +206,16 @@ impl Cycles {
     pub(super) fn break_trace(&mut self) {
         self.trace = None;
     }
+
+    // An active cycle can survive an unchanged reading after a pause. If
+    // the first reading changed, its unseen step cannot train a time band
+    // or validate a checkpoint. Never erase completed cycles here.
+    pub(super) fn resume_discharge(&mut self, pct: i32) {
+        if self.trace.as_ref().is_some_and(|trace| trace.low != pct) {
+            self.break_trace();
+        }
+    }
+
     pub(super) fn expire(&mut self, now: i64) {
         for c in &mut self.recent {
             if c.seconds > 0

@@ -216,13 +216,19 @@ pub fn manual_refresh() {
     state().manual = Some(Instant::now());
 }
 pub(super) const STABLE_LIMIT: Duration = Duration::from_secs(15);
+// A listener keeps consuming input while the inventory clock is running.
+// Its *extra* writes can yield to that clock. Keep a bounded watchdog even
+// when the user has selected a very long interval (reported as u16 ms).
+const STREAM_WATCHDOG: Duration = Duration::from_secs(60);
 /// User, warning, charging and confirmation priorities supersede a stable run.
 pub(super) fn adaptive_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
-    stream_timing(key, policy).map(|(limit, _)| limit)
+    state().limit(key, policy, Instant::now(), STABLE_LIMIT.as_secs())
 }
 impl State {
     fn timing(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<(Duration, Duration)> {
-        let normal = self.limit(key, policy, now, STABLE_LIMIT.as_secs())?;
+        let normal = self
+            .adaptive_interval(key, policy, now)?
+            .min(STREAM_WATCHDOG);
         let game = self
             .stats
             .get(key)
@@ -238,6 +244,13 @@ impl State {
         now: Instant,
         ceiling: u64,
     ) -> Option<Duration> {
+        let interval = self.adaptive_interval(key, policy, now)?;
+        Some(interval.min(Duration::from_secs(
+            ceiling.min(policy.idle_interval_sec.into()),
+        )))
+    }
+
+    fn adaptive_interval(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<Duration> {
         // A fresh attachment or a statistics reset can leave no meter yet.
         if policy.mode != crate::energy::Mode::Adaptive || manual_active(now, self.manual) {
             return None;
@@ -246,9 +259,7 @@ impl State {
         if self.stats.get(key).is_some_and(|m| m.urgent) {
             return None;
         }
-        Some(Duration::from_secs(
-            limit.min(policy.idle_interval_sec.into()).min(ceiling),
-        ))
+        Some(Duration::from_secs(limit))
     }
 }
 pub(super) fn offline_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
@@ -1344,13 +1355,22 @@ mod tests {
         assert_eq!(cap(&state, policy), Some(30));
         assert_eq!(
             state.timing("receiver", policy, now).unwrap().0,
-            STABLE_LIMIT
+            STREAM_WATCHDOG
         );
+        assert_eq!(state.limit("receiver", policy, now, 15), Some(STABLE_LIMIT));
         state.adaptive = Some(9);
         assert_eq!(cap(&state, policy), Some(9));
+        assert_eq!(
+            state.timing("receiver", policy, now).unwrap().0.as_secs(),
+            9
+        );
         state.adaptive = Some(120);
         policy.idle_interval_sec = 20;
         assert_eq!(cap(&state, policy), Some(20));
+        assert_eq!(
+            state.timing("receiver", policy, now).unwrap().0,
+            STREAM_WATCHDOG
+        );
         state.manual = Some(now);
         assert_eq!(cap(&state, policy), None);
         assert!(
@@ -1395,10 +1415,11 @@ mod tests {
             state.stream_gap(seconds(5), st.timing("stream", policy, now))
         };
         st.meter("stream").unwrap().game = Some(Quiet);
-        for expected in [5, 5, 30, 30, 30] {
+        for expected in [5, 30, 60, 60, 60] {
             stable.observe(80, false);
             assert_eq!(period(&st, &stable, policy), seconds(expected));
         }
+        st.adaptive = Some(15);
         for (mode, expected) in [(Some(Balanced), 15), (None, 15), (Some(Quiet), 30)] {
             st.meter("stream").unwrap().game = mode;
             assert_eq!(period(&st, &stable, policy), seconds(expected));
@@ -1410,6 +1431,8 @@ mod tests {
         assert_eq!(period(&st, &stable, policy), seconds(5));
         st.manual = None;
         policy.mode = crate::energy::Mode::Normal;
+        assert_eq!(period(&st, &stable, policy), seconds(5));
+        policy.mode = crate::energy::Mode::Fixed;
         assert_eq!(period(&st, &stable, policy), seconds(5));
         policy.mode = crate::energy::Mode::Adaptive;
         assert_eq!(

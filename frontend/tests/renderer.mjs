@@ -275,8 +275,9 @@ function installMock() {
         if (window.chartError) throw new Error("Unavailable")
         return {end:window.sampleTime ?? 1798704400,points:[[0,85],[640,80],[1430,73],[1750,71],[2600,65],[3340,63],[4520,54],[5920,50],[6150,46],[7000,49],
           [7500,58],[8050,70],[8470,82],[9210,94],[9600,93],[10000,args.key==="k1"?86:90]]
-          .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===7}))}
+          .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===5||i===7,bridge:i===5}))}
       }
+      if (cmd==="history" && window.historySummary) return window.historySummary
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="phrases") return args.labels.map(([,en])=>en)
       if (cmd==="action") {
@@ -1700,7 +1701,7 @@ async function checkChartTools(page,studio,art) {
   assert.match(await label(),/^Test 2/)
   await page.evaluate(()=>window.resumeChart())
   assert.match(await label(),/^Test 2/)
-  assert.equal(await chart.getAttribute("data-chart-runs"),"2")
+  assert.equal(await chart.getAttribute("data-chart-runs"),"3")
   assert.equal(await page.evaluate(()=>window.chartRequests.length),2)
   await press("参考线")
   await press("采样点")
@@ -1709,6 +1710,7 @@ async function checkChartTools(page,studio,art) {
   for (const [name,mode] of [["阶梯","step"],["柱状","bars"],["折线","line"],["面积","area"]]) {
     await press(name)
     assert.equal(await chart.getAttribute("data-chart-kind"), mode)
+    assert.equal(await chart.locator('path[stroke-dasharray="2 2"]').count(),mode==="bars"?0:1)
     assert.equal(await chart.locator('g[stroke="#40dd56"]').count(),1)
     assert.equal(await chart.locator("line").count(),3)
   }
@@ -4397,12 +4399,34 @@ async function measure(folder, alert, check, previewScale=0) {
         }
         await page.setViewportSize({width:1120,height:758})
       }
+      await page.evaluate(()=>{
+        const now=Math.floor(Date.now()/1000)
+        const points=[23,22,21,21-1/60,2,1].map((hours,i)=>({
+          time:now-Math.round(hours*3600),percent:82-i,gap:i===2||i===4,bridge:i===2,charging:false,
+        }))
+        window.historySummary={points,count:6,min:77,max:82,change:-5,capacity:[],sessions:[],
+          forecast:{part:"",reason:"samples"}}
+      })
       for (const [target, selector] of [
         ["library",".bh-panel"], ["profiles",".bh-stack"], ["help",".bh-help"],
         ["author",".bh-author"], ["history",".history-page"], ["overview",".tile-inner"],
       ]) {
         await page.evaluate(id=>window.fire("route",id),target)
         await page.locator('.shell[data-page="'+target+'"] '+selector).first().waitFor()
+        if (target==="history") {
+          const chart=page.locator(".history-chart")
+          await chart.waitFor()
+          assert.equal(await chart.locator('path[stroke-dasharray="2 2"]').count(),1)
+          assert.equal(await chart.locator("path[fill-opacity]").count(),2)
+          await chart.press("Home")
+          await chart.press("ArrowRight")
+          assert.match(await chart.getAttribute("aria-valuetext"),/81%/)
+          await chart.press("ArrowRight")
+          assert.match(await chart.getAttribute("aria-valuetext"),/80%/)
+          await chart.hover()
+          await page.waitForFunction(()=>document.querySelector(".history-chart").getAttribute("aria-valuetext")==="最新记录")
+          await page.evaluate(()=>{ delete window.historySummary })
+        }
       }
       await page.locator('[data-device-key="k0"]').click({button:"right"})
       await page.getByRole("menuitem",{name:"电量分析"}).click()

@@ -6,7 +6,7 @@ use batteryhub::{
     history::ChartPoint,
     monitor::{ChartStyle, IconLayer},
 };
-use tiny_skia::{FillRule, PathBuilder, Transform};
+use tiny_skia::{FillRule, LineCap, PathBuilder, StrokeDash, Transform};
 
 // Mirror the SVG plot geometry used in the editor. A full scale is the
 // default. Zooming in never implies a finer reading than whole percentages.
@@ -85,8 +85,10 @@ impl Canvas {
                 )
             };
             let mut area_path = PathBuilder::new();
+            let mut guides = PathBuilder::new();
             let mut paths: [InkPaths; 2] = Default::default();
             let mut start = 0.;
+            let mut fill = false;
             let mut last = (0., 0.);
             let color = |p: &ChartPoint| usize::from(!style.charging.is_empty() && p.charging);
             for (i, p) in data.iter().enumerate() {
@@ -103,11 +105,25 @@ impl Canvas {
                     }
                 } else {
                     if begin {
+                        if i > 0 && p.bridge && x > last.0 {
+                            guides.move_to(last.0, last.1);
+                            guides.line_to(x, y);
+                        }
                         start = x;
                         for path in &mut paths {
                             path.active = false;
                         }
-                        if style.mode == "area" && !end {
+                        // Each run is scanned once. A narrow sliver of area
+                        // fill is easily misread as a drop to the baseline.
+                        fill = style.mode == "area"
+                            && data[i + 1..]
+                                .iter()
+                                .take_while(|q| !q.gap)
+                                .last()
+                                .is_some_and(|q| {
+                                    at(q).0 - start >= (4. * scale).max(2. * thickness).max(h / 10.)
+                                });
+                        if fill {
                             area_path.move_to(x, base);
                             area_path.line_to(x, y);
                         }
@@ -123,7 +139,7 @@ impl Canvas {
                         }
                         path.line.line_to(x, y);
                         path.active = true;
-                        if style.mode == "area" {
+                        if fill {
                             area_path.line_to(x, y);
                             if end {
                                 area_path.line_to(x, base);
@@ -133,7 +149,14 @@ impl Canvas {
                         }
                     }
                     if begin && end && !style.dots {
-                        paths[group].dots.push_circle(x, y, radius);
+                        let spacing = 2. * (radius + scale);
+                        let crowded = (i > 0 && x - last.0 <= spacing)
+                            || data.get(i + 1).is_some_and(|q| at(q).0 - x <= spacing);
+                        paths[group].dots.push_circle(
+                            x,
+                            y,
+                            if crowded { thickness / 2. } else { radius },
+                        );
                     }
                 }
                 if style.dots {
@@ -143,6 +166,13 @@ impl Canvas {
             }
             if let Some(path) = area_path.finish() {
                 map.fill_path(&path, &paint(ink, 48), FillRule::Winding, tx, None);
+            }
+            if let Some(path) = guides.finish() {
+                let mut pen = stroke((1.5 * scale).min(thickness * 0.8).max(0.6));
+                let dash = (2. * scale).max(1.5);
+                pen.dash = StrokeDash::new(vec![dash, dash], 0.);
+                pen.line_cap = LineCap::Butt;
+                map.stroke_path(&path, &paint(ink, 140), &pen, tx, None);
             }
             for (i, paths) in paths.into_iter().enumerate() {
                 let color = if i == 0 || style.charging.is_empty() {

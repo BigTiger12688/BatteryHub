@@ -62,6 +62,10 @@ pub(super) struct Trend {
     checks: [Test; 4],
     tick: Test,
     sleeping: bool,
+    // A transient loss of the gauge cannot establish overnight sleep.
+    // Keep this with the model so a restart cannot upgrade the evidence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    uncertain_pause: bool,
     changed: bool,
     #[serde(default)]
     unplugged: Option<i32>,
@@ -178,6 +182,7 @@ impl Trend {
             self.level.take().is_some() || (self.last.is_some() && (!sleep || !self.sleeping));
         self.sleeping = sleep;
         if !sleep {
+            self.uncertain_pause = false;
             self.last = None;
             self.anchor = None;
             for check in self.checks.iter_mut().chain([&mut self.tick]) {
@@ -185,6 +190,17 @@ impl Trend {
             }
         }
         changed
+    }
+    pub(super) fn suspend_gauge(&mut self) -> bool {
+        let changed = self.pause(true);
+        let first = self.last.is_some() && !self.uncertain_pause;
+        self.uncertain_pause |= first;
+        changed || first
+    }
+    pub(super) fn paused_gauge(&self) -> Option<(i64, i32, bool)> {
+        self.last
+            .filter(|_| self.sleeping)
+            .map(|(at, pct)| (at, pct, self.uncertain_pause))
     }
     pub(super) fn ordinal(&mut self, name: &str, now: i64) -> bool {
         if name.len() > 128 || name.is_empty() {
@@ -307,6 +323,7 @@ impl Trend {
         let previous = self.last;
         let sleep = self.sleeping;
         self.sleeping = false;
+        self.uncertain_pause = false;
         self.last = Some((now, pct));
         let Some((time, old)) = previous else {
             self.low = pct;

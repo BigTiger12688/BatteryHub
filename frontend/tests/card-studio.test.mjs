@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { cssFamily, fontChoices, fontName, fontStyle, needsFontInfo } from "../src/StudioFonts.ts"
 import {
-  baseChart, changeShape, chartTicks, chartBounds, chartMetrics, chartModes, chartRuns,
+  baseChart, changeShape, chartTicks, chartBounds, chartCanFill, chartCrowded, chartGuides, chartMetrics, chartModes, chartRuns,
   chartWindows, openSpot, parseChart, shapeNames, parseGeometry, turnPoint,
 } from "../src/StudioLayers.ts"
 import {
@@ -278,6 +278,28 @@ test("history plot respects explicit gaps and actual observed limits", () => {
   assert.deepEqual(chartBounds(data,false),[0,100])
   assert.deepEqual(chartBounds([],true),[0,100])
   assert.deepEqual(chartBounds([{percent:100}],true),[95,100])
+})
+
+test("short gaps are guides only, never new measurements or area fill", () => {
+  const points = [
+    {at:0,percent:37,gap:true,bridge:true},
+    {at:1,percent:37,gap:false,bridge:true},
+    {at:3,percent:36,gap:true,bridge:true},
+    {at:4,percent:36,gap:true,bridge:true},
+    {at:4,percent:36,gap:true,bridge:true},
+    {at:100,percent:33,gap:true},
+  ].map(p => Object.freeze({...p,charging:false}))
+  const groups = chartRuns(points)
+  assert.deepEqual(groups.map(run => run.length),[2,1,1,1,1])
+  assert.equal(chartGuides(points, p=>p.at, p=>p.percent),"M1 37L3 36M3 36L4 36")
+  assert.deepEqual(groups.flat(), points)
+  assert.equal(chartCrowded(groups,1,p=>p.at,4),true)
+  assert.equal(chartCrowded(groups,4,p=>p.at,4),false)
+  assert.equal(chartCanFill(0,2,40),false)
+  assert.equal(chartCanFill(3,1,40),false)
+  assert.equal(chartCanFill(4,2,40),true)
+  assert.equal(chartCanFill(4,3,40),false)
+  assert.equal(chartCanFill(5,2,60),false)
 })
 
 test("overview and tray have independent templates and reversible built-in defaults", () => {

@@ -93,6 +93,9 @@ struct Traffic {
     other_reader: bool,
     finished: Option<Instant>,
     delivered: Option<Reading>,
+    // The listener may or may not see the scan's HID reply. The timestamp
+    // survives echo filtering and can only suppress a redundant write.
+    gauge_at: Option<Instant>,
     // A stream report already given to the monitor can cover a nearby
     // scheduled poll, but must never be issued as a second observation.
     published: Option<(Instant, Reading)>,
@@ -176,6 +179,7 @@ impl Scan {
             let mut traffic = channel.traffic.lock().ok()?;
             traffic.scanning = true;
             traffic.delivered = None;
+            traffic.gauge_at = None;
             traffic.published = None;
             traffic.peer_seen = false;
             // A failed or interrupted transaction breaks the sequence.
@@ -252,6 +256,8 @@ impl Scan {
         // identify() runs only after a validated foreground response.
         // Discard mail predating that scan, or addressed to a former peer.
         let rebound = previously_other || traffic.key.as_deref().is_some_and(|old| old != key);
+        traffic.gauge_at =
+            (traffic.delivered.is_some() && !device.replayed && !rebound).then(Instant::now);
         if let Ok(mut sample) = self.channel.sample.lock() {
             sample.take_if(|(received, _)| rebound || *received < self.started);
         }
@@ -370,6 +376,7 @@ impl Channel {
     fn invalidate_link(&self) {
         if let Ok(mut traffic) = self.traffic.lock() {
             traffic.delivered = None;
+            traffic.gauge_at = None;
             traffic.published = None;
             if let Ok(mut pending) = self.sample.lock() {
                 pending.take();
@@ -544,6 +551,21 @@ impl Stream {
             Request::Battery => Some(&self.plan.wire.request),
         }
     }
+    fn reschedule(&mut self, timing: Option<(Duration, Duration)>) {
+        let base = Duration::from_millis(self.plan.stream.period_ms.into());
+        self.period = self.stable.stream_gap(base, timing);
+    }
+    fn scan_covers(&self, traffic: &Traffic, now: Instant) -> bool {
+        // The regular timer starts *after* the entire inventory completes.
+        // Allow one bounded handoff window for that skew. A missed scan
+        // still leaves the watchdog armed, without a new battery sample.
+        self.waiting.is_none()
+            && self.period > Duration::from_millis(self.plan.stream.period_ms.into())
+            && traffic.gauge_at.is_some_and(|at| {
+                now.saturating_duration_since(at)
+                    < self.period + self.plan.fresh().min(Duration::from_secs(2))
+            })
+    }
     fn ready(&self, now: Instant) -> bool {
         self.battery.is_some_and(|last| {
             now.duration_since(last) >= self.period
@@ -702,10 +724,12 @@ fn watch(
                     && let Ok(mut traffic) = worker.traffic.lock()
                     && let Some(key) = traffic.key.as_ref()
                 {
-                    let base = Duration::from_millis(state.plan.stream.period_ms.into());
-                    let timing = super::traffic::stream_timing(key, state.plan.policy);
-                    state.period = state.stable.stream_gap(base, timing);
+                    state.reschedule(super::traffic::stream_timing(key, state.plan.policy));
                     traffic.period = Some(state.period.as_millis() as u16);
+                    if !passive && state.ready(now) && state.scan_covers(&traffic, now) {
+                        deferred_since = None;
+                        continue;
+                    }
                 }
                 if passive {
                     if state.skip(now)
@@ -1332,6 +1356,69 @@ mod tests {
         assert!(s.due(next + PERIOD).is_none());
     }
     #[test]
+    fn quiet_stable_stream_yields_to_inventory_but_never_delays_incoming_changes() {
+        let mut s = sample_stream();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let timing = Some((Duration::from_secs(60), Duration::ZERO));
+        let level = frame(4, &[75, 0, 15, 155]);
+        let up = frame(3, &[1]);
+        let mut extra = Vec::new();
+        // Replay ten minutes. Both the scheduled scan and the listener receive
+        // simulated replies. Use whole-second timer ticks and 1 ms USB latency.
+        for t in 0..=600 {
+            let now = at(t);
+            if t % 60 == 0 {
+                s.decode(&up, now);
+                s.decode(&level, now).unwrap();
+            }
+            s.reschedule(timing);
+            if let Some(request) = s.due(now) {
+                assert_eq!(request, Request::Link);
+                extra.push(t);
+                let reply = now + Duration::from_millis(1);
+                s.decode(&up, reply);
+                assert_eq!(s.due(reply), Some(Request::Battery));
+                s.decode(&level, reply + Duration::from_millis(1)).unwrap();
+            }
+        }
+        assert_eq!(extra, [5, 36]);
+        assert_eq!(s.period, Duration::from_secs(60));
+        // Incoming charge changes still reach the monitor immediately. Repeat
+        // charging frames must not cause adaptive throttling.
+        for t in 601..605 {
+            s.decode(&up, at(t));
+            let d = s.decode(&frame(4, &[75, 1, 15, 156]), at(t)).unwrap();
+            assert!(d.charging);
+            s.reschedule(timing);
+            assert_eq!(s.period, PERIOD);
+        }
+        assert_eq!(s.due(at(609)), Some(Request::Link));
+        s.decode(&frame(3, &[0]), at(609));
+        assert_eq!(s.due(at(709)), None);
+        // A fresh connection cannot inherit the preceding stability streak.
+        s.decode(&up, at(710));
+        s.decode(&level, at(710)).unwrap();
+        s.reschedule(timing);
+        assert_eq!(s.period, PERIOD);
+    }
+    #[test]
+    fn stream_watchdog_only_falls_back_once_when_inventory_stops() {
+        let mut s = sample_stream();
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        for t in [0, 5, 35] {
+            s.decode(&frame(3, &[1]), at(t));
+            s.decode(&frame(4, &[60, 0, 15, 155]), at(t)).unwrap();
+        }
+        s.reschedule(Some((Duration::from_secs(60), Duration::ZERO)));
+        assert_eq!(s.due(at(94)), None);
+        assert_eq!(s.due(at(95)), Some(Request::Link));
+        for t in [100, 155, 250, 3600] {
+            assert_eq!(s.due(at(t)), None);
+        }
+    }
+    #[test]
     fn skipped_supplements_require_fresh_evidence_and_count_once() {
         let mut stream = sample_stream();
         let t = Instant::now();
@@ -1363,6 +1450,67 @@ mod tests {
             sample: Mutex::default(),
             traffic: Mutex::default(),
         }
+    }
+
+    #[test]
+    fn only_a_live_scan_from_the_same_reader_can_cover_a_stable_stream_deadline() {
+        let ch = Arc::new(test_channel());
+        let mut s = sample_stream();
+        let d = Device {
+            key: "stream".into(),
+            percent: 75,
+            ..Default::default()
+        };
+        let scan = |same, d: &Device| {
+            Scan::start(ch.clone(), same).unwrap().identify(d, "rule");
+        };
+        let covers = |s: &Stream, t| s.scan_covers(&ch.traffic.lock().unwrap(), t);
+        let period = Duration::from_secs(60);
+        let now = Instant::now();
+        s.period = period;
+        s.battery = Some(now);
+        s.link = Some((now, true));
+        scan(true, &d);
+        let verified = ch.traffic.lock().unwrap().gauge_at.unwrap();
+        // Even if no copy of the reply arrives on the other HID handle,
+        // a fresh inventory reading prevents a duplicate extra exchange.
+        assert!(covers(&s, verified + PERIOD));
+        let boundary = verified + period;
+        assert!(s.ready(boundary));
+        assert!(covers(&s, boundary + Duration::from_millis(200)));
+        assert!(!covers(&s, boundary + Duration::from_secs(2)));
+        assert_eq!(s.battery, Some(now));
+        s.waiting = Some(boundary);
+        assert!(!covers(&s, boundary));
+        s.waiting = None;
+        s.reschedule(None);
+        assert!(!covers(&s, verified + PERIOD));
+        s.period = period;
+        ch.invalidate_link();
+        assert!(!covers(&s, boundary));
+        for bad in [
+            Device {
+                cached_at: Some(42),
+                ..d.clone()
+            },
+            Device {
+                replayed: true,
+                ..d.clone()
+            },
+            Device {
+                radio_silent: true,
+                ..d.clone()
+            },
+            Device {
+                key: "other".into(),
+                ..d.clone()
+            },
+        ] {
+            scan(true, &bad);
+            assert!(!covers(&s, boundary));
+        }
+        scan(false, &d);
+        assert!(!covers(&s, boundary));
     }
 
     #[test]

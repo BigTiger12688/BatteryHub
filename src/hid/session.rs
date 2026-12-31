@@ -86,7 +86,7 @@ pub(super) fn ready(device: &HidDevice) -> bool {
 }
 
 /// Count consecutive independent samples. Never generate a value or infer a
-/// link from missing data. Two repeats per step leave the initial cadence intact.
+/// link from missing data.
 #[derive(Default)]
 pub(super) struct Stability<T> {
     last: Option<T>,
@@ -107,8 +107,10 @@ impl<T: PartialEq> Stability<T> {
             .min(limit)
             .max(base)
     }
-    // The background listener remains live at all times. Apply the game
-    // minimum only to extra requests after two independent repeats.
+    // The listener runs alongside inventory. Keep a quick confirmation on
+    // a new/changed gauge. After one match wait half an inventory interval,
+    // then let inventory lead after a second independent match.
+    // Only the write deadline changes. Incoming frames never wait on it.
     pub(super) fn stream_gap(
         &self,
         base: Duration,
@@ -117,11 +119,10 @@ impl<T: PartialEq> Stability<T> {
         let Some((limit, floor)) = timing else {
             return base;
         };
-        let normal = self.gap(base, Some(limit));
-        if self.repeats >= 2 {
-            normal.max(floor)
-        } else {
-            normal
+        match self.repeats {
+            0 => base,
+            1 => base.max(limit / 2),
+            _ => base.max(limit).max(floor),
         }
     }
 }

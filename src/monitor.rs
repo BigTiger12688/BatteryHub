@@ -1441,6 +1441,7 @@ pub struct Monitor {
     pub settings: Settings,
     pub devices: Vec<Device>,
     pub history: History,
+    history_epoch: Option<u64>,
     pub updated: i64,
     pub demo: bool,
     pub error: Option<String>,
@@ -1716,6 +1717,26 @@ impl Monitor {
         self.receive_with_activity(feed, input, now, crate::activity::active)
     }
 
+    // All accessory workers use the same screen gate. Cut their histories once,
+    // before the first reading on resume, including for a short lock/suspend.
+    // The host battery continues to receive independent system power events.
+    fn history_session(&mut self, epoch: u64) {
+        if self
+            .history_epoch
+            .replace(epoch)
+            .is_some_and(|old| old != epoch)
+            && self.settings.record
+        {
+            for d in &self.devices {
+                if d.connected && Feed::of(&d.key) != Feed::SystemPower {
+                    self.dirty |= self
+                        .history
+                        .pause_device_for(&d.key, crate::history::GapReason::SystemPause);
+                }
+            }
+        }
+    }
+
     fn receive_with_activity(
         &mut self,
         feed: Feed,
@@ -1725,6 +1746,9 @@ impl Monitor {
     ) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
+        }
+        if feed != Feed::SystemPower && !crate::screen::paused() {
+            self.history_session(crate::screen::epoch());
         }
         if feed == Feed::Standard {
             self.observe_pairings(&mut input);
@@ -2854,6 +2878,40 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_resume_breaks_accessory_history_once_without_breaking_host_power() {
+        let mut monitor = Monitor::default();
+        monitor.settings.record = true;
+        let t = 1_800_000_000;
+        for key in ["first", "custom:second", crate::windows_devices::host::KEY] {
+            let d = Device {
+                key: key.into(),
+                percent: 61,
+                connected: true,
+                ..Default::default()
+            };
+            monitor.history.record(&d, t);
+            monitor.devices.push(d);
+        }
+        monitor.history_session(0);
+        assert!(!monitor.dirty);
+        monitor.history_session(64);
+        assert!(monitor.dirty);
+        monitor.dirty = false;
+        monitor.history_session(64);
+        assert!(!monitor.dirty);
+        for d in &monitor.devices {
+            monitor.history.record(d, t + 120);
+            let points = monitor.history.chart(&d.key, t + 120, 1);
+            if d.key == crate::windows_devices::host::KEY {
+                assert_eq!(points.len(), 1);
+            } else {
+                assert_eq!(points.len(), 2);
+                assert!(points[1].gap && !points[1].bridge);
+            }
+        }
+    }
 
     #[test]
     fn resetting_device_icons_is_atomic_and_scoped_to_one_channel() {

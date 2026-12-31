@@ -810,6 +810,7 @@ mod tests {
                 percent,
                 charging,
                 gap,
+                bridge: false,
             })
             .collect();
         c.charts.insert(24, points);
@@ -839,6 +840,50 @@ mod tests {
         }
         first(&mut c).chart.as_mut().unwrap().hours = 6;
         assert_eq!(c.render(64, 64), empty);
+    }
+
+    #[test]
+    fn history_guides_are_dashed_and_never_fill_missing_or_narrow_spans() {
+        use batteryhub::{history::ChartPoint, monitor::ChartStyle};
+        let mut c = sample("history");
+        first(&mut c).chart = Some(ChartStyle {
+            hours: 24,
+            mode: "area".into(),
+            auto: false,
+            grid: false,
+            dots: false,
+            charging: String::new(),
+            width: 2,
+        });
+        let point = |at, gap, bridge| ChartPoint {
+            at,
+            percent: 50,
+            charging: false,
+            gap,
+            bridge,
+        };
+        c.charts.insert(
+            24,
+            vec![
+                point(0, false, false),
+                point(6000, true, true),
+                point(6200, false, false),
+                point(10000, true, false),
+            ],
+        );
+        for mode in ["line", "area", "step", "bars"] {
+            first(&mut c).chart.as_mut().unwrap().mode = mode.into();
+            let pixels = c.render(64, 64);
+            let ink = (6..34).filter(|&x| at(&pixels, x, 32)[3] > 0).count();
+            if mode == "bars" {
+                assert_eq!(ink, 0);
+            } else {
+                assert!((1..28).contains(&ink));
+                assert!((0..64).all(|x| at(&pixels, x, 44)[3] == 0));
+            }
+            assert!((46..56).all(|x| at(&pixels, x, 32)[3] == 0));
+            assert!(at(&pixels, 38, 32)[3] > 0);
+        }
     }
 
     #[test]

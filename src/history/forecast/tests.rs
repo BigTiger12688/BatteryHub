@@ -567,6 +567,167 @@ fn no_replayed_cached_or_coarse_evidence() {
     assert_eq!(h.forecast(&d, NOW + 120).reason, "scale");
     assert!(h.forecast(&d, NOW + 120).guidance.is_none());
 }
+
+#[test]
+fn transient_gauges_keep_real_steps_but_do_not_invent_online_seconds() {
+    for reason in [
+        GapReason::Cached,
+        GapReason::Timeout,
+        GapReason::RadioSilent,
+    ] {
+        let mut h = History::default();
+        let d = feed(&mut h, &[80, 78, 76, 74, 72, 70, 68], 1800, NOW);
+        let missing = Device {
+            cached_at: Some(NOW),
+            no_response: reason == GapReason::Timeout,
+            radio_silent: reason == GapReason::RadioSilent,
+            ..d.clone()
+        };
+        let study = crate::battery::Study::default();
+        assert!(h.observe(&missing, NOW + 20, &study));
+        assert!(!h.observe(&missing, NOW + 40, &study));
+        assert_eq!(h.last_sample(&d.key).unwrap().time, NOW);
+        assert!(h.forecast(&missing, NOW + 40).hours.is_none());
+        let (chart, model) = h.snapshots();
+        let mut restored: History =
+            serde_json::from_value(serde_json::to_value(chart).unwrap()).unwrap();
+        restored
+            .restore_models(serde_json::from_value(serde_json::to_value(model).unwrap()).unwrap());
+        assert!(restored.observe(&d, NOW + 120, &study));
+        let raw = restored.last_sample(&d.key).unwrap();
+        assert!(raw.gap && !raw.bridge);
+        assert_eq!(raw.gap_reason, Some(reason));
+        let f = restored.forecast(&d, NOW + 120);
+        let t = f.trend.unwrap();
+        let l = f.learning.unwrap();
+        assert_eq!((t.drops, t.points, t.span), (6, 12, 12));
+        assert_eq!((l.current_steps, l.current_drop), (6, 12));
+        assert_eq!((t.online_hours, l.online_hours), (3., 3.));
+        assert!(f.hours.is_none() && l.next.is_none() && t.projection.is_none());
+    }
+}
+
+#[test]
+fn gauge_retries_cannot_refresh_the_silence_budget_or_train_unobserved_changes() {
+    for (elapsed, level) in [
+        (120, 67),
+        (120, 69),
+        (MAX_GAUGE_SILENCE + 1, 68),
+        (8 * HOUR, 68),
+    ] {
+        let mut h = History::default();
+        let d = feed(&mut h, &[80, 78, 76, 74, 72, 70, 68], 1800, NOW);
+        let missing = Device {
+            cached_at: Some(NOW),
+            ..d
+        };
+        let study = crate::battery::Study::default();
+        h.observe(&missing, NOW + 10, &study);
+        h.observe(&missing, NOW + elapsed - 1, &study);
+        let next = reading(level);
+        h.observe(&next, NOW + elapsed, &study);
+        let f = h.forecast(&next, NOW + elapsed);
+        let t = f.trend.unwrap();
+        let l = f.learning.unwrap();
+        assert_eq!((t.drops, t.points, t.span), (6, 12, 0));
+        assert_eq!((l.current_steps, l.current_drop), (0, 0));
+        assert_eq!((t.online_hours, t.elapsed_hours), (3., 3.));
+        assert!(f.hours.is_none() && l.next.is_none() && t.projection.is_none());
+    }
+}
+
+#[test]
+fn charge_evidence_during_cache_stops_both_models_even_without_a_level() {
+    let mut h = History::default();
+    let d = feed(&mut h, &[80, 78, 76, 74, 72, 70, 68], 1800, NOW);
+    let study = crate::battery::Study::default();
+    let missing = Device {
+        cached_at: Some(NOW),
+        ..d.clone()
+    };
+    h.observe(&missing, NOW + 10, &study);
+    let cable = Device {
+        charging: true,
+        percent: -1,
+        ..d.clone()
+    };
+    assert!(cable.fresh_charge_only());
+    assert!(h.observe(&cable, NOW + 25, &study));
+    h.observe(&missing, NOW + 30, &study);
+    h.observe(&d, NOW + 75, &study);
+    let raw = h.last_sample(&d.key).unwrap();
+    assert_eq!(raw.gap_reason, Some(GapReason::Charge));
+    let f = h.forecast(&d, NOW + 75);
+    assert_eq!(f.trend.unwrap().span, 0);
+    assert_eq!(f.learning.unwrap().current_drop, 0);
+    assert!(f.hours.is_none() && f.to_full.is_none());
+}
+
+#[test]
+fn interrupted_component_does_not_break_its_active_sibling() {
+    let mut h = History::default();
+    let study = crate::battery::Study::default();
+    let mut d = reading(70);
+    d.batteries = ["left", "right"]
+        .map(|name| Component {
+            name: name.into(),
+            percent: 70,
+            ..Default::default()
+        })
+        .to_vec();
+    h.observe(&d, NOW, &study);
+    d.batteries.pop();
+    h.observe(&d, NOW + 60, &study);
+    d.batteries.push(Component {
+        name: "right".into(),
+        percent: 70,
+        ..Default::default()
+    });
+    h.observe(&d, NOW + 120, &study);
+    let left = h.last_sample(&part_id(&d.key, "left")).unwrap();
+    let right = h.last_sample(&part_id(&d.key, "right")).unwrap();
+    assert!(!left.gap && left.time == NOW);
+    assert!(right.gap && right.time == NOW + 120);
+    assert_eq!(right.gap_reason, Some(GapReason::MissingPart));
+}
+
+#[test]
+fn pause_keeps_completed_cycles_but_cannot_teach_an_unobserved_drop() {
+    for restored in [80, 79] {
+        let mut h = History::default();
+        let start = discharge(&mut h, NOW, 0, 20, false);
+        let study = crate::battery::Study::default();
+        let charging = |pct| Device {
+            charging: true,
+            ..reading(pct)
+        };
+        h.observe(&charging(15), start - 1800, &study);
+        h.observe(
+            &Device {
+                full: true,
+                ..reading(100)
+            },
+            start,
+            &study,
+        );
+        for i in 1..=20 {
+            let now = start + i * HOUR;
+            h.observe(&reading(100 - 5 * i as i32), now, &study);
+            if i == 4 {
+                h.pause_device_for("sample", GapReason::SystemPause);
+                h.observe(&reading(restored), now + 120, &study);
+                let p = h.last_sample("sample").unwrap();
+                assert!(p.gap && p.gap_reason == Some(GapReason::SystemPause));
+            }
+        }
+        let end = start + 20 * HOUR + 60;
+        h.observe(&charging(0), end, &study);
+        let f = h.forecast(&reading(0), end);
+        assert_eq!(f.cycles, if restored == 80 { 2 } else { 1 });
+        assert_eq!(f.full_hours.is_some(), restored == 80);
+    }
+}
+
 #[test]
 fn confidence_requires_repeated_evidence_and_range_uses_real_rates() {
     let mut h = History::default();
@@ -654,6 +815,54 @@ fn sleep_gaps_do_not_count_as_usage() {
     assert_eq!(f.rate, Some(3.));
     assert_eq!(f.confidence, 1);
     assert_eq!(f.hours, Some(74. / 3.));
+}
+
+#[test]
+fn equal_chart_endpoints_do_not_pool_unexplained_gaps_or_singletons() {
+    // Three 40-minute intervals. Only measured periods can count towards
+    // pooled usage, even if a renderer adds a guide over an old break.
+    let points = |reason| {
+        (0..6)
+            .map(|i| Point {
+                time: NOW + i * 2400,
+                percent: 80 - (i as i32 + 1) / 2,
+                gap: i > 0 && i % 2 == 0,
+                gap_reason: if i > 0 && i % 2 == 0 { reason } else { None },
+                bridge: true,
+                ..Point::default()
+            })
+            .collect::<Vec<_>>()
+    };
+    let p = points(Some(GapReason::Sleeping));
+    assert!(awake_periods(&p, &p[4..]).is_some());
+    for reason in [
+        None,
+        Some(GapReason::Charge),
+        Some(GapReason::Source),
+        Some(GapReason::Cached),
+    ] {
+        let p = points(reason);
+        assert!(awake_periods(&p, &p[4..]).is_none());
+    }
+    // A middle period with only an isolated point. Two real periods,
+    // even with enough elapsed time and drops, do not qualify as three.
+    let p = [
+        (0, 80),
+        (1800, 79),
+        (3600, 78),
+        (4200, 78),
+        (4800, 78),
+        (6600, 77),
+        (8400, 76),
+    ]
+    .map(|(dt, percent)| Point {
+        time: NOW + dt,
+        percent,
+        gap: matches!(dt, 4200 | 4800),
+        gap_reason: matches!(dt, 4200 | 4800).then_some(GapReason::Sleeping),
+        ..Point::default()
+    });
+    assert!(awake_periods(&p, &p[4..]).is_none());
 }
 
 #[test]

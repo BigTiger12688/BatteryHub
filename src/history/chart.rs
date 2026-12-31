@@ -1,6 +1,6 @@
 //! Small battery charts for device cards, popups and native icons. Keep
 //! time, extrema and breaks while bounding both IPC and raster work.
-use super::{HOUR, History, MAX_GAP, Point, RETENTION, Series, valid_time};
+use super::{GapReason, HOUR, History, MAX_GAP, Point, RETENTION, Series, valid_time};
 use serde::Serialize;
 
 pub const CHART_WINDOWS: [u16; 8] = [1, 6, 12, 24, 72, 168, 336, 720];
@@ -13,10 +13,70 @@ pub struct ChartPoint {
     pub at: u16,
     pub percent: u8,
     pub gap: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bridge: bool,
     pub charging: bool,
 }
 
 impl Series {
+    /// Rendering hint only. Look at a small local neighborhood, including
+    /// samples outside the viewport, so zooming does not reclassify a gap.
+    /// Use the typical stored interval, not the configured polling interval:
+    /// stable devices write far fewer chart samples than radio reports.
+    fn short_gap(&self, index: usize, a: Point, b: Point) -> bool {
+        let elapsed = b.time - a.time;
+        if !(1..=12 * 60).contains(&elapsed)
+            || b.gap_reason.is_some_and(|r| !r.soft())
+            || a.charging
+            || b.charging
+            || !(0..=1).contains(&(a.percent - b.percent))
+            || (a.time < self.model_start && self.model_start <= b.time)
+        {
+            return false;
+        }
+        let charge = self.sessions.partition_point(|s| s.end < a.time);
+        if self.sessions.get(charge).is_some_and(|s| s.start <= b.time) {
+            return false;
+        }
+        // Legacy charts only have a bool. Require independent nearby evidence
+        // of comparable sampling and never infer the reason for an old break.
+        let mut spans = [0i64; 8];
+        let mut n = 0;
+        for i in index.saturating_sub(4).max(1)..=(index + 4).min(self.samples.len() - 1) {
+            if i == index {
+                continue;
+            }
+            let (p, q) = (&self.samples[i - 1], &self.samples[i]);
+            let dt = q.time - p.time;
+            if (1..=1800).contains(&dt)
+                && !p.charging
+                && !q.charging
+                && q.gap_reason.is_none_or(GapReason::soft)
+                && (0..=1).contains(&(p.percent - q.percent))
+            {
+                spans[n] = dt;
+                n += 1;
+            }
+        }
+        if b.gap_reason.is_none() && n < 2 {
+            return false;
+        }
+        let typical = if n == 0 {
+            60
+        } else {
+            spans[..n].sort_unstable();
+            spans[(n - 1) / 2]
+        };
+        // A brief missed reading may span multiple normal reports. Old,
+        // unexplained interruptions get a tighter bound than known silence.
+        let limit = if b.gap_reason.is_none() {
+            8 * 60
+        } else {
+            12 * 60
+        };
+        elapsed <= (typical * 3).clamp(90, limit)
+    }
+
     /// Samples are appended in time order. History sanitization also removes
     /// duplicates and out-of-order records read from older files.
     pub(super) fn chart_points(&self, since: i64, now: i64) -> impl Iterator<Item = Point> + '_ {
@@ -24,16 +84,18 @@ impl Series {
         let start = self.samples.partition_point(|p| p.time < since);
         self.samples
             .range(start..)
-            .take_while(move |p| p.time <= now)
-            .filter(|p| valid_time(p.time) && (0..=100).contains(&p.percent))
-            .copied()
-            .scan(None::<Point>, |last, mut p| {
+            .enumerate()
+            .take_while(move |(_, p)| p.time <= now)
+            .filter(|(_, p)| valid_time(p.time) && (0..=100).contains(&p.percent))
+            .scan(None::<Point>, move |last, (i, sample)| {
+                let mut p = *sample;
                 p.gap = last.is_some_and(|previous| {
                     p.gap
                         || !(1..=MAX_GAP).contains(&(p.time - previous.time))
                         || (p.percent - previous.percent).abs() > 25
                         || (!previous.charging && !p.charging && p.percent - previous.percent >= 5)
                 });
+                p.bridge = p.gap && last.is_some_and(|prev| self.short_gap(start + i, prev, p));
                 *last = Some(p);
                 Some(p)
             })
@@ -61,15 +123,17 @@ impl History {
                 at: ((elapsed * 10_000 + span / 2) / span) as u16,
                 percent: p.percent as u8,
                 gap: p.gap,
+                bridge: p.bridge,
                 charging: p.charging,
             });
         }
         if points.len() <= CHART_LIMIT {
             return points;
         }
-        let mut selected = Vec::with_capacity(CHART_LIMIT);
-        // Carry every omitted break forward to the next retained sample.
-        // A single spike must not be lost in a dense month of flat readings.
+        // First preserve extrema. Use spare slots for *both* ends of a hard
+        // gap, so a two-minute interruption need not erase a whole bucket.
+        let mut keep = vec![false; points.len()];
+        let mut offset = 0;
         let bucket = |p: &ChartPoint| (usize::from(p.at) * BUCKETS / 10_001).min(BUCKETS - 1);
         for group in points.chunk_by(|a, b| bucket(a) == bucket(b)) {
             let mut lo = 0;
@@ -82,16 +146,42 @@ impl History {
                     hi = i;
                 }
             }
-            let mut start = 0;
-            for i in [0, lo.min(hi), lo.max(hi), group.len() - 1] {
-                if i < start {
-                    continue;
-                }
-                let mut p = group[i];
-                p.gap = group[start..=i].iter().any(|p| p.gap);
-                selected.push(p);
-                start = i + 1;
+            for i in [0, lo, hi, group.len() - 1] {
+                keep[offset + i] = true;
             }
+            offset += group.len();
+        }
+        let mut spare = CHART_LIMIT - keep.iter().filter(|&&v| v).count();
+        for i in (1..points.len()).rev() {
+            if spare == 0 {
+                break;
+            }
+            if (points[i].gap && !points[i].bridge) || points[i - 1].charging != points[i].charging
+            {
+                let needed = usize::from(!keep[i - 1]) + usize::from(!keep[i]);
+                if needed <= spare {
+                    keep[i - 1] = true;
+                    keep[i] = true;
+                    spare -= needed;
+                }
+            }
+        }
+        let mut selected = Vec::with_capacity(CHART_LIMIT - spare);
+        let mut start = 0;
+        for (i, _) in keep.iter().enumerate().filter(|(_, keep)| **keep) {
+            let mut p = points[i];
+            let omitted = &points[start..=i];
+            p.gap = omitted.iter().any(|q| q.gap);
+            // A single hard boundary vetoes a guide across the entire
+            // collapsed range, even if the last break was a short one.
+            p.bridge = p.gap
+                && omitted.iter().all(|q| !q.charging && (!q.gap || q.bridge))
+                && selected.last().is_some_and(|prev: &ChartPoint| {
+                    !prev.charging
+                        && (0..=1).contains(&(i32::from(prev.percent) - i32::from(p.percent)))
+                });
+            selected.push(p);
+            start = i + 1;
         }
         selected
     }
@@ -100,6 +190,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::{DAY, Session};
     const NOW: i64 = 1_800_000_000;
 
     fn history(data: &[(i64, i32, bool)]) -> History {
@@ -111,8 +202,124 @@ mod tests {
                 percent,
                 gap,
                 charging: false,
+                ..Point::default()
             }));
         history
+    }
+
+    #[test]
+    fn old_files_keep_real_points_and_unknown_breaks_are_only_guides_with_evidence() {
+        let raw = serde_json::json!({"series":{"mouse":{"samples":[
+            {"time":NOW-7200,"percent":60,"gap":false,"charging":false},
+            {"time":NOW-240,"percent":59,"gap":true,"charging":false,"bridge":true},
+            {"time":NOW-180,"percent":59,"gap":true,"charging":false},
+            {"time":NOW-120,"percent":59,"gap":true,"charging":false},
+            {"time":NOW-60,"percent":58,"gap":true,"charging":false},
+            {"time":NOW,"percent":59,"gap":true,"charging":false}
+        ]}}});
+        let h: History = serde_json::from_value(raw).unwrap();
+        let before = serde_json::to_value(&h).unwrap();
+        let points = h.chart("mouse", NOW, 24);
+        assert_eq!(
+            points.iter().map(|p| p.bridge).collect::<Vec<_>>(),
+            [false, false, true, true, true, false]
+        );
+        let full: Vec<_> = h.series["mouse"].chart_points(NOW - DAY, NOW).collect();
+        assert!(
+            full.iter()
+                .zip(&points)
+                .all(|(p, q)| p.gap == q.gap && p.bridge == q.bridge)
+        );
+        assert_eq!(before, serde_json::to_value(&h).unwrap());
+        assert!(!before.to_string().contains("bridge"));
+        assert!(h.series["mouse"].samples.iter().skip(1).all(|p| p.gap));
+        let sparse = history(&[(120, 71, false), (0, 71, true)]);
+        assert!(!sparse.chart("mouse", NOW, 1)[1].bridge);
+    }
+
+    #[test]
+    fn charge_sessions_identity_changes_and_explicit_breaks_veto_short_guides() {
+        let mut h = history(&[(120, 55, false), (60, 55, true), (0, 55, true)]);
+        let s = h.series.get_mut("mouse").unwrap();
+        for reason in [
+            GapReason::Offline,
+            GapReason::Replacement,
+            GapReason::Source,
+            GapReason::MissingPart,
+            GapReason::Paused,
+            GapReason::Charge,
+            GapReason::SystemPause,
+            GapReason::LongGap,
+            GapReason::Correction,
+            GapReason::Unknown,
+        ] {
+            s.samples[1].gap_reason = Some(reason);
+            assert!(!s.chart_points(NOW - HOUR, NOW).nth(1).unwrap().bridge);
+        }
+        s.samples[1].gap_reason = Some(GapReason::RadioSilent);
+        assert!(s.chart_points(NOW - HOUR, NOW).nth(1).unwrap().bridge);
+        s.model_start = NOW - 100;
+        assert!(!s.chart_points(NOW - HOUR, NOW).nth(1).unwrap().bridge);
+        s.model_start = 0;
+        s.sessions.push_back(Session {
+            start: NOW - 95,
+            end: NOW - 80,
+            from: 55,
+            to: 55,
+            active: false,
+            completed: false,
+        });
+        assert!(!s.chart_points(NOW - HOUR, NOW).nth(1).unwrap().bridge);
+        s.sessions.clear();
+        s.samples[0].charging = true;
+        assert!(!s.chart_points(NOW - HOUR, NOW).nth(1).unwrap().bridge);
+    }
+
+    #[test]
+    fn density_and_hard_boundary_survive_thumbnail_reduction() {
+        let mut h = history(
+            &(0..240)
+                .rev()
+                .map(|i| (60 * i, 66, true))
+                .collect::<Vec<_>>(),
+        );
+        let s = h.series.get_mut("mouse").unwrap();
+        for p in &mut s.samples {
+            p.gap_reason = Some(GapReason::Cached);
+        }
+        s.samples[10].gap_reason = Some(GapReason::Offline);
+        let result = h.chart("mouse", NOW, 24);
+        assert!(result.len() <= CHART_LIMIT);
+        assert!(result.iter().skip(1).all(|p| p.gap));
+        assert_eq!(result.iter().filter(|p| p.gap && !p.bridge).count(), 1);
+        let boundary = result
+            .windows(2)
+            .find(|pair| pair[1].gap && !pair[1].bridge)
+            .unwrap();
+        assert!((6..=7).contains(&(boundary[1].at - boundary[0].at)));
+        assert!(result.iter().filter(|p| p.bridge).count() > 10);
+    }
+
+    #[test]
+    fn break_reason_survives_snapshot_and_cannot_be_downgraded() {
+        let mut h = history(&[(120, 80, false)]);
+        let s = h.series.get_mut("mouse").unwrap();
+        assert!(s.pause_for(GapReason::Timeout));
+        assert!(s.pause_for(GapReason::Offline));
+        assert!(!s.pause_for(GapReason::Cached));
+        let mut restored: History =
+            serde_json::from_value(serde_json::to_value(h.snapshots().0).unwrap()).unwrap();
+        let d = crate::Device {
+            key: "mouse".into(),
+            connected: true,
+            percent: 80,
+            ..Default::default()
+        };
+        assert!(restored.record(&d, NOW));
+        let p = restored.series["mouse"].samples.back().unwrap();
+        assert_eq!(p.gap_reason, Some(GapReason::Offline));
+        assert!(p.gap && !p.bridge);
+        assert!(restored.series["mouse"].pending_gap.is_none());
     }
 
     #[test]

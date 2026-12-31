@@ -170,6 +170,7 @@ export const extra: Record<string, string> = {
   按左右方向键查看电量记录: "Use the left and right arrow keys to explore the battery readings.",
   最新记录: "Latest reading",
   无采样: "No samples",
+  短时缺测: "Brief gaps in readings",
   主设备充电时段: "Primary device charging periods",
   电量范围: "Battery range",
   净变化: "Change",

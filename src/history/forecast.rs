@@ -88,6 +88,36 @@ fn unique_reading(d: &Device, c: &Component) -> bool {
             == 1
 }
 
+// An unavailable gauge is weaker evidence than a device-reported sleep.
+// Never grant it the day-long sleep allowance. Measure this budget from
+// the last REAL reading, not from the latest retry or cached observation.
+const MAX_GAUGE_SILENCE: i64 = 3 * 60;
+
+fn interruption(d: &Device, part: &str) -> GapReason {
+    if d.fresh_charge_only() || d.discharge_unconfirmed() || (!d.live() && d.charging) {
+        GapReason::Charge
+    } else if d.radio_silent {
+        GapReason::RadioSilent
+    } else if d.no_response || d.inventory_incomplete || d.poll_deferred {
+        GapReason::Timeout
+    } else if !d.connected {
+        GapReason::Offline
+    } else if d.asleep {
+        GapReason::Sleeping
+    } else if d.live() && !part.is_empty() {
+        let mut entries = d.batteries.iter().filter(|c| c.name == part);
+        if entries.next().is_some_and(|c| c.status == "sleeping") && entries.next().is_none() {
+            GapReason::Sleeping
+        } else {
+            GapReason::MissingPart
+        }
+    } else if d.cached_at.is_some() || d.cached_property {
+        GapReason::Cached
+    } else {
+        GapReason::Timeout
+    }
+}
+
 impl History {
     pub(super) fn record_parts(
         &mut self,
@@ -146,9 +176,13 @@ impl History {
     // Removing a profile ends observation, not the battery's discharge cycle.
     // Flush a real unsaved endpoint without manufacturing a radio disconnect.
     pub(crate) fn pause_device(&mut self, key: &str) -> bool {
+        self.pause_device_for(key, GapReason::Paused)
+    }
+
+    pub(crate) fn pause_device_for(&mut self, key: &str, reason: GapReason) -> bool {
         let mut changed = false;
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
-            series.pause();
+            series.pause_for(reason);
             if let Some(t) = &mut series.trend {
                 t.pause(false);
             }
@@ -214,8 +248,10 @@ impl History {
                         session.completed = true;
                         changed = true;
                     }
-                    if on != active && (active || !s.interrupted) {
-                        s.pause();
+                    if on != active
+                        && (active || !s.interrupted || s.pending_gap.is_some_and(GapReason::soft))
+                    {
+                        s.pause_for(GapReason::Charge);
                         s.break_measurement();
                         changed = true;
                     }
@@ -243,6 +279,10 @@ impl History {
             }
             if !d.asleep
                 && !d.holding()
+                && !d.radio_silent
+                && !d.no_response
+                && !d.inventory_incomplete
+                && !d.poll_deferred
                 && (!d.connected
                     || (!part.is_empty()
                         && d.batteries
@@ -251,23 +291,28 @@ impl History {
             {
                 changed |= s.cycles.disconnect(s.last_observed, now);
             }
-            if !d.live() || !valid || now.saturating_sub(s.last_reading()) > HOUR {
-                if !d.live() || !valid {
-                    let sleeping = d.asleep
-                        || d.holding()
-                        || (!part.is_empty()
-                            && d.live()
-                            && d.batteries
-                                .iter()
-                                .any(|c| c.name == part && c.status == "sleeping"));
-                    if let Some(t) = &mut s.trend {
-                        changed |= t.pause(sleeping);
-                    }
-                    if let Some(h) = &mut s.habits {
-                        changed |= h.interrupt(sleeping);
-                    }
+            if !d.live() || !valid {
+                let reason = interruption(d, part);
+                if let Some(t) = &mut s.trend {
+                    changed |= if reason.soft() && reason != GapReason::Sleeping {
+                        t.suspend_gauge()
+                    } else {
+                        t.pause(reason == GapReason::Sleeping)
+                    };
                 }
-                changed |= s.pause();
+                if let Some(h) = &mut s.habits {
+                    changed |= h.interrupt(reason.soft());
+                }
+                if reason == GapReason::Charge {
+                    s.cycles.break_trace();
+                }
+                changed |= s.pause_for(reason);
+            } else if !s.interrupted && now.saturating_sub(s.last_reading()) > HOUR {
+                // No explicit transition explains this hole. Equal endpoints
+                // alone do not establish elapsed sleep. An existing pause has
+                // its own evidence (including a confirmed offline endpoint).
+                s.stop_discharge();
+                changed |= s.pause_for(GapReason::LongGap);
             }
         }
         if !d.live() || d.status_only() {
@@ -295,7 +340,7 @@ impl History {
                 s.habits = None;
                 s.cycles = Default::default();
                 s.model_start = now;
-                s.pause();
+                s.pause_for(GapReason::Source);
                 changed = true;
             }
             let t = s.trend.get_or_insert_default();
@@ -657,7 +702,8 @@ fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
     let mut drop = 0;
     let mut changes = 0;
     let mut largest = 0;
-    let mut count = 1;
+    let mut count = 0;
+    let mut measured = false;
     for pair in points.windows(2).rev() {
         let (a, b) = (pair[0], pair[1]);
         let delta = a.percent - b.percent;
@@ -670,11 +716,22 @@ fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
             break;
         }
         if b.gap {
-            if delta != 0 {
+            // A guide line or an equal percentage in a legacy file cannot
+            // establish that these were parts of the same discharge cycle.
+            if delta != 0
+                || !b.gap_reason.is_some_and(|reason| {
+                    reason == GapReason::Sleeping
+                        || (reason.soft() && b.time - a.time <= MAX_GAUGE_SILENCE)
+                })
+            {
                 break;
             }
-            count += 1;
+            measured = false;
             continue;
+        }
+        if !measured {
+            count += 1;
+            measured = true;
         }
         seconds += b.time - a.time;
         drop += delta;
@@ -707,7 +764,7 @@ fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
 
 impl Series {
     fn reset_cell(&mut self, now: i64) {
-        self.pause();
+        self.pause_for(GapReason::Replacement);
         self.model_start = now;
         self.awaiting_sample = true;
         self.unresolved_curve = false;
@@ -740,6 +797,13 @@ impl Series {
     }
 
     pub(super) fn break_measurement(&mut self) {
+        self.mark_gap(GapReason::Source);
+        self.stop_discharge();
+        self.charge_points.clear();
+        self.interrupted = true;
+    }
+
+    fn stop_discharge(&mut self) {
         if let Some(t) = &mut self.trend {
             t.pause(false);
         }
@@ -747,11 +811,36 @@ impl Series {
             h.interrupt(false);
         }
         self.cycles.break_trace();
-        self.charge_points.clear();
-        self.interrupted = true;
+    }
+
+    // Allow a brief, unchanged reading to resume the prior discharge model,
+    // not to act as a new drop. Both models exclude this pause from online
+    // time. Chart samples remain separated even when an anchor is retained.
+    pub(super) fn resolve_silence(&mut self, d: &Device, now: i64) {
+        if self.interrupted && self.last_observed.is_none() && !d.charging {
+            // A charging report after a real disconnect may still confirm
+            // its endpoint. A return to ordinary use is a different event.
+            self.cycles.resume_discharge(d.percent);
+        }
+        let Some((at, pct, uncertain)) = self.trend.as_ref().and_then(trend::Trend::paused_gauge)
+        else {
+            return;
+        };
+        let limit = if uncertain { MAX_GAUGE_SILENCE } else { DAY };
+        if d.charging || d.full || d.inferred_full || d.discharge_unconfirmed() {
+            self.mark_gap(GapReason::Charge);
+            self.stop_discharge();
+        } else if pct != d.percent || !(0..=limit).contains(&now.saturating_sub(at)) {
+            self.stop_discharge();
+        }
     }
 
     pub(super) fn pause(&mut self) -> bool {
+        self.pause_for(GapReason::Paused)
+    }
+
+    pub(super) fn pause_for(&mut self, reason: GapReason) -> bool {
+        let marked = self.mark_gap(reason);
         if let (Some(last), Some(p)) = (self.samples.back(), self.last_observed.take())
             && !p.charging
             && !last.charging
@@ -765,7 +854,7 @@ impl Series {
             .sessions
             .back_mut()
             .is_some_and(|s| std::mem::take(&mut s.active));
-        !std::mem::replace(&mut self.interrupted, true) || ended
+        !std::mem::replace(&mut self.interrupted, true) || ended || marked
     }
     fn estimate(&self, f: &mut Forecast, now: i64, pct: i32, charging: bool) {
         let mut points: Vec<_> = self

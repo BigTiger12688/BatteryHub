@@ -130,7 +130,8 @@ export const chartWindows = [1, 6, 12, 24, 72, 168, 336, 720] as const
 export const chartModes = ["line", "step", "area", "bars"] as const
 export const chartMetrics = ["range", "high", "low", "change", "period"] as const
 export type ChartMetric = typeof chartMetrics[number]
-export type ChartPoint = { at: number; percent: number; gap: boolean; charging: boolean }
+export type ChartSample = { percent: number; gap: boolean; bridge?: boolean; charging: boolean }
+export type ChartPoint = ChartSample & { at: number }
 export type ChartMode = typeof chartModes[number]
 export type ChartStyle = {
   hours: number
@@ -183,13 +184,39 @@ export function chartBounds(points: ChartPoint[], auto: boolean): Point {
   return [Math.max(0, Math.min(...levels) - 5), Math.min(100, Math.max(...levels) + 5)]
 }
 
-export function chartRuns(points: ChartPoint[]) {
-  const groups: ChartPoint[][] = []
+export function chartRuns<T extends ChartSample>(points: T[]) {
+  const groups: T[][] = []
   for (const point of points) {
     if (point.gap || !groups.length) groups.push([])
     groups[groups.length - 1].push(point)
   }
   return groups
+}
+
+// A guide is never part of a measured run. In particular it cannot close an
+// area, extend a charge session, or add a point to cursor/summary data.
+export function chartGuides<T extends ChartSample>(points: T[], x: (p: T) => number, y: (p: T) => number) {
+  let path = ""
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i], previous = points[i - 1]
+    if (!p.gap || !p.bridge || x(p) <= x(previous)) continue
+    path += `M${x(previous)} ${y(previous)}L${x(p)} ${y(p)}`
+  }
+  return path
+}
+
+// Filling an extremely short run looks like a vertical drop to zero.
+export function chartCanFill(span: number, stroke: number, height: number) {
+  return span >= Math.max(4, 2 * stroke, height / 10)
+}
+
+// A lone reading gets an explicit marker. Keep dense clusters at the stroke
+// width so neighboring readings do not merge into a row of oversized dots.
+export function chartCrowded<T>(runs: T[][], index: number, x: (p: T) => number, diameter: number) {
+  const here = x(runs[index][0])
+  const left = runs[index - 1]?.at(-1), right = runs[index + 1]?.[0]
+  return (left !== undefined && here - x(left) <= diameter + 2)
+    || (right !== undefined && x(right) - here <= diameter + 2)
 }
 
 export function changeShape(type: Shape, value = baseShape): Geometry {

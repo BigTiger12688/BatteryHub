@@ -5,6 +5,8 @@ import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { PixelContext } from "./PixelMark"
+import { motion } from "motion/react"
+import { usePlotEntry } from "./useMotion"
 import { AlertDialog, Button, Card, ListBox, Select, Spinner } from "@heroui/react"
 import {
   Activity,
@@ -21,10 +23,11 @@ import {
   Zap,
 } from "lucide-react"
 import { runtimeMetrics } from "./RuntimeEstimate"
+import { chartCanFill, chartCrowded, chartGuides, chartRuns, type ChartSample } from "./StudioLayers"
 import { type Device, type Forecast, action, call } from "./model"
 
 // History timestamps are Unix seconds. The summary retains Rust's field names.
-type Point = { time: number; percent: number; charging: boolean; gap: boolean }
+type Point = ChartSample & { time: number }
 type Session = {
   start: number
   end: number
@@ -125,14 +128,17 @@ function Choose({
   )
 }
 
-// Never bridge a period when the receiver stopped reporting or the level jumped.
-function segments(points: Point[]) {
-  const chunks: Point[][] = []
-  for (const point of points) {
-    if (point.gap || !chunks.length) chunks.push([])
-    chunks[chunks.length - 1].push(point)
+// A comparison line can have a reading where the primary device is silent.
+// A dashed guide alone must never count as measured coverage for the cursor.
+function measured(points: Point[], target: number) {
+  if (!points.length || target < points[0].time || target > points[points.length - 1].time) return false
+  let lo = 0, hi = points.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid].time < target) lo = mid + 1
+    else hi = mid
   }
-  return chunks
+  return points[lo].time === target || !points[lo].gap
 }
 
 function nearest(times: number[], target: number) {
@@ -147,6 +153,7 @@ function nearest(times: number[], target: number) {
 }
 
 function Chart({ data, device, compare }: { data: Data; device: Device; compare?: Device }) {
+  const entry = usePlotEntry()
   const pixel = useContext(PixelContext)
   const holder = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(660)
@@ -187,25 +194,34 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
   const readings = samples.map((s, i) => ({ ...lines[i], point: s.get(time) }))
   // Paths are static during pointer movement. In a long history this avoids
   // rebuilding thousands of individual line segments for each pointer event.
-  const paths = useMemo(
-    () =>
-      lines.map((s, i) => (
+  const { paths, hasGuides } = useMemo(() => {
+    let hasGuides = false
+    const paths = lines.map((s, i) => {
+      const pointX = (p: Point) => x(p.time)
+      const guides = chartGuides(s.points, pointX, p => y(p.percent))
+      const thickness = i ? 1.75 : 2.4
+      if (guides) hasGuides = true
+      return (
         <g key={i}>
-          {segments(s.points).map((chunk) => {
+          {guides && <path d={guides} stroke={s.color} strokeWidth={1.5} strokeOpacity={.55}
+            strokeDasharray="2 2" fill="none" pointerEvents="none" />}
+          {chartRuns(s.points).map((chunk, index, runs) => {
             const first = chunk[0],
               last = chunk[chunk.length - 1]
-            if (chunk.length === 1)
+            if (chunk.length === 1) {
+              const r = chartCrowded(runs, index, pointX, 6) ? thickness / 2 : 3
               return (
-                pixel ? <rect key={first.time} x={x(first.time)-3} y={y(first.percent)-3} width={6} height={6} fill={s.color} /> :
-                  <circle key={first.time} cx={x(first.time)} cy={y(first.percent)} r={3} fill={s.color} />
+                pixel ? <rect key={first.time} x={x(first.time)-r} y={y(first.percent)-r} width={2*r} height={2*r} fill={s.color} /> :
+                  <circle key={first.time} cx={x(first.time)} cy={y(first.percent)} r={r} fill={s.color} />
               )
+            }
             const path = chunk.map((p, n) => {
               const xx = x(p.time).toFixed(2), yy = y(p.percent).toFixed(2)
               return !n ? "M" + xx + " " + yy : pixel ? "H" + xx + "V" + yy : "L" + xx + " " + yy
             }).join("")
             return (
               <g key={first.time}>
-                {!i && (
+                {!i && chartCanFill(x(last.time) - x(first.time), thickness, bottom - top) && (
                   <path
                     d={path + "V" + bottom + "H" + x(first.time) + "Z"}
                     fill="var(--accent)"
@@ -215,7 +231,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                 <path
                   d={path}
                   stroke={s.color}
-                  strokeWidth={i ? 1.75 : 2.4}
+                  strokeWidth={thickness}
                   strokeOpacity={i ? 0.72 : 1}
                   strokeLinejoin={pixel ? "miter" : "round"}
                   strokeLinecap={pixel ? "square" : "round"}
@@ -251,9 +267,10 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
             )
           })}
         </g>
-      )),
-    [lines, width, t0, t1, pixel],
-  )
+      )
+    })
+    return {paths, hasGuides}
+  }, [lines, width, t0, t1, pixel])
 
   return (
     <div ref={holder} className="relative min-w-0">
@@ -281,7 +298,10 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
             className="history-chart cursor-crosshair rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus"
             onPointerMove={(event) => {
               const pos = event.clientX - event.currentTarget.getBoundingClientRect().left
-              setCursor(times[nearest(times, t0 + ((pos - left) / (right - left)) * (t1 - t0))])
+              const target = t0 + ((pos - left) / (right - left)) * (t1 - t0)
+              const actual = times[nearest(times, target)]
+              setCursor(Math.abs(pos - x(actual)) <= 6 || lines.some(s => measured(s.points, target))
+                ? actual : null)
             }}
             onPointerLeave={() => setCursor(null)}
             onFocus={() => setCursor(times.at(-1) ?? null)}
@@ -335,7 +355,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
                   </text>
                 )
               })}
-              {paths}
+              <motion.g {...entry}>{paths}</motion.g>
               {time != null && (
                 <>
                   <line
@@ -411,6 +431,14 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
           <span className="flex items-center gap-1.5 text-muted">
             <span className="h-1 w-4 rounded-full bg-success" />
             {t("主设备充电时段")}
+          </span>
+        )}
+        {hasGuides && (
+          <span className="flex items-center gap-1.5 text-muted">
+            <svg width={20} height={4} aria-hidden>
+              <path d="M0 2H20" stroke="currentColor" strokeWidth={1.5} strokeDasharray="2 2" />
+            </svg>
+            {t("短时缺测")}
           </span>
         )}
       </div>

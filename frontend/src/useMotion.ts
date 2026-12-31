@@ -12,6 +12,16 @@ function subscribe(fn: () => void) {
 
 export const MotionContext = createContext<MotionMode>("off")
 
+const plotEntry = {
+  initial: { opacity: .65 }, animate: { opacity: 1 },
+  transition: { duration: .16, ease: "easeOut" },
+} as const
+
+export function usePlotEntry() {
+  const mode = useContext(MotionContext)
+  return mode === "full" && !prefersLess() && !document.hidden ? plotEntry : undefined
+}
+
 export function useAppMotion(preference?: MotionPreference, game = false) {
   const system = useSyncExternalStore(subscribe, prefersLess)
   const mode = motionMode(preference, system, game)

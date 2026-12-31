@@ -60,19 +60,74 @@ struct Series {
     charge_points: VecDeque<(i64, i32)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     interrupted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_gap: Option<GapReason>,
     #[serde(skip)]
     last_observed: Option<Point>,
     #[serde(skip)]
     learned: (Option<i64>, Option<i64>),
 }
 
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+/// The most restrictive boundary since the last saved observation. A radio
+/// interruption must never hide evidence of a cable, cell or source change.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum GapReason {
+    Cached,
+    RadioSilent,
+    Sleeping,
+    Timeout,
+    Offline,
+    MissingPart,
+    Charge,
+    Source,
+    Replacement,
+    Paused,
+    SystemPause,
+    LongGap,
+    Correction,
+    #[serde(other)]
+    Unknown,
+}
+
+impl GapReason {
+    fn soft(self) -> bool {
+        self.priority() <= Self::RadioSilent.priority()
+    }
+
+    // A sequence of status reports before the next real sample is one gap.
+    // Do not upgrade an uncertain timeout to a confirmed sleep, or allow
+    // retries to oscillate between reasons and continually dirty the file.
+    fn priority(self) -> u8 {
+        match self {
+            Self::Sleeping => 0,
+            Self::Cached => 1,
+            Self::RadioSilent | Self::Timeout => 2,
+            Self::Offline
+            | Self::MissingPart
+            | Self::Paused
+            | Self::SystemPause
+            | Self::LongGap
+            | Self::Unknown => 3,
+            Self::Charge | Self::Source | Self::Correction => 4,
+            Self::Replacement => 5,
+        }
+    }
+}
+
+#[derive(Debug, Default, Copy, Clone, Serialize, Deserialize)]
 pub struct Point {
     pub time: i64,
     pub percent: i32,
     pub charging: bool,
     /// Break the line immediately before this point.
     pub gap: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gap_reason: Option<GapReason>,
+    /// Set on a copy for rendering only. Never trust a stored bridge flag
+    /// and never use a guide line to train a model or infer a measurement.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub bridge: bool,
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
@@ -131,6 +186,17 @@ fn charging_session(d: &Device) -> bool {
 }
 
 impl Series {
+    fn mark_gap(&mut self, reason: GapReason) -> bool {
+        if self
+            .pending_gap
+            .is_some_and(|old| old.priority() >= reason.priority())
+        {
+            return false;
+        }
+        self.pending_gap = Some(reason);
+        true
+    }
+
     /// Track the endpoints at poll resolution, even if a chart sample isn't due.
     /// Do not force a disk write for every poll during a long charge.
     fn observe_charge(&mut self, d: &Device, now: i64) -> bool {
@@ -286,6 +352,7 @@ impl History {
             if let Some(mut recent) = self.series.remove(&target) {
                 if let Some(first) = recent.samples.front_mut() {
                     first.gap = true;
+                    first.gap_reason = Some(GapReason::Offline);
                 }
                 // Device changes and restarts must not invent samples.
                 past.samples.append(&mut recent.samples);
@@ -324,6 +391,8 @@ impl History {
             sessions: &'a VecDeque<Session>,
             capacity: &'a VecDeque<Capacity>,
             interrupted: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pending_gap: Option<GapReason>,
             awaiting_sample: bool,
         }
         #[derive(Serialize)]
@@ -347,6 +416,7 @@ impl History {
                         sessions: &s.sessions,
                         capacity: &s.capacity,
                         interrupted: s.interrupted,
+                        pending_gap: s.pending_gap,
                         awaiting_sample: s.awaiting_sample,
                     },
                 );
@@ -388,7 +458,7 @@ impl History {
             // The model is saved before the chart. A crash between these
             // writes must not restore a previous unit's gauge or active charge.
             if data.model_start > s.model_start && valid_time(data.model_start) {
-                s.pause();
+                s.pause_for(GapReason::Source);
                 s.awaiting_sample = data.awaiting_sample
                     || s.samples.back().is_some_and(|p| p.time < data.model_start);
             }
@@ -438,11 +508,12 @@ impl History {
         if now < series.last_reading() || now < series.model_start {
             return false;
         }
+        series.resolve_silence(device, now);
         if device.discharge_unconfirmed() {
             // Plugged in at a charge ceiling (or unknown AC state) is not
             // measured discharge. Keep chart values but block both the
             // online model and chart replay from counting time on mains.
-            let boundary = series.pause();
+            let boundary = series.pause_for(GapReason::Charge);
             series.break_measurement();
             let sample = series.samples.back().is_none_or(|p| {
                 now > p.time && (boundary || p.percent != device.percent || now - p.time >= 1800)
@@ -453,6 +524,8 @@ impl History {
                     percent: device.percent,
                     charging: false,
                     gap: true,
+                    gap_reason: Some(GapReason::Charge),
+                    bridge: false,
                 });
                 self.trim(now);
             }
@@ -462,7 +535,7 @@ impl History {
             .last_observed
             .is_some_and(|last| now - last.time > MAX_GAP)
         {
-            series.pause();
+            series.pause_for(GapReason::LongGap);
         }
         let habit_changed = if series.unresolved_curve {
             false
@@ -488,6 +561,11 @@ impl History {
                     }
                     t.feed(p.percent, p.charging, p.time);
                 }
+                // The last sample predates a still-open gap if the separate
+                // model file went missing while the device was unavailable.
+                if series.interrupted {
+                    t.pause(false);
+                }
                 t
             });
             let replacement = trend.replacement(gauge, device.charging, now);
@@ -497,11 +575,16 @@ impl History {
                 series.habits = Some(Default::default());
                 series.cycles = Default::default();
                 series.interrupted = true;
+                series.pending_gap = Some(GapReason::Replacement);
             }
             trend.feed(device.percent, device.charging, now);
-            let habits = series
-                .habits
-                .get_or_insert_with(|| habits::Habits::replay(&series.samples, &series.sessions));
+            let habits = series.habits.get_or_insert_with(|| {
+                let mut h = habits::Habits::replay(&series.samples, &series.sessions);
+                if series.interrupted {
+                    h.interrupt(false);
+                }
+                h
+            });
             habits.observe(device.percent, device.charging, now) || replacement
         } else {
             series.trend = None;
@@ -526,6 +609,7 @@ impl History {
             percent: device.percent,
             charging: device.charging,
             gap: false,
+            ..Point::default()
         });
         let mut capacity_changed = false;
         if let Some(health) = device.health()
@@ -554,6 +638,7 @@ impl History {
         let ended_charge = was_charging && !series.sessions.back().is_some_and(|s| s.active);
         if ended_charge {
             series.interrupted = true;
+            series.mark_gap(GapReason::Charge);
         }
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
@@ -566,16 +651,22 @@ impl History {
         });
         if due {
             series.awaiting_sample = false;
+            let correction = !device.charging
+                && series
+                    .samples
+                    .back()
+                    .is_some_and(|last| !last.charging && device.percent - last.percent >= 5);
+            if correction {
+                series.mark_gap(GapReason::Correction);
+            }
             series.samples.push_back(Point {
                 time: now,
                 percent: device.percent,
                 charging: device.charging,
                 // Do not draw a continuous discharge through a correction.
-                gap: series.interrupted
-                    || (!device.charging
-                        && series.samples.back().is_some_and(|last| {
-                            !last.charging && device.percent - last.percent >= 5
-                        })),
+                gap: series.interrupted || correction,
+                gap_reason: series.pending_gap.take(),
+                bridge: false,
             });
             series.interrupted = false;
             if device.batteries.is_empty()
