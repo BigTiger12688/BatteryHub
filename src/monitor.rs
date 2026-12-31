@@ -2641,6 +2641,26 @@ impl Monitor {
         self.devices.iter().filter(|d| self.settings.visible(d))
     }
 
+    /// The taskbar can show the last observation for a sleeping device even
+    /// after the receiver's short cache expires. Never extend that cache or
+    /// feed the result back to polling, ranking, alerts or history.
+    pub fn taskbar_source<'a>(&self, d: &'a Device) -> std::borrow::Cow<'a, Device> {
+        use std::borrow::Cow;
+        if d.sleeping_for_display()
+            && !d.receiver_only
+            && d.cached_at.is_none()
+            && d.batteries.is_empty()
+            && let Some(last) = self.last.get(&d.key)
+            && last.time.is_some_and(|at| at > 0 && at <= self.updated)
+            && (0..=100).contains(&last.percent)
+        {
+            let mut snapshot = d.clone();
+            last.restore(&mut snapshot);
+            return Cow::Owned(snapshot);
+        }
+        Cow::Borrowed(d)
+    }
+
     /// Snapshot and public status share the same freshness and sample clock.
     pub fn describe_reading(&self, d: &Device, now: i64, row: &mut serde_json::Value) {
         d.describe_reading(

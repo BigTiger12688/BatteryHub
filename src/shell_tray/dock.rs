@@ -7,7 +7,7 @@ mod tags;
 use super::{
     Meter, Severity,
     canvas::{Composition, RingMetrics},
-    composition::{reading, single_line},
+    composition::{labeled_level, reading, single_line, taskbar_cache_signal},
     icons::{self, Face, symbol},
 };
 use batteryhub::{
@@ -64,7 +64,7 @@ pub(crate) struct Badge {
 
 impl Badge {
     pub(crate) fn from_monitor(d: &Device, m: &batteryhub::monitor::Monitor) -> Self {
-        let mut badge = Self::new(d, &m.settings);
+        let mut badge = Self::new(&m.taskbar_source(d), &m.settings);
         if let Some(composition) = &mut badge.composition {
             composition.load_charts(m, &d.key);
         }
@@ -176,6 +176,12 @@ impl Badge {
             }
         };
         let current = d.live() || d.holding();
+        let cache_signal = if game_label.is_none() {
+            taskbar_cache_signal(d)
+        } else {
+            None
+        };
+        let saved = cache_signal.is_some();
         let named = !d.level.is_empty();
         let severity = if current {
             Severity::measured(
@@ -190,7 +196,8 @@ impl Badge {
         // A named battery level has a sorting weight, but no measured charge
         // fraction. Glyphs use presence alone to choose live vs muted ink.
         let meter = Meter {
-            pct: (current && (!named || style == "glyph")).then_some(d.percent as u8),
+            pct: ((current && (!named || style == "glyph")) || (saved && !named))
+                .then_some(d.percent as u8),
             severity,
         };
         let mark = if !d.connected && !d.radio_silent {
@@ -204,6 +211,8 @@ impl Badge {
         };
         let value = if label == "icon" {
             String::new()
+        } else if saved {
+            single_line(&labeled_level(d, s))
         } else {
             composition
                 .as_ref()
@@ -243,12 +252,18 @@ impl Badge {
             face: Face::new(
                 meter,
                 if inline { "glyph" } else { style },
-                if color.is_empty() { "#19212d" } else { color },
+                if saved {
+                    "#94a3b8"
+                } else if color.is_empty() {
+                    "#19212d"
+                } else {
+                    color
+                },
                 named,
                 Some(icon),
             ),
             icon_size,
-            signal: icons::Signal::of(d),
+            signal: cache_signal.unwrap_or_else(|| icons::Signal::of(d)),
             ring: if game_label.is_none() {
                 RingMetrics::from_settings(s, true).with_colors(
                     pref.and_then(|p| p.dock_symbol_color.as_deref())
@@ -1793,6 +1808,169 @@ mod tests {
         s.edit(&d.key).levels = Some([0; 3]);
         d.low_signal = true;
         assert_eq!(Badge::new(&d, &s).severity, Severity::Low);
+    }
+
+    #[test]
+    fn expired_sleep_hold_displays_only_the_last_reading_until_the_next_report() {
+        for radio_silent in [true, false] {
+            let mut m = batteryhub::monitor::Monitor::default();
+            let mut d = mouse(29);
+            d.input_id = Some((10, 20));
+            d.grace_sec = 1800;
+            d.charging = true;
+            m.accept(vec![d.clone()], 100);
+            let sleep = Device {
+                connected: !radio_silent,
+                asleep: !radio_silent,
+                radio_silent,
+                percent: -1,
+                charging: false,
+                ..d.clone()
+            };
+            for now in [110, 113, 185] {
+                m.accept(vec![sleep.clone()], now);
+            }
+            let quiet = &m.devices[0];
+            assert!(quiet.asleep && !quiet.live() && !quiet.holding());
+            let before = m.status();
+            let badge = Badge::from_monitor(quiet, &m);
+            assert_eq!(badge.value, "~29%");
+            assert_eq!(badge.mark, None);
+            assert!(!badge.current);
+            assert_eq!(badge.underline, None);
+            assert_eq!(
+                badge.signal,
+                if radio_silent {
+                    icons::Signal::Held
+                } else {
+                    icons::Signal::Sleeping
+                }
+            );
+            assert_eq!(reading(quiet, &m.settings), "—");
+            assert_eq!(Badge::build(quiet, &m.settings, Some("value")).value, "—");
+            assert_eq!(m.minimum(), None);
+            assert_eq!(m.status(), before);
+            assert_eq!(before["devices"][0]["lastReadingAt"], 100);
+            if !radio_silent {
+                m.accept(vec![], 200);
+                let silent = &m.devices[0];
+                assert!(silent.no_response && !silent.sleeping_for_display());
+                let missed = Badge::from_monitor(silent, &m);
+                assert_eq!(missed.value, "~29%");
+                assert_eq!(missed.signal, icons::Signal::Held);
+                assert_eq!(m.status()["devices"][0]["readingReason"], "noResponse");
+                m.accept(vec![sleep], 2100);
+                let row = &m.devices[0];
+                assert_eq!(Badge::from_monitor(row, &m).value, "~29%");
+                assert_eq!(m.status()["devices"][0]["lastReadingAt"], 100);
+            }
+            d.charging = false;
+            d.percent = 27;
+            m.accept(vec![d], 2200);
+            let awake = Badge::from_monitor(&m.devices[0], &m);
+            assert_eq!(awake.value, "27%");
+            assert!(awake.current);
+            assert_eq!(awake.underline, Some(27));
+        }
+    }
+
+    #[test]
+    fn a_sleeping_badge_needs_a_dated_gauge_and_never_reuses_an_alert_or_a_sort_weight() {
+        let mut s = Settings::default();
+        let mut d = mouse(4);
+        d.asleep = true;
+        d.low_signal = true;
+        assert_eq!(Badge::new(&d, &s).value, "—");
+        d.cached_at = Some(100);
+        for invalid in [
+            Device {
+                percent: -1,
+                ..d.clone()
+            },
+            Device {
+                percent: 101,
+                ..d.clone()
+            },
+            Device {
+                cached_at: Some(i64::MAX),
+                ..d.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..d.clone()
+            },
+            Device {
+                inventory_incomplete: true,
+                ..d.clone()
+            },
+            Device {
+                receiver_only: true,
+                ..d.clone()
+            },
+            Device {
+                level: "Charging".into(),
+                ..d.clone()
+            },
+        ] {
+            assert_eq!(Badge::new(&invalid, &s).value, "—");
+        }
+        let offline = Device {
+            connected: false,
+            ..d.clone()
+        };
+        assert_eq!(Badge::new(&offline, &s).value, "×");
+        s.edit(&d.key).dock_layout = Some(example_layout(96, 32, "reading"));
+        let custom = Badge::new(&d, &s).composition.unwrap();
+        assert_eq!(custom.reading, "~4%");
+        assert_eq!(custom.pct, Some(4));
+        assert!(!custom.available);
+        assert_eq!(custom.severity, Severity::Normal);
+        d.level = "2/5".into();
+        let named = Badge::new(&d, &s).composition.unwrap();
+        assert_eq!(named.pct, None);
+        assert_eq!(named.reading, "~2/5");
+    }
+
+    #[test]
+    fn sleeping_presets_keep_real_zero_to_full_across_scales_and_themes() {
+        for style in [
+            "classic", "battery", "ring", "number", "device", "halo", "glyph", "inline",
+        ] {
+            let s = Settings {
+                dock_default_style: Some(style.into()),
+                ..Default::default()
+            };
+            for pct in [0, 9, 29, 100] {
+                let mut d = mouse(pct);
+                d.asleep = true;
+                d.cached_at = Some(10);
+                let saved = Badge::new(&d, &s);
+                assert!(!saved.current && saved.mark.is_none());
+                assert_eq!(saved.severity, Severity::Normal);
+                if matches!(style, "number" | "halo") {
+                    assert!(saved.value.is_empty());
+                } else {
+                    assert_eq!(saved.value, format!("~{pct}%"));
+                }
+                d.cached_at = None;
+                let unknown = Badge::new(&d, &s);
+                for dpi in [96, 120, 144, 168, 192] {
+                    let (w, h) = saved.size(dpi, 128);
+                    for light in [false, true] {
+                        let pixels = saved.render(w, h, light, false, false);
+                        assert_ne!(
+                            pixels,
+                            unknown.render(w, h, light, false, false),
+                            "{style} {pct} {dpi} {light}"
+                        );
+                        assert_eq!(
+                            saved.preview_at((w, h), light, false),
+                            Badge::preview_pixels(w, h, &pixels)
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -34,6 +34,28 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
     single_line(text.trim_start_matches("⚡ ").trim_start_matches("✓ "))
 }
 
+/// Show a dated observation while the gauge sleeps. A silent receiver
+/// or a missed reply can retain a value, but neither proves actual sleep.
+pub(super) fn taskbar_cache_signal(d: &Device) -> Option<super::icons::Signal> {
+    use super::icons::Signal;
+    (d.connected
+        && d.asleep
+        && !d.holding()
+        && !d.receiver_only
+        && !d.poll_deferred
+        && !d.inventory_incomplete
+        && d.pending_until.is_none()
+        && d.level != "Charging"
+        && (0..=100).contains(&d.percent)
+        && d.cached_at
+            .is_some_and(|at| at > 0 && at <= chrono::Utc::now().timestamp()))
+    .then_some(if d.radio_silent || d.no_response {
+        Signal::Held
+    } else {
+        Signal::Sleeping
+    })
+}
+
 impl Composition {
     pub(crate) fn draft(
         layout: Arc<IconLayout>,
@@ -57,6 +79,15 @@ impl Composition {
 
     pub(crate) fn use_device(&mut self, d: &Device, s: &Settings) {
         self.use_device_at_levels(d, s, s.display_levels(&d.key));
+    }
+
+    pub(crate) fn use_taskbar_cache(&mut self, d: &Device, s: &Settings) {
+        if let Some(signal) = taskbar_cache_signal(d) {
+            self.reading = single_line(&labeled_level(d, s));
+            self.pct = d.level.is_empty().then_some(d.percent as u8);
+            self.signal = signal;
+            // Leave available=false and severity neutral for historical data.
+        }
     }
 
     pub(crate) fn use_device_at_levels(&mut self, d: &Device, s: &Settings, levels: [i32; 3]) {
@@ -146,6 +177,9 @@ impl Composition {
             .unwrap_or_else(|| symbol(&d.kind));
         let mut composition = Self::draft(layout.clone(), image, icon, s.name(d));
         composition.use_device(d, s);
+        if dock {
+            composition.use_taskbar_cache(d, s);
+        }
         Some(composition)
     }
 }

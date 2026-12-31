@@ -1110,7 +1110,7 @@ async fn preview_taskbar_icon(
                     .get(&device.key)
                     .and_then(|p| p.dock_tag.as_deref())
                     .or_else(|| tags.get(&device.key).map(String::as_str));
-                render(Badge::new(device, &settings).tagged(tag))
+                render(Badge::new(&monitor.taskbar_source(device), &settings).tagged(tag))
             }
         } else {
             let tags = crate::shell_tray::dock::device_tags(monitor.visible(), &monitor.settings);
@@ -1257,6 +1257,9 @@ async fn preview_icon_layout(
             IconReading::Device => {
                 if let Some(d) = device {
                     composition.use_device_at_levels(d, &m.settings, levels);
+                    if sample.dock {
+                        composition.use_taskbar_cache(&m.taskbar_source(d), &m.settings);
+                    }
                 }
             }
             example => composition.use_device_at_levels(
