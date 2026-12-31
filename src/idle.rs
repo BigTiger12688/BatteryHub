@@ -655,6 +655,20 @@ impl Default for PollBudget {
 }
 
 impl PollBudget {
+    /// The standard scheduler already samples the session once per second.
+    /// Use that same sample to release cold waits for both polling routes.
+    pub fn update_monitor(
+        &mut self,
+        now: Instant,
+        m: &mut crate::monitor::Monitor,
+        feed: crate::monitor::Feed,
+        active: bool,
+    ) {
+        self.update_game(now, m, feed, active);
+        if feed == crate::monitor::Feed::Standard && !m.demo && m.settings.adaptive_poll {
+            m.resume_idle_session(self.last.map(|v| v.0));
+        }
+    }
     pub fn update(
         &mut self,
         now: Instant,
@@ -692,17 +706,21 @@ impl PollBudget {
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
-            crate::hid::traffic::configure_rest(
+            let guarded = crate::hid::traffic::configure_rest(
                 m,
                 &quiet,
                 self.delay(feed, Duration::from_secs(m.settings.interval)),
+                self.last.filter(|_| self.idle).map(|v| v.0),
             );
             crate::hid::conserve_power(&quiet);
             // An inactive mouse alone does not mean the user has left.
             // Suppress routine status writes only with both system-wide
             // inactivity and the existing receiver-level exclusions.
             if self.idle {
-                crate::hid::idle_timers(&quiet);
+                // A timer can postpone before traffic admission. Let the
+                // verified input guard own its device so that a global wake
+                // cannot generate a second, unscoped poll for that receiver.
+                crate::hid::idle_timers(&quiet.difference(&guarded).copied().collect());
             } else {
                 crate::hid::idle_timers(&BTreeSet::new());
             }
@@ -797,7 +815,7 @@ impl PollBudget {
         (d.connected
             && !d.asleep
             && (d.charging || d.pending_until.is_some() || m.pending_gauge(&d.key)))
-            || d.live()
+            || (d.live() || d.idle_retained())
                 && (crate::energy::changing(&d.key)
                     || d.low_signal
                     || d.percent <= low
@@ -837,9 +855,12 @@ impl PollBudget {
             // A per-device input may arrive between sampling LASTINPUTINFO
             // and collecting Raw Input. Keep its own 60 s window even if the
             // global idle stamp still refers to the previous sample.
-            let idle = self.used.get(&d.key).map_or(self.idle, |t| {
-                now.saturating_duration_since(*t) >= Duration::from_secs(60)
-            });
+            let idle = self
+                .used
+                .get(&d.key)
+                .map_or(self.idle || d.idle_retained(), |t| {
+                    now.saturating_duration_since(*t) >= Duration::from_secs(60)
+                });
             if idle
                 && !Self::urgent(m, d)
                 && !Self::targeted(m, d)
@@ -1152,6 +1173,37 @@ mod tests {
             Some(false)
         );
         assert_eq!(reads, 32);
+    }
+
+    #[test]
+    fn guarded_level_stays_quiet_for_other_input_but_not_low_charge_or_own_input() {
+        let mut m = crate::monitor::Monitor::default();
+        let now = Instant::now();
+        let mut budget = PollBudget::default();
+        budget.observe(now, Some(9), &m, crate::monitor::Feed::Standard);
+        m.devices.push(crate::Device {
+            key: "resting-keyboard".into(),
+            input_id: Some((42, 4)),
+            percent: 80,
+            connected: true,
+            cached_at: Some(100),
+            idle_guarded: true,
+            poll_deferred: true,
+            ..Default::default()
+        });
+        let mouse = ["other-mouse".to_owned()].into();
+        assert_eq!(budget.quiet_channels(now, &m, &mouse), [(42, 4)].into());
+        m.devices[0].percent = 4;
+        assert!(budget.quiet_channels(now, &m, &mouse).is_empty());
+        m.devices[0].percent = 80;
+        m.devices[0].charging = true;
+        assert!(budget.quiet_channels(now, &m, &mouse).is_empty());
+        m.devices[0].charging = false;
+        assert!(
+            budget
+                .quiet_channels(now, &m, &["resting-keyboard".to_owned()].into())
+                .is_empty()
+        );
     }
 
     #[test]

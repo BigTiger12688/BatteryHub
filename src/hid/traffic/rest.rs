@@ -1,5 +1,6 @@
-//! A device which has repeatedly needed a second gauge write may be
-//! expensive to disturb. Never infer its connection state from this hint.
+//! An idle device need not answer a command just to prove that it is idle.
+//! Use the device's own input, or the session clock before its first input.
+//! Never infer the connection state from this hint.
 use super::{Product, revision, state};
 use crate::{
     Device,
@@ -14,6 +15,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Rest {
     attachment: Option<(Product, (u64, u64))>,
+    hardware: u64,
     recovered: u8,
     quiet: Option<&'static str>,
     last_regular: Option<Instant>,
@@ -22,12 +24,18 @@ pub(super) struct Rest {
     period: Duration,
     custom: bool,
     sleeping: bool,
+    continuous: bool,
+    // A session-only wait ends on *any* input. Never let a later budget
+    // tick overwrite the stamp against which we actually deferred a read.
+    session_stamp: Option<u32>,
     held: bool,
     awaiting: Option<Instant>,
 }
 
 impl Rest {
     pub(super) fn cancel(&mut self) {
+        self.continuous = false;
+        self.session_stamp = None;
         self.quiet = None;
         self.held_round = None;
         self.held = false;
@@ -50,6 +58,7 @@ impl Rest {
                 ..Default::default()
             };
         }
+        self.hardware = super::super::hotplug_revision();
         self.last_regular = Some(Instant::now());
         self.held = false;
         self.held_round = None;
@@ -77,9 +86,11 @@ impl Rest {
         let Some(seconds) = interval.filter(|s| *s > 0) else {
             return false;
         };
-        // A live device can miss one routine poll at most. Require two
-        // independent recoveries, never a single transient timeout. Known
-        // sleepers have a longer watchdog in case input delivery stops.
+        if self.continuous {
+            return self.attachment == Some((pair, stamp)) && self.quiet.is_some();
+        }
+        // Without a usable gauge never enter an open-ended wait. Preserve
+        // the bounded retry policy for sleepers and transient status frames.
         let cap = if self.sleeping { 300 } else { 150 };
         let period = self.period.max(Duration::from_secs(seconds));
         !self.custom
@@ -93,6 +104,50 @@ impl Rest {
                             .saturating_mul(2)
                             .saturating_sub(Duration::from_millis(500))))
             && age.saturating_add(period) <= Duration::from_secs(cap)
+    }
+
+    // A different headset being plugged in must not revoke the keyboard's
+    // wait. Accept only a fully accounted-for journal of unrelated changes.
+    // Unknown notifications, sleep/resume, rule edits and reattachment all
+    // invalidate the old evidence, even if the path is reused.
+    fn sync_attachment(&mut self, stamp: (u64, u64)) {
+        let Some((pair, old)) = self.attachment else {
+            return;
+        };
+        if stamp == old {
+            return;
+        }
+        let hardware = super::super::hotplug_revision();
+        let count = hardware.saturating_sub(self.hardware);
+        if old.1 == stamp.1
+            && count > 0
+            && stamp.0.checked_sub(old.0) == Some(count)
+            && !super::super::Refresh::since(false, self.hardware, hardware).includes(pair)
+        {
+            self.hardware = hardware;
+            self.attachment = Some((pair, stamp));
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    fn guarded(&self, stamp: (u64, u64)) -> bool {
+        self.continuous
+            && self.awaiting.is_some()
+            && self.attachment.is_some_and(|(_, s)| s == stamp)
+    }
+
+    fn session_changed(&self, current: Option<u32>) -> bool {
+        self.awaiting.is_some() && self.session_stamp.is_some() && self.session_stamp != current
+    }
+
+    pub(super) fn automatic_poll(&self, pair: Product, key: &str) -> bool {
+        if self.custom {
+            super::IDLE_CUSTOM.get() == Some(pair)
+        } else {
+            super::IDLE_EXEMPT
+                .with_borrow(|keys| keys.as_ref().is_some_and(|exempt| !exempt.contains(key)))
+        }
     }
 
     pub(super) fn quiet_custom(&self) -> bool {
@@ -110,16 +165,20 @@ impl Rest {
         now: Instant,
         interval: Option<u64>,
     ) -> bool {
+        let stamp = revision();
+        self.sync_attachment(stamp);
         let (Some(kind), Some(last)) = (self.quiet, self.last_regular) else {
             return false;
         };
         let round = super::SCAN_END.get();
-        let stamp = revision();
         let held_here =
             round.is_some() && self.held_round == round && self.attachment == Some((pair, stamp));
         if (!held_here
             && !self.eligible(pair, stamp, interval, now.saturating_duration_since(last)))
-            || !crate::activity::quiet_source(pair, kind)
+            || match self.session_stamp {
+                Some(stamp) => crate::idle::input_stamp() != Some(stamp),
+                None => !crate::activity::quiet_source(pair, kind),
+            }
         {
             return false;
         }
@@ -131,8 +190,13 @@ impl Rest {
 }
 
 // Called from the existing budget tick. Resolve all preferences outside
-// the traffic lock. Only the unique raw-input owner may interrupt a wait.
-pub(crate) fn configure_rest(m: &Monitor, quiet: &BTreeSet<Product>, period: Duration) {
+// the traffic lock. Never replace a verified per-device wait with a global one.
+pub(crate) fn configure_rest(
+    m: &Monitor,
+    quiet: &BTreeSet<Product>,
+    period: Duration,
+    idle_session: Option<u32>,
+) -> BTreeSet<Product> {
     let mut eligible = Vec::new();
     if m.settings.adaptive_poll && !quiet.is_empty() {
         for d in &m.devices {
@@ -147,15 +211,14 @@ pub(crate) fn configure_rest(m: &Monitor, quiet: &BTreeSet<Product>, period: Dur
                 || !matches!(feed, Feed::Standard | Feed::Custom)
                 || d.via != crate::hid::WIRELESS
                 || d.receiver_only
-                || d.poll_deferred
+                || (d.poll_deferred && !d.idle_retained())
                 || d.inventory_incomplete
                 || d.no_response
-                || !(d.live() || d.sleeping_for_display())
+                || !(d.live() || d.sleeping_for_display() || d.idle_retained())
                 || d.charging
                 || d.low_signal
                 || d.pending_until.is_some()
                 || !m.settings.visible(d)
-                || !crate::activity::can_identify(d, &m.devices)
                 || m.devices.iter().any(|other| {
                     other.key != d.key
                         && (other.input_id == Some(pair) || other.usb_id == Some(pair))
@@ -165,24 +228,91 @@ pub(crate) fn configure_rest(m: &Monitor, quiet: &BTreeSet<Product>, period: Dur
             }
             let policy = super::custom::power_policy(d);
             if policy.prefer_activity && policy.mode == Mode::Adaptive {
-                eligible.push((d.key.as_str(), pair, kind, d.asleep, feed == Feed::Custom));
+                let continuous = (d.live() || d.idle_retained())
+                    && (0..=100).contains(&d.percent)
+                    && d.percent > (m.settings.display_levels(&d.key)[0] + 2).min(100);
+                let session_stamp = if crate::activity::can_identify(d, &m.devices) {
+                    None
+                } else if continuous
+                    && idle_session.is_some()
+                    && crate::activity::unobserved_receiver(d, &m.devices)
+                {
+                    idle_session
+                } else {
+                    continue;
+                };
+                eligible.push((
+                    d.key.as_str(),
+                    pair,
+                    kind,
+                    d.asleep,
+                    feed == Feed::Custom,
+                    continuous,
+                    session_stamp,
+                ));
             }
         }
     }
+    let mut guarded = BTreeSet::new();
     let mut st = state();
+    let stamp = revision();
     for (key, stats) in &mut st.stats {
         let rest = &mut stats.rest;
+        rest.sync_attachment(stamp);
         rest.quiet = None;
-        if let Some(&(_, _, kind, asleep, custom)) = eligible
+        if let Some(&(_, pair, kind, asleep, custom, continuous, session_stamp)) = eligible
             .iter()
             .find(|&&(k, p, ..)| k == key && rest.attachment.is_some_and(|(pair, _)| pair == p))
         {
+            if rest.awaiting.is_none() {
+                rest.session_stamp = session_stamp;
+            } else if rest.session_stamp != session_stamp {
+                continue;
+            }
             rest.period = period.max(stats.cadence.unwrap_or_default());
+            rest.continuous = continuous;
             rest.custom = custom;
             rest.quiet = Some(kind);
             rest.sleeping = asleep;
+            if continuous {
+                guarded.insert(pair);
+            }
         }
     }
+    guarded
+}
+
+// This path cannot depend on a Raw Input event, an open standard-device
+// wake scan or an input timestamp being monotonic.
+pub(crate) fn take_session_wakes(devices: &[Device], current: Option<u32>) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut st = state();
+    for (key, m) in &mut st.stats {
+        let rest = &mut m.rest;
+        if !rest.session_changed(current) {
+            continue;
+        }
+        rest.sync_attachment(revision());
+        if rest.awaiting.is_some()
+            && rest.attachment.is_some_and(|(pair, _)| {
+                devices
+                    .iter()
+                    .any(|d| d.key == *key && d.input_id == Some(pair) && d.connected && !d.asleep)
+            })
+        {
+            keys.push(key.clone());
+        }
+        rest.cancel();
+    }
+    keys
+}
+
+pub(crate) fn idle_guarded(key: &str) -> bool {
+    state().stats.get_mut(key).is_some_and(|m| {
+        let stamp = revision();
+        m.rest.sync_attachment(stamp);
+        m.rest.guarded(stamp)
+    })
 }
 
 pub(crate) fn cancel_rest(key: &str) {
@@ -214,9 +344,12 @@ pub(crate) fn take_input_wakes(devices: &[Device]) -> Vec<String> {
         let paused = st.prefs.get(key) == Some(&super::Interaction::Passive);
         st.stats.get_mut(key).is_some_and(|m| {
             let rest = &mut m.rest;
-            rest.awaiting.is_some_and(|since| *at >= since)
-                && rest.awaiting.take().is_some()
-                && !paused
+            rest.sync_attachment(stamp);
+            if rest.awaiting.is_none_or(|since| *at < since) {
+                return false;
+            }
+            rest.cancel();
+            !paused
                 && m.policy.interaction != super::Interaction::Passive
                 && rest.attachment.is_some_and(|(pair, s)| {
                     s == stamp
@@ -234,6 +367,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn session_wake_requires_an_actual_deferral_and_never_replaces_raw_input() {
+        for custom in [false, true] {
+            let mut r = Rest {
+                custom,
+                continuous: true,
+                session_stamp: Some(u32::MAX),
+                ..Default::default()
+            };
+            assert!(!r.session_changed(Some(0)));
+            r.awaiting = Some(Instant::now());
+            assert!(!r.session_changed(Some(u32::MAX)));
+            assert!(r.session_changed(Some(0)));
+            assert!(r.session_changed(None));
+            r.session_stamp = None;
+            assert!(!r.session_changed(Some(23)));
+            assert!(!r.session_changed(None));
+            r.session_stamp = Some(24);
+            r.cancel();
+            assert!(!r.session_changed(Some(25)));
+        }
+    }
+
+    #[test]
     fn two_collections_are_one_round_and_a_real_observation_disarms_the_wake() {
         let mut r = Rest::default();
         let at = Instant::now();
@@ -248,6 +404,63 @@ mod tests {
         r.held_round = Some(at);
         r.cancel();
         assert!(!r.held && r.awaiting.is_none() && r.held_round.is_none());
+    }
+
+    #[test]
+    fn only_automatic_work_can_wait_and_rules_are_isolated() {
+        let pair = (1, 2);
+        let mut r = Rest::default();
+        super::super::protect_idle(["other".to_owned()].into());
+        assert!(r.automatic_poll(pair, "keyboard"));
+        assert!(!r.automatic_poll(pair, "other"));
+        r.custom = true;
+        assert!(!r.automatic_poll(pair, "keyboard"));
+        super::super::IDLE_CUSTOM.set(Some(pair));
+        assert!(r.automatic_poll(pair, "keyboard"));
+        assert!(!r.automatic_poll((1, 3), "keyboard"));
+        super::super::IDLE_CUSTOM.set(None);
+        super::super::IDLE_EXEMPT.replace(None);
+    }
+
+    #[test]
+    fn unknown_hardware_changes_and_rule_edits_cancel_an_open_wait() {
+        for stamp in [(1, 2), (3, 4)] {
+            let mut r = Rest::default();
+            r.finish((5, 6), (1, 4), false);
+            r.continuous = true;
+            r.awaiting = Some(Instant::now());
+            r.sync_attachment(stamp);
+            assert!(r.attachment.is_none() && r.awaiting.is_none());
+        }
+    }
+
+    #[test]
+    fn verified_idle_waits_through_repeated_deadlines_until_the_device_returns() {
+        for kind in ["keyboard", "mouse"] {
+            for custom in [false, true] {
+                let mut r = Rest::default();
+                let pair = (9, 7);
+                let stamp = (2, 8);
+                r.finish(pair, stamp, false);
+                r.custom = custom;
+                r.continuous = true;
+                r.quiet = Some(kind);
+                assert!(!r.guarded(stamp));
+                for sec in [60, 120, 180, 360, 3600, 86400] {
+                    let age = Duration::from_secs(sec);
+                    assert!(r.eligible(pair, stamp, Some(60), age));
+                    r.awaiting.get_or_insert(Instant::now());
+                    assert!(r.guarded(stamp));
+                    assert!(!r.guarded((3, 8)));
+                    assert!(!r.eligible(pair, (2, 9), Some(60), age));
+                    assert!(!r.eligible((9, 8), stamp, Some(60), age));
+                    assert!(!r.eligible(pair, stamp, None, age));
+                }
+                r.cancel();
+                assert!(!r.guarded(stamp));
+                assert!(!r.eligible(pair, stamp, Some(60), Duration::from_secs(60)));
+            }
+        }
     }
 
     #[test]

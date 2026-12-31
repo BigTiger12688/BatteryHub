@@ -149,6 +149,9 @@ pub struct Device {
     /// decision and mark its last measurement stale, even without I/O stats.
     #[serde(skip)]
     pub poll_deferred: bool,
+    /// This attachment is waiting for its own input, not a failed poll.
+    #[serde(skip)]
+    pub idle_guarded: bool,
     /// No successful inventory to support an inference from an absent product.
     #[serde(skip)]
     pub inventory_incomplete: bool,
@@ -230,6 +233,7 @@ impl Default for Device {
             replayed: false,
             recheck_at: None,
             poll_deferred: false,
+            idle_guarded: false,
             inventory_incomplete: false,
             input_id: None,
             battery_identity: None,
@@ -670,7 +674,7 @@ pub fn scan() -> Vec<Device> {
 
 /// Desktop slow worker. Dedicated HID workers provide the fast readings.
 pub fn scan_slow() -> Vec<Device> {
-    scan_impl(ScanPass::Standard(None), |_| Vec::new())
+    scan_impl(ScanPass::Standard(Default::default()), |_| Vec::new())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -697,10 +701,10 @@ impl InventorySource {
 /// Only routine timers may share a fresh stream sample. Pass their pending
 /// checks by value so enumeration and I/O never hold the monitor lock.
 pub fn scan_inventory(
-    rechecks: Option<std::collections::HashSet<String>>,
+    checks: impl Into<hid::InventoryChecks>,
     on_failure: impl Fn(InventorySource) -> Vec<Device>,
 ) -> Vec<Device> {
-    scan_impl(ScanPass::Standard(rechecks), on_failure)
+    scan_impl(ScanPass::Standard(checks.into()), on_failure)
 }
 
 /// Additional pass between two normal inventory deadlines. Carry untouched
@@ -797,7 +801,7 @@ impl FollowUp {
 
 enum ScanPass {
     All,
-    Standard(Option<std::collections::HashSet<String>>),
+    Standard(hid::InventoryChecks),
 }
 fn scan_impl(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
     let start = std::time::Instant::now();
@@ -812,11 +816,11 @@ fn scan_impl(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>
     devices
 }
 fn collect(pass: ScanPass, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
-    let (all, rechecks) = match pass {
-        ScanPass::All => (true, None),
+    let (all, checks) = match pass {
+        ScanPass::All => (true, Default::default()),
         ScanPass::Standard(keys) => (false, keys),
     };
-    let hid = std::thread::spawn(move || hid::scan_pass(None, rechecks));
+    let hid = std::thread::spawn(move || hid::scan_pass(None, checks));
     let mut devices =
         windows_devices::try_scan().unwrap_or_else(|| on_failure(InventorySource::Windows));
     if all {

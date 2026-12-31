@@ -319,7 +319,8 @@ fn display(point: POINT) -> Option<(Bounds, u32)> {
 }
 
 // All sizes are logical pixels. Lists and old detail cards keep their
-// header, footer and borders. A custom canvas owns the entire window.
+// header, footer and borders. Canvas sizes exclude the transparent inset.
+const HOVER_INSET: i32 = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PopupSize {
     Framed(i32),
@@ -406,6 +407,36 @@ fn placement(
         top,
         right: left + width,
         bottom: top + height,
+    }
+}
+
+// The WebView clips painting at its physical bounds. Let it paint into
+// the existing 8 DIP gap, keeping the face, anchor and controls unchanged.
+// A pinned HWND already includes that inset: do not accumulate it on reflow.
+fn hover_placement(
+    anchor: Bounds,
+    work: Bounds,
+    dpi: u32,
+    size: PopupSize,
+    keep: Option<Bounds>,
+) -> Bounds {
+    let inset = (HOVER_INSET * dpi as i32 + 48) / 96;
+    let face = placement(
+        anchor,
+        work,
+        dpi,
+        size,
+        keep.map(|old| Bounds {
+            left: old.left + inset,
+            top: old.top + inset,
+            ..old
+        }),
+    );
+    Bounds {
+        left: (face.left - inset).max(work.left),
+        top: (face.top - inset).max(work.top),
+        right: (face.right + inset).min(work.right),
+        bottom: (face.bottom + inset).min(work.bottom),
     }
 }
 
@@ -683,7 +714,7 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         return;
     };
     let anchor = overflow::placement_anchor(anchor);
-    let r = placement(anchor, work, dpi, panel.size, old);
+    let r = hover_placement(anchor, work, dpi, panel.size, old);
     // SWP_NOACTIVATE is important for a preview: focus stays with the user's
     // current application, but the preview remains scrollable and clickable.
     unsafe {
@@ -798,7 +829,7 @@ fn reflow(app: &AppHandle, may_be_dragging: bool) {
     let Some((work, dpi)) = display(anchor.center()) else {
         return;
     };
-    let target = placement(
+    let target = hover_placement(
         overflow::placement_anchor(anchor),
         work,
         dpi,
@@ -836,7 +867,10 @@ fn create_hover(app: &AppHandle) {
     let result =
         WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
             .title(title)
-            .inner_size(f64::from(width), f64::from(height))
+            .inner_size(
+                f64::from(width + 2 * HOVER_INSET),
+                f64::from(height + 2 * HOVER_INSET),
+            )
             .resizable(false)
             .decorations(false)
             .transparent(true)
@@ -1873,6 +1907,48 @@ mod tests {
         let old = bounds(134, 160, 478, 388);
         let resized = placement(list, area, 96, Framed(3 * 62), Some(old));
         assert_eq!(resized, bounds(134, 160, 478, 450));
+    }
+
+    #[test]
+    fn hover_shadows_keep_the_full_face_and_never_drift_a_pinned_window() {
+        let work = bounds(-1920, -400, 0, 640);
+        for dpi in [96, 120, 144, 168, 192] {
+            let pad = HOVER_INSET * dpi as i32 / 96;
+            for icon in [
+                bounds(-20, 640, 0, 670),
+                bounds(-1920, -430, -1880, -400),
+                bounds(-1950, 200, -1920, 240),
+                bounds(0, 333, 30, 363),
+            ] {
+                for size in [
+                    Canvas {
+                        width: 344,
+                        height: 348,
+                    },
+                    Framed(156),
+                    Framed(1999),
+                ] {
+                    let face = placement(icon, work, dpi, size, None);
+                    let r = hover_placement(icon, work, dpi, size, None);
+                    assert_eq!(
+                        r,
+                        bounds(
+                            face.left - pad,
+                            face.top - pad,
+                            face.right + pad,
+                            face.bottom + pad
+                        )
+                    );
+                    assert!(
+                        r.left >= work.left
+                            && r.top >= work.top
+                            && r.right <= work.right
+                            && r.bottom <= work.bottom
+                    );
+                    assert_eq!(r, hover_placement(icon, work, dpi, size, Some(r)));
+                }
+            }
+        }
     }
 
     #[test]

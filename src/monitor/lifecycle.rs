@@ -1578,6 +1578,204 @@ fn suspended_windows_worker_recovery_rejects_a_callback_from_before_deferral() {
 }
 
 #[test]
+fn idle_guarded_replays_keep_a_dated_level_without_polling_or_learning() {
+    for key in [KEYS[0], KEYS[2]] {
+        let feed = Feed::of(key);
+        let mut m = Monitor::default();
+        let packet = row(key, 1, START, 65);
+        m.receive(feed, vec![packet.clone()], START);
+        m.receive(feed, vec![replay(key)], START + 15);
+        assert_eq!(m.minimum(), Some(65));
+        let revision = m.reading_revision();
+        for dt in [90, 3600, 7200] {
+            let rows = match dt {
+                90 => vec![replay(key)],
+                3600 => vec![Device::deferred(key.into())],
+                _ if feed == Feed::Standard => vec![],
+                _ => vec![replay(key)],
+            };
+            assert!(
+                m.receive_with_activity(feed, rows, START + dt, |_| HashSet::new(), |_| true)
+                    .is_empty()
+            );
+            let d = &m.devices[0];
+            assert!(d.idle_retained() && !d.live() && !d.current_battery_report());
+            assert_eq!((d.percent, d.cached_at), (65, Some(START)));
+            assert_eq!(m.reading_revision(), revision + 1);
+            assert_eq!(m.minimum(), None);
+            assert!(!m.needs_confirmation(feed));
+            assert_eq!(m.history.last_sample(key).unwrap().time, START);
+            assert_eq!(m.charge.study.report()["batteries"][0]["samples"], 1);
+            let mut public = d.external_reading();
+            m.describe_reading(d, START + dt, &mut public);
+            assert_eq!(public["readingState"], "lastKnown");
+            assert_eq!(public["readingReason"], "deferred");
+            assert_eq!(public["lastReadingAt"], START);
+            assert_eq!(public["readingAgeSeconds"], dt);
+            assert!(public.get("idleGuarded").is_none());
+        }
+        assert!(m.cache[feed as usize].0.is_empty());
+        if feed == Feed::Custom {
+            m.receive_with_activity(feed, vec![], START + 7201, |_| HashSet::new(), |_| true);
+            assert!(m.devices.is_empty() && !m.last.contains_key(key));
+        } else {
+            assert!(m.receive_power(vec![packet], START + 7201).is_empty());
+            assert!(m.devices[0].idle_retained());
+            let next = row(key, 1, START + 7202, 64);
+            assert!(m.receive_power(vec![next], START + 7202).is_empty());
+            assert!(!m.devices[0].idle_guarded && m.devices[0].live());
+            assert_eq!(m.last[key].time, Some(START + 7202));
+            assert_eq!(m.minimum(), Some(64));
+        }
+    }
+}
+
+#[test]
+fn idle_guarded_charge_signal_keeps_the_expired_gauge_and_checks_the_route() {
+    for guarded in [false, true] {
+        let key = KEYS[0];
+        let mut m = Monitor::default();
+        let mut packet = row(key, 1, START, 66);
+        packet.usb_id = Some((1, 2));
+        m.accept(vec![packet.clone()], START);
+        m.receive_with_activity(
+            Feed::Standard,
+            vec![Device::deferred(key.into())],
+            START + 3600,
+            |_| HashSet::new(),
+            if guarded { |_| true } else { |_| false },
+        );
+        assert!(m.cache[0].0.is_empty());
+        let mut power = Device {
+            charging: true,
+            percent: -1,
+            reception: None,
+            usb_id: Some((1, 3)),
+            ..packet.clone()
+        };
+        m.receive_power(vec![power.clone()], START + 3601);
+        assert!(!m.devices[0].charging);
+        power.usb_id = packet.usb_id;
+        assert!(
+            m.receive_power(vec![power.clone()], START + 3602)
+                .is_empty()
+        );
+        assert!(m.receive_power(vec![power], START + 3603).is_empty());
+        let d = &m.devices[0];
+        assert_eq!(d.fresh_charge_only(), guarded);
+        assert_eq!(d.charging, guarded);
+        assert_eq!((d.percent, d.cached_at), (66, Some(START)));
+        assert!(!d.live() && !d.idle_guarded);
+        assert_eq!(m.minimum(), None);
+        assert_eq!(m.history.last_sample(key).unwrap().time, START);
+        assert_eq!(m.charge.study.report()["batteries"][0]["samples"], 1);
+        assert!(m.receive_power(vec![packet], START + 3604).is_empty());
+        assert_eq!(m.minimum(), None);
+    }
+}
+
+#[test]
+fn idle_guarded_custom_replays_retry_only_the_requested_route_twice() {
+    let key = KEYS[2];
+    let mut m = Monitor::default();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut d = row(key, 1, START, 70);
+    d.usb_id = Some((1, 2));
+    d.input_id = d.usb_id;
+    let mut sibling = row("custom:abcd1235", 2, START, 78);
+    sibling.usb_id = Some((1, 3));
+    sibling.input_id = sibling.usb_id;
+    m.receive(Feed::Custom, vec![d, sibling.clone()], START);
+    m.queue_input_wake(key.into());
+    assert_eq!(m.custom_input_wakes_at(at(0)), [(1, 2)].into());
+    for (ms, marker) in [(2000, replay(key)), (7000, Device::deferred(key.into()))] {
+        assert!(
+            m.receive(Feed::Custom, vec![marker, replay(&sibling.key)], START + 1)
+                .is_empty()
+        );
+        m.queue_input_wake(key.into());
+        assert!(m.custom_input_wakes_at(at(ms - 1)).is_empty());
+        assert_eq!(m.custom_input_wakes_at(at(ms)), [(1, 2)].into());
+    }
+    m.receive(
+        Feed::Custom,
+        vec![replay(key), replay(&sibling.key)],
+        START + 8,
+    );
+    assert!(m.custom_input_wakes_at(at(60_000)).is_empty());
+    assert!(m.custom_wakes.is_empty());
+    assert_eq!(m.last[key].time, Some(START));
+}
+
+#[test]
+fn idle_guarded_custom_retries_stop_on_ownership_or_link_changes() {
+    let key = KEYS[2];
+    for change in [
+        "passive",
+        "hidden",
+        "removed",
+        "disconnect",
+        "sample",
+        "disabled",
+    ] {
+        let mut m = Monitor::default();
+        let start = Instant::now();
+        let mut d = row(key, 1, START, 70);
+        d.usb_id = Some((1, 2));
+        d.input_id = d.usb_id;
+        m.receive(Feed::Custom, vec![d.clone()], START);
+        m.queue_input_wake(key.into());
+        assert_eq!(m.custom_input_wakes_at(start), [(1, 2)].into());
+        match change {
+            "passive" => m.settings.edit(key).query_mode = crate::energy::Interaction::Passive,
+            "hidden" => m.settings.edit(key).hidden = true,
+            "disabled" => m.settings.adaptive_poll = false,
+            "removed" => {
+                m.receive(Feed::Custom, vec![], START + 1);
+            }
+            _ => {
+                d.connected = change == "sample";
+                d.reception.as_mut().unwrap().samples[0].at = START + 1;
+                m.receive(Feed::Custom, vec![d], START + 1);
+            }
+        }
+        assert!(
+            m.custom_input_wakes_at(start + Duration::from_secs(2))
+                .is_empty(),
+            "{change}"
+        );
+        assert!(m.custom_wakes.is_empty(), "{change}");
+    }
+}
+
+#[test]
+fn idle_guarded_custom_wakes_are_coalesced_and_cancelled_by_real_reports() {
+    let key = KEYS[2];
+    let mut m = Monitor::default();
+    let mut d = row(key, 1, START, 70);
+    d.usb_id = Some((1, 2));
+    d.input_id = d.usb_id;
+    m.receive(Feed::Custom, vec![d.clone()], START);
+    m.queue_input_wake(key.into());
+    m.queue_input_wake(key.into());
+    assert!(!m.needs_link_retry() && !m.take_link_wake());
+    assert_eq!(m.take_custom_input_wakes(), [(1, 2)].into());
+    assert!(m.take_custom_input_wakes().is_empty());
+    m.queue_input_wake(key.into());
+    m.settings.edit(key).query_mode = crate::energy::Interaction::Passive;
+    assert!(m.take_custom_input_wakes().is_empty());
+    m.settings.edit(key).query_mode = Default::default();
+    m.queue_input_wake(key.into());
+    d.reception.as_mut().unwrap().samples[0].at = START + 15;
+    m.receive(Feed::Custom, vec![d], START + 15);
+    assert!(m.take_custom_input_wakes().is_empty());
+    m.queue_input_wake(key.into());
+    m.receive(Feed::Custom, vec![], START + 20);
+    assert!(m.take_custom_input_wakes().is_empty());
+}
+
+#[test]
 fn real_unplug_overrules_a_deferred_query_in_the_same_inventory() {
     let key = KEYS[0];
     let mut m = Monitor::default();

@@ -3,6 +3,40 @@ use super::*;
 const GROUP: &str = "{12345678-1234-1234-1234-123456789ABC}";
 
 #[test]
+fn cold_session_requires_a_unique_receiver_and_no_unresolved_recent_input() {
+    let mut t = Tracker::default();
+    let pair = (0x101, 0x201);
+    let d = Device {
+        kind: "keyboard".into(),
+        key: "cold".into(),
+        input_id: Some(pair),
+        ..Default::default()
+    };
+    let peer = Device {
+        key: "sibling".into(),
+        ..d.clone()
+    };
+    let now = Instant::now();
+    let check = |t: &Tracker| t.unobserved_receiver(&d, std::slice::from_ref(&d), now);
+    assert!(!check(&t));
+    t.inventory.add("keyboard", GROUP, Some(pair));
+    assert!(check(&t));
+    assert!(!t.unobserved_receiver(&d, &[d.clone(), peer], now));
+    t.recent.insert(("unknown".into(), "keyboard"), now);
+    assert!(!check(&t));
+    t.recent.clear();
+    t.observed.insert("keyboard".into(), "keyboard");
+    assert!(!check(&t));
+    t.observed.clear();
+    t.inventory.add(
+        "second",
+        "{22345678-1234-1234-1234-123456789ABC}",
+        Some(pair),
+    );
+    assert!(!check(&t));
+}
+
+#[test]
 fn quiet_source_needs_an_observed_matching_input_and_no_ambiguous_activity() {
     let mut tracker = Tracker::default();
     let pair = (0x100, 0x200);

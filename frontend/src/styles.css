@@ -236,6 +236,9 @@
   }
   .sidebar nav button {
     padding: 0 15px;
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
     position: relative;
     isolation: isolate;
     border-radius: 12px;
@@ -254,7 +257,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .sidebar nav svg {
+  /* These buttons contain their own sized artwork, not a standard action icon. */
+  :is(.shell, .panel) .button:is(.tile-inner, .studio-tile, .peek) svg,
+  .sidebar nav button.button svg {
+    width: revert-layer;
+    height: revert-layer;
+    margin: revert-layer;
+    align-self: revert-layer;
+    flex-shrink: revert-layer;
+  }
+  .sidebar nav button.button svg {
     flex: none;
   }
   .sidebar nav button:hover {
@@ -409,6 +421,8 @@
   }
   .states button {
     flex: none;
+    height: auto;
+    min-width: 0;
     font-size: 13px;
     font-weight: 500;
     gap: 7px;
@@ -474,6 +488,23 @@
   .devices .tile:hover {
     background: color-mix(in srgb, var(--surface) 97%, var(--accent-ink));
   }
+  :is(.shell, .panel) .button:is(.tile-inner, .peek, .studio-tile) {
+    white-space: normal;
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+    background: transparent;
+    --button-bg-hover: transparent;
+    --button-bg-pressed: transparent;
+  }
+  .shell .button.tile-inner { border-radius: inherit; }
+  .panel .button.peek { justify-content: flex-start; }
+  .panel .button.peek:hover { background: var(--surface-secondary); }
+  :is(.shell, .panel) .button.studio-tile {
+    height: auto;
+    padding: 0;
+    text-align: start;
+  }
   .tile-inner {
     width: 100%;
     height: 100%;
@@ -491,7 +522,7 @@
     gap: 14px;
     min-width: 0;
   }
-  .open-detail {
+  .shell .button.tile-inner .open-detail {
     flex: none;
     color: var(--muted);
     opacity: 0.8;
@@ -833,6 +864,15 @@
 
   .popup {
     background: transparent;
+  }
+  /* HOVER_INSET in shell_tray.rs reserves this space outside the design.
+     Filter the composed surface so clipped and image-defined outlines work. */
+  .hover-window #root { padding: 8px; }
+  .hover-window .panel {
+    filter: drop-shadow(0 0 1px rgb(0 0 0 / 24%)) drop-shadow(0 2px 3px rgb(0 0 0 / 21%));
+  }
+  :root[data-theme=dark] .hover-window .panel {
+    filter: drop-shadow(0 0 1px rgb(255 255 255 / 22%)) drop-shadow(0 2px 3px rgb(0 0 0 / 55%));
   }
   .panel {
     display: grid;
@@ -1234,7 +1274,7 @@
     .sidebar nav {
       gap: 10px;
     }
-    .sidebar nav svg {
+    .sidebar nav button.button svg {
       width: 21px;
       height: 21px;
     }
@@ -1489,3 +1529,40 @@
   .shell[data-page="capture"] .usb-page .usb-monitor { min-height: 215px; max-height: 45vh }
   .shell[data-page="capture"] .usb-sender { position: static }
 }
+
+/* Effects sit inside the original HeroUI hit targets. No extra focusable
+   nodes, permanent layers, global filters, or changes to the layout. */
+.motion-ink-anchor { position: relative; }
+.motion-ink, .motion-ink > span, .motion-light {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+}
+.motion-ink, .motion-light {
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.motion-ink > span {
+  background-color: currentColor;
+  border-radius: 50%;
+  translate: -50% -50%;
+}
+.motion-light {
+  --light: var(--accent-ink);
+  background: radial-gradient(170px circle at var(--px) var(--py),
+    color-mix(in srgb, var(--light) 12%, transparent), transparent);
+}
+.motion-light::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: radial-gradient(148px circle at var(--px) var(--py),
+    color-mix(in srgb, var(--light) 72%, transparent), transparent);
+  mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  mask-composite: exclude;
+}
+html[data-pixel] .motion-ink > span { border-radius: 0; }

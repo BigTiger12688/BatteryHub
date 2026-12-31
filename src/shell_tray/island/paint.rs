@@ -2,7 +2,7 @@
 //! short edge transition only clips/composites the cached layers, never a
 //! new GDI font, device query or webview per frame.
 use super::{Content, GamePalette, Geometry, Hit, Placement, Pulse, Row, Severity, icons};
-use crate::shell_tray::dock::{Badge, text_mask};
+use crate::shell_tray::dock::{Badge, island_text_mask};
 use batteryhub::DeviceIcon;
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
@@ -189,7 +189,7 @@ impl Layer<'_> {
             return;
         }
         let size = self.g.px(font).max(7);
-        let mask = text_mask("", s, rect.w, rect.h, size, 0, "Segoe UI", weight, align);
+        let mask = island_text_mask(s, rect.w, rect.h, size, weight, align);
         self.mask(rect, color, &mask, 1);
     }
 
@@ -470,7 +470,7 @@ impl Layer<'_> {
                 w: if top { right - left } else { allotted },
                 ..area
             },
-            12,
+            13,
             450,
             "left",
             if row.charging && !row.parts {
@@ -781,5 +781,62 @@ impl Artwork {
         let frame = art.placement(g, t);
         let data = art.pixels(g, t)?;
         Some(Badge::preview_pixels(frame.w, frame.h, &data))
+    }
+}
+
+#[test]
+fn native_readings_fit_even_at_fractional_scales() {
+    // Use the same alignment as the live layers. A wider mask gives a
+    // reference with no clipping or ellipsis, including the last '%' stem.
+    for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+        let g = Geometry::fit(&Default::default(), 5, dpi, 3840, 2160).unwrap();
+        for (size, w, h, weight, align) in [
+            (15, 45, 36, 650, "right"),
+            (14, 48, 26, 650, "center"),
+            (22, 63, 30, 650, "right"),
+            (18, 63, 30, 650, "right"),
+            (13, 58, 21, 600, "center"),
+        ] {
+            let width = g.px(w);
+            let draw = |span| island_text_mask("100%", span, g.px(h), g.px(size), weight, align);
+            let actual = draw(width);
+            let extended = draw(width * 3);
+            let start = width as usize * if align == "right" { 2 } else { 1 };
+            assert!(actual.iter().any(|&v| v > 0));
+            for (row, reference) in actual
+                .chunks_exact(width as usize)
+                .zip(extended.chunks_exact(width as usize * 3))
+            {
+                assert_eq!(
+                    row,
+                    &reference[start..start + width as usize],
+                    "{dpi} dpi, {size} dip"
+                );
+                assert!(reference[..start].iter().all(|&v| v == 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn small_labels_have_smooth_strokes_and_vertical_clearance() {
+    for dpi in [96, 120, 144, 168, 192] {
+        let g = Geometry::fit(&Default::default(), 5, dpi, 3840, 2160).unwrap();
+        for (s, size, h, weight) in [
+            ("无线鼠标", 15, 23, 650),
+            ("已连接", 13, 19, 450),
+            ("左耳 87%   右耳 95%", 13, 19, 450),
+            ("BatteryHub", 15, 23, 650),
+        ] {
+            let w = g.px(200);
+            let mask = island_text_mask(s, w, g.px(h), g.px(size), weight, "left");
+            assert!(mask.iter().any(|&v| v > 0 && v < 255), "{s} at {dpi} dpi");
+            let w = w as usize;
+            assert!(mask[..w].iter().all(|&v| v == 0), "{s} top, {dpi} dpi");
+            assert!(
+                mask[mask.len() - w..].iter().all(|&v| v == 0),
+                "{s} bottom, {dpi} dpi"
+            );
+        }
     }
 }

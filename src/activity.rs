@@ -125,6 +125,25 @@ impl Tracker {
         })
     }
 
+    // Before the first raw event, only a unique physical receiver can rely
+    // on the coarser session clock. Never downgrade an ambiguous raw path.
+    fn unobserved_receiver(&self, d: &Device, devices: &[Device], now: Instant) -> bool {
+        let Some(group) = self.inventory.group(d) else {
+            return false;
+        };
+        !devices
+            .iter()
+            .any(|other| d.key != other.key && self.inventory.group(other) == Some(group))
+            && !self
+                .observed
+                .keys()
+                .any(|path| self.inventory.paths.get(path).is_some_and(|id| id == group))
+            && self.recent.iter().all(|((path, _), at)| {
+                now.saturating_duration_since(*at) >= FRESH
+                    || self.inventory.paths.get(path).is_some_and(|id| id != group)
+            })
+    }
+
     fn quiet_source(&self, pair: Product, kind: &str, now: Instant) -> bool {
         let Some(Some(group)) = self.inventory.products.get(&pair) else {
             return false;
@@ -235,6 +254,11 @@ pub(crate) fn can_identify(device: &Device, devices: &[Device]) -> bool {
     TRACKER
         .try_lock()
         .is_ok_and(|t| t.can_identify(device, devices))
+}
+pub(crate) fn unobserved_receiver(device: &Device, devices: &[Device]) -> bool {
+    TRACKER
+        .try_lock()
+        .is_ok_and(|t| t.unobserved_receiver(device, devices, Instant::now()))
 }
 pub(crate) fn recent_activity(pair: Product) -> Option<bool> {
     TRACKER

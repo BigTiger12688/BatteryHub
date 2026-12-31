@@ -31,6 +31,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 // Normalize only connection labels, never product names or HID lookup strings.
@@ -1274,7 +1275,23 @@ impl Feed {
 }
 const SLEEP_HOLD_SEC: i64 = 60;
 
+impl Device {
+    /// We deliberately stopped polling an established link. A passive power
+    /// event may still update its status, never the age of the retained level.
+    pub(crate) fn idle_retained(&self) -> bool {
+        self.idle_guarded
+            && self.poll_deferred
+            && self.connected
+            && !self.asleep
+            && !self.radio_silent
+            && !self.no_response
+            && !self.inventory_incomplete
+            && self.cached_at.is_some()
+    }
+}
+
 fn disconnect(mut d: Device) -> Device {
+    d.idle_guarded = false;
     d.sleep_hold_until = None;
     d.pending_until = None;
     d.connected = false;
@@ -1428,6 +1445,12 @@ impl IconChannel {
 }
 
 #[derive(Default)]
+struct CustomWake {
+    retry_at: Option<Instant>,
+    retries: usize,
+}
+
+#[derive(Default)]
 pub struct Monitor {
     pairings: pairing::Links,
     last: BTreeMap<String, LastReading>,
@@ -1459,6 +1482,9 @@ pub struct Monitor {
     // A custom poll or a passive patch can see Raw Input before the standard
     // poller does. Latch the first wake separately from ongoing link retries.
     link_wakes: HashSet<String>,
+    // Custom rules run on a separate worker. Keep their input requests out
+    // of LinkSchedule, which only plans standard inventory follow-ups.
+    custom_wakes: BTreeMap<String, CustomWake>,
     settings_dirty: bool,
     purge_learning: bool,
     catalog_dirty: bool,
@@ -1640,7 +1666,9 @@ impl Monitor {
             };
             // A charge flag alone can update an established active route.
             // Reconnection and pairing still require an actual gauge or scan.
-            if row.fresh_charge_only() && !old.live() && !old.fresh_charge_only() {
+            if row.fresh_charge_only()
+                && !(old.live() || old.fresh_charge_only() || old.idle_retained())
+            {
                 return false;
             }
             if !old.current_battery_report()
@@ -1714,7 +1742,13 @@ impl Monitor {
     /// Each poller owns its own cache and history clock. A microphone heartbeat
     /// must never renew the grace period of a sleeping keyboard or gamepad.
     pub fn receive(&mut self, feed: Feed, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
-        self.receive_with_activity(feed, input, now, crate::activity::active)
+        self.receive_with_activity(
+            feed,
+            input,
+            now,
+            crate::activity::active,
+            crate::hid::traffic::idle_guarded,
+        )
     }
 
     // All accessory workers use the same screen gate. Cut their histories once,
@@ -1743,6 +1777,7 @@ impl Monitor {
         mut input: Vec<Device>,
         now: i64,
         active: fn(&[Device]) -> HashSet<String>,
+        idle_guarded: fn(&str) -> bool,
     ) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
@@ -1852,27 +1887,36 @@ impl Monitor {
         // A declined request is not evidence of disconnection. Keep only
         // the timestamped previous observation, never an invented live sample.
         for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
-            // On Standard, a replayed sibling can come from an unrelated
-            // input event. Other feeds replay a denied query explicitly.
-            // A quiet receiver that was deliberately left alone is like
-            // any other device not due in this round. Preserve the previous
-            // timestamp, without running history/charge logic on a copy.
-            if feed == Feed::Standard
-                && !deferred.contains(&old.key)
-                && !observed.contains(old.key.as_str())
-                && !simultaneous.contains(&old.key)
+            let absent = !simultaneous.contains(&old.key) && !observed.contains(old.key.as_str());
+            // A custom worker explicitly replays retained profiles. Silence
+            // alone there means the rule was removed, even during a guard.
+            if absent && feed == Feed::Custom && !replayed.contains(&old.key) {
+                crate::hid::traffic::cancel_rest(&old.key);
+                crate::hid::traffic::skipped(&old.key);
+                continue;
+            }
+            let guarded =
+                absent && matches!(feed, Feed::Standard | Feed::Custom) && idle_guarded(&old.key);
+            // A single cadence adjustment leaves the sample as it was. An
+            // open-ended wait must retire it, including on subsequent scans
+            // where the scheduler never attempted a transaction.
+            if absent
+                && feed == Feed::Standard
                 && crate::hid::traffic::rested(&old.key)
+                && !guarded
+                && !deferred.contains(&old.key)
             {
                 replayed.insert(old.key.clone());
                 continue;
             }
             if (deferred.contains(&old.key)
                 || ((feed != Feed::Standard || !replayed.contains(&old.key))
-                    && crate::hid::traffic::skipped(&old.key)))
-                && !simultaneous.contains(&old.key)
-                && !observed.contains(old.key.as_str())
+                    && crate::hid::traffic::skipped(&old.key))
+                || guarded)
+                && absent
             {
                 replayed.insert(old.key.clone());
+                old.idle_guarded = guarded;
                 if old.live() || old.current_battery_report() || old.fresh_charge_only() {
                     // This query supplied no gauge. Do not use the unobserved
                     // interval to estimate charge rate or invent an unplug.
@@ -1891,9 +1935,10 @@ impl Monitor {
         }
         // A scheduler placeholder can coexist with a real report from
         // another interface. It is only a fallback for an absent device.
-        for d in &input {
+        for d in &mut input {
             replayed.remove(&d.key);
-            if feed == Feed::Standard {
+            d.idle_guarded = false;
+            if matches!(feed, Feed::Standard | Feed::Custom) {
                 crate::hid::traffic::cancel_rest(&d.key);
             }
         }
@@ -1967,6 +2012,18 @@ impl Monitor {
             // An online flag can precede the first populated gauge. Resolve
             // this before energy accounting, calibration, history and alerts.
             let same_route = old.filter(|o| same_route(o, d));
+            // The short grace cache may have expired hours ago. A passive
+            // charge bit on the same guarded route leaves the gauge dated.
+            if d.fresh_charge_only()
+                && d.cached_at.is_none()
+                && let Some(last) = self.last.get(&d.key)
+                && last.time.is_some_and(|at| at <= now)
+                && same_route.is_some_and(|old| {
+                    old.idle_retained() || (old.fresh_charge_only() && old.cached_at == last.time)
+                })
+            {
+                last.restore(d);
+            }
             let previous = self
                 .initial_zeros
                 .remove(&d.key)
@@ -2190,15 +2247,19 @@ impl Monitor {
         self.devices = retain;
         if feed == Feed::Standard {
             self.link_retries.retain(|key| replayed.contains(key));
+        } else if feed == Feed::Custom {
+            // A real report or a removed rule supersedes an input wake.
+            self.custom_wakes
+                .retain(|key, _| replayed.contains(key) && !simultaneous.contains(key));
         }
         if matches!(feed, Feed::Standard | Feed::Custom) {
             let matched = active(&self.devices);
             self.apply_activity(&matched);
+            // Also catch an input that raced the actual decision to defer.
+            if !self.demo && self.settings.adaptive_poll {
+                self.resume_idle_readings();
+            }
             if feed == Feed::Standard {
-                // Also catch an input that raced the actual decision to defer.
-                if !self.demo && self.settings.adaptive_poll {
-                    self.resume_idle_readings();
-                }
                 // Input during discovery can only be attributed after the first
                 // scan. Keep that wake once; the same recent input must not
                 // accelerate every subsequent negative reply.
@@ -2335,11 +2396,88 @@ impl Monitor {
         changed
     }
 
+    pub(crate) fn resume_idle_session(&mut self, stamp: Option<u32>) {
+        for key in crate::hid::traffic::take_session_wakes(&self.devices, stamp) {
+            if self
+                .devices
+                .iter()
+                .any(|d| d.key == key && self.settings.visible(d) && !self.passive_query(d))
+            {
+                self.queue_input_wake(key);
+            }
+        }
+    }
+
     fn resume_idle_readings(&mut self) {
         for key in crate::hid::traffic::take_input_wakes(&self.devices) {
-            self.link_retries.insert(key.clone());
-            self.link_wakes.insert(key);
+            self.queue_input_wake(key);
         }
+    }
+
+    fn queue_input_wake(&mut self, key: String) {
+        match Feed::of(&key) {
+            Feed::Standard => {
+                self.link_retries.insert(key.clone());
+                self.link_wakes.insert(key);
+            }
+            Feed::Custom => {
+                self.custom_wakes.entry(key).or_default();
+            }
+            _ => {}
+        }
+    }
+
+    fn passive_query(&self, d: &Device) -> bool {
+        self.settings
+            .devices
+            .get(&d.key)
+            .is_some_and(|p| p.query_mode == crate::energy::Interaction::Passive)
+            || crate::hid::custom::power_policy(d).interaction
+                == crate::energy::Interaction::Passive
+    }
+
+    /// A busy custom worker can replay its cache without reaching this
+    /// receiver. Allow two targeted retries before returning to normal cadence.
+    pub fn take_custom_input_wakes(&mut self) -> std::collections::BTreeSet<(u16, u16)> {
+        self.custom_input_wakes_at(Instant::now())
+    }
+
+    fn custom_input_wakes_at(&mut self, now: Instant) -> std::collections::BTreeSet<(u16, u16)> {
+        let mut pending = std::mem::take(&mut self.custom_wakes);
+        if pending.is_empty() || self.demo || !self.settings.adaptive_poll {
+            return Default::default();
+        }
+        let mut due = std::collections::BTreeSet::new();
+        pending.retain(|key, wake| {
+            let Some(d) = self.devices.iter().find(|d| d.key == *key) else {
+                return false;
+            };
+            let Some(pair) = d.usb_id.or(d.input_id) else {
+                return false;
+            };
+            if !d.connected
+                || d.asleep
+                || Feed::of(key) != Feed::Custom
+                || !self.settings.visible(d)
+                || self.passive_query(d)
+            {
+                return false;
+            }
+            if wake.retry_at.is_some_and(|at| now < at) {
+                return true;
+            }
+            due.insert(pair);
+            let Some(&delay) = [2, 5].get(wake.retries) else {
+                return false;
+            };
+            // Schedule from this dispatch, never catch up missed deadlines
+            // in a burst. A real result clears the entry in receive().
+            wake.retry_at = Some(now + Duration::from_secs(delay));
+            wake.retries += 1;
+            true
+        });
+        self.custom_wakes = pending;
+        due
     }
 
     pub fn reconcile_activity(&mut self) -> bool {
@@ -2431,6 +2569,7 @@ impl Monitor {
                 || (self.settings.visible(d)
                     && (self.link_retries.contains(&d.key)
                         || wake
+                            && !d.idle_guarded
                             && !d.receiver_only
                             && !d.live()
                             && self.observed_inputs.contains(&d.key)))
@@ -2620,6 +2759,7 @@ impl Monitor {
         self.observed_inputs.remove(key);
         self.link_retries.remove(key);
         self.link_wakes.remove(key);
+        self.custom_wakes.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
         true

@@ -78,7 +78,8 @@ impl Reports {
         };
         if let Some(old) = known
             && (frame.value.current_battery_report()
-                || (frame.value.fresh_charge_only() && (old.live() || old.fresh_charge_only())))
+                || (frame.value.fresh_charge_only()
+                    && (old.live() || old.fresh_charge_only() || old.idle_retained())))
             && !self.needs_peer
         {
             let mut row = frame.read(None);

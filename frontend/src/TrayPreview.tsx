@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
+import { MotionConfig } from "motion/react"
+import { effect, revealGroup } from "./interfaceMotion"
 import { useAppTheme } from "./useAppTheme"
 import { selectedPalette } from "./palettes"
 import { PixelContext } from "./PixelMark"
@@ -139,8 +141,19 @@ function QuickHost() {
 function PopupBody({ quick }: { quick?: QuickBox }) {
   const snap = usePopupSnapshot(quick ? "quick" : "hover")
   const dark = useAppTheme(snap?.settings)
-  const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
+  const mode = useAppMotion(snap ? snap.settings.motion : "off", snap?.gameActive)
+  const target = snap && (quick ? "quick" : snap.settings.pinned ? "pinned" : snap.hoverKey || "tray")
+  useLayoutEffect(() => {
+    const panel = document.querySelector(".panel")
+    if (mode !== "full" || !panel || !target) return
+    // Quick view should be readable immediately and disappear on key-up.
+    if (quick) effect(panel, { opacity: [.85, 1] }, .09)
+    else effect(panel, { opacity: [.28, 1] }, .28)
+    if (!quick) revealGroup(panel, ".peek, button.studio-tile", 4)
+  }, [target])
   return snap ? <MotionContext value={mode}>
-    <PixelContext value={!!selectedPalette(snap.settings, dark).pixel}><Hover snap={snap} quick={quick} /></PixelContext>
+    <MotionConfig reducedMotion={mode === "full" ? "never" : "always"} skipAnimations={mode === "off"}>
+      <PixelContext value={!!selectedPalette(snap.settings, dark).pixel}><Hover snap={snap} quick={quick} /></PixelContext>
+    </MotionConfig>
   </MotionContext> : null
 }

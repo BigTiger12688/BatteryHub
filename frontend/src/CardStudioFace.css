@@ -105,6 +105,7 @@
 /* A custom popup draws its entire surface, including caption and actions.
    Leave the area outside its fitted, clipped face transparent. */
 .panel.studio-popup {
+  container-type: size;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   border: none;

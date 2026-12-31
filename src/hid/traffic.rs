@@ -4,7 +4,9 @@
 use super::{DeviceInfo, custom, identity};
 mod directory;
 mod rest;
-pub(crate) use rest::{cancel_rest, configure_rest, rested, take_input_wakes};
+pub(crate) use rest::{
+    cancel_rest, configure_rest, idle_guarded, rested, take_input_wakes, take_session_wakes,
+};
 mod stages;
 use crate::{
     energy::{Interaction, PowerPolicy},
@@ -210,12 +212,9 @@ pub(crate) fn has_preference(key: &str) -> bool {
 pub fn configure(s: &Settings) {
     let mut st = state();
     st.adaptive = s.adaptive_poll.then_some(s.interval);
-    // A preference change must also disarm outstanding input-triggered
-    // work. A later policy tick can opt a new routine round back in.
-    for m in st.stats.values_mut() {
-        m.rest.cancel();
-    }
-    st.prefs.clear();
+    // Saving an unrelated preference (for example a theme) must not
+    // discard a pending wake. Mode changes still take effect immediately.
+    let old = std::mem::take(&mut st.prefs);
     for (key, p) in &s.devices {
         if p.query_mode != Interaction::Normal {
             st.prefs.insert(key.clone(), p.query_mode);
@@ -224,6 +223,12 @@ pub fn configure(s: &Settings) {
                     st.routes.insert(route.clone(), key.clone());
                 }
             }
+        }
+    }
+    let State { stats, prefs, .. } = &mut *st;
+    for (key, m) in stats {
+        if !s.adaptive_poll || old.get(key) != prefs.get(key) {
+            m.rest.cancel();
         }
     }
 }
@@ -524,11 +529,10 @@ impl Batch {
                 && !focused()
                 && self.directory.is_none()
                 && m.can_delay(now, st.manual)
-                && m.game.is_none()
                 && !m.recent
                 && self.policy.prefer_activity
                 && self.policy.mode == crate::energy::Mode::Adaptive
-                && super::power::can_share(k)
+                && m.rest.automatic_poll(self.pair, k)
                 && m.rest.should_hold(self.pair, now, st.adaptive)
             {
                 return (Admission::Hold, 0);
@@ -927,6 +931,9 @@ pub(crate) struct Focus {
     pub untouched: BTreeSet<String>,
     pub inventory: bool,
 }
+pub(crate) fn protect_idle(exempt: std::collections::HashSet<String>) {
+    IDLE_EXEMPT.replace(Some(exempt));
+}
 pub(super) fn focused() -> bool {
     FOCUS.with_borrow(Option::is_some)
 }
@@ -955,6 +962,9 @@ pub(super) fn due(pair: Product, key: &str) -> bool {
     })
 }
 thread_local! {
+    // Set only on the short-lived custom poll worker, never on editor probes.
+    pub(super) static IDLE_CUSTOM: std::cell::Cell<Option<Product>> = const { std::cell::Cell::new(None) };
+    static IDLE_EXEMPT: RefCell<Option<std::collections::HashSet<String>>> = const { RefCell::new(None) };
     static FOCUS: RefCell<Option<Focus>>=const{RefCell::new(None)};
     static SCAN_END:std::cell::Cell<Option<Instant>>=const{std::cell::Cell::new(None)};
     static GAP_BUDGET:std::cell::Cell<Option<(Instant,Duration)>>=const{std::cell::Cell::new(None)};

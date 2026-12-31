@@ -11,6 +11,7 @@ async function start() {
     root.render(<AlertWindow />)
   } else if (location.hash === "#hover" || location.hash === "#quick") {
     document.body.classList.add("popup")
+    if (location.hash === "#hover") document.body.classList.add("hover-window")
     const { TrayPreview } = await import("./TrayPreview")
     root.render(<TrayPreview quick={location.hash === "#quick"} />)
   } else {

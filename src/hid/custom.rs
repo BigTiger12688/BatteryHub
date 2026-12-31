@@ -1774,7 +1774,7 @@ pub fn poll_changes(
                     &official,
                     started,
                     &worker_plan,
-                    force,
+                    force.clone(),
                     &known_for_worker,
                     || stamp.current() && Instant::now() < deadline,
                 );
@@ -1783,6 +1783,18 @@ pub fn poll_changes(
                     if !stamp.current() || Instant::now() >= deadline {
                         break;
                     }
+                    // Never pause a receive-only channel, negotiated
+                    // keep-alive or an explicitly requested interrogation.
+                    let profile = match &job {
+                        Work::Library(rule) => &rule.profile,
+                        Work::Personal(record) => &record.profile,
+                    };
+                    let layout = profile.layout();
+                    let pair = profile.ids();
+                    let routine = !force.includes(pair)
+                        && layout.session_polls().is_none()
+                        && (layout.active_reads() || matches!(profile.source, Source::Feature(_)));
+                    super::traffic::IDLE_CUSTOM.set(routine.then_some(pair));
                     let r = match job {
                         Work::Library(rule) => {
                             catalog::poll_one(

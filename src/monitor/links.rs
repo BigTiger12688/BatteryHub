@@ -72,25 +72,20 @@ impl LinkSchedule {
             // A quiet receiver can already have a targeted wake queued when
             // the user switches it to passive monitoring. Drop the timer as
             // well as refusing the actual write.
-            if !confirming
-                && (retrying || eligible || prior.is_some())
-                && (m
-                    .settings
-                    .devices
-                    .get(&d.key)
-                    .is_some_and(|p| p.query_mode == crate::energy::Interaction::Passive)
-                    || crate::hid::custom::power_policy(d).interaction
-                        == crate::energy::Interaction::Passive)
-            {
+            if !confirming && (retrying || eligible || prior.is_some()) && m.passive_query(d) {
                 self.pending.remove(&d.key);
                 m.link_retries.remove(&d.key);
                 continue;
             }
             let waking = prior.is_some_and(|(kind, _)| kind == Reason::Wake);
+            // A global wake may come from another mouse. Keep the fallback
+            // for ordinary offline rows, but require this guarded input's ID.
+            let resumed_here =
+                resumed && sources.map_or(!d.idle_guarded, |keys| keys.contains(&d.key));
             let reason = if confirming {
                 Reason::Confirm
             } else if (retrying && (waking || m.link_wakes.contains(&d.key)))
-                || (eligible && (waking || (resumed && sources.is_none_or(|s| s.contains(&d.key)))))
+                || (eligible && (waking || resumed_here))
             {
                 Reason::Wake
             } else if retrying {
@@ -199,9 +194,13 @@ mod tests {
             let t = Instant::now();
             let regular = t + Duration::from_secs(60);
             assert!(
-                m.receive_with_activity(Feed::Standard, vec![quiet("a", kind, 0)], 100, |_| {
-                    HashSet::new()
-                })
+                m.receive_with_activity(
+                    Feed::Standard,
+                    vec![quiet("a", kind, 0)],
+                    100,
+                    |_| HashSet::new(),
+                    |_| false
+                )
                 .is_empty()
             );
             let d = &m.devices[0];
@@ -232,8 +231,14 @@ mod tests {
             let b = quiet("b", kind, 1);
             let active = |_: &[Device]| HashSet::from(["a".into()]);
             assert!(
-                m.receive_with_activity(Feed::Standard, vec![a.clone(), b.clone()], 100, active)
-                    .is_empty()
+                m.receive_with_activity(
+                    Feed::Standard,
+                    vec![a.clone(), b.clone()],
+                    100,
+                    active,
+                    |_| false
+                )
+                .is_empty()
             );
             assert_eq!(m.minimum(), None);
             assert!(m.last.is_empty());
@@ -241,7 +246,13 @@ mod tests {
             let due = jobs.plan(&m, t + WAKE_DELAY, &BTreeSet::new(), false);
             assert_eq!(due.hid.pairs, [(7, 0)].into());
             assert!(due.hid.untouched.contains("b"));
-            m.receive_with_activity(Feed::Standard, vec![a.clone(), b.clone()], 101, active);
+            m.receive_with_activity(
+                Feed::Standard,
+                vec![a.clone(), b.clone()],
+                101,
+                active,
+                |_| false,
+            );
             assert!(
                 jobs.next(&mut m, t + WAKE_DELAY, false, regular) >= t + Duration::from_secs(2)
             );
@@ -254,7 +265,7 @@ mod tests {
                 percent: 58,
                 ..a
             };
-            m.receive_with_activity(Feed::Standard, vec![good, b], 103, active);
+            m.receive_with_activity(Feed::Standard, vec![good, b], 103, active, |_| false);
             assert_eq!(m.minimum(), Some(58));
             assert_eq!(
                 jobs.next(&mut m, t + Duration::from_secs(3), false, regular),
@@ -395,6 +406,34 @@ mod tests {
             jobs.plan(&m, fallback, &BTreeSet::new(), false).hid.pairs,
             [(7, 0), (7, 1)].into()
         );
+    }
+
+    #[test]
+    fn idle_guarded_links_ignore_ambiguous_wakes_but_accept_their_own_input() {
+        for asleep in [false, true] {
+            let (mut m, mut jobs, now) = setup();
+            m.devices.truncate(2);
+            for d in &mut m.devices {
+                d.connected = true;
+                d.asleep = asleep;
+                d.idle_guarded = true;
+                d.poll_deferred = !asleep;
+                d.cached_at = Some(100);
+                d.percent = 64;
+            }
+            let inventory = now + Duration::from_secs(90);
+            assert!(m.needs_wake_scan());
+            assert!(m.follow_up(true).hid.pairs.is_empty());
+            assert_eq!(jobs.update(&mut m, now, true, None, inventory), inventory);
+            assert!(jobs.pending.is_empty());
+            let keys = HashSet::from(["a".into()]);
+            let due = jobs.update(&mut m, now, true, Some(&keys), inventory);
+            assert_eq!(due, now + WAKE_DELAY);
+            let plan = jobs.plan(&m, due, &BTreeSet::new(), false);
+            assert_eq!(plan.hid.pairs, [(7, 0)].into());
+            assert!(plan.hid.untouched.contains("b"));
+            assert_eq!(m.minimum(), None);
+        }
     }
 
     #[test]

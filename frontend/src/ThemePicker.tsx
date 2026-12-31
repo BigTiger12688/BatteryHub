@@ -1,12 +1,14 @@
 import { Button, Card, Radio, RadioGroup } from "@heroui/react"
 import { Blocks, Check, Moon, Palette, Sun, Activity, Play } from "lucide-react"
-import { useState, type CSSProperties } from "react"
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
+import { effect } from "./interfaceMotion"
 import { t } from "./i18n"
 import type { Settings, Snapshot } from "./model"
 import { palettePatch, palettes, selectedPalette } from "./palettes"
 import { useDarkMode } from "./useAppTheme"
 import { PixelMark } from "./PixelMark"
-import { useCharge } from "./useMotion"
+import { MotionContext, useCharge, useDeviceEffects } from "./useMotion"
+import { ChargeTrack } from "./Devices"
 import { sampleDevice } from "./StudioSample"
 import "./theme-picker.css"
 
@@ -25,7 +27,22 @@ const motionChoices = [["auto", "跟随系统"], ["full", "完整"], ["reduced",
 
 function MotionOptions({ snap, change }: Props) {
   const [high, toggle] = useState(true)
-  const charge = useCharge({ ...sampleDevice(), percent: high ? 78 : 43 })
+  const preview = useRef<HTMLDivElement>(null)
+  const mode = useContext(MotionContext)
+  const last = useRef(high)
+  useLayoutEffect(() => {
+    if (last.current !== high && mode === "full" && preview.current) {
+      effect(preview.current.querySelector("output"), {
+        translate: [high ? "0 7px" : "0 -7px", "0 0", "0 0"],
+        opacity: [.55, 1, 1], scale: [".85", "1.2", "1"],
+      }, .5, 0, [0, .35, 1], "linear")
+      effect(preview.current.querySelector("svg"), { scale: [".76", "1.16", "1"] }, .32)
+    }
+    last.current = high
+  }, [high, mode])
+  const sample = { ...sampleDevice(), percent: high ? 78 : 43 }
+  const charge = useCharge(sample, true, preview)
+  useDeviceEffects(preview, sample, false)
   const selected = snap.settings.motion ?? "auto"
   return <>
     <div className="motion-options">
@@ -37,10 +54,11 @@ function MotionOptions({ snap, change }: Props) {
           <Button key={motion} size="sm" variant="ghost" aria-pressed={selected === motion}
             onPress={() => change({ motion })}>{t(label)}</Button>)}
       </div>
-      <div className="motion-example">
-        <span className="charge-track" aria-hidden><span style={{ width: charge + "%" }} /></span>
+      <div className="motion-example" ref={preview}>
+        <ChargeTrack value={sample.percent} frame={charge} />
+        <span className="charge-delta" aria-hidden />
         <output aria-hidden>{Math.round(charge)}%</output>
-        <Button size="sm" variant="secondary" onPress={() => toggle(!high)}>
+        <Button size="sm" variant="secondary" onPress={() => toggle(previous => !previous)}>
           <Play size={13} />{t("模拟电量变化")}
         </Button>
       </div>
@@ -57,6 +75,28 @@ export function ThemePicker({ snap, change }: Props) {
   // Outline the OS default without preselecting a radio. Choosing that
   // same theme must still pin it against future OS theme changes.
   const active = selectedPalette(settings, dark)
+  const selected = settings.dark == null ? "" : active.id
+  const mode = useContext(MotionContext)
+  const previous = useRef(selected)
+  const wave = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const changed = selected !== previous.current
+    previous.current = selected
+    const ripple = wave.current
+    const card = ripple?.closest(".theme-picker")
+    if (!changed || mode !== "full" || !selected || !ripple || !card || document.hidden) return
+    // Use the selected swatch as the origin for keyboard and pointer input.
+    const dot = card.querySelector(".radio[data-selected] .radio__control")
+    if (!dot) return
+    const bounds = card.getBoundingClientRect()
+    const origin = dot.getBoundingClientRect()
+    ripple.style.left = origin.left + origin.width / 2 - bounds.left + "px"
+    ripple.style.top = origin.top + origin.height / 2 - bounds.top + "px"
+    const animation = effect(ripple, {
+      opacity: [0, 1, .82, 0], scale: [".034", ".3", ".7", "1"],
+    }, .86, 0, [0, .16, .53, 1], "linear")
+    return () => animation?.stop()
+  }, [mode, selected])
   const name = (item: typeof active) => t(item.zh)
   const swatch = (item: typeof active) => (
     <Radio key={item.id} value={item.id} aria-label={name(item)}
@@ -86,7 +126,7 @@ export function ThemePicker({ snap, change }: Props) {
       </div>
       <MotionOptions snap={snap} change={change} />
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"
-        value={settings.dark == null ? "" : active.id} onChange={id => change(palettePatch(id))}>
+        value={selected} onChange={id => change(palettePatch(id))}>
         {groups.map(group => {
           const Icon = group.dark ? Moon : Sun
           return (
@@ -109,6 +149,9 @@ export function ThemePicker({ snap, change }: Props) {
           <div className="theme-swatches pixel-swatches">{pixels.map(swatch)}</div>
         </div>
       </RadioGroup>
+      <span className="palette-spread" aria-hidden>
+        <span ref={wave} style={{ color: active.accent }} />
+      </span>
     </Card>
   )
 }

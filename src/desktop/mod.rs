@@ -376,8 +376,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
                 let active = rt.game_active.load(Ordering::Acquire);
-                let m = rt.guard();
-                budget.update_game(now, &m, feed, active);
+                let mut m = rt.guard();
+                budget.update_monitor(now, &mut m, feed, active);
                 if let Some(last) = standard_anchor {
                     let base = Duration::from_secs(m.settings.interval);
                     inventory_due = revise_inventory(
@@ -414,7 +414,10 @@ fn poller(app: AppHandle, feed: Feed) {
             // Reconsider offline rules immediately on hotplug, but do not
             // grant manual-refresh priority to an automatic background scan.
             let manual_refresh = requested != manual;
-            let retry = batteryhub::screen::retries(feed);
+            let mut retry = batteryhub::screen::retries(feed);
+            if feed == Feed::Custom {
+                retry.extend(rt.guard().take_custom_input_wakes());
+            }
             let force = returned || manual_refresh || hardware != attached || !retry.is_empty();
             // Consume coalesced device events even when a refresh or a timer
             // already requires a scan. A short circuit here runs it twice.
@@ -522,8 +525,14 @@ fn poller(app: AppHandle, feed: Feed) {
                             && !windows_changed
                             && links.is_empty()
                             && !resumed;
-                        let rechecks = regular.then(|| rt.guard().inventory_rechecks());
-                        batteryhub::scan_inventory(rechecks, |source| {
+                        // A wake from a different input or an unrelated
+                        // Windows broadcast must not wake guarded receivers.
+                        let checks = if standard_anchor.is_some() && !manual_refresh && !returned {
+                            triggers.inventory_checks(&rt.guard(), &links, regular)
+                        } else {
+                            Default::default()
+                        };
+                        batteryhub::scan_inventory(checks, |source| {
                             rt.guard().deferred_inventory(source)
                         })
                     },
@@ -570,10 +579,10 @@ fn poller(app: AppHandle, feed: Feed) {
             // Recalculate after processing the new samples, before deciding
             // which device is next. A newly charging device must not wait
             // for a previously scheduled long idle deadline.
-            let m = rt.guard();
-            budget.update_game(
+            let mut m = rt.guard();
+            budget.update_monitor(
                 Instant::now(),
-                &m,
+                &mut m,
                 feed,
                 rt.game_active.load(Ordering::Acquire),
             );

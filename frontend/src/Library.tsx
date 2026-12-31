@@ -1,6 +1,8 @@
 import { Profiles } from "./Profiles"
 import { RuleChoice } from "./RuleChoice"
-import { useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { MotionContext } from "./useMotion"
+import { revealGroup } from "./interfaceMotion"
 import { Button, Card, Input, Spinner } from "@heroui/react"
 import {
   ArrowLeft,
@@ -68,6 +70,13 @@ export function DeviceLibrary({ demo, devices = [], request }: {
   const [size, resize] = useState(() => sizes.find((n) => n === Number(localStorage.getItem(preference))) ?? 8)
   const [draft, jump] = useState<string>()
   const [view, show] = useState(0)
+  const motion = useContext(MotionContext)
+  const results = useRef<HTMLUListElement>(null)
+  // Paging and switching collections only. Never replay while typing, or
+  // when a periodic snapshot updates a device's correspondence to a rule.
+  useLayoutEffect(() => {
+    if (results.current && motion === "full") revealGroup(results.current, ":scope > .library-row", 6)
+  }, [page, view, size, !!library])
   const [busy, setBusy] = useState(false)
   const [message, tell] = useState("")
   const blocked = busy || demo
@@ -220,7 +229,7 @@ export function DeviceLibrary({ demo, devices = [], request }: {
         {!library && !message ? (
           <Spinner size="sm" />
         ) : (
-          <ul className="divide-y divide-separator">
+          <ul className="divide-y divide-separator" ref={results}>
             {list.slice(start, start + size).map((r) =>
               "profile" in r ? (
                 <li key={"profile:" + r.id} className="library-row" data-personal-rule={r.profile.name}>

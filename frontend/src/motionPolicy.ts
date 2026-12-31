@@ -16,8 +16,11 @@ export function currentCharge(d: Reading) {
       !d.level && Number.isInteger(d.percent) && d.percent >= 0 && d.percent <= 100) return d.percent
 }
 
+export function chargeDuration(from: number, to: number) {
+  return Math.min(540, 275 + Math.abs(from - to) * 9)
+}
 export function chargeFrame(from: number, to: number, elapsed: number, pixel: boolean) {
-  const duration = Math.min(540, 275 + Math.abs(from - to) * 9)
+  const duration = chargeDuration(from, to)
   const t = Math.max(0, Math.min(1, elapsed / duration))
   if (t === 1) return to
   const step = pixel ? Math.floor(t * 8) / 8 : t

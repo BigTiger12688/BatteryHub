@@ -7,6 +7,7 @@ import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
 import { onNativeScaleChange, onTrayRasterChange } from "./pixelRatio"
 import { MotionContext, useAppMotion } from "./useMotion"
+import { enterPage } from "./interfaceMotion"
 import { selectedPalette } from "./palettes"
 import { PixelContext, PixelScene } from "./PixelMark"
 import { Button, Toast, Tooltip } from "@heroui/react"
@@ -132,6 +133,7 @@ function Tool({
 
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
+  const [resuming, setResuming] = useState(false)
   const [navigation] = useState(() => new NativeNavigation())
   const cards = useCardSession(snap?.settings.card_layouts, save)
   const [page, show] = useState<Page>("overview")
@@ -225,6 +227,7 @@ function App() {
       pending = false
     let timer: number | undefined
     let lastRequest: typeof scope.current | undefined
+    let visibilityEpoch = 0
     async function update() {
       window.clearTimeout(timer)
       timer = undefined
@@ -238,6 +241,7 @@ function App() {
         do {
           pending = false
           const request = scope.current
+          const epoch = visibilityEpoch
           const needsPageData = configurationPage(request.page)
           const opening = needsPageData && !request.detailKey && request !== lastRequest
           lastRequest = request
@@ -267,6 +271,9 @@ function App() {
           if (configurationPage(request.page)) setReadyPage(request.page)
           if (first && value.history && !routed) show("history")
           first = false
+          // A window coming back from the tray needs a fresh baseline, even
+          // if the previous snapshot was already in flight when it hid.
+          if (!document.hidden && epoch === visibilityEpoch) setResuming(false)
           setSnap(old => shareSnapshot(old, value, request.page === "settings"))
         } while (pending && !stop && (first || !document.hidden))
       } catch (e) {
@@ -280,6 +287,8 @@ function App() {
       if (!document.hidden && timer === undefined) timer = window.setTimeout(update, 80)
     }
     function visibility() {
+      visibilityEpoch++
+      if (document.hidden) setResuming(true)
       void update()
     }
     window.addEventListener("keydown", refreshShortcut)
@@ -318,7 +327,22 @@ function App() {
     }
   }, [])
   const dark = useAppTheme(snap?.settings, page === "capture")
-  const mode = useAppMotion(snap?.settings.motion, snap?.gameActive)
+  const mode = useAppMotion(snap && !resuming ? snap.settings.motion : "off", snap?.gameActive)
+  const ready = !!snap && (!configurationPage(page) || readyPage === page || readyPage === "failed")
+  const lastPage = useRef("")
+  useLayoutEffect(() => {
+    if (!pane.current || !snap) return
+    if (resuming || document.hidden) {
+      lastPage.current = ""
+      return
+    }
+    const key = page + snap.locale
+    const header = lastPage.current !== key
+    lastPage.current = key
+    if (header || ready) enterPage(pane.current, mode, header)
+    // Resume once with the new snapshot. The new baseline suppresses
+    // artificial battery deltas without suppressing the page entrance.
+  }, [page, snap?.locale, ready, resuming])
   useEffect(() => {
     if (notice && snap) {
       const timer = setTimeout(() => tell(""), 4800)
@@ -347,7 +371,8 @@ function App() {
     <NavigationContext value={navigation}>
     <MotionContext value={mode}>
     <PixelContext value={page !== "capture" && !!palette.pixel}>
-    <MotionConfig reducedMotion={mode === "full" ? "never" : "always"}>
+    <MotionConfig reducedMotion={mode === "full" ? "never" : "always"} skipAnimations={mode === "off"}>
+    <Toast.Provider placement="bottom" width="min(420px, calc(100vw - 40px))" maxVisibleToasts={2} />
     <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
@@ -356,23 +381,25 @@ function App() {
         </div>
         <nav>
           {pages.map(([id, label, Icon]) => (
-            <button
-              key={id}
+            <Tooltip key={id} delay={550}>
+            <Button variant="ghost"
               aria-label={t(label)}
-              title={t(label)}
               aria-current={id === page ? "page" : undefined}
-              onClick={() => route(id)}
+              onPress={() => route(id)}
             >
               {id === page && (
                 <motion.span
+                  key={mode}
                   layoutId={mode === "full" ? "active-" + snap.locale : undefined}
                   className="active"
-                  transition={{ type: "spring", stiffness: 430, damping: 38 }}
+                  transition={{ type: "spring", stiffness: 315, damping: 30 }}
                 />
               )}
               <Icon size={18} strokeWidth={1.85} />
               <span className="nav-label">{t(label)}</span>
-            </button>
+            </Button>
+            <Tooltip.Content placement="right">{t(label)}</Tooltip.Content>
+            </Tooltip>
           ))}
         </nav>
         {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}
@@ -422,12 +449,9 @@ function App() {
                 active={page === "capture"} retain={retainCapture} />
             </div>
           )}
-          <motion.div
+          <div
             key={page + snap.locale}
             className="page-body"
-            initial={mode === "off" ? false : { opacity: mode === "full" ? .4 : .84, y: mode === "full" ? 7 : 0 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: mode === "off" ? 0 : mode === "full" ? .22 : .09, ease: "easeOut" }}
           >
             {page === "overview" && <Overview route={route} save={save} devices={snap.devices} polling={snap.polling}
               updated={snap.updated} settings={snap.settings} inspect={setInspect} />}
@@ -464,7 +488,7 @@ function App() {
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
             {page === "settings" && readyPage === "settings" && <SettingsPage snap={snap} save={save} cards={cards} library={library}
               entry={settingsTarget} inspect={setInspect} />}
-          </motion.div>
+          </div>
         </div>
       </main>
       {studied && !chosen && request === undefined && (
@@ -498,10 +522,5 @@ function App() {
 }
 
 export function Shell() {
-  return (
-    <MotionConfig reducedMotion="user">
-      <Toast.Provider placement="bottom" width="min(420px, calc(100vw - 40px))" maxVisibleToasts={2} />
-      <App />
-    </MotionConfig>
-  )
+  return <App />
 }

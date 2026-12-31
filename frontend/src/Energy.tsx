@@ -1,7 +1,8 @@
 import { Button, Description, Disclosure, Label, NumberField, Switch } from "@heroui/react"
 import { Copy, Play, RadioTower } from "lucide-react"
-import { motion, useAnimate } from "motion/react"
-import { useState } from "react"
+import { motion } from "motion/react"
+import { useRef, useState } from "react"
+import { effect } from "./interfaceMotion"
 import { copy } from "./clipboard"
 import { Feedback } from "./Feedback"
 import { HidStages, stageSamples } from "./HidStages"
@@ -53,11 +54,11 @@ function QueryMode({ mode, change, disabled, rule, gentle = true, canResume = fa
 }
 
 function useTimingFeedback<T extends HTMLElement>() {
-  const [ref, animate] = useAnimate<T>()
+  const ref = useRef<T>(null)
   const enabled = !!useEntry()
-  function pulse(target: Element = ref.current) {
+  function pulse(target: Element | null = ref.current) {
     if (enabled && target && !document.hidden)
-      void animate(target, { scale: [.92, 1], opacity: [.75, 1] }, { duration: .16, ease: "easeOut" })
+      effect(target, { scale: [".92", "1"], opacity: [.75, 1] }, .16)
   }
   return { ref, pulse }
 }
@@ -88,17 +89,13 @@ function Timing({ label, value, min, max, change, disabled, unit = t("秒") }: {
 function PolicySwitch({ label, description, selected, change, disabled }: {
   label: string; description: string; selected: boolean; change: (on: boolean) => void; disabled: boolean
 }) {
-  const { ref, pulse } = useTimingFeedback<HTMLSpanElement>()
   const entry = useEntry()
   return <motion.div {...entry}>
     <Switch className="[--switch-control-bg:var(--border)]" isSelected={selected} isDisabled={disabled}
-      onChange={on => {
-        pulse()
-        change(on)
-      }}>
+      onChange={change}>
       <Switch.Content className="w-full justify-between gap-3">
         <Label className="min-w-0 text-sm font-medium">{label}</Label>
-        <Switch.Control ref={ref}><Switch.Thumb /></Switch.Control>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Content>
       <Description className="ps-0 leading-5">{description}</Description>
     </Switch>

@@ -8,11 +8,12 @@ import { cellCaptions, CellLine } from "./StudioCells"
 import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, displayDesign, resolveDesign, position, readLayouts, ringLabels, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
-import { useCharge, useDeviceEffects } from "./useMotion"
-import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
+import { MotionContext, useCharge, useDeviceEffects } from "./useMotion"
+import { revealGroup } from "./interfaceMotion"
+import { memo, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { PixelContext, PixelDevice } from "./PixelMark"
 import { cellName, cellReading, cellReporting, cellUnavailable, formatReading, formatCellStatus, lowReading, stateLabel, waitingForSignal } from "./reading"
-import { Button, Card } from "@heroui/react"
+import { Button, Card, Meter } from "@heroui/react"
 import {
   AppWindow, Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
   Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, Tablet, Moon, Mouse, Radio, SquareMousePointer,
@@ -157,8 +158,8 @@ function age(d: Device, style: Intl.RelativeTimeFormatStyle = "short") {
 }
 
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
-  const charge = useCharge(d)
   const gauge = useRef<HTMLSpanElement>(null)
+  const charge = useCharge(d, true, gauge)
   useDeviceEffects(gauge, d, !!d.hardwareLow)
   const known = d.percent >= 0 && d.percent <= 100
   const value = known ? formatReading(d) : ""
@@ -217,8 +218,25 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
     </span>
   )
 }
+// Keep the measured value on the meter. Only its artwork interpolates, and
+// only the sweep is clipped so the light can follow the end of the fill.
+export function ChargeTrack({ value, frame }: { value: number; frame: number }) {
+  return (
+    <Meter value={value} aria-label={value + "%"} aria-hidden className="charge-meter"
+      render={props => <span {...props} />}>
+      <Meter.Track<"span"> className="charge-track" render={props => <span {...props} />}>
+        <Meter.Fill<"span"> render={props => <span {...props} style={{ ...props.style, width: frame + "%" }} />}>
+          <span className="charge-clip"><span className="charge-flow" /><span className="charge-sweep" /></span>
+          <span className="charge-point" />
+        </Meter.Fill>
+      </Meter.Track>
+    </Meter>
+  )
+}
+
 function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
-  const charge = useCharge(d)
+  const artwork = useRef<HTMLSpanElement>(null)
+  const charge = useCharge(d, true, artwork)
   const pending = d.pendingReading && d.percent >= 0 && d.percent <= 100
   if (!pending && !d.live && !d.holding) {
     const last = d.percent >= 0 && d.percent <= 100
@@ -234,7 +252,7 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
   }
   const approximate = d.level && d.level !== d.percent + "%"
   return (
-    <span className="current" title={lastReadingTime(d)}>
+    <span ref={artwork} className="current" title={lastReadingTime(d)}>
       <span className="readout">
         <span className="runtime-reading">
           <strong className={approximate ? "label-value" : undefined} aria-label={formatReading(d)}>
@@ -259,11 +277,7 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
           <span>{(d.millivolts / 1000).toFixed(2)} V</span>
         ) : null}
       </span>
-      {!d.level && (
-        <span className="charge-track" aria-hidden>
-          <span style={{ width: charge + "%" }} />
-        </span>
-      )}
+      {!d.level && <ChargeTrack value={d.percent} frame={charge} />}
     </span>
   )
 }
@@ -341,7 +355,7 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
   const limits = deviceLevels(d, settings)
   const face = useRef<HTMLSpanElement>(null)
   const { labels, clocks } = useMemo(() => ringLabels(design.items), [design.items])
-  const charge = useCharge(d, !editing && design.items.some(i => i.kind === "bar" || i.kind === "ring"))
+  const charge = useCharge(d, !editing && design.items.some(i => i.kind === "bar" || i.kind === "ring"), face)
   useDeviceEffects(face, d, color(d, limits[0]) === "critical", !editing)
   const { faces } = useStudioFonts(design.items.some(item => needsFontInfo(item.font)))
   const known = d.percent >= 0 && d.percent <= 100
@@ -443,7 +457,8 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
         a second time would square its alpha and darken translucent edges. */}
     {asArt && <span aria-hidden className="studio-contour-fill"
       style={{ backgroundImage: `url("${mask}")` }} />}
-    <span ref={face} className={"studio-face " + color(d, limits[0]) + (builtinHover ? " seasonal-caption" : "")} style={{
+    <span ref={face} title={target === "hover" && !popup && !editing ? d.title : undefined}
+      className={"studio-face " + color(d, limits[0]) + (builtinHover ? " seasonal-caption" : "")} style={{
       visibility: design.mask && mask === undefined ? "hidden" : undefined,
       background: asArt ? "transparent" : picture ? `url("${picture}") center / cover no-repeat, ${paint}` : paint,
       maskImage: mask ? `url("${mask}")` : undefined,
@@ -509,14 +524,13 @@ export function CardFace({ d, design, target, settings, updated, popup, builtinH
 function CustomTile({ open, ...props }: FaceProps & { open: (key: string) => void }) {
   const { d, settings, target, design } = props
   return (
-    <button className="studio-tile" data-device-key={d.key}
+    <Button variant="ghost" className="studio-tile" data-device-key={d.key}
       style={target === "overview" ? { aspectRatio: width[target] + "/" + design.height } : { height: design.height }}
-      title={target === "hover" ? d.title : undefined}
-      aria-label={target === "hover" ? undefined :
+      aria-label={target === "hover" ? d.title :
         [d.title, statusBesideReading(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
-      onClick={() => open(d.key)}>
+      onPress={() => open(d.key)}>
       <CardFace {...props} />
-    </button>
+    </Button>
   )
 }
 
@@ -534,9 +548,10 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
   const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
-      <button ref={tile} className="tile-inner" data-device-key={d.key} onClick={() => open(d.key)}>
+      <Button variant="ghost" ref={tile} className="tile-inner" data-device-key={d.key} onPress={() => open(d.key)}>
         <span className="device-head">
           <span className="symbol-stack">
+            <span className="charge-aura" aria-hidden />
             <SymbolIcon d={d} />
             <span className="charge-delta" aria-hidden />
           </span>
@@ -565,7 +580,7 @@ const Tile = memo(function Tile({ d, settings, open, design, updated }: {
           <ChevronRight className="open-detail" size={16} strokeWidth={1.8} aria-hidden />
         </span>
         <CardReading d={d} estimate={settings.record && settings.card_runtime} />
-      </button>
+      </Button>
     </Card>
   )
 })
@@ -581,6 +596,14 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
 }) {
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState("all")
+  const mode = useContext(MotionContext)
+  const grid = useRef<HTMLDivElement>(null)
+  const previousFilter = useRef(filter)
+  useLayoutEffect(() => {
+    if (previousFilter.current !== filter && grid.current && mode === "full")
+      revealGroup(grid.current, ":scope > :is(.tile,.studio-tile)")
+    previousFilter.current = filter
+  }, [filter, mode])
   const layouts = useMemo(() => readLayouts(settings.card_layouts), [settings.card_layouts])
   const counts: Record<string, number> = { all: 0, online: 0, sleep: 0, offline: 0, hidden: 0 }
   const matches = deviceMatcher(query, t)
@@ -612,10 +635,10 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
       <section className="filters" data-retain={query || filter !== "all" ? "" : undefined}>
         <div className="states">
           {tabs.map(([key, label]) => (
-            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            <Button variant="ghost" key={key} aria-pressed={filter === key} onPress={() => setFilter(key)}>
               {label}
               <span>{counts[key]}</span>
-            </button>
+            </Button>
           ))}
         </div>
         <label className="find">
@@ -630,7 +653,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
         </label>
       </section>
       {shown.length ? (
-        <div className="devices">
+        <div className="devices" ref={grid}>
           {shown.map(d => {
             const design = displayDesign(layouts, "overview", d)
             return <Tile d={d} design={design} settings={settings} key={d.key} open={inspect}
@@ -693,7 +716,7 @@ export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
     return (
       <section className="panel studio-popup" aria-label={d.title}>
         <div className="studio-list" data-hover-key={d.key}
-          style={{ width: `min(100%, ${w}px, ${100 * w / height}vh)` }}>
+          style={{ width: `min(100%, ${w}px, ${100 * w / height}cqh)` }}>
           <div className="studio-tile" data-device-key={d.key} style={{ aspectRatio: w + "/" + height }}>
             <CardFace d={d} target="hover" settings={snap.settings} design={design}
               updated={snap.updated} popup={{ polling: !!snap.polling, locked: hover_locked }}
@@ -715,10 +738,10 @@ export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
         open={key => void action("inspect", { key })} />
     </div>
   ) : (
-    <button
+    <Button variant="ghost"
       key={d.key}
       className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}
-      onClick={() => void action("inspect", { key: d.key })}
+      onPress={() => void action("inspect", { key: d.key })}
     >
       <SymbolIcon d={d} small />
       <span className="min-w-0 flex-1 flex flex-col gap-1">
@@ -742,7 +765,7 @@ export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
         </span>
       </span>
       <MiniReading d={d} show={hover_percent} />
-    </button>
+    </Button>
   ))
   const empty = (
     <div className="text-center text-sm text-muted p-4">

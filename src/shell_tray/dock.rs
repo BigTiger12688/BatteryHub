@@ -20,11 +20,11 @@ pub(crate) use tags::device_tags;
 use windows_sys::Win32::{
     Foundation::{RECT, SIZE},
     Graphics::Gdi::{
-        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC,
-        CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS,
-        DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-        DrawTextW, FW_SEMIBOLD, GdiFlush, GetTextExtentPoint32W, SelectObject, SetBkMode,
-        SetTextColor, TRANSPARENT,
+        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY,
+        CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS,
+        DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+        DeleteDC, DeleteObject, DrawTextW, FW_SEMIBOLD, GdiFlush, GetTextExtentPoint32W,
+        SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     },
 };
 
@@ -964,7 +964,43 @@ pub(super) fn text_mask(
     )
 }
 
-fn text_font(height: i32, weight: i32, family: &[u16]) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+// Island layers already have the final monitor's pixel grid. Hint each stem
+// at that size and keep the grayscale coverage intact during composition.
+pub(super) fn island_text_mask(
+    text: &str,
+    width: i32,
+    height: i32,
+    font: i32,
+    weight: i32,
+    align: &str,
+) -> Vec<u8> {
+    let mask = raster_mask(
+        (1, CLEARTYPE_QUALITY),
+        "",
+        text,
+        width,
+        height,
+        font,
+        0,
+        "Segoe UI",
+        weight,
+        align,
+    );
+    // Some remote sessions and embedded bitmap strikes give only binary
+    // coverage. Fall back to the existing smooth mask on those systems.
+    if mask.iter().any(|&a| a > 0 && a < 255) {
+        mask
+    } else {
+        text_mask("", text, width, height, font, 0, "Segoe UI", weight, align)
+    }
+}
+
+fn text_font(
+    height: i32,
+    weight: i32,
+    family: &[u16],
+    quality: u8,
+) -> windows_sys::Win32::Graphics::Gdi::HFONT {
     // SAFETY: pass a terminated family name for the duration of CreateFontW.
     if family.last() != Some(&0) {
         return null_mut();
@@ -982,7 +1018,7 @@ fn text_font(height: i32, weight: i32, family: &[u16]) -> windows_sys::Win32::Gr
             u32::from(DEFAULT_CHARSET),
             0,
             0,
-            u32::from(ANTIALIASED_QUALITY),
+            u32::from(quality),
             0,
             family.as_ptr(),
         )
@@ -1016,7 +1052,7 @@ fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> O
         if dc.is_null() {
             return None;
         }
-        let face = text_font(scale * font, 400, &family);
+        let face = text_font(scale * font, 400, &family, ANTIALIASED_QUALITY);
         if !face.is_null() {
             let prior = SelectObject(dc, face);
             if !prior.is_null() {
@@ -1040,6 +1076,33 @@ fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> O
 #[allow(clippy::too_many_arguments)]
 fn raster_text(
     scale: i32,
+    name: &str,
+    value: &str,
+    width: i32,
+    height: i32,
+    font: i32,
+    value_x: i32,
+    family: &str,
+    weight: i32,
+    align: &str,
+) -> Vec<u8> {
+    raster_mask(
+        (scale, ANTIALIASED_QUALITY),
+        name,
+        value,
+        width,
+        height,
+        font,
+        value_x,
+        family,
+        weight,
+        align,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn raster_mask(
+    (scale, quality): (i32, u8),
     name: &str,
     value: &str,
     width: i32,
@@ -1089,7 +1152,7 @@ fn raster_text(
         }
         let mut bits = null_mut();
         let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let face = text_font(scale * font, weight, &family);
+        let face = text_font(scale * font, weight, &family, quality);
         if !bitmap.is_null() && !bits.is_null() && !face.is_null() {
             let old_bitmap = SelectObject(dc, bitmap);
             let old_font = SelectObject(dc, face);
@@ -1124,7 +1187,19 @@ fn raster_text(
                 for (row, dst) in mask.chunks_exact_mut(width as usize).enumerate() {
                     for (col, pixel) in dst.iter_mut().enumerate() {
                         if scale == 1 {
-                            *pixel = bytes[row * stride + col * 4];
+                            let i = row * stride + col * 4;
+                            *pixel = if quality == CLEARTYPE_QUALITY {
+                                // Collapse RGB to one coverage value before tinting.
+                                // The centre sample has double weight, and swapping
+                                // the outer samples for BGR panels has no effect.
+                                ((u16::from(bytes[i])
+                                    + 2 * u16::from(bytes[i + 1])
+                                    + u16::from(bytes[i + 2])
+                                    + 2)
+                                    / 4) as u8
+                            } else {
+                                bytes[i]
+                            };
                             continue;
                         }
                         let i = row * 2 * stride + col * 8;

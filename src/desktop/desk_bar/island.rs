@@ -319,6 +319,12 @@ impl Island {
         }
         let locale = super::super::language(&m.settings);
         let mut next = Content::capture(&m, &locale);
+        // Cache the effective choice so a game transition takes effect even
+        // on an unchanged secondary display and survives a system settings wake.
+        if rt.game_active.load(Ordering::Acquire) && matches!(next.motion.as_str(), "auto" | "full")
+        {
+            next.motion = "reduced".into();
+        }
         if !self.initialized && !m.demo && rt.island_at_launch {
             self.starting_until = Some(now + Duration::from_secs(6));
             self.pending_feeds = INITIAL_FEEDS;
@@ -611,6 +617,42 @@ impl Island {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_motion_stops_an_opening_panel_and_restores_the_saved_preference() {
+        let mut m = batteryhub::monitor::Monitor::default();
+        m.demo = true;
+        m.settings.island.enabled = true;
+        m.settings.game_hide = false;
+        m.settings.motion = "full".into();
+        let rt = crate::desktop::desktop_runtime(m, false);
+        let bar = super::super::Bar::default();
+        let mut island = Island::default();
+        let now = Instant::now();
+        island.refresh(&rt, &bar, now);
+        island.ui.set_open(now, true, island.animate);
+        let during = now + Duration::from_millis(50);
+        assert!(island.advance(during).0 < 1.);
+
+        rt.game_active.store(true, Ordering::Release);
+        island.refresh(&rt, &bar, during);
+        assert_eq!(island.advance(during), (1., u32::MAX));
+        assert!(!motion(&island.view.as_ref().unwrap().motion));
+        assert_eq!(rt.guard().settings.motion, "full");
+
+        rt.game_active.store(false, Ordering::Release);
+        island.refresh(&rt, &bar, during);
+        assert!(island.animate);
+        assert!(island.ui.open);
+
+        rt.game_active.store(true, Ordering::Release);
+        for (saved, effective) in [("auto", "reduced"), ("reduced", "reduced"), ("off", "off")] {
+            rt.guard().settings.motion = saved.into();
+            island.refresh(&rt, &bar, during);
+            assert_eq!(island.view.as_ref().unwrap().motion, effective);
+            assert!(!island.animate);
+        }
+    }
 
     #[test]
     fn dpi_reflow_keeps_the_open_panel_and_running_alert() {

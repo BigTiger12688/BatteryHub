@@ -323,7 +323,9 @@ function installMock() {
       }
       if (cmd==="alert_event" && args.name==="read") return {
         stage:"low", name:"Test Headset", title:"电量偏低", percent:12, id:1, dismiss:"关闭", locale:"zh-CN", dark:true,
+        motion:window.alertMotion,
       }
+      if (cmd==="alert_event") (window.alertSignals ??= []).push(args.name)
     },
   }
 }
@@ -3938,10 +3940,8 @@ async function checkDecorations(page) {
   assert.equal(await page.evaluate(()=>window.assetReads),3)
 }
 
-async function measure(folder, alert, check, previewScale=0) {
-  const page = await browser.newPage(previewScale
-    ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
-    : {viewport:{width:1120,height:758}, reducedMotion:"reduce"})
+async function rendererPage(folder, options) {
+  const page = await browser.newPage(options)
   const errors=[]
   page.on("pageerror", e=> { errors.push(e.message); console.error(e.message) })
   page.setDefaultTimeout(5000)
@@ -3954,6 +3954,200 @@ async function measure(folder, alert, check, previewScale=0) {
     const contentType = { js:"text/javascript", css:"text/css", html:"text/html", svg:"image/svg+xml" }[name.split(".").pop()]
     await route.fulfill({body, contentType})
   })
+  return {page, errors, loaded}
+}
+
+async function checkAlertMotion() {
+  for (const [preference, action, signal] of [["full",".ba-body","open"],["full",".ba-x","close"],["off",".ba-body","open"]]) {
+    const {page, errors} = await rendererPage(outDir, {viewport:{width:376,height:180}})
+    await page.addInitScript(value => {
+      window.alertMotion = value
+      window.animatedAlert = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function(...args) {
+        for (const token of this.classList) window.animatedAlert.push(token)
+        return animate.apply(this,args)
+      }
+    },preference)
+    await page.goto("http://127.0.0.1/index.html#battery-alert")
+    await page.locator('.ba-desktop[data-visible=true]').waitFor()
+    await page.locator(action).click()
+    await page.waitForFunction(s=>window.alertSignals?.includes(s),signal)
+    assert.deepEqual(await page.evaluate(()=>window.alertSignals),["show",signal])
+    const played = await page.evaluate(()=>window.animatedAlert)
+    for (const token of ["ba-gauge", "ba-copy", action.slice(1)])
+      assert.equal(played.includes(token), preference === "full", token + " obeys the alert motion policy")
+    assert.deepEqual(errors,[])
+    await page.close()
+  }
+}
+
+async function checkControlMotion() {
+  const {page, errors} = await rendererPage(outDir, {viewport:{width:1120,height:758}, reducedMotion:"no-preference"})
+  await page.goto("http://127.0.0.1/index.html")
+  await page.waitForFunction(()=>window.ready)
+  // Capture actual WAAPI starts on the control itself, even if a short press
+  // finishes between Playwright calls. CSS transitions and icons don't count.
+  await page.evaluate(()=>{
+    window.animatedControls = new Set()
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function(...args) {
+      const animation = animate.apply(this,args)
+      if (animation.effect.getComputedTiming().activeDuration > 0)
+        for (const name of this.classList) window.animatedControls.add(name)
+      if (this === window.probe?.target && animation.effect.getComputedTiming().activeDuration > 0) {
+        const frames = animation.effect.getKeyframes()
+        if (["opacity","scale","transform"].some(key=>new Set(frames.map(frame=>frame[key])).size > 1))
+          window.probe.started = true
+      }
+      return animation
+    }
+  })
+  const click = async (control, expected=true) => {
+    await control.hover()
+    await control.evaluate(target=>{ window.probe = {target,started:false} })
+    await control.click()
+    if (expected) {
+      // A controlled selection can wait for the next settings snapshot.
+      await page.waitForFunction(()=>window.probe.started).catch(cause=>{
+        throw new Error("Missing direct animation on " + control,{cause})
+      })
+      return
+    }
+    // Allow the next render and Motion's scheduled frame to run.
+    const started = await page.evaluate(()=>new Promise(resolve=>
+      requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(window.probe.started)))))
+    assert.equal(started, false, "Unexpected direct animation on " + control)
+  }
+  const nav = name => page.locator(".sidebar nav").getByRole("button",{name,exact:true})
+  const mode = value => page.locator('html[data-motion="'+value+'"]').waitFor()
+  const set = patch => page.evaluate(patch=>{ Object.assign(window.preferences,patch); window.fire("changed") },patch)
+  const capture = async (name, element) => {
+    if (!process.env.RENDERER_SCREENSHOTS) return
+    await element.screenshot({path:resolve(outDir,"motion-"+name+".png"), animations:"disabled"})
+  }
+  await mode("full")
+  await capture("overview",page.locator(".shell"))
+  await click(page.locator(".states button").nth(1))
+  assert.ok(await page.evaluate(()=>window.animatedControls.has("motion-ink") ||
+    window.animatedControls.has("motion-wave")), "Button ink is animated")
+  await page.locator('.states button[aria-pressed=true]').filter({hasText:"已连接"}).waitFor()
+  const device = page.locator('[data-device-key=k1].tile-inner')
+  await page.mouse.move(0,0)
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector("[data-device-key=k1] .open-detail")).translate==="none")
+  const geometry = await device.evaluate(el => {
+    const icon = el.querySelector(".device-symbol svg").getBoundingClientRect()
+    const end = el.querySelector(".open-detail").getBoundingClientRect()
+    return [icon.width, end.width, Math.round(el.getBoundingClientRect().right - end.right)]
+  })
+  assert.deepEqual(geometry, [26, 16, 22], "Motion controls preserve artwork and trailing chevron")
+  await device.hover()
+  await device.locator(".motion-light").waitFor()
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector("[data-device-key=k1] .open-detail")).translate==="3px")
+  await click(device)
+  await page.locator(".device-dialog").waitFor()
+  await capture("dialog",page.locator(".device-dialog"))
+  assert.ok(await page.evaluate(()=>window.animatedControls.has("device-dialog")), "Motion on the opening dialog")
+  await page.keyboard.press("Escape")
+  await page.locator(".device-dialog").waitFor({state:"detached"})
+  await click(nav("灵动岛"))
+  const sleep = page.locator(".island-alert-events .game-inline").filter({hasText:"休眠或唤醒"})
+  await click(sleep.locator(".switch__control"))
+  await page.waitForFunction(()=>window.preferences.island?.on_sleep===false)
+  assert.equal(await sleep.getByRole("switch").isChecked(),false)
+  await capture("switches",page.locator(".island-alert-events"))
+  await sleep.getByRole("switch").press("Space")
+  await page.waitForFunction(()=>window.preferences.island?.on_sleep===true)
+  await click(nav("设置"))
+  const theme = page.getByRole("tab",{name:"主题",exact:true})
+  await click(theme)
+  assert.equal(await theme.getAttribute("aria-selected"),"true")
+  const choice = name => page.getByRole("group",{name:"界面动效",exact:true}).getByRole("button",{name,exact:true})
+  await click(choice("完整"))
+  await page.getByRole("button",{name:"完整",exact:true,pressed:true}).waitFor()
+  await capture("theme",page.locator(".workspace"))
+  await click(page.getByRole("button",{name:"模拟电量变化",exact:true}))
+  await page.waitForFunction(()=>document.querySelector(".motion-example output")?.textContent==="43%")
+  await page.emulateMedia({reducedMotion:"reduce"})
+  await click(page.locator('.theme-swatches [data-palette-id="pearl"] .radio__content'))
+  await page.locator('html[data-motion="full"][data-palette="pearl"]').waitFor()
+  assert.equal(await page.getByRole("radio",{name:"珍珠",exact:true}).isChecked(),true)
+  await choice("不开启").click()
+  await mode("off")
+  assert.equal(await page.locator(".theme-swatches .radio__content").evaluateAll(nodes =>
+    nodes.some(el=>el.style.scale || el.style.translate || el.style.opacity)),false)
+  await click(nav("设备总览"),false)
+  await page.locator(".tile-inner").first().waitFor()
+  await set({motion:"auto"})
+  await mode("reduced")
+  await click(nav("设置"),false)
+  await theme.waitFor()
+  await set({motion:"full"})
+  await mode("full")
+  await page.evaluate(()=>window.hide(true))
+  await page.locator("html[data-motion=off][data-hidden]").waitFor()
+  await click(theme,false)
+  assert.equal(await theme.getAttribute("aria-selected"),"true")
+  await page.evaluate(()=>window.hide(false))
+  await page.locator("html[data-motion=full]:not([data-hidden])").waitFor()
+  await click(nav("设备总览"))
+  await set({game_mode:"on"})
+  await page.locator("html[data-motion=reduced][data-gaming]").waitFor()
+  await click(nav("设置"),false)
+  await theme.waitFor()
+  await set({game_mode:"off"})
+  await page.locator("html[data-motion=full]:not([data-gaming])").waitFor()
+  await click(nav("设备总览"))
+  await page.locator('.shell[data-page="overview"] .tile-inner').first().waitFor()
+  assert.equal(await nav("设备总览").getAttribute("aria-current"),"page")
+  await page.evaluate(()=>window.setDeviceState(1,{percent:24,charging:true}))
+  await page.waitForFunction(()=>document.querySelector("[data-device-key=k1] .charge-delta")?.textContent)
+  await page.waitForFunction(()=>["charge-point","charge-aura","charge-sweep","charge-flow"].every(name=>window.animatedControls.has(name)))
+  await page.evaluate(()=>window.hide(true))
+  await mode("off")
+  assert.equal(await device.locator(".charge-delta").textContent(),"")
+  assert.equal(await device.locator(".charge-flow").evaluate(el=>el.getAnimations().length),0)
+  assert.equal(await page.locator(".motion-ink, .motion-light").count(),0)
+  assert.equal(await device.locator(".charge-track > span").evaluate(el=>el.style.width),"24%")
+  await page.evaluate(()=>window.setDeviceState(1,{percent:19,charging:false}))
+  await page.evaluate(()=>window.hide(false))
+  await mode("full")
+  await page.waitForFunction(()=>document.querySelector("[data-device-key=k1] .charge-track > span")?.style.width === "19%")
+  assert.equal(await device.locator(".charge-delta").textContent(),"")
+  const backgroundChanges = await page.evaluate(async () => {
+    const bar = document.querySelector("[data-device-key=k17] .charge-track > span")
+    if (bar.getBoundingClientRect().top < innerHeight) throw new Error("Expected an off-screen device")
+    const widths = new Set()
+    const mutations = new MutationObserver(() => widths.add(bar.style.width))
+    mutations.observe(bar, {attributes:true, attributeFilter:["style"]})
+    window.setDeviceState(17,{percent:42})
+    await new Promise(resolve => setTimeout(resolve,750))
+    mutations.disconnect()
+    return [...widths]
+  })
+  assert.deepEqual(backgroundChanges, ["42%"], "Off-screen readings update without tweening")
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__
+    const invoke = api.invoke
+    api.invoke = async function (cmd, args, ...rest) {
+      if (cmd === "profiles" && args?.action === "ruleIndex") return [{
+        id:"controls", product:"controls", engine:"Windows", name:"Controllers",
+        hardwareModels:["2DC8:2072 8BitDo Ultimate 3 Controller for Xbox"],
+      }]
+      return invoke.call(this, cmd, args, ...rest)
+    }
+  })
+  await click(nav("设备库"))
+  await page.locator(".library-row").first().waitFor()
+  assert.ok(await page.evaluate(()=>window.animatedControls.has("library-row")), "Motion on library entries")
+  assert.deepEqual(errors,[])
+  await page.close()
+}
+
+async function measure(folder, alert, check, previewScale=0) {
+  const {page, errors, loaded} = await rendererPage(folder, previewScale
+    ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
+    : {viewport:{width:1120,height:758}, reducedMotion:"reduce"})
   if (previewScale) {
     await page.goto("http://127.0.0.1/index.html#quick")
     await page.waitForFunction(()=>window.quickQueried)
@@ -3985,6 +4179,8 @@ async function measure(folder, alert, check, previewScale=0) {
     assert(await page.evaluate(()=>window.actions.length===0 && window.snapshots.every(s=>s.page==="quick")))
     await page.goto("about:blank")
     loaded.clear()
+    const hoverViewport = (width,height) => page.setViewportSize({width:width+16,height:height+16})
+    await hoverViewport(344,422)
     await page.goto("http://127.0.0.1/index.html#hover")
     const preview=page.locator(".panel")
     await preview.waitFor()
@@ -4075,7 +4271,7 @@ async function measure(folder, alert, check, previewScale=0) {
     await focused.waitFor()
     assert.equal(await page.locator(".peek").count(),0)
     assert.equal(await customized.count(),0)
-    await page.setViewportSize({width:344,height:348})
+    await hoverViewport(344,348)
     assert.equal((await focused.boundingBox()).height,348)
     assert.equal(await focused.locator(".studio-detail").count(),2)
     assert.equal(await focused.locator('[data-kind="lowAlert"]').count(),0)
@@ -4087,6 +4283,9 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal(await labels.evaluateAll(t=>Date.parse(t[2].dateTime)-Date.parse(t[0].dateTime)),86400000)
     assert(await labels.evaluateAll(t=>t.every(el=>el.scrollWidth<=el.clientWidth)))
     assert.equal(await page.locator(".panel.studio-popup").count(),1)
+    assert.match(await preview.evaluate(p=>getComputedStyle(p).filter), /drop-shadow/)
+    if(process.env.RENDERER_SCREENSHOTS)
+      await page.screenshot({path:resolve(outDir,"detail-shadow-"+previewScale+".png"),omitBackground:true,animations:"disabled"})
     await page.evaluate(() => {
       Object.assign(window.preferences,{dark:true,theme_dark:"new-year-2027"})
       window.setDeviceState(2, {forecast:{reason:"samples", cycles:1, guidance:{
@@ -4174,7 +4373,7 @@ async function measure(folder, alert, check, previewScale=0) {
       window.preferences.card_layouts=JSON.stringify(data)
       window.fire("changed")
     })
-    await page.setViewportSize({width:344,height:176})
+    await hoverViewport(344,176)
     await focused.getByText("15% / 9% / 3%").waitFor()
     assert.equal((await focused.boundingBox()).height,72)
     assert.equal(await focused.locator(".studio-content").count(),2)
@@ -4189,7 +4388,7 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.deepEqual(style,[88,6,"Consolas","15px","600","rgb(171, 205, 255)"])
     await page.evaluate(()=>{window.preferences.low_alerts=false;window.fire("changed")})
     await focused.getByText("已关闭").waitFor()
-    await page.setViewportSize({width:512,height:132})
+    await hoverViewport(512,132)
     await page.evaluate(()=>{
       const data=JSON.parse(window.preferences.card_layouts)
       data.byDevice.k2.hover={width:512,height:132,radius:0,items:[
@@ -4205,7 +4404,7 @@ async function measure(folder, alert, check, previewScale=0) {
     const full = page.locator(".studio-popup")
     const edge = full.locator('[data-kind=text]')
     await edge.waitFor()
-    assert.deepEqual(await focused.boundingBox(),{x:0,y:0,width:512,height:132})
+    assert.deepEqual(await focused.boundingBox(),{x:8,y:8,width:512,height:132})
     assert.equal(await page.locator(".panel header,.panel footer").count(),0)
     assert.equal(await full.locator('[data-kind=hoverTitle][data-tauri-drag-region]').count(),1)
     for (const locked of [true,false]) {
@@ -4213,7 +4412,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.waitForFunction(v=>document.querySelector("[data-kind=hoverTitle]")?.hasAttribute("data-tauri-drag-region")===!v,locked)
       assert.equal(await full.locator("button[data-kind]").count(),5)
     }
-    assert.deepEqual(await edge.boundingBox(),{x:403,y:106,width:109,height:26})
+    assert.deepEqual(await edge.boundingBox(),{x:411,y:114,width:109,height:26})
     assert.equal(await full.locator("[data-kind=settings] svg").count(),0)
     assert.equal(await full.locator("[data-kind=pin]").innerText(),"")
     const actions = await page.evaluate(()=>window.actions.length)
@@ -4223,8 +4422,8 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.deepEqual(await page.evaluate(n=>window.actions.slice(n).map(a=>a.name),actions),
       ["refresh","pin","settings","inspect","open"])
     assert.deepEqual(await page.evaluate(()=>window.actions.at(-2).data),{key:"k2"})
-    await page.setViewportSize({width:256,height:66})
-    assert.deepEqual(await focused.boundingBox(),{x:0,y:0,width:256,height:66})
+    await hoverViewport(256,66)
+    assert.deepEqual(await focused.boundingBox(),{x:8,y:8,width:256,height:66})
     assert.equal(await edge.evaluate(el=>getComputedStyle(el).fontSize),"8px")
     await page.evaluate(()=>{
       const data=JSON.parse(window.preferences.card_layouts)
@@ -4232,18 +4431,18 @@ async function measure(folder, alert, check, previewScale=0) {
       window.preferences.card_layouts=JSON.stringify(data)
       window.fire("changed")
     })
-    await page.setViewportSize({width:192,height:52})
+    await hoverViewport(192,52)
     await full.getByText("Test 2",{exact:true}).waitFor()
     assert.equal(await full.locator("header,footer,.studio-control").count(),0)
-    assert.deepEqual(await full.locator(".studio-face").boundingBox(),{x:0,y:0,width:192,height:52})
+    assert.deepEqual(await full.locator(".studio-face").boundingBox(),{x:8,y:8,width:192,height:52})
     await full.click()
     assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),{name:"inspect",data:{key:"k2"}})
-    await page.setViewportSize({width:344,height:235})
+    await hoverViewport(344,235)
     await page.evaluate(()=>window.fire("hover-target",window.hoverKey="k1"))
     await page.locator('[data-hover-key="k1"]').getByText("Shared detail").waitFor()
     assert.equal((await customized.boundingBox()).height,123)
     assert.equal(await page.locator(".studio-detail").count(),0)
-    await page.setViewportSize({width:344,height:422})
+    await hoverViewport(344,422)
     await page.evaluate(() => {window.preferences.pinned=true;window.fire("changed")})
     await page.locator("[data-hover-key]").waitFor({state:"detached"})
     assert.equal(await page.getByText("Shared detail").count(),0)
@@ -4285,6 +4484,14 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal(await page.evaluate(()=>window.snapshots.length),0)
     assert.equal(await page.locator(".ba-desktop").evaluate(el => el.offsetWidth),376)
     assert.equal(await page.locator(".ba-card").evaluate(el => el.scrollWidth > el.clientWidth+1),false)
+    if (check) {
+      for (const width of [376, 268]) {
+        await page.locator(".ba-desktop").evaluate((el, w) => { el.style.width = w + "px" },width)
+        const gauge = page.locator(".ba-gauge")
+        assert.deepEqual(await gauge.locator("svg").boundingBox(),await gauge.boundingBox(),
+          "Alert ring should surround the reading at any width")
+      }
+    }
   } else {
     await page.waitForFunction(()=>window.ready)
     const track = () => page.evaluate(()=>window.snapshots.length)
@@ -4477,6 +4684,8 @@ async function measure(folder, alert, check, previewScale=0) {
   return result
 }
 try {
+  await checkAlertMotion()
+  await checkControlMotion()
   for(const scale of [1,1.25,1.5,1.75,2]) await measure(outDir,false,true,scale)
   for (const alert of [false,true]) {
     const prior=process.argv[2] && await measure(resolve(process.argv[2]),alert,false)

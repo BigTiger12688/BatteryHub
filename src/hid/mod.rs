@@ -63,7 +63,7 @@ fn blocked(info: &DeviceInfo) -> bool {
 pub(crate) use safety::{Absence, absence};
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt::Write,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -408,19 +408,75 @@ impl ScanResult {
 pub fn scan() -> Vec<Device> {
     scan_focused(None).with_fallback(Vec::new)
 }
-pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
-    scan_pass(focus, None)
+
+/// A broadcast can require a complete inventory without authorizing a
+/// battery query on every idle receiver. Only a regular timer may also
+/// reuse a recently received stream packet.
+#[derive(Default)]
+pub struct InventoryChecks {
+    rechecks: Option<HashSet<String>>,
+    regular: bool,
 }
-pub(crate) fn scan_pass(
-    focus: Option<traffic::Focus>,
-    rechecks: Option<std::collections::HashSet<String>>,
-) -> ScanResult {
+
+impl From<Option<HashSet<String>>> for InventoryChecks {
+    fn from(rechecks: Option<HashSet<String>>) -> Self {
+        Self {
+            regular: rechecks.is_some(),
+            rechecks,
+        }
+    }
+}
+
+impl Refresh {
+    pub fn inventory_checks(
+        &self,
+        monitor: &crate::monitor::Monitor,
+        links: &BTreeSet<(u16, u16)>,
+        regular: bool,
+    ) -> InventoryChecks {
+        let mut keys = monitor.inventory_rechecks();
+        if !regular {
+            let changed = |pair| self.includes(pair) || links.contains(&pair);
+            for d in &monitor.devices {
+                let Some(pair) = d.input_id else { continue };
+                if crate::monitor::Feed::of(&d.key) != crate::monitor::Feed::Standard {
+                    continue;
+                }
+                // An explicit cable peer may report a charging transition
+                // on a different product from the idle wireless input.
+                let transport = d.usb_id.unwrap_or(pair);
+                if changed(pair)
+                    || changed(transport)
+                    || engine::with_config(&custom::native::binding(transport), |c| {
+                        c.flows
+                            .iter()
+                            .any(|flow| flow.power_peer.is_some_and(|[v, p]| changed((v, p))))
+                    })
+                {
+                    keys.insert(d.key.clone());
+                }
+            }
+        }
+        InventoryChecks {
+            regular,
+            rechecks: Some(keys),
+        }
+    }
+}
+
+pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
+    scan_pass(focus, InventoryChecks::default())
+}
+pub(crate) fn scan_pass(focus: Option<traffic::Focus>, checks: InventoryChecks) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
     run_scan(&BUSY, Duration::from_secs(12), move |tx, deadline| {
         if focus.is_none()
-            && let Some(keys) = rechecks
+            && let Some(keys) = checks.rechecks
         {
-            power::regular_inventory(keys);
+            if checks.regular {
+                power::regular_inventory(keys.clone());
+            }
+            traffic::protect_idle(keys);
         }
         traffic::focus(focus);
         traffic::inventory(deadline, Duration::from_secs(3));
@@ -570,6 +626,36 @@ pub fn dump() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_guarded_inventory_only_bypasses_the_matching_event_or_cable_peer() {
+        let mut m = crate::monitor::Monitor::default();
+        for (key, pair) in [
+            ("idle-first", (1, 2)),
+            ("idle-second", (1, 3)),
+            ("idle-peer", (0x093a, 0x821d)),
+        ] {
+            m.devices.push(Device {
+                key: key.into(),
+                usb_id: Some(pair),
+                input_id: Some(pair),
+                ..Default::default()
+            });
+        }
+        let no_event = Refresh::default();
+        let timer = no_event.inventory_checks(&m, &BTreeSet::new(), true);
+        assert!(timer.regular && timer.rechecks.unwrap().is_empty());
+        let broadcast = no_event.inventory_checks(&m, &BTreeSet::new(), false);
+        assert!(!broadcast.regular && broadcast.rechecks.unwrap().is_empty());
+        let change = no_event.with_retries([(0x093a, 0x821a)].into());
+        let focused = change.inventory_checks(&m, &[(1, 2)].into(), false);
+        assert!(!focused.regular);
+        assert_eq!(
+            focused.rechecks.unwrap(),
+            ["idle-first".into(), "idle-peer".into()].into()
+        );
+        assert!(InventoryChecks::default().rechecks.is_none());
+    }
 
     #[test]
     fn empty_hid_scan_is_complete_but_failed_enumeration_keeps_known_routes() {

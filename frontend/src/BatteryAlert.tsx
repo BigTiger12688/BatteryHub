@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Button } from "@heroui/react"
+import { effect } from "./interfaceMotion"
 import { listen } from "@tauri-apps/api/event"
 import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X } from "lucide-react"
 import { call } from "./model"
@@ -73,13 +75,13 @@ export function BatteryCard({ data, dismiss, open }: {
         <span>BatteryHub</span>
         {data.preview && <span className="ba-example">{data.preview}</span>}
         {dismiss ? (
-          <button type="button" onClick={dismiss.close} aria-label={dismiss.label} className="ba-x">
+          <Button variant="ghost" isIconOnly onPress={dismiss.close} aria-label={dismiss.label} className="ba-x">
             <X size={15} />
-          </button>
+          </Button>
         ) : <span className="ba-x" aria-hidden><X size={15} /></span>}
       </div>
       {open ? (
-        <button type="button" className="ba-body" onClick={open}>{content}</button>
+        <Button variant="ghost" className="ba-body" onPress={open}>{content}</Button>
       ) : <div className="ba-body">{content}</div>}
     </div>
   )
@@ -96,6 +98,12 @@ function DesktopCard({ data }: { data: AlertData }) {
   const [visible, show] = useState(false)
   const [paused, pause] = useState(false)
   const finished = useRef(false)
+  useLayoutEffect(() => {
+    if (visible && mode === "full" && container.current) {
+      effect(container.current.querySelector(".ba-gauge"), { scale: [".86", "1.04", "1"] }, .32)
+      effect(container.current.querySelector(".ba-copy"), { opacity: [.64, 1], translate: ["0 3px", "0 0"] }, .18)
+    }
+  }, [visible])
   function finish(open = false) {
     if (finished.current) return
     finished.current = true

@@ -113,17 +113,7 @@ impl Label {
     // would overrun even the second layout is ellipsized by DrawTextW here.
     pub(super) fn new(g: &Geometry, text: &str, width: i32, font: i32) -> Self {
         let height = g.px(24);
-        let mask = text_mask(
-            "",
-            text,
-            width,
-            height,
-            g.px(font).max(7),
-            0,
-            "Segoe UI",
-            600,
-            "left",
-        );
+        let mask = island_text_mask(text, width, height, g.px(font).max(7), 600, "left");
         let ink = mask
             .chunks_exact(width as usize)
             .filter_map(|row| row.iter().rposition(|v| *v != 0))
