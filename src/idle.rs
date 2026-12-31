@@ -554,8 +554,22 @@ pub struct QueryPlan {
     idle: bool,
     exempt: BTreeSet<String>,
     minimum: BTreeMap<String, u64>,
+    // Charging keeps its exemption from idle/event-only and game delays.
+    // This separate, bounded spacing only replaces fast repeated queries.
+    stable_charge: BTreeMap<String, Duration>,
 }
 impl QueryPlan {
+    pub(crate) fn charge_gap(&self, key: &str, base: Duration) -> Option<Duration> {
+        self.stable_charge.get(key).map(|gap| base.max(*gap))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_charge_gap(key: &str, seconds: u64) -> Self {
+        let mut plan = Self::resting(&[key]);
+        plan.stable_charge
+            .insert(key.to_owned(), Duration::from_secs(seconds));
+        plan
+    }
     pub(crate) fn exempt(&self, key: &str) -> bool {
         self.exempt.contains(key)
     }
@@ -564,7 +578,7 @@ impl QueryPlan {
         Self {
             idle: true,
             exempt: exceptions.iter().map(|s| s.to_string()).collect(),
-            minimum: Default::default(),
+            ..Default::default()
         }
     }
     pub(crate) fn interval(&self, key: &str, normal: Duration) -> Duration {
@@ -698,12 +712,13 @@ impl PollBudget {
             for d in &m.devices {
                 let policy = crate::hid::custom::power_policy(d);
                 let game = self.can_slow(m, d, policy).then_some(self.game);
-                crate::hid::traffic::priority(
+                crate::hid::traffic::priority_with_charge(
                     &d.key,
                     Self::urgent(m, d) || Self::targeted(m, d),
                     recent.contains(&d.key),
                     policy,
                     game,
+                    Self::steady_charge(m, d, policy),
                 );
             }
             let quiet = self.quiet_channels(now, m, &recent);
@@ -738,6 +753,30 @@ impl PollBudget {
             || (feed == crate::monitor::Feed::Standard
                 && m.retrying_link(&d.key)
                 && m.settings.visible(d))
+    }
+
+    fn steady_charge(
+        m: &crate::monitor::Monitor,
+        d: &crate::Device,
+        policy: crate::energy::PowerPolicy,
+    ) -> Option<Duration> {
+        if !m.settings.adaptive_poll
+            || policy.mode != crate::energy::Mode::Adaptive
+            || policy.interaction == crate::energy::Interaction::Passive
+            || m.settings
+                .devices
+                .get(&d.key)
+                .is_some_and(|p| p.query_mode == crate::energy::Interaction::Passive)
+            || !(d.charging || d.batteries.iter().any(|p| p.reporting() && p.charging))
+            || Self::targeted(m, d)
+            || m.pending_gauge(&d.key)
+        {
+            return None;
+        }
+        let low = m.settings.display_levels(&d.key)[0];
+        let target = m.settings.devices.get(&d.key).map_or(0, |p| p.charge_limit);
+        let gap = crate::energy::charge_gap(d, low, target)?;
+        Some(gap.min(Duration::from_secs(m.settings.interval)))
     }
 
     fn can_slow(
@@ -799,6 +838,13 @@ impl PollBudget {
                 || Self::targeted(m, d)
             {
                 plan.exempt.insert(d.key.clone());
+                // Always keep scheduled and personal readers within their
+                // existing stable-query limit, including shared receivers.
+                if let Some(gap) = Self::steady_charge(m, d, policy) {
+                    let cap = 15.min(u64::from(policy.idle_interval_sec));
+                    plan.stable_charge
+                        .insert(d.key.clone(), gap.min(Duration::from_secs(cap)));
+                }
             } else {
                 let mut floor = if self.idle {
                     crate::energy::learned(&d.key, policy)
@@ -1581,6 +1627,50 @@ mod tests {
         assert_eq!(delay(&m, GamePerformance::Balanced), 60);
         m.devices[1].charging = false;
         assert_eq!(delay(&m, GamePerformance::Normal), 60);
+    }
+
+    #[test]
+    fn stable_charging_plan_respects_user_interval_and_per_device_mode() {
+        use crate::monitor::{Feed, Monitor};
+        let key = "custom:stable-charge-user-mode";
+        let mut m = Monitor::default();
+        m.settings.adaptive_poll = true;
+        m.settings.interval = 60;
+        let d = crate::Device {
+            key: key.into(),
+            charging: true,
+            percent: 100,
+            ..Default::default()
+        };
+        let now = chrono::Utc::now().timestamp();
+        for offset in [60, 30, 0] {
+            crate::energy::sample(&d, now - offset);
+        }
+        m.devices.push(d);
+        let budget = PollBudget::default();
+        let planned = |m: &Monitor| {
+            budget
+                .plan(m, Feed::Custom)
+                .charge_gap(key, Duration::from_secs(5))
+        };
+        assert_eq!(
+            PollBudget::steady_charge(&m, &m.devices[0], Default::default()),
+            Some(Duration::from_secs(60))
+        );
+        assert!(budget.plan(&m, Feed::Custom).exempt(key));
+        assert_eq!(planned(&m), Some(Duration::from_secs(15)));
+        m.settings.interval = 10;
+        assert_eq!(planned(&m), Some(Duration::from_secs(10)));
+        m.settings.adaptive_poll = false;
+        assert_eq!(planned(&m), None);
+        m.settings.adaptive_poll = true;
+        m.settings.devices.entry(key.into()).or_default().query_mode =
+            crate::energy::Interaction::Passive;
+        assert_eq!(planned(&m), None);
+        m.settings.devices.remove(key);
+        m.devices[0].charging = false;
+        crate::energy::sample(&m.devices[0], now);
+        assert_eq!(planned(&m), None);
     }
 
     #[test]

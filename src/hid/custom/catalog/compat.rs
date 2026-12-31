@@ -35,6 +35,7 @@ pub(super) const CAPABILITIES: &[&str] = &[
     "protocol.transaction",
     "battery.calibration",
     "power.idleWatch",
+    "power.chargeWatch",
     "profile",
     "binding",
 ];
@@ -139,11 +140,16 @@ pub(super) fn requirements(v: &Value) -> BTreeSet<String> {
     if v.get("poll").is_some() {
         add("hid.poll")
     }
-    if [&v["powerPolicy"], &v["profile"]["powerPolicy"]]
-        .iter()
-        .any(|policy| policy.get("idleWatch").is_some())
-    {
-        add("power.idleWatch")
+    for (field, capability) in [
+        ("idleWatch", "power.idleWatch"),
+        ("chargeWatch", "power.chargeWatch"),
+    ] {
+        if [&v["powerPolicy"], &v["profile"]["powerPolicy"]]
+            .iter()
+            .any(|policy| policy.get(field).is_some())
+        {
+            add(capability)
+        }
     }
     let cfg = &v["config"];
     for (field, capability) in [
@@ -157,6 +163,20 @@ pub(super) fn requirements(v: &Value) -> BTreeSet<String> {
         if !cfg[field].is_null() {
             add(capability)
         }
+    }
+    // The default chargeWatch is omitted from portable rules. An independent
+    // charge condition on a link frame still requires status-only handling.
+    if cfg["wireless"]["routes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|route| {
+            route["link"]["frame"]["charging"]
+                .as_array()
+                .is_some_and(|conditions| !conditions.is_empty())
+        })
+    {
+        add("power.chargeWatch")
     }
     for f in cfg["flows"].as_array().into_iter().flatten() {
         add("protocol.flow");
@@ -464,6 +484,50 @@ mod tests {
         assert!(requirements(&json!({"profile":file})).contains("power.idleWatch"));
         let old = json!({"powerPolicy":{"mode":"adaptive","idleIntervalSec":30}});
         assert!(!requirements(&old).contains("power.idleWatch"));
+    }
+    #[test]
+    fn charge_watch_is_independent_and_unknown_revisions_keep_the_prior_rule() {
+        assert!(CAPABILITIES.contains(&"power.chargeWatch"));
+        let old = sample("F91D:0113");
+        let mut rule = old.clone();
+        rule["powerPolicy"] =
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":"scheduled"});
+        for row in [rule.clone(), json!({"profile":rule})] {
+            let caps = requirements(&row);
+            assert!(caps.contains("power.chargeWatch"));
+            assert!(!caps.contains("power.idleWatch"));
+        }
+        assert!(!requirements(&old).contains("power.chargeWatch"));
+        rule["compat"] = json!({"revision":2,"requires":{"power.chargeWatch":1},"previous":[old]});
+        let (_, index, _) = project(&pack(vec![rule.clone()])).unwrap();
+        assert_eq!(index.revisions["F91D:0113"], 2);
+        assert!(index.issues.is_empty());
+
+        rule["compat"]["requires"]["power.chargeWatch"] = json!(2);
+        let (data, index, _) = project(&pack(vec![rule])).unwrap();
+        assert_eq!(
+            index.issues["F91D:0113"]["missing"][0],
+            "power.chargeWatch@2"
+        );
+        assert_eq!(index.revisions["F91D:0113"], 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&data).unwrap()["rules"][0],
+            old
+        );
+    }
+    #[test]
+    fn link_charge_conditions_require_charge_watch_even_with_the_default_policy() {
+        let mut row = json!({
+            "templates":{"gauge":{"frames":[{"charging":[[4,1]]}]}},
+            "config":{"wireless":{"routes":[{},{"link":{"frame":{"charging":[]}}}]}}
+        });
+        let mut expected = BTreeSet::from(["hid.wireless".to_owned()]);
+        assert_eq!(requirements(&row), expected);
+        row["config"]["wireless"]["routes"][1]["link"]["frame"]["charging"] = json!([[4, 1]]);
+        expected.insert("power.chargeWatch".into());
+        assert_eq!(requirements(&row), expected);
+        row["powerPolicy"] = json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":"auto"});
+        assert_eq!(requirements(&row), expected);
     }
     #[test]
     fn waiting_for_signal_is_a_separate_receiver_capability() {

@@ -164,10 +164,21 @@ impl Profile {
             };
             let key = format!("custom:{id}");
             let policy = policy.unwrap_or_default();
-            let regular = plan.for_policy(&key, normal, policy);
+            // A stable charge has its own bounded deadline. Keep it out of
+            // the longer idle and profile backoffs, even after a rule edit.
+            if let Some(gap) = plan.charge_gap(&key, normal) {
+                return if policy.mode == crate::energy::Mode::Adaptive
+                    && !super::traffic::is_passive(&key, policy)
+                {
+                    gap
+                } else {
+                    normal
+                };
+            }
             if plan.exempt(&key) {
                 return normal;
             }
+            let regular = plan.for_policy(&key, normal, policy);
             if self.layout().active_reads() || matches!(self.source, Source::Feature(_)) {
                 regular.max(super::traffic::profile_gap(&key, normal, policy))
             } else {
@@ -2406,6 +2417,76 @@ mod tests {
         p.interval_sec = 45;
         assert_eq!(p.cadence("idle", &plan).as_secs(), 45);
     }
+
+    #[test]
+    fn stable_charge_keeps_one_deadline_for_admission_and_cache_replay() {
+        let id = "charging-rule";
+        let plan = QueryPlan::with_charge_gap("custom:charging-rule", 15);
+        let mut profile = sample();
+        profile.interval_sec = 5;
+        let pair = profile.ids();
+        let reading = profile.decode(id, &[1, 0xaa, 63, 1]).unwrap();
+        let start = Instant::now();
+        let sec = Duration::from_secs(1);
+        let mut state = State::default();
+        state.records.push(Record {
+            id: id.into(),
+            enabled: true,
+            profile: profile.clone(),
+        });
+        state.cache.insert(id.into(), (start, reading));
+        let at = start + 5 * sec;
+        let cached = profile.cached_row(id, &state.cache[id], at, &plan);
+        assert!(cached.replayed && !cached.poll_deferred);
+        assert!(state.due_records(at, &plan, false, |_, _| false).is_empty());
+        for force in [
+            super::super::Refresh::from(true),
+            super::super::Refresh::default().with_retries([pair].into()),
+        ] {
+            assert_eq!(state.due_records(at, &plan, force, |_, _| false).len(), 1);
+        }
+        let due = start + 15 * sec;
+        assert_eq!(state.due_records(due, &plan, false, |_, _| false).len(), 1);
+        let expired = profile.cached_row(id, &state.cache[id], due, &plan);
+        assert!(expired.poll_deferred);
+        profile.interval_sec = 45;
+        assert_eq!(profile.cadence(id, &plan), 45 * sec);
+    }
+
+    #[test]
+    fn charging_only_spaces_active_adaptive_reads_without_session_keepalive() {
+        use crate::energy::{Interaction, Mode};
+        let id = "charging-input";
+        let plan = QueryPlan::with_charge_gap("custom:charging-input", 15);
+        let mut p = sample();
+        p.interval_sec = 5;
+        for (mode, interaction) in [
+            (Mode::Normal, Interaction::Normal),
+            (Mode::Fixed, Interaction::Normal),
+            (Mode::Adaptive, Interaction::Passive),
+        ] {
+            p.power_policy = Some(PowerPolicy {
+                mode,
+                interaction,
+                ..Default::default()
+            });
+            assert_eq!(p.cadence(id, &plan).as_secs(), 5);
+        }
+        p.power_policy = None;
+        p.source = Source::Input(p.layout().clone());
+        assert_eq!(p.cadence(id, &plan).as_secs(), 5);
+        crate::energy::input_snapshot("custom:charging-input", true);
+        assert_eq!(p.cadence(id, &plan).as_secs(), 15);
+        crate::energy::input_snapshot("custom:charging-input", false);
+        let (_, mut invoke) = crate::assist::lab_tools("/sessionLab");
+        let lab = invoke("cycleLab", json!({})).unwrap();
+        let mut spec = crate::assist::cycle_client::solve_session(&lab);
+        spec["intervalSec"] = json!(5);
+        let session: Profile = serde_json::from_value(spec).unwrap();
+        assert!(session.layout().session_polls().is_some());
+        assert_eq!(session.cadence(id, &plan).as_secs(), 5);
+    }
+
     #[test]
     fn delete_only_the_confirmed_rule_even_when_names_match() {
         let mut state = State::default();

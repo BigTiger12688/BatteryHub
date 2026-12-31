@@ -256,6 +256,52 @@ impl Frame {
                 .enumerate()
                 .all(|(i, t)| t.matches(r) != (self.invert_last && i + 1 == self.charging.len()))
     }
+    pub(super) fn has_charging(&self) -> bool {
+        !self.charging.is_empty()
+    }
+    // Check this when loading a rule, never for each incoming packet. A
+    // condition fixed by an online bit or by the frame signature cannot
+    // distinguish charging from discharging. Also reject impossible masks.
+    pub(super) fn valid_link_charge(&self, online: u8) -> bool {
+        if !self.has_charging() {
+            return true;
+        }
+        let mut variable = false;
+        for condition in &self.charging {
+            let (i, _, _, mask) = condition.parts();
+            if (i == self.percent && mask & self.mask != 0)
+                || ((self.trailing_sum || self.sum.is_some()) && i == self.length.saturating_sub(1))
+            {
+                return false;
+            }
+            let mut yes = false;
+            let mut no = false;
+            for b in 0u8..=255 {
+                if (i == self.percent && b & self.mask != online)
+                    || self
+                        .when
+                        .iter()
+                        .any(|t| t.parts().0 == i && !t.accepts_byte(b))
+                {
+                    continue;
+                }
+                let matched = self.charging.iter().enumerate().all(|(j, t)| {
+                    t.parts().0 != i
+                        || t.accepts_byte(b) != (self.invert_last && j + 1 == self.charging.len())
+                });
+                yes |= matched;
+                no |= !matched;
+                if yes && no {
+                    break;
+                }
+            }
+            if !yes {
+                return false;
+            }
+            variable |= no;
+        }
+        variable
+    }
     pub(super) fn voltage(&self, r: &[u8]) -> Option<u16> {
         if let Some([h, l]) = self.voltage {
             let mv = u16::from_be_bytes([*r.get(h as usize)?, *r.get(l as usize)?]);
@@ -282,14 +328,20 @@ enum Test {
     Mask(u8, u8, u8, u8),
 }
 impl Test {
-    fn matches(&self, r: &[u8]) -> bool {
-        let (i, lo, hi, mask) = match *self {
+    fn parts(&self) -> (u8, u8, u8, u8) {
+        match *self {
             Self::Equal(i, v) => (i, v, v, 255),
             Self::Range(i, a, b) => (i, a, b, 255),
             Self::Mask(i, a, b, m) => (i, a, b, m),
-        };
-        r.get(i as usize)
-            .is_some_and(|v| (lo..=hi).contains(&(v & mask)))
+        }
+    }
+    fn accepts_byte(&self, b: u8) -> bool {
+        let (_, lo, hi, mask) = self.parts();
+        (lo..=hi).contains(&(b & mask))
+    }
+    fn matches(&self, r: &[u8]) -> bool {
+        r.get(self.parts().0 as usize)
+            .is_some_and(|&b| self.accepts_byte(b))
     }
 }
 impl Wire {

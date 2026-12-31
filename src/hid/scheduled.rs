@@ -8,6 +8,7 @@ use super::{
     query,
 };
 use crate::Component;
+use crate::energy::ChargeWatch;
 use crate::idle::QueryPlan;
 use std::sync::Arc;
 use std::{
@@ -228,6 +229,30 @@ pub(super) fn urgent(levels: &[Signal]) -> bool {
                 || (s.status != "sleeping" && !(0..=100).contains(&s.percent)))
     })
 }
+
+// Only hints in the receiver's old input queue are filtered. The completed
+// exchange still reports every field and resets stability on any change.
+fn wake_on_hint(last: &[Signal], next: &[Signal], watch: ChargeWatch) -> bool {
+    if watch == ChargeWatch::Auto {
+        return last != next;
+    }
+    // A personal decoder may expose the charge flag as a status as well.
+    let charge_state = |s: &str| matches!(s, "" | "normal" | "charging" | "full");
+    last.len() != next.len()
+        || last.iter().zip(next).any(|(a, b)| {
+            let charge_label = (a.charging != b.charging || a.full != b.full)
+                && charge_state(&a.status)
+                && charge_state(&b.status);
+            a.online != b.online
+                || a.percent != b.percent
+                || a.low != b.low
+                || a.full_signal != b.full_signal
+                || a.muted != b.muted
+                || a.level != b.level
+                || (a.status != b.status && !charge_label)
+        })
+}
+
 struct Receiver {
     device: hidapi::HidDevice,
     input: Arc<SharedInput>,
@@ -240,6 +265,7 @@ struct Receiver {
     gap: Duration,
     wake: bool,
     adaptive: bool,
+    charge_watch: ChargeWatch,
     personal: bool,
 }
 impl Receiver {
@@ -278,7 +304,7 @@ impl Receiver {
                         self.input.decode(&buf[..n], key)
                     };
                     if let Some(next) = row.map(|r| levels(&r))
-                        && next != self.last
+                        && wake_on_hint(&self.last, &next, self.charge_watch)
                     {
                         self.reconnect.hint(&next);
                         self.wake = true;
@@ -332,7 +358,24 @@ impl ReceiverSchedule {
             Self::wake_due(link.current(), link.wake, self.attempts.get(key), now)
         })
     }
+    // Charging stays exempt from general adaptive backoff. Keep listening
+    // from the first charging reply, before the post-poll budget can grant
+    // a longer deadline. A hint still has to pass wake_due's base interval.
+    fn charge_hints(
+        key: &str,
+        plan: &QueryPlan,
+        policy: crate::energy::PowerPolicy,
+        last: &[Signal],
+    ) -> bool {
+        plan.exempt(key)
+            && policy.mode == crate::energy::Mode::Adaptive
+            && last.iter().any(|s| s.online && s.charging)
+            && !super::traffic::is_passive(key, policy)
+    }
     fn gap(&self, key: &str, base: Duration, plan: &QueryPlan) -> Duration {
+        if let Some(gap) = plan.charge_gap(key, base) {
+            return gap;
+        }
         if plan.exempt(key) {
             return base;
         }
@@ -594,7 +637,8 @@ impl ReceiverSchedule {
                         link.gap = interval;
                         link.stable = Default::default();
                     }
-                    link.adaptive = adaptive;
+                    link.adaptive = adaptive || Self::charge_hints(&key, plan, policy, &link.last);
+                    link.charge_watch = policy.charge_watch;
                     link.personal = custom.is_some();
                 }
                 let effective = self.gap(&key, interval, plan);
@@ -671,6 +715,7 @@ impl ReceiverSchedule {
                             gap: interval,
                             wake: false,
                             adaptive,
+                            charge_watch: policy.charge_watch,
                             personal: custom.is_some(),
                         }
                     }
@@ -696,6 +741,8 @@ impl ReceiverSchedule {
                 if let Some(reading) = reply {
                     super::traffic::finish_device(Some(&key), Some(&reading));
                     receiver.last = levels(&reading);
+                    receiver.adaptive =
+                        adaptive || Self::charge_hints(&key, plan, policy, &receiver.last);
                     receiver
                         .stable
                         .observe(receiver.last.clone(), urgent(&receiver.last));
@@ -1004,6 +1051,29 @@ mod tests {
     }
 
     #[test]
+    fn stable_charge_has_a_bounded_deadline_without_delaying_a_forced_check() {
+        let mut schedule = ReceiverSchedule::default();
+        let key = "charging-rx";
+        let plan = QueryPlan::with_charge_gap(key, 15);
+        let start = Instant::now();
+        let sec = Duration::from_secs(1);
+        let base = 3 * sec;
+        assert!(schedule.due(key, start, base, &plan, false));
+        assert_eq!(
+            schedule.next_due_after(start, start + 30 * sec, &plan),
+            start + 15 * sec
+        );
+        assert_eq!(schedule.gap("idle", base, &plan), 30 * sec);
+        assert_eq!(schedule.gap(key, 45 * sec, &plan), 45 * sec);
+        assert!(!schedule.due(key, start + base, base, &plan, false));
+        assert!(schedule.due(key, start + base, base, &plan, true));
+        assert!(!schedule.due(key, start + 15 * sec, base, &plan, false));
+        assert!(schedule.due(key, start + 18 * sec, base, &plan, false));
+        let urgent = QueryPlan::resting(&[key]);
+        assert!(schedule.due(key, start + 21 * sec, base, &urgent, false));
+    }
+
+    #[test]
     #[ignore = "Requires a matching physical scheduled receiver"]
     fn hardware_scheduled_round_does_not_reopen_before_due() {
         let mut schedule = ReceiverSchedule::default();
@@ -1216,6 +1286,133 @@ mod tests {
         r[9] = 63;
         let tie = decode(&r, "test").unwrap();
         assert_eq!((tie.percent, tie.charging), (63, true));
+    }
+
+    #[test]
+    fn charge_watch_filters_only_queued_charge_changes_per_transmitter() {
+        let mut packet = sample();
+        packet[7..11].copy_from_slice(&[1, 1, 63, 93]);
+        let last = levels(&decode(&packet, "rx").unwrap());
+        for mode in [ChargeWatch::Auto, ChargeWatch::Scheduled] {
+            assert!(!wake_on_hint(&last, &last, mode));
+        }
+        for bit in [0b0100, 0b1000] {
+            packet[22] = bit;
+            let reading = decode(&packet, "rx").unwrap();
+            let next = levels(&reading);
+            // The second transmitter can change while the summary stays put.
+            assert_eq!(reading.charging, bit == 0b0100);
+            assert!(urgent(&next));
+            for (a, b) in [(&last, &next), (&next, &last)] {
+                assert!(wake_on_hint(a, b, ChargeWatch::Auto));
+                assert!(!wake_on_hint(a, b, ChargeWatch::Scheduled));
+            }
+            // A second change on either transmitter must still wake the owner.
+            for (index, value) in [(7, 0), (8, 0), (9, 62), (10, 92), (22, bit | 1)] {
+                let mut other = packet;
+                other[index] = value;
+                let mixed = levels(&decode(&other, "rx").unwrap());
+                assert!(wake_on_hint(&last, &mixed, ChargeWatch::Scheduled));
+            }
+        }
+    }
+
+    #[test]
+    fn personal_charge_status_never_masks_a_warning_or_link_change() {
+        let mut last = levels(&decode(&sample(), "rx").unwrap());
+        last[1].status = "normal".into();
+        let mut next = last.clone();
+        next[1].charging = true;
+        next[1].status = "charging".into();
+        assert!(!wake_on_hint(&last, &next, ChargeWatch::Scheduled));
+        let mut full = next.clone();
+        full[1].charging = false;
+        full[1].full = true;
+        full[1].status = "full".into();
+        assert!(wake_on_hint(&next, &full, ChargeWatch::Auto));
+        assert!(!wake_on_hint(&next, &full, ChargeWatch::Scheduled));
+        for status in ["sleeping", "offline", "unknown", "error"] {
+            let mut changed = next.clone();
+            changed[1].status = status.into();
+            assert!(wake_on_hint(&last, &changed, ChargeWatch::Scheduled));
+        }
+        next[1].low = true;
+        assert!(wake_on_hint(&last, &next, ChargeWatch::Scheduled));
+        assert!(wake_on_hint(&last, &full[..2], ChargeWatch::Scheduled));
+    }
+
+    #[test]
+    fn repeated_charge_hints_stay_within_the_existing_receiver_budget() {
+        let last = levels(&decode(&sample(), "rx").unwrap());
+        let mut next = last.clone();
+        next[1].charging = true;
+        let start = Instant::now();
+        let plan = QueryPlan::resting(&[]);
+        let base = Duration::from_secs(3);
+        for (mode, expected) in [(ChargeWatch::Auto, 20), (ChargeWatch::Scheduled, 2)] {
+            let mut schedule = ReceiverSchedule::default();
+            let mut polls = 0;
+            for tick in 0..300 {
+                let now = start + Duration::from_millis(200 * tick);
+                let due = ReceiverSchedule::wake_due(
+                    true,
+                    wake_on_hint(&last, &next, mode),
+                    schedule.attempts.get("rx"),
+                    now,
+                );
+                polls += usize::from(schedule.due("rx", now, base, &plan, due));
+            }
+            assert_eq!(polls, expected);
+        }
+    }
+
+    #[test]
+    fn charging_sibling_keeps_queue_hints_before_and_during_the_longer_gap() {
+        use crate::energy::{Interaction, Mode, PowerPolicy};
+        let key = "charging-rx";
+        let mut packet = sample();
+        packet[7..11].copy_from_slice(&[1, 1, 63, 93]);
+        let unplugged = levels(&decode(&packet, key).unwrap());
+        packet[22] = 0b1000;
+        let last = levels(&decode(&packet, key).unwrap());
+        assert!(!last[0].charging && last[2].charging);
+        let warm = QueryPlan::resting(&[key]);
+        let stable = QueryPlan::with_charge_gap(key, 15);
+        let listens =
+            |plan: &QueryPlan, policy| ReceiverSchedule::charge_hints(key, plan, policy, &last);
+        assert!(listens(&warm, PowerPolicy::default()));
+        assert!(listens(&stable, PowerPolicy::default()));
+        assert!(!listens(&QueryPlan::default(), PowerPolicy::default()));
+        assert!(!listens(
+            &stable,
+            PowerPolicy {
+                mode: Mode::Fixed,
+                ..Default::default()
+            }
+        ));
+        assert!(!listens(
+            &stable,
+            PowerPolicy {
+                interaction: Interaction::Passive,
+                ..Default::default()
+            }
+        ));
+        let mut schedule = ReceiverSchedule::default();
+        let now = Instant::now();
+        let base = Duration::from_secs(3);
+        assert!(schedule.due(key, now, base, &stable, false));
+        let wake = |mode, at| {
+            ReceiverSchedule::wake_due(
+                true,
+                wake_on_hint(&last, &unplugged, mode),
+                schedule.attempts.get(key),
+                at,
+            )
+        };
+        assert!(!wake(ChargeWatch::Auto, now + base / 2));
+        assert!(!wake(ChargeWatch::Scheduled, now + base));
+        let hinted = wake(ChargeWatch::Auto, now + base);
+        assert!(hinted && schedule.due(key, now + base, base, &stable, hinted));
     }
 
     #[test]

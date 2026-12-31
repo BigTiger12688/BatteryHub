@@ -13,6 +13,7 @@ impl PowerPolicy {
             "interaction":self.interaction,"maxDeferralMs":self.max_deferral_ms,"backoffSec":self.backoff_sec,
             "retryMode":self.retry_mode, "lateReplyMs":self.late_reply_ms,"commandGapMs":self.command_gap_ms,
             "preferActivity":self.prefer_activity,"idleWatch":self.idle_watch,
+            "chargeWatch":self.charge_watch,
             "firstReplyExtraMs":self.first_reply_extra_ms})
     }
 
@@ -55,6 +56,8 @@ pub(crate) fn power_schema() -> Value {
             "description":"With adaptive polling, mode=adaptive and attributable wireless mouse or keyboard input, reduce optional idle queries. Passive listening continues without extra probes. Quiet input cannot establish sleep."},
         "idleWatch":{"type":"string","enum":["auto","timed","events"],"default":defaults.idle_watch,
             "description":"Requires adaptive polling, mode=adaptive and preferActivity=true. Auto uses available activity and response evidence. Timed keeps periodic checks. Events waits for attributable input or independent reports while idle when reliable. Loss of monitoring or urgent changes can resume checks. Changes without a signal may be detected later."},
+        "chargeWatch":{"type":"string","enum":["auto","scheduled"],"default":defaults.charge_watch,
+            "description":"In adaptive mode, auto accepts verified charge-only status from native wireless listeners without sending a query. Shared receivers with adaptive polling may bring a planned check forward on a trusted queue hint within the existing budget, subject to sleep, busy input, game and passive protections. Scheduled ignores standalone charge hints for both status updates and early queries. Both keep normal polling and accept complete validated reports and replies."},
         "firstReplyExtraMs":{"type":"integer","minimum":0,"maximum":1000,"default":defaults.first_reply_extra_ms,
             "description":"Allow an eligible HID battery command to reserve up to this many milliseconds of its second wait for the first reply. Zero permits adaptive timing or keeps original timing with retryMode=configured. No extra attempts or time. Single-attempt, manual, urgent and game-protected reads skip this extension."}
     }})
@@ -213,4 +216,29 @@ pub(crate) fn invoke(args: Value) -> Result<Value, String> {
         }));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::energy::{ChargeWatch, IdleWatch};
+
+    #[test]
+    fn charge_watch_patch_preserves_idle_watch_and_can_restore_portable_defaults() {
+        let original = PowerPolicy {
+            idle_watch: IdleWatch::Events,
+            ..Default::default()
+        };
+        let scheduled = original
+            .preview_patch(json!({"chargeWatch":"scheduled"}))
+            .unwrap();
+        assert_eq!(scheduled.charge_watch, ChargeWatch::Scheduled);
+        assert_eq!(scheduled.idle_watch, IdleWatch::Events);
+        let restored = scheduled
+            .preview_patch(json!({"chargeWatch":"auto"}))
+            .unwrap();
+        assert_eq!(restored, original);
+        assert!(json!(restored).get("chargeWatch").is_none());
+        assert_eq!(restored.assistant_view()["chargeWatch"], "auto");
+    }
 }

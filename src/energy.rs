@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
 
+mod charge;
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
@@ -46,6 +48,20 @@ pub enum IdleWatch {
 
 fn automatic_watch(value: &IdleWatch) -> bool {
     *value == IdleWatch::Auto
+}
+
+/// Whether a trusted charge hint may bring a planned check forward.
+/// Complete unsolicited reports remain usable in both modes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChargeWatch {
+    #[default]
+    Auto,
+    Scheduled,
+}
+
+fn automatic_charge_watch(value: &ChargeWatch) -> bool {
+    *value == ChargeWatch::Auto
 }
 
 fn adaptive_retry(value: &RetryMode) -> bool {
@@ -141,6 +157,12 @@ pub struct PowerPolicy {
     pub idle_watch: IdleWatch,
     #[serde(
         default,
+        skip_serializing_if = "automatic_charge_watch",
+        deserialize_with = "policy_option"
+    )]
+    pub charge_watch: ChargeWatch,
+    #[serde(
+        default,
         skip_serializing_if = "zero_ms",
         deserialize_with = "first_reply_extra"
     )]
@@ -213,6 +235,7 @@ impl Default for PowerPolicy {
             command_gap_ms: 0,
             prefer_activity: default_prefer_activity(),
             idle_watch: IdleWatch::default(),
+            charge_watch: ChargeWatch::default(),
             first_reply_extra_ms: 0,
         }
     }
@@ -240,6 +263,8 @@ struct Day {
 }
 #[derive(Default, Clone)]
 struct Trace {
+    charging: bool,
+    charge_run: Option<charge::Run>,
     start: i64,
     last: i64,
     pct: i32,
@@ -357,6 +382,7 @@ impl Meter {
                 0
             }
             Event::Failed => {
+                self.trace.charge_run = None;
                 self.trace.probe = None;
                 self.trace.segment = None;
                 self.trace.passive_streak = 0;
@@ -394,9 +420,19 @@ impl Meter {
     }
     #[cfg(test)]
     fn sample(&mut self, d: &Device, t: i64, record: bool) {
-        self.observe_level(d, t, record, source(d));
+        self.observe_report(d, t, record, source(d));
     }
+    #[cfg(test)]
     fn observe_level(&mut self, d: &Device, t: i64, record: bool, source: GaugeKind) {
+        self.observe_report(d, t, record, (source, None));
+    }
+    fn observe_report(
+        &mut self,
+        d: &Device,
+        t: i64,
+        record: bool,
+        (source, step): (GaugeKind, Option<u8>),
+    ) {
         if d.replayed {
             return;
         }
@@ -431,6 +467,9 @@ impl Meter {
             .collect();
         parts.sort_unstable();
         let charging = d.charging || d.batteries.iter().any(|p| p.reporting() && p.charging);
+        let transition = charging != s.charging;
+        s.charging = charging;
+        charge::observe(&mut s.charge_run, d, source, step, t, charging);
         let valid = !Self::active_status(d);
         let continuous = s.last != 0 && (0..=300).contains(&gap);
         let changed =
@@ -476,7 +515,9 @@ impl Meter {
                 s.adjacent_step = None;
             }
         }
-        if continuous && (changed || charging) && !reversal {
+        // A charging flag is a state, not a new plug-in on every poll.
+        // Record both edges, including an unplug with an unchanged gauge.
+        if continuous && (transition || (changed && !reversal)) {
             s.changed = Some(t);
         }
         if !valid || (continuous && changed && !single_step) {
@@ -659,15 +700,16 @@ pub(crate) fn broadcast(key: &str, at: std::time::Instant) {
     }
     crate::hid::traffic::passive(key, true);
 }
-fn source(d: &Device) -> GaugeKind {
+fn source(d: &Device) -> (GaugeKind, Option<u8>) {
     if !d.live() || d.replayed {
-        GaugeKind::Unknown
+        (GaugeKind::Unknown, None)
     } else if d.voltage_only {
-        GaugeKind::VoltageOnly
+        (GaugeKind::VoltageOnly, None)
     } else if let Some(options) = &d.calibration {
-        options.reported_level
+        (options.reported_level, options.resolution)
     } else {
-        crate::hid::models::device_power(d).settings.reported_level
+        let profile = crate::hid::models::device_power(d);
+        (profile.settings.reported_level, profile.step_percent)
     }
 }
 pub(crate) fn sample(d: &Device, t: i64) {
@@ -680,10 +722,22 @@ pub(crate) fn sample(d: &Device, t: i64) {
     let record = b.recording;
     if let Some(m) = b.entry(&d.key) {
         if rule.is_some() {
+            if m.rule != rule {
+                m.trace.charge_run = None;
+            }
             m.rule = rule;
         }
-        m.observe_level(d, t, record, source)
+        m.observe_report(d, t, record, source)
     }
+}
+pub(crate) fn charge_gap(d: &Device, low: i32, target: i32) -> Option<Duration> {
+    book()
+        .meters
+        .get(&d.key)?
+        .trace
+        .charge_run
+        .as_ref()?
+        .gap(d, now(), low, target)
 }
 /// Input collections can be polled via GET_INPUT_REPORT or be entirely
 /// interrupt driven. Never slow a passive stream on descriptor type alone.
@@ -1474,21 +1528,25 @@ mod tests {
         assert_eq!(implicit, PowerPolicy::default());
         assert!(implicit.prefer_activity);
         assert_eq!(implicit.idle_watch, IdleWatch::Auto);
+        assert_eq!(implicit.charge_watch, ChargeWatch::Auto);
         assert_eq!(implicit.first_reply_extra_ms, 0);
         let mut explicit = legacy.clone();
         explicit["preferActivity"] = json!(true);
         explicit["idleWatch"] = json!("auto");
+        explicit["chargeWatch"] = json!("auto");
         explicit["firstReplyExtraMs"] = json!(0);
         let policy: PowerPolicy = serde_json::from_value(explicit).unwrap();
         assert_eq!(policy, implicit);
         assert_eq!(json!(policy), legacy);
         let mut configured = legacy;
         configured["preferActivity"] = json!(false);
+        configured["chargeWatch"] = json!("scheduled");
         configured["firstReplyExtraMs"] = json!(1000);
         for (name, watch) in [("timed", IdleWatch::Timed), ("events", IdleWatch::Events)] {
             configured["idleWatch"] = json!(name);
             let policy: PowerPolicy = serde_json::from_value(configured.clone()).unwrap();
             assert_eq!(policy.idle_watch, watch);
+            assert_eq!(policy.charge_watch, ChargeWatch::Scheduled);
             assert_eq!(json!(policy), configured);
         }
     }
@@ -1505,6 +1563,11 @@ mod tests {
             json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":"always"}),
             json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":null}),
             json!({"mode":"adaptive","idleIntervalSec":30,"idleWatch":{"events":null}}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":"timed"}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":"Scheduled"}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":null}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":true}),
+            json!({"mode":"adaptive","idleIntervalSec":30,"chargeWatch":{"scheduled":null}}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1001}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":-1}),
             json!({"mode":"adaptive","idleIntervalSec":30,"firstReplyExtraMs":1.5}),

@@ -94,6 +94,7 @@ impl Link {
     pub fn valid(&self) -> bool {
         (1..=1024).contains(&self.request.len())
             && self.frame.valid()
+            && self.frame.valid_link_charge(self.online)
             && self.delays.len() <= 4
             && self.delays.iter().all(|&n| n <= 2000)
             && (1..=3000).contains(&self.timeout)
@@ -102,6 +103,9 @@ impl Link {
     pub fn online(&self, r: &[u8]) -> Option<bool> {
         self.frame.accepts(r).then_some(())?;
         Some(self.frame.raw(r)? == self.online)
+    }
+    pub(super) fn charge_status(&self, r: &[u8]) -> Option<bool> {
+        (self.frame.has_charging() && self.online(r) == Some(true)).then(|| self.frame.charging(r))
     }
     pub fn probe(&self, d: &HidDevice, resting: impl Fn() -> bool) -> LinkState {
         let _stage = traffic::stage(traffic::Stage::Other);

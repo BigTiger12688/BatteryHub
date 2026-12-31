@@ -2,6 +2,7 @@ import { Button, Input } from "@heroui/react"
 import { LockKeyhole, Copy, Trash2, ChevronDown, ChevronUp } from "lucide-react"
 import { useState } from "react"
 import { t } from "./i18n"
+import { Conditions } from "./ReportConditions"
 
 // These keys are also the names used by the exported configuration. Keep
 // technical names visible, including in locales with translated captions.
@@ -54,7 +55,7 @@ const caption = (k: string) => {
   return (titles[k] ? t(titles[k]) + " · " : "") + k + unit
 }
 const empty = (v: unknown) => v == null || (Array.isArray(v) && !v.length)
-type Props = { name: string; value: unknown; change: (v: unknown) => void; path?: string }
+type Props = { name: string; value: unknown; change: (v: unknown) => void; path?: string; streamLink?: boolean }
 const byteKeys = new Set([
   "request",
   "ping",
@@ -173,7 +174,7 @@ function Bytes({ name, value, change }: { name: string; value: number[]; change:
     </label>
   )
 }
-function Node({ name, value, change, path = "" }: Props) {
+function Node({ name, value, change, path = "", streamLink = false }: Props) {
   const [open, setOpen] = useState(false)
   if (empty(value)) return null
   if (immutable(name, path, value))
@@ -229,7 +230,14 @@ function Node({ name, value, change, path = "" }: Props) {
   }
   if (byteKeys.has(name) && dataBytes(value)) return <Bytes name={name} value={value} change={change} />
   const list = Array.isArray(value)
-  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => !empty(v))
+  // Optional charge conditions are meaningful only on a receiver stream
+  // that requires a link check. Keep the editor reachable for an empty list.
+  const stream = path === "wireless.routes" ? (value as {stream?: {requireLink?: boolean}}).stream : undefined
+  const frame = streamLink && name === "frame"
+    ? value as { length: number; percent: number; mask: number; charging: number[][]; invertLast?: boolean;
+        trailingSum?: boolean; sum?: number | null } : undefined
+  const entries = Object.entries(value as Record<string, unknown>).filter(([k, v]) =>
+    !empty(v) && !(frame && k === "charging"))
   if (!entries.length) return null
   const controls = list && lists.has(name) && (name !== "reads" || value.every((v) => typeof v === "object"))
   const here = (path ? path + "." : "") + name
@@ -253,6 +261,7 @@ function Node({ name, value, change, path = "" }: Props) {
                 key={k}
                 name={list ? "#" + i : k}
                 path={here}
+                streamLink={k === "link" ? !!stream && stream.requireLink !== false : streamLink && k === "frame"}
                 value={v}
                 change={(next) =>
                   change(list ? value.map((a, j) => (j === i ? next : a)) : { ...(value as object), [k]: next })
@@ -320,6 +329,9 @@ function Node({ name, value, change, path = "" }: Props) {
               </div>
             )
           })}
+          {frame && <Conditions link={frame} name={t("充电中")} tests={frame.charging ?? []}
+            length={frame.length - (frame.trailingSum || frame.sum != null ? 1 : 0)} invert={frame.invertLast}
+            change={charging => change({...frame, charging})} />}
         </div>
       )}
     </details>

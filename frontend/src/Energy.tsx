@@ -205,6 +205,15 @@ export function PowerEditor({ value, change, disabled, channel = "hid", retryCon
           disabled={disabled} change={preferActivity => change({ ...policy, preferActivity })} />}
         {mode === "adaptive" && policy.preferActivity !== false &&
           <IdleWatch policy={policy} change={change} disabled={disabled} />}
+        {mode === "adaptive" && <PolicySwitch label={t("监听充电变化")}
+          description={t("有可靠信号时提前确认充电状态，不额外轮询。没有信号时按原计划查询。")}
+          selected={policy.chargeWatch !== "scheduled"} disabled={disabled}
+          change={on => {
+            const next = { ...policy }
+            if (on) delete next.chargeWatch
+            else next.chargeWatch = "scheduled"
+            change(next)
+          }} />}
         <RetryTiming policy={policy} change={change} disabled={disabled} firstReplyTiming={firstReplyTiming} />
       </>}
     </section>

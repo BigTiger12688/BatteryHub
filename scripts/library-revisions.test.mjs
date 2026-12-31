@@ -54,7 +54,7 @@ test('a silent receiver keeps the older input-only profile for earlier engines',
   assert.equal(requirements(old)['hid.waitForSignal'],undefined)
 })
 
-test('an idle watch change keeps a compatible revision for older engines',()=>{
+test('idle and charge watch settings retain independent compatible revisions for older engines',()=>{
   for (const profile of [true,false]) {
     const policy={mode:'adaptive', idleIntervalSec:30}
     const old={id:'example',...(profile ? {profile:{powerPolicy:policy}} : {powerPolicy:policy})}
@@ -65,7 +65,31 @@ test('an idle watch change keeps a compatible revision for older engines',()=>{
     assert.equal(change.compat.requires['power.idleWatch'],1)
     assert.deepEqual(change.compat.previous,[old])
     assert.equal(requirements(old)['power.idleWatch'],undefined)
+    assert.equal(change.compat.requires['power.chargeWatch'],undefined)
+    const withCharge=structuredClone(change)
+    const updated=withCharge.profile??withCharge
+    updated.powerPolicy.chargeWatch='scheduled'
+    const [upgrade]=revise({version:11,rules:[change]},{version:12,rules:[withCharge]})
+    assert.equal(upgrade.compat.requires['power.chargeWatch'],1)
+    assert.equal(upgrade.compat.requires['power.idleWatch'],1)
+    assert.deepEqual(upgrade.compat.previous.map(r=>requirements(r)['power.idleWatch']),[1,undefined])
+    assert(upgrade.compat.previous.every(r=>!requirements(r)['power.chargeWatch']))
   }
+})
+
+test('a link charge condition needs a compatible predecessor even with the default policy',()=>{
+  const old={id:'example',templates:{gauge:{frames:[{charging:[[4,1]]}]}},
+    config:{wireless:{routes:[{},{link:{frame:{charging:[]}}}]}}}
+  assert.deepEqual(requirements(old),{'hid.wireless':1})
+  const current=structuredClone(old)
+  current.config.wireless.routes[1].link.frame.charging=[[4,1]]
+  const from={version:10,rules:[old]}
+  const [change]=revise(from,{version:11,rules:[current]})
+  assert.deepEqual(change.compat.requires,{'hid.wireless':1,'power.chargeWatch':1})
+  assert.deepEqual(change.compat.previous,[old])
+  assert.deepEqual(revise(from,{version:11,rules:[change]}),[])
+  current.powerPolicy={mode:'adaptive',idleIntervalSec:30,chargeWatch:'auto'}
+  assert.deepEqual(requirements(current),change.compat.requires)
 })
 
 test('legacy aliases migrate once, without modifying released sources',()=>{

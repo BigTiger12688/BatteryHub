@@ -96,6 +96,10 @@ struct Traffic {
     // The listener may or may not see the scan's HID reply. The timestamp
     // survives echo filtering and can only suppress a redundant write.
     gauge_at: Option<Instant>,
+    // Original raw measurement and its own clock, separate from a later
+    // charging flag on the same already-open status collection.
+    measured: Option<(i64, Reading)>,
+    charge: Option<(Instant, bool)>,
     // A stream report already given to the monitor can cover a nearby
     // scheduled poll, but must never be issued as a second observation.
     published: Option<(Instant, Reading)>,
@@ -180,6 +184,8 @@ impl Scan {
             traffic.scanning = true;
             traffic.delivered = None;
             traffic.gauge_at = None;
+            traffic.measured = None;
+            traffic.charge = None;
             traffic.published = None;
             traffic.peer_seen = false;
             // A failed or interrupted transaction breaks the sequence.
@@ -258,6 +264,10 @@ impl Scan {
         let rebound = previously_other || traffic.key.as_deref().is_some_and(|old| old != key);
         traffic.gauge_at =
             (traffic.delivered.is_some() && !device.replayed && !rebound).then(Instant::now);
+        traffic.measured = traffic
+            .gauge_at
+            .and(traffic.delivered)
+            .map(|reading| (chrono::Utc::now().timestamp(), reading));
         if let Ok(mut sample) = self.channel.sample.lock() {
             sample.take_if(|(received, _)| rebound || *received < self.started);
         }
@@ -311,6 +321,10 @@ impl Channel {
         *pending = None;
         t.note_peer();
         t.published = None;
+        if !replayed {
+            t.measured = Some((chrono::Utc::now().timestamp(), reading));
+            t.charge.take_if(|(received, _)| *received <= at);
+        }
         let mut d = reading.device(String::new(), "", &route.kind, false);
         d.replayed = replayed;
         Some(d)
@@ -345,10 +359,18 @@ impl Channel {
         // Keep mailbox drain and publication atomic with respect to loss
         // of link and foreground scans. Never restore a revoked receipt.
         let mut t = self.traffic.try_lock().ok()?;
-        let (time, reading) = self.take_locked(&mut t)?;
-        t.note_peer();
-        if time.elapsed() > self.plan.fresh()
-            || t.other_reader
+        if t.scanning {
+            return None;
+        }
+        let gauge = self.take_locked(&mut t);
+        if gauge.is_some() {
+            t.note_peer();
+        }
+        let charge = t.charge.take();
+        if gauge.is_none() && charge.is_none() {
+            return None;
+        }
+        if t.other_reader
             || (self.plan.require_owner && t.key.is_none())
             || custom::blocks_auxiliary(id)
         {
@@ -367,7 +389,36 @@ impl Channel {
         {
             return None;
         }
-        if d.live() && t.key.is_some() && t.finished.is_none_or(|end| time > end) {
+        let Some((time, reading)) = gauge else {
+            let (at, charging) = charge?;
+            if at.elapsed() > self.plan.fresh()
+                || !self.plan.watch_charge()
+                || t.key.is_none()
+                || t.silence.is_some()
+                || t.finished.is_none_or(|end| at <= end)
+            {
+                return None;
+            }
+            let (measured, raw) = t.measured?;
+            let patch = charge_patch(d, raw, measured, charging, chrono::Utc::now().timestamp())?;
+            // A published gauge with an older charge bit can no longer
+            // stand in for a scheduled read.
+            t.published = None;
+            return Some(patch);
+        };
+        if time.elapsed() > self.plan.fresh() {
+            return None;
+        }
+        t.measured = Some((chrono::Utc::now().timestamp(), reading));
+        // The two mailboxes can both fill before the desktop event tick.
+        // Publish a newer status on the following tick. An older one would
+        // undo the fresh gauge, and must be discarded.
+        t.charge = charge.filter(|(at, _)| *at > time);
+        if t.charge.is_none()
+            && d.live()
+            && t.key.is_some()
+            && t.finished.is_none_or(|end| time > end)
+        {
             t.published = Some((time, reading));
         }
         Some(refresh(d, reading))
@@ -377,6 +428,8 @@ impl Channel {
         if let Ok(mut traffic) = self.traffic.lock() {
             traffic.delivered = None;
             traffic.gauge_at = None;
+            traffic.measured = None;
+            traffic.charge = None;
             traffic.published = None;
             if let Ok(mut pending) = self.sample.lock() {
                 pending.take();
@@ -404,7 +457,12 @@ impl Channel {
 }
 
 fn raw_report(d: &Device) -> Option<Reading> {
-    if !d.live() || !d.level.is_empty() || !d.batteries.is_empty() || d.voltage_only {
+    if !d.live()
+        || d.status_only()
+        || !d.level.is_empty()
+        || !d.batteries.is_empty()
+        || d.voltage_only
+    {
         return None;
     }
     Some(Reading {
@@ -475,6 +533,11 @@ impl Plan {
     fn requires_link(&self) -> bool {
         self.route.link.is_some() && self.stream.require_link != Some(false)
     }
+    fn watch_charge(&self) -> bool {
+        self.adaptive
+            && self.policy.charge_watch == crate::energy::ChargeWatch::Auto
+            && self.requires_link()
+    }
     fn fresh(&self) -> Duration {
         Duration::from_millis(self.stream.fresh_ms.into())
     }
@@ -537,7 +600,9 @@ struct Stream {
     period: Duration,
     plan: Plan,
     link: Option<(Instant, bool)>,
-    battery: Option<Instant>,
+    battery: Option<(Instant, Reading)>,
+    charge_hint: Option<(Instant, bool)>,
+    status_changed: bool,
     requested: Option<Instant>,
     waiting: Option<Instant>,
     skipped: bool,
@@ -551,10 +616,37 @@ impl Stream {
             plan,
             link: None,
             battery: None,
+            charge_hint: None,
+            status_changed: false,
             requested: None,
             waiting: None,
             skipped: false,
         }
+    }
+    // Some receivers send the two reports in reverse order. Only allow a
+    // directly adjacent, validated online frame on this listener to confirm
+    // the charge bit. Never replay the gauge or reschedule a transaction.
+    fn ingest(&mut self, frame: &[u8], now: Instant) -> (Option<Reading>, Option<(Instant, bool)>) {
+        let prior = self.charge_hint.take();
+        let sample = self.decode(frame, now);
+        if sample.is_some() || !self.plan.watch_charge() || self.link != Some((now, true)) {
+            return (sample, None);
+        }
+        let explicit = self
+            .plan
+            .route
+            .link
+            .as_ref()
+            .and_then(|l| l.charge_status(frame));
+        let window =
+            Duration::from_millis(self.plan.stream.read_ms.min(250).into()).min(self.plan.fresh());
+        let confirmed = explicit.map(|value| (now, value)).or_else(|| {
+            prior.filter(|(at, _)| {
+                now.checked_duration_since(*at)
+                    .is_some_and(|dt| dt <= window)
+            })
+        });
+        (None, confirmed)
     }
     fn decode(&mut self, frame: &[u8], now: Instant) -> Option<Reading> {
         if let Some(up) = self
@@ -570,14 +662,24 @@ impl Stream {
                 self.stable = Default::default();
                 self.period = Duration::from_millis(self.plan.stream.period_ms.into());
                 self.battery = None;
+                self.charge_hint = None;
+                self.status_changed = false;
                 self.waiting = None
             }
             return None;
         }
-        if self.plan.requires_link()
-            && !self
-                .link
-                .is_some_and(|(time, up)| up && now.duration_since(time) < self.plan.fresh())
+        let stale = if self.plan.requires_link() {
+            let (at, true) = self.link? else { return None };
+            now.duration_since(at) >= self.plan.fresh()
+        } else {
+            false
+        };
+        if stale
+            && (!self.plan.watch_charge()
+                || !self.battery.is_some_and(|(at, _)| {
+                    now.duration_since(at) < self.period
+                        && self.requested.is_none_or(|sent| sent < at)
+                }))
         {
             return None;
         }
@@ -586,14 +688,35 @@ impl Stream {
             return None;
         }
         let reading = raw_report(&d)?;
+        if stale {
+            if self.plan.route.has_charge_signal(&self.plan.wire, frame) {
+                self.charge_hint = Some((now, reading.charging));
+            }
+            return None;
+        }
+        self.record_gauge(reading, now);
+        Some(reading)
+    }
+    fn record_gauge(&mut self, reading: Reading, now: Instant) {
+        // A charge transition, percentage step or full flag change must
+        // restore the quick check even before the next monitor budget tick.
         self.stable.observe(
             (reading.percent, reading.charging, reading.low, reading.full),
-            reading.charging || reading.low,
+            reading.low,
         );
-        self.battery = Some(now);
+        self.battery = Some((now, reading));
+        self.status_changed = false;
         self.skipped = false;
         self.waiting = None;
-        Some(reading)
+    }
+    fn note_status(&mut self, charging: bool) {
+        if self.battery.is_some_and(|(_, r)| r.charging != charging) {
+            // Keep the previous watchdog deadline. Revoking the allowance
+            // must not turn an old gauge into an immediately due query.
+            self.status_changed = true;
+            self.stable = Default::default();
+            self.push = Default::default();
+        }
     }
     fn request(&self, command: Request) -> Option<&[u8]> {
         match command {
@@ -602,6 +725,9 @@ impl Stream {
         }
     }
     fn reschedule(&mut self, timing: Option<(Duration, Duration)>) {
+        if self.status_changed {
+            return;
+        }
         let base = Duration::from_millis(self.plan.stream.period_ms.into());
         self.period = self.stable.stream_gap(base, timing);
     }
@@ -617,7 +743,13 @@ impl Stream {
             })
     }
     fn ready(&self, now: Instant) -> bool {
-        self.battery.is_some_and(|last| {
+        // A status-only event can lift the idle guard. Never spend a query
+        // skipped while asleep on the old gauge when that happens. A new
+        // measurement (including regular inventory) clears both flags.
+        if self.skipped && self.status_changed {
+            return false;
+        }
+        self.battery.is_some_and(|(last, _)| {
             now.duration_since(last) >= self.period
                 && self.requested.is_none_or(|t| t < last)
                 && (!self.plan.requires_link() || self.link.is_some_and(|(_, up)| up))
@@ -706,17 +838,38 @@ fn watch(
                 let now = Instant::now();
                 if n == frame.len() {
                     let previous = state.link;
-                    let sample = state.decode(&frame, now);
+                    let (sample, charge) = state.ingest(&frame, now);
                     let link_up = sample.is_none() && state.link == Some((now, true));
                     let resumed = (sample.is_some() || link_up)
                         && worker.traffic.lock().is_ok_and(|mut t| t.note_peer());
+                    // Read the optional status bit from the existing link
+                    // report. Never open a second handle or send a status poll.
+                    if link_up
+                        && !resumed
+                        && state.plan.watch_charge()
+                        && pending_query.is_none()
+                        && !crate::screen::paused()
+                        && let Some((observed, charging)) = charge
+                        && let Ok(mut t) = worker.traffic.lock()
+                        && !t.scanning
+                        && !t.other_reader
+                        && t.measured.is_some()
+                        && t.gauge_at.is_none_or(|last| observed > last)
+                        && t.finished.is_some_and(|end| {
+                            observed.saturating_duration_since(end)
+                                > Duration::from_millis(state.plan.stream.read_ms.into())
+                        })
+                    {
+                        t.charge = Some((observed, charging));
+                        state.note_status(charging);
+                    }
                     if sample.is_some() {
                         super::traffic::finish(None, super::traffic::Report::Gauge);
                         drop(batch.take());
                         if pending_query.take().is_none()
                             && let Some(key) = worker.independent(now)
                         {
-                            if sample.as_ref().is_some_and(|r| r.charging || r.low) {
+                            if sample.as_ref().is_some_and(|r| r.low) {
                                 state.push = Default::default();
                             } else {
                                 state.push.report(&key, now);
@@ -764,7 +917,11 @@ fn watch(
                     }
                 }
                 let passive = worker.passive.load(Ordering::Acquire);
-                if crate::screen::paused() {
+                let paused = crate::screen::paused();
+                if paused || pending_query.is_some() || (n != 0 && n != frame.len()) {
+                    state.charge_hint = None;
+                }
+                if paused {
                     state.waiting = None;
                     pending_query = None;
                     super::traffic::cancel_supplement();
@@ -782,11 +939,11 @@ fn watch(
                     observe(&key, Event::Failed);
                 }
                 if state.plan.adaptive
-                    && state.battery.is_some()
+                    && let Some((_, reading)) = state.battery
                     && let Ok(mut traffic) = worker.traffic.lock()
                     && let Some(key) = traffic.key.as_ref()
                 {
-                    let timing = super::traffic::stream_timing(key, state.plan.policy);
+                    let timing = super::traffic::stream_timing(key, state.plan.policy, reading);
                     state.reschedule(timing);
                     let push_due = !passive
                         && state.waiting.is_none()
@@ -840,13 +997,14 @@ fn watch(
                     }
                 }
                 deferred_since = None;
+                let continuing = state.waiting.is_some();
                 if let Some(command) = state.due(now)
                     && !custom::blocks_auxiliary(id)
                     && !ignored(id.0, id.1)
                     && worker.running()
                 {
                     // Link and battery are one logical query, even on two writes.
-                    let first = command == Request::Link || !receiver;
+                    let first = !continuing;
                     let key = if first {
                         let source = worker
                             .traffic
@@ -978,6 +1136,54 @@ pub(super) fn sync(api: &HidApi) {
     }
 }
 
+// Reuse the ordinary status-only path. Preserve the displayed (possibly
+// calibrated) percentage, but never learn it as another raw measurement.
+fn charge_patch(
+    d: &Device,
+    raw: Reading,
+    measured: i64,
+    charging: bool,
+    now: i64,
+) -> Option<Device> {
+    if !d.live()
+        || d.asleep
+        || d.radio_silent
+        || d.replayed
+        || d.poll_deferred
+        || d.cached_property
+        || d.no_response
+        || d.inventory_incomplete
+        || d.voltage_only
+        || d.charging == charging
+        || measured > now
+        || !d.batteries.is_empty()
+        || !d.level.is_empty()
+    {
+        return None;
+    }
+    let mut patch = d.clone();
+    patch.charging = charging;
+    patch.full = false;
+    patch.inferred_full = false;
+    patch.full_signal = false;
+    patch.reception = Some(crate::windows_devices::Reception {
+        state: "received".into(),
+        bridge: None,
+        samples: vec![crate::windows_devices::Sample {
+            name: String::new(),
+            source: "HID".into(),
+            at: measured,
+            raw: i32::from(raw.percent),
+            charging,
+            repeated: true,
+            step: None,
+            status_at: Some(now),
+            status_source: Some("HID".into()),
+        }],
+    });
+    Some(patch)
+}
+
 // Keep identity and calibration, but never carry an earlier source's
 // timestamps, cache state, link failure or charge flags into a new frame.
 fn refresh(d: &Device, reading: Reading) -> Device {
@@ -1023,6 +1229,9 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
             continue;
         }
         if let Some(event) = w.event(*id, devices) {
+            if event.status_only() {
+                observe(&event.key, Event::Passive);
+            }
             rows.push(event);
         }
     }
@@ -1279,6 +1488,9 @@ mod tests {
     }
 
     fn sample_stream() -> Stream {
+        // As in sync(), initialize the override index before taking a
+        // revision snapshot. Parallel channel tests may be its first reader.
+        let _ = custom::blocks_auxiliary((0x3554, 0xfb56));
         Stream::new(Plan::load((0x3554, 0xfb56), (0xff02, 2), 1, (17, 17, 0), "").unwrap())
     }
     #[test]
@@ -1490,13 +1702,12 @@ mod tests {
         }
         assert_eq!(extra, [5, 36]);
         assert_eq!(s.period, Duration::from_secs(60));
-        // Incoming charge changes still reach the monitor immediately. Repeat
-        // charging frames must not cause adaptive throttling.
+        // A burst of charging frames alone is not a verified steady run.
         for t in 601..605 {
             s.decode(&up, at(t));
             let d = s.decode(&frame(4, &[75, 1, 15, 156]), at(t)).unwrap();
             assert!(d.charging);
-            s.reschedule(timing);
+            s.reschedule(None);
             assert_eq!(s.period, PERIOD);
         }
         assert_eq!(s.due(at(609)), Some(Request::Link));
@@ -1508,6 +1719,369 @@ mod tests {
         s.reschedule(timing);
         assert_eq!(s.period, PERIOD);
     }
+
+    #[test]
+    fn charging_watchdog_yields_to_verified_plateaus_on_cable_and_receiver() {
+        let start = Instant::now();
+        let secs = Duration::from_secs;
+        let at = |t| start + secs(t);
+        let receiver = sample_stream();
+        let cable =
+            Stream::new(Plan::load((0x3554, 0xfb55), (0xff02, 2), 1, (17, 17, 0), "").unwrap());
+        assert!(receiver.plan.requires_link() && !cable.plan.requires_link());
+        for mut s in [receiver, cable] {
+            let up = frame(3, &[1]);
+            let grant = |seconds| Some((secs(seconds), Duration::ZERO));
+            // Let actual battery reports cover the first two quick checks.
+            // A small voltage ripple must not hide a steady 100% reading.
+            for (t, timing, expected) in [
+                (0, None, 5),
+                (5, None, 5),
+                (10, grant(15), 15),
+                (25, grant(15), 15),
+                (40, grant(30), 30),
+                (70, grant(60), 60),
+                (130, grant(60), 60),
+            ] {
+                let now = at(t);
+                s.ingest(&up, now);
+                let packet = frame(4, &[100, 1, 15, 155 + (t % 2) as u8]);
+                let d = s.ingest(&packet, now).0.unwrap();
+                assert!(d.charging && d.percent == 100);
+                s.reschedule(timing);
+                assert_eq!(s.period, secs(expected));
+                assert_eq!(s.due(now + s.period - Duration::from_millis(1)), None);
+            }
+            // A permission from the previous monitor tick cannot delay a
+            // changed percentage, unplug, or the start of another charge.
+            for (t, percent, charging) in [(190, 99, true), (191, 99, false), (192, 99, true)] {
+                s.ingest(&up, at(t));
+                let packet = frame(4, &[percent, u8::from(charging), 15, 155]);
+                let d = s.ingest(&packet, at(t)).0.unwrap();
+                assert_eq!((d.percent, d.charging), (percent, charging));
+                s.reschedule(grant(60));
+                assert_eq!(s.period, PERIOD);
+            }
+            let command = if s.plan.requires_link() {
+                Request::Link
+            } else {
+                Request::Battery
+            };
+            assert_eq!(s.due(at(197)), Some(command));
+            assert_eq!(s.due(at(300)), None);
+            assert_eq!(s.due(at(600)), None);
+        }
+    }
+
+    #[test]
+    fn independent_charge_hint_does_not_resurrect_a_skipped_idle_probe() {
+        for after_skip in [false, true] {
+            let mut s = sample_stream();
+            let start = Instant::now();
+            let at = |t| start + Duration::from_secs(t);
+            s.link = Some((start, true));
+            s.record_gauge(Reading::new(75, false).unwrap(), start);
+            if !after_skip {
+                s.note_status(true);
+            }
+            assert!(s.skip(at(6)));
+            if after_skip {
+                s.note_status(true);
+            }
+            assert_eq!(s.due(at(7)), None);
+            assert_eq!(s.due(at(60)), None);
+            assert_eq!(s.battery.unwrap().0, start);
+            s.record_gauge(Reading::new(76, true).unwrap(), at(61));
+            assert_eq!(s.due(at(65)), None);
+            assert_eq!(s.due(at(66)), Some(Request::Link));
+        }
+    }
+
+    #[test]
+    fn status_and_alarm_changes_break_a_charging_run_without_rearming_it() {
+        let mut s = sample_stream();
+        let start = Instant::now();
+        let at = |t| start + Duration::from_secs(t);
+        let grant = Some((Duration::from_secs(60), Duration::ZERO));
+        let mut gauge = Reading::new(100, true).unwrap();
+        for t in [0, 5, 10] {
+            s.record_gauge(gauge, at(t));
+        }
+        s.link = Some((at(10), true));
+        s.reschedule(grant);
+        let previous = s.battery;
+        s.note_status(false);
+        s.reschedule(None);
+        assert_eq!(s.battery, previous);
+        assert_eq!(s.period, Duration::from_secs(60));
+        assert_eq!(s.due(at(69)), None);
+        // A change back is still a new charging run.
+        s.record_gauge(gauge, at(70));
+        s.reschedule(grant);
+        assert_eq!(s.period, PERIOD);
+        for t in [75, 80] {
+            s.record_gauge(gauge, at(t));
+        }
+        s.reschedule(grant);
+        assert_eq!(s.period, Duration::from_secs(60));
+        gauge.full = Some(true);
+        s.record_gauge(gauge, at(81));
+        s.reschedule(grant);
+        assert_eq!(s.period, PERIOD);
+        gauge.low = true;
+        for t in [82, 83, 84] {
+            s.record_gauge(gauge, at(t));
+            s.reschedule(grant);
+            assert_eq!(s.period, PERIOD);
+        }
+        assert_eq!(s.due(at(89)), Some(Request::Link));
+        s.note_status(false);
+        assert_eq!(s.due(at(150)), None);
+        assert_eq!(s.due(at(200)), None);
+    }
+
+    #[test]
+    fn status_bit_cannot_be_invented_from_the_online_byte_or_an_unknown_frame() {
+        let s = sample_stream();
+        let plain = s.plan.route.link.as_ref().unwrap();
+        let up = frame(3, &[1, 1]);
+        assert_eq!(plain.charge_status(&up), None);
+        let make = |tests| {
+            let mut spec = serde_json::to_value(plain).unwrap();
+            spec["frame"]["charging"] = tests;
+            serde_json::from_value::<super::super::vgn::Link>(spec).unwrap()
+        };
+        use serde_json::json;
+        for bad in [
+            json!([[6, 1]]),
+            json!([[16, 1, 1, 1]]),
+            json!([[7, 2, 2, 1]]),
+            json!([[7, 0, 255]]),
+            json!([[17, 1]]),
+            json!([[7, 1, 1, 0]]),
+            json!([[7, 1], [7, 0]]),
+            json!([[0, 8]]),
+        ] {
+            assert!(!make(bad).valid());
+        }
+        let link = make(json!([[7, 1, 1, 1]]));
+        assert!(link.valid());
+        assert_eq!(link.charge_status(&up), Some(true));
+        assert_eq!(link.charge_status(&frame(3, &[1, 2])), Some(false));
+        assert_eq!(link.charge_status(&frame(3, &[0, 1])), None);
+        assert_eq!(link.charge_status(&frame(4, &[1, 1])), None);
+        let mut corrupt = up;
+        corrupt[16] ^= 1;
+        assert_eq!(link.charge_status(&corrupt), None);
+    }
+
+    #[test]
+    fn status_only_transition_keeps_the_measurement_and_its_clock() {
+        let mut m = crate::monitor::Monitor::default();
+        let start = 1_790_000_000;
+        let d = Device {
+            key: "signal-test".into(),
+            kind: "headset".into(),
+            percent: 57,
+            grace_sec: 600,
+            input_id: Some((0x1234, 0x4321)),
+            ..Default::default()
+        };
+        let raw = raw_report(&d).unwrap();
+        m.accept(vec![d], start);
+        for (sec, charging) in [(11, true), (21, false), (24, true)] {
+            let row = charge_patch(&m.devices[0], raw, start, charging, start + sec).unwrap();
+            assert!(row.status_only());
+            m.receive_power(vec![row], start + sec);
+            let d = &m.devices[0];
+            assert_eq!((d.percent, d.charging), (57, charging));
+            assert!(d.status_only());
+            assert_eq!(m.history.last_sample(&d.key).unwrap().time, start);
+            assert_eq!(m.status()["devices"][0]["lastReadingAt"], start);
+            assert!(charge_patch(d, raw, start, charging, start + sec + 1).is_none());
+        }
+        let previous = &m.devices[0];
+        for stale in [
+            Device {
+                replayed: true,
+                ..previous.clone()
+            },
+            Device {
+                asleep: true,
+                ..previous.clone()
+            },
+            Device {
+                cached_at: Some(start),
+                ..previous.clone()
+            },
+            Device {
+                poll_deferred: true,
+                ..previous.clone()
+            },
+        ] {
+            assert!(charge_patch(&stale, raw, start, false, start + 26).is_none());
+        }
+        let mut next = raw;
+        next.percent = 56;
+        m.receive_power(vec![refresh(previous, next)], start + 40);
+        assert!(!m.devices[0].status_only());
+        // The history chart intentionally samples less often than readings.
+        assert_eq!(m.status()["devices"][0]["lastReadingAt"], start + 40);
+    }
+
+    #[test]
+    fn charge_event_is_single_use_and_cannot_cross_owners_or_refresh_a_dead_peer() {
+        let id = (0x1234, 0x4321);
+        let ch = Arc::new(test_channel());
+        let row = Device {
+            percent: 42,
+            input_id: Some(id),
+            key: "single".into(),
+            ..Default::default()
+        };
+        Scan::start(ch.clone(), true)
+            .unwrap()
+            .identify(&row, "rule");
+        let queue = || {
+            let mut t = ch.traffic.lock().unwrap();
+            t.finished = Some(Instant::now() - Duration::from_secs(1));
+            t.charge = Some((Instant::now(), true));
+        };
+        queue();
+        assert!(ch.event(id, &[row.clone(), row.clone()]).is_none());
+        assert!(ch.event(id, std::slice::from_ref(&row)).is_none());
+        queue();
+        let changed = ch.event(id, std::slice::from_ref(&row)).unwrap();
+        assert!(changed.status_only() && changed.charging);
+        queue();
+        ch.invalidate_link();
+        assert!(ch.event(id, std::slice::from_ref(&row)).is_none());
+        queue();
+        Scan::start(ch.clone(), false)
+            .unwrap()
+            .identify(&row, "other");
+        assert!(ch.event(id, &[row]).is_none());
+    }
+
+    #[test]
+    fn queued_status_can_only_supersede_an_older_gauge() {
+        let id = (0x1234, 0x4321);
+        let row = Device {
+            key: "single".into(),
+            percent: 42,
+            input_id: Some(id),
+            ..Default::default()
+        };
+        for newer in [false, true] {
+            let ch = Arc::new(test_channel());
+            Scan::start(ch.clone(), true)
+                .unwrap()
+                .identify(&row, "rule");
+            let at = Instant::now() - Duration::from_millis(30);
+            let later = at + Duration::from_millis(10);
+            {
+                let mut t = ch.traffic.lock().unwrap();
+                t.finished = Some(at - Duration::from_secs(1));
+                t.charge = Some((if newer { later } else { at }, true));
+            }
+            let mut measurement = raw_report(&row).unwrap();
+            measurement.percent = 41;
+            *ch.sample.lock().unwrap() = Some((if newer { at } else { later }, measurement));
+            let d = ch.event(id, std::slice::from_ref(&row)).unwrap();
+            assert_eq!((d.percent, d.charging, d.status_only()), (41, false, false));
+            let patch = ch.event(id, std::slice::from_ref(&d));
+            assert_eq!(
+                patch.map(|p| (p.percent, p.charging, p.status_only())),
+                newer.then_some((41, true, true))
+            );
+            assert!(ch.event(id, std::slice::from_ref(&d)).is_none());
+        }
+    }
+
+    #[test]
+    fn reversed_charge_reports_are_status_only_and_never_advance_the_deadline() {
+        let start = Instant::now();
+        let at = |t| start + Duration::from_millis(t);
+        for scheduled in [true, false] {
+            let mut s = sample_stream();
+            if scheduled {
+                s.plan.policy.charge_watch = crate::energy::ChargeWatch::Scheduled;
+            }
+            let up = frame(3, &[1]);
+            let timing = Some((Duration::from_secs(60), Duration::ZERO));
+            for t in [0, 5000, 35000] {
+                s.ingest(&up, at(t));
+                s.ingest(&frame(4, &[30, 0, 14, 97]), at(t)).0.unwrap();
+                s.reschedule(timing);
+            }
+            let traffic = Traffic {
+                key: Some("a".into()),
+                gauge_at: Some(at(35000)),
+                finished: Some(at(35000)),
+                ..Default::default()
+            };
+            let charging = frame(4, &[99, 1, 15, 196]);
+            assert_eq!(s.ingest(&charging, at(48000)), (None, None));
+            assert_eq!(s.due(at(48000)), None);
+            assert_eq!(
+                s.ingest(&up, at(48040)),
+                (None, (!scheduled).then_some((at(48000), true)))
+            );
+            assert_eq!(s.ingest(&up, at(48041)), (None, None));
+            assert_eq!(
+                s.battery.map(|(at, r)| (at, r.charging)),
+                Some((at(35000), false))
+            );
+            s.reschedule(timing);
+            assert_eq!(s.period, Duration::from_secs(60));
+            assert_eq!(s.due(at(48300)), None);
+            assert!(s.scan_covers(&traffic, at(95000)));
+            let verified = s.ingest(&frame(4, &[31, 1, 15, 196]), at(48303)).0.unwrap();
+            assert_eq!((verified.percent, verified.charging), (31, true));
+        }
+    }
+
+    #[test]
+    fn isolated_corrupt_or_late_charge_hints_never_cause_writes() {
+        let mut s = sample_stream();
+        let start = Instant::now();
+        let at = |t| start + Duration::from_millis(t);
+        let up = frame(3, &[1]);
+        let level = frame(4, &[30, 0, 14, 97]);
+        let charging = frame(4, &[85, 1, 15, 196]);
+        let timing = Some((Duration::from_secs(60), Duration::ZERO));
+        for t in [0, 5000, 35000] {
+            s.ingest(&up, at(t));
+            s.ingest(&level, at(t)).0.unwrap();
+            s.reschedule(timing);
+        }
+        let mut corrupt = charging;
+        corrupt[16] ^= 1;
+        assert_eq!(s.ingest(&corrupt, at(43000)), (None, None));
+        assert!(s.charge_hint.is_none());
+        for t in (44000..90000).step_by(200) {
+            assert_eq!(s.ingest(&charging, at(t)), (None, None));
+            s.reschedule(timing);
+            assert!(!s.skip(at(t)));
+            assert_eq!(s.due(at(t)), None);
+        }
+        assert_eq!(s.link, Some((at(35000), true)));
+        assert_eq!(
+            s.battery.map(|(at, r)| (at, r.charging)),
+            Some((at(35000), false))
+        );
+        assert_eq!(s.ingest(&up, at(90600)), (None, None));
+        s.ingest(&charging, at(93000));
+        assert_eq!(s.ingest(&corrupt, at(93001)), (None, None));
+        assert_eq!(s.ingest(&up, at(93002)), (None, None));
+        assert_eq!(s.due(at(94999)), None);
+        assert_eq!(s.due(at(95000)), Some(Request::Link));
+        s.ingest(&frame(3, &[0]), at(95001));
+        assert_eq!(s.ingest(&charging, at(96000)), (None, None));
+        assert!(s.charge_hint.is_none());
+        assert_eq!(s.due(at(130000)), None);
+    }
+
     #[test]
     fn stream_watchdog_only_falls_back_once_when_inventory_stops() {
         let mut s = sample_stream();
@@ -1574,7 +2148,8 @@ mod tests {
         let period = Duration::from_secs(60);
         let now = Instant::now();
         s.period = period;
-        s.battery = Some(now);
+        let sample = (now, raw_report(&d).unwrap());
+        s.battery = Some(sample);
         s.link = Some((now, true));
         scan(true, &d);
         let verified = ch.traffic.lock().unwrap().gauge_at.unwrap();
@@ -1585,7 +2160,7 @@ mod tests {
         assert!(s.ready(boundary));
         assert!(covers(&s, boundary + Duration::from_millis(200)));
         assert!(!covers(&s, boundary + Duration::from_secs(2)));
-        assert_eq!(s.battery, Some(now));
+        assert_eq!(s.battery, Some(sample));
         s.waiting = Some(boundary);
         assert!(!covers(&s, boundary));
         s.waiting = None;
@@ -1782,6 +2357,7 @@ mod tests {
     #[test]
     fn multiple_readers_do_not_activate_a_stream_by_product_number_alone() {
         let pair = (0x33e4, 0x1619);
+        let _ = custom::blocks_auxiliary(pair);
         let usage = (0xff02, 2);
         let plan = Plan::load(pair, usage, 1, (17, 17, 65), "").unwrap();
         assert!(plan.require_owner);

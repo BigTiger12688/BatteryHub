@@ -95,6 +95,9 @@ struct Stats {
     slow_source: Option<(Product, (u64, u64))>,
     slow_run: u8,
     urgent: bool,
+    // Only the optional HID stream can use this allowance. A charging
+    // device retains priority for inventory, retries and other transports.
+    steady_charge: Option<Duration>,
     game: Option<GamePerformance>,
     recent: bool,
     skipped: bool,
@@ -332,6 +335,26 @@ impl State {
         Some((normal, Duration::from_secs(game)))
     }
 
+    fn stream_timing(
+        &self,
+        key: &str,
+        policy: PowerPolicy,
+        now: Instant,
+        reading: super::Reading,
+    ) -> Option<(Duration, Duration)> {
+        if reading.low {
+            return None;
+        }
+        if !reading.charging {
+            return self.timing(key, policy, now);
+        }
+        // The listener can receive a new charge bit before the next budget
+        // tick. Require positive evidence even if priority is still unset.
+        let allowance = self.stats.get(key)?.steady_charge?;
+        let period = self.configured_interval(policy, now)?;
+        Some((period.min(allowance).min(STREAM_WATCHDOG), Duration::ZERO))
+    }
+
     fn limit(
         &self,
         key: &str,
@@ -345,24 +368,32 @@ impl State {
         )))
     }
 
-    fn adaptive_interval(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<Duration> {
-        // A fresh attachment or a statistics reset can leave no meter yet.
+    fn configured_interval(&self, policy: PowerPolicy, now: Instant) -> Option<Duration> {
         if policy.mode != crate::energy::Mode::Adaptive || manual_active(now, self.manual) {
             return None;
         }
-        let limit = self.adaptive?;
+        self.adaptive.map(Duration::from_secs)
+    }
+
+    fn adaptive_interval(&self, key: &str, policy: PowerPolicy, now: Instant) -> Option<Duration> {
+        // A fresh attachment or a statistics reset can leave no meter yet.
         if self.stats.get(key).is_some_and(|m| m.urgent) {
             return None;
         }
-        Some(Duration::from_secs(limit))
+        self.configured_interval(policy, now)
     }
 }
 pub(super) fn offline_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
     state().limit(key, policy, Instant::now(), 30)
 }
-pub(super) fn stream_timing(key: &str, policy: PowerPolicy) -> Option<(Duration, Duration)> {
-    state().timing(key, policy, Instant::now())
+pub(super) fn stream_timing(
+    key: &str,
+    policy: PowerPolicy,
+    reading: super::Reading,
+) -> Option<(Duration, Duration)> {
+    state().stream_timing(key, policy, Instant::now(), reading)
 }
+#[cfg(test)]
 pub(crate) fn priority(
     key: &str,
     urgent: bool,
@@ -370,8 +401,19 @@ pub(crate) fn priority(
     policy: PowerPolicy,
     game: Option<GamePerformance>,
 ) {
+    priority_with_charge(key, urgent, recent, policy, game, None);
+}
+pub(crate) fn priority_with_charge(
+    key: &str,
+    urgent: bool,
+    recent: bool,
+    policy: PowerPolicy,
+    game: Option<GamePerformance>,
+    steady: Option<Duration>,
+) {
     if let Some(m) = state().stats.get_mut(key) {
         m.urgent = urgent;
+        m.steady_charge = steady;
         m.game = game;
         m.recent = recent;
         m.policy = policy;
@@ -1847,6 +1889,56 @@ mod tests {
         assert_eq!(period(&st, &stable, policy), seconds(5));
         st.adaptive = None;
         assert!(st.timing("stream", policy, now).is_none());
+    }
+
+    #[test]
+    fn only_live_charging_streams_can_use_the_bounded_charge_allowance() {
+        use super::super::Reading;
+        let mut st = State {
+            adaptive: Some(120),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let secs = Duration::from_secs;
+        let policy = PowerPolicy::default();
+        let charging = Reading::new(100, true).unwrap();
+        let timing = |s: &State, r| s.stream_timing("stream", policy, now, r);
+        assert_eq!(timing(&st, charging), None);
+        let m = st.meter("stream").unwrap();
+        m.urgent = true;
+        m.game = Some(GamePerformance::Quiet);
+        assert_eq!(timing(&st, charging), None);
+        for (allowance, limit) in [(15, 15), (30, 30), (60, 60), (120, 60)] {
+            st.meter("stream").unwrap().steady_charge = Some(secs(allowance));
+            assert_eq!(timing(&st, charging), Some((secs(limit), Duration::ZERO)));
+        }
+        st.adaptive = Some(9);
+        assert_eq!(timing(&st, charging), Some((secs(9), Duration::ZERO)));
+        // Other paths and other readings still see an urgent device.
+        assert_eq!(st.limit("stream", policy, now, 30), None);
+        assert_eq!(timing(&st, Reading::new(100, false).unwrap()), None);
+        assert_eq!(
+            timing(
+                &st,
+                Reading {
+                    low: true,
+                    ..charging
+                }
+            ),
+            None
+        );
+        for mode in [crate::energy::Mode::Normal, crate::energy::Mode::Fixed] {
+            let fixed = PowerPolicy { mode, ..policy };
+            assert_eq!(st.stream_timing("stream", fixed, now, charging), None);
+        }
+        st.manual = Some(now);
+        assert_eq!(timing(&st, charging), None);
+        st.manual = None;
+        st.adaptive = None;
+        assert_eq!(timing(&st, charging), None);
+        st.adaptive = Some(60);
+        st.meter("stream").unwrap().steady_charge = None;
+        assert_eq!(timing(&st, charging), None);
     }
 
     #[test]

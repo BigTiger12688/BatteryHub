@@ -65,9 +65,15 @@ diagnostics.devices[].screen 僅統計該次執行。quietQueries 是可獨立�
 
 HID 的 powerPolicy.retryMode 預設為 adaptive，選 configured 可停用學習。lateReplyMs（0–500，預設 125）限制重送前額外等候符合條件回覆的毫秒數，0 表示不額外等待。commandGapMs（0–250，預設 0）指定確認接收器目錄後或個人規則收到上一步有效回覆後的查詢間隔，單位為毫秒，0 表示由模式決定。兩者都受原有時限約束，不會為單次查詢增加重試。
 
-powerPolicy.preferActivity 預設為 true，獨立於 retryMode。啟用自適應輪詢且 mode=adaptive、preferActivity=true 時，裝置庫和個人規則都可使用 powerPolicy.idleWatch。預設 auto 依據裝置活動、監聽可靠性和回應紀錄自動判斷。timed 保留定期複查。events 讓符合條件的閒置裝置等待能確認來源的輸入或獨立回報。監聽失效、電量偏低或收到充電訊號時仍可能需要複查。裝置充電卻未發出通知時，可能延後發現變化。保留被動監聽和上次實際讀數的時間。沒有輸入或 eventWait 為真都無法證明裝置已休眠，輸入本身也無法確認新電量。
+powerPolicy.preferActivity 預設為 true，獨立於 retryMode。啟用自適應輪詢且 mode=adaptive、preferActivity=true 時，裝置庫和個人規則都可使用 powerPolicy.idleWatch。預設 auto 依據裝置活動、監聽可靠性和回應紀錄自動判斷。timed 保留定期複查。events 讓符合條件的閒置裝置等待能確認來源的輸入或獨立回報。監聽失效或電量偏低時仍可能需要複查。充電提示的處理方式請參閱 chargeWatch。裝置充電卻未發出通知時，可能延後發現變化。保留被動監聽和上次實際讀數的時間。沒有輸入或 eventWait 為真都無法證明裝置已休眠，輸入本身也無法確認新電量。
 
 先查看 current.powerPolicy 和 adaptivePoll。僅預覽閒置選項時使用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"idleWatch":"events"}}}。匯出的規則在 idleWatch 為 auto 時省略此欄位。
+
+裝置庫和個人規則都支援 powerPolicy.chargeWatch。mode=adaptive 且使用預設值 auto 時，原生無線監聽優先採用連線狀態封包中已驗證的獨立充電位元。若連線資訊已過期，單獨的充電提示須由同一通道緊接著收到的有效上線封包確認。只更新充電狀態，不採用提示中的電量，也不因此發起查詢。啟用自適應輪詢後，共用接收器可依佇列中的可信提示，在原有查詢預算內提前複查。休眠、頻繁輸入、遊戲保護和被動模式仍優先。scheduled 忽略單獨的充電提示，不據此更新狀態或提前查詢。斷線、低電量等其他變化仍會處理。兩種模式都接收通過驗證的完整主動回報和查詢回覆，保留正常排程。僅憑提示無法確認新電量。若沒有支援的監聽通道，可能要等下次讀取才能發現變化。
+
+僅預覽充電選項時使用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}。將 chargeWatch 設為 auto 可還原預設值，匯出的規則會省略該欄位。
+
+若已確認裝置在線時的連線狀態封包含有獨立的充電位元，現有無線監聽規則可依 frame.charging 的條件陣列格式填入 config.wireless.routes[].link.frame.charging。缺乏證據時保留空陣列 []。不能將上線位元當成充電位元，也不要讓使用者猜測偏移量。此對應只更新狀態，不會更新電量樣本或取樣時間，也不會增加查詢。
 
 選用的 transport.idleStats 依觸發原因統計傳送批次。timerReads、wakeReads、priorityReads 分別代表定時、喚醒和優先讀取，watchdogReads 是 timerReads 的子集，不能重複相加。idleHolds 統計閒置停查次數，coveredPolls 統計已有近期讀數涵蓋的輪詢次數，passiveReports 統計被動回報次數，eventWait 表示記錄當時是否正在等待事件。缺少的資料視為未知。比較時請保持相同觀察時長，區分使用和閒置時間，不能據此推算耗電量。
 

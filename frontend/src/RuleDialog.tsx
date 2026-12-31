@@ -9,6 +9,7 @@ import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
 import { SlidersHorizontal } from "lucide-react"
 import { ByteInput, FlowEditor, type Flow } from "./FlowEditor"
+import { Conditions, Numeric } from "./ReportConditions"
 import { ProtocolEditor } from "./ProtocolEditor"
 import { libraryDraft } from "./libraryDraft"
 import type { PowerPolicy, Profile } from "./multiProfile"
@@ -66,106 +67,6 @@ function queryChannel(engine: string, file: FileRule) {
   ) ? "bluetooth" : "system"
 }
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
-function Numeric({
-  label,
-  value,
-  change,
-  min = 0,
-  max = 255,
-  optional = false,
-}: {
-  label: string
-  value: number | null
-  change: (v: number) => void
-  min?: number
-  max?: number
-  optional?: boolean
-}) {
-  return (
-    <label className="flex min-w-0 flex-col justify-end gap-1 text-xs text-muted wrap-anywhere">
-      {label}
-      <Input
-        dir="ltr"
-        className="text-foreground tabular-nums w-full min-w-0"
-        type="number"
-        value={value == null || Number.isNaN(value) ? "" : value}
-        min={min}
-        max={max}
-        step={1}
-        required={!optional}
-        placeholder={optional ? "—" : undefined}
-        onChange={(e) => change(e.target.value === "" ? Number.NaN : Number(e.target.value))}
-      />
-    </label>
-  )
-}
-function Conditions({
-  name,
-  tests,
-  length,
-  change,
-  invert,
-}: {
-  name: string
-  tests: Test[]
-  length: number
-  change: (v: Test[]) => void
-  invert?: boolean
-}) {
-  return (
-    <details className="rounded-xl bg-surface p-3">
-      <summary className="cursor-pointer text-sm font-medium">
-        {name} · {tests.length}
-      </summary>
-      {tests.map((test, i) => {
-        const values = [test[0], test[1], test[2] ?? test[1], test[3] ?? 255]
-        return (
-          <div key={i} className="flex items-end gap-1 mt-2">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
-              {values.map((v, j) => (
-                <Numeric
-                  key={j}
-                  label={
-                    [t("字节位置"), t("最小值"), t("最大值"), t("掩码")][j] +
-                    (invert && i === tests.length - 1 && j === 1 ? " ≠" : "")
-                  }
-                  value={v}
-                  max={j ? 255 : length - 1}
-                  min={j === 3 ? 1 : 0}
-                  change={(n) => {
-                    values[j] = n
-                    change(tests.map((t, k) => (k === i ? values : t)))
-                  }}
-                />
-              ))}
-            </div>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label={t("删除")}
-              isDisabled={invert || (name === t("匹配条件") && tests.length === 1)}
-              onPress={() => change(tests.filter((_, k) => k !== i))}
-            >
-              −
-            </Button>
-          </div>
-        )
-      })}
-      {!invert && (
-        <Button
-          className="mt-2"
-          size="sm"
-          variant="secondary"
-          isDisabled={tests.length >= 32}
-          onPress={() => change([...tests, [0, 1]])}
-        >
-          + {name}
-        </Button>
-      )}
-    </details>
-  )
-}
 type ParameterProps = { file: FileRule; change: (next: FileRule) => void }
 function Parameters({ file, change }: ParameterProps) {
   const c = file.config

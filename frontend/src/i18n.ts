@@ -69,6 +69,8 @@ const labels: Record<string, string> = {
   "空闲监测": "Idle monitoring",
   "定期复查": "Periodic checks",
   "等待设备事件": "Wait for device events",
+  "监听充电变化": "Watch for charging changes",
+  "有可靠信号时提前确认充电状态，不额外轮询。没有信号时按原计划查询。": "Use reliable signals to confirm charging status sooner without extra polling. Otherwise, check on schedule.",
   "根据设备活动和响应情况决定何时复查。": "Check again based on device activity and responses.",
   "设备空闲时仍定期查询，可能唤醒设备。": "Periodic queries continue while idle and may wake the device.",
   "监听可靠时等待设备输入或上报。设备未上报的充电变化可能稍后才显示。": "Wait for input or reports when monitoring is reliable. Charging changes may appear later if the device does not report them.",

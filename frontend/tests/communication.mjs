@@ -31,7 +31,8 @@ import "./styles.css"
 const p = new URLSearchParams(location.search)
 const view = p.get("view"), mode = p.get("mode") || "normal", rule = p.get("rule") || "normal"
 const win = p.get("win")
-const policy = {mode:"adaptive", idleIntervalSec:37, ...(p.has("watch") ? {idleWatch:p.get("watch")} : {})}
+const policy = {mode:"adaptive", idleIntervalSec:37, ...(p.has("watch") ? {idleWatch:p.get("watch")} : {}),
+  ...(p.has("charge") ? {chargeWatch:p.get("charge")} : {})}
 const profile = {name:"Test", kind:"mouse", intervalSec:22, powerPolicy:policy,
   source:{vid:123, pid:456, usagePage:1, usage:3, reportId:2}}
 const measurement = {
@@ -112,6 +113,11 @@ window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
       steps:[{op:"output", request:[1,2], min:2, timeout:400, delay:0, attempts:1, accept:[]}]
     }] : undefined
     const config = {reports:[], transactions:[], flows}
+    if(p.has("stream"))config.wireless={routes:[{
+      stream:p.get("stream")==="none" ? undefined : {size:17,requireLink:p.get("stream")!=="noLink"},
+      link:{frame:{length:17,percent:6,mask:1,charging:p.has("predicate")?[[7,1,1,1]]:[],
+        ...(p.has("sum")?{sum:0}:p.has("trailing")?{trailingSum:true}:{})}},
+    }]}
     return {revision:1, json:JSON.stringify({name:"Test", config, powerPolicy:policy, templates:{}})}
   }
   window.sent = {cmd,data}
@@ -313,6 +319,7 @@ try {
   await page.keyboard.press("Escape")
 
   const idleWatch = page.locator("[data-idle-watch]")
+  const charge = page.getByRole("switch",{name:"监听充电变化"})
   const watch = async value => {
     await idleWatch.getByRole("button").click()
     await page.getByRole("option",{name:value,exact:true}).click()
@@ -322,17 +329,27 @@ try {
   await idleWatch.getByText("定期复查",{exact:true}).first().waitFor()
   await watch("等待设备事件")
   await idleWatch.getByText(/充电变化/).waitFor()
+  assert(await charge.isChecked())
+  await charge.press("Space")
   const prefer = page.getByRole("switch",{name:"优先在设备活动时查询"})
   await prefer.press("Space")
   assert.equal(await idleWatch.count(),0)
   await prefer.press("Space")
   await idleWatch.getByText(/充电变化/).waitFor()
-  assert.equal((await save()).powerPolicy.idleWatch,"events")
-  await open("view=library&watch=events")
+  assert.equal(await charge.isChecked(),false)
+  const personalWatch = (await save()).powerPolicy
+  assert.equal(personalWatch.idleWatch,"events")
+  assert.equal(personalWatch.chargeWatch,"scheduled")
+  await open("view=library&watch=events&charge=scheduled")
   await idleWatch.getByText(/充电变化/).waitFor()
+  assert.equal(await charge.isChecked(),false)
+  await page.getByText("监听充电变化",{exact:true}).click()
+  assert(await charge.isChecked())
   await watch("定期复查")
   await idleWatch.getByText(/可能唤醒设备/).waitFor()
-  assert.equal((await save()).data.data.file.powerPolicy.idleWatch,"timed")
+  const libraryWatch = (await save()).data.data.file.powerPolicy
+  assert.equal(libraryWatch.idleWatch,"timed")
+  assert.equal(Object.hasOwn(libraryWatch,"chargeWatch"),false)
 
   await open("view=personal")
   await page.locator("[data-rule-action=edit]").click()
@@ -360,6 +377,7 @@ try {
   await enter("退避上限",0)
   await select("暂停主动查询")
   assert.equal(await page.getByRole("textbox",{name:"退避上限"}).count(),0)
+  assert.equal(await charge.count(),0)
   assert.equal(await timing.count(),0)
   assert.equal(await prefer.count(),0)
   await select("低干扰")
@@ -370,12 +388,15 @@ try {
   await open("view=library&dark")
   await page.getByText("优先在设备活动时查询").click()
   assert.equal(await prefer.isChecked(),false)
+  await charge.press("Space")
   await button("空闲时的主动查询").click()
   await page.getByRole("option",{name:"固定间隔",exact:true}).click()
   assert.equal(await prefer.count(),0)
+  assert.equal(await charge.count(),0)
   await button("空闲时的主动查询").click()
   await page.getByRole("option",{name:"自适应",exact:true}).click()
   assert.equal(await prefer.isChecked(),false)
+  assert.equal(await charge.isChecked(),false)
   assert.equal(await extra.inputValue(),"0")
   await enter("首次回复额外等待",1001)
   await select("低干扰")
@@ -387,10 +408,11 @@ try {
   await enter("退避上限",121)
   assert.deepEqual((await save()).data.data.file.powerPolicy,{
     mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:100, backoffSec:120,
-    retryMode:"adaptive", lateReplyMs:500, commandGapMs:250, firstReplyExtraMs:1000, preferActivity:false,
+    retryMode:"adaptive", lateReplyMs:500, commandGapMs:250, firstReplyExtraMs:1000, preferActivity:false, chargeWatch:"scheduled",
   })
   await open("view=library&win=gatt")
   await button("通信策略").click()
+  assert.equal(await charge.count(),0)
   assert.equal(await idleWatch.count(),0)
   assert.equal(await timing.count(),0)
   assert.equal(await page.getByRole("option").count(),2)
@@ -407,6 +429,70 @@ try {
   assert.equal(await button("通信策略").count(),0)
   await button("高级设置").click()
   await page.getByText(/batteryClass/).first().waitFor()
+
+  const signal = page.locator("[data-link-charge]")
+  const openSignal = async options => {
+    await open("view=library&stream"+options)
+    await button("高级设置").click()
+    const panel = page.locator("[data-rule-panel=protocol]")
+    for (const name of ["wireless","routes","#0","link","frame"]) {
+      await panel.locator("summary").filter({hasText:name}).first().click()
+    }
+  }
+  await openSignal("=noLink")
+  assert.equal(await signal.count(),0)
+  await openSignal("=none")
+  assert.equal(await signal.count(),0)
+  await openSignal("")
+  const bytes = signal.getByRole("spinbutton")
+  await signal.getByRole("button",{name:"+ 充电中"}).click()
+  assert.equal(await bytes.nth(0).inputValue(),"")
+  const valid = () => signal.evaluate(el=>!el.querySelector("input:invalid"))
+  assert.equal(await valid(),false)
+  await bytes.nth(0).fill("17")
+  assert.equal(await valid(),false)
+  await bytes.nth(0).fill("16")
+  assert.equal(await valid(),true)
+  await bytes.nth(0).fill("6")
+  assert.equal(await valid(),false)
+  await bytes.nth(2).fill("2")
+  await bytes.nth(1).fill("2")
+  await bytes.nth(3).fill("2")
+  assert.equal(await valid(),true)
+  await bytes.nth(1).fill("1")
+  await bytes.nth(2).fill("1")
+  await bytes.nth(3).fill("1")
+  assert.equal(await valid(),false)
+  await button("保存").click()
+  assert.equal(await page.evaluate(() => !!window.sent),false)
+  await bytes.nth(0).fill("7")
+  assert.equal(await valid(),true)
+  await bytes.nth(3).fill("0")
+  assert.equal(await valid(),false)
+  await button("常规").click()
+  await button("保存").click()
+  await bytes.nth(3).waitFor()
+  assert.equal(await page.evaluate(() => !!window.sent),false)
+  await bytes.nth(3).fill("1")
+  await bytes.nth(1).fill("2")
+  assert.equal(await valid(),false)
+  await bytes.nth(1).fill("1")
+  assert.equal(await valid(),true)
+  const savedLink = async () => (await save()).data.data.file.config.wireless.routes[0].link.frame
+  assert.deepEqual(await savedLink(),{length:17,percent:6,mask:1,charging:[[7,1,1,1]]})
+  await openSignal("&predicate")
+  await signal.getByRole("button",{name:"删除"}).click()
+  assert.equal(await bytes.count(),0)
+  assert.deepEqual(await savedLink(),{length:17,percent:6,mask:1,charging:[]})
+  for(const guard of ["sum","trailing"]) {
+    await openSignal("&predicate&"+guard)
+    assert.equal(await bytes.nth(0).getAttribute("max"),"15")
+    await bytes.nth(0).fill("16")
+    assert.equal(await valid(),false)
+    await bytes.nth(0).fill("15")
+    assert.equal(await valid(),true)
+    assert.deepEqual((await savedLink()).charging,[[15,1,1,1]])
+  }
 
   // A flow without report templates must be editable without converting it to a personal rule.
   await open("view=library&flow&dark")
@@ -495,6 +581,14 @@ try {
       node.clientWidth>1 && node.scrollWidth>node.clientWidth+2 && !node.closest("[aria-hidden=true]"))
       .map(node=>node.innerText)),[],lang+" idle watch layout")
     await page.getByText(local("优先在设备活动时查询","Prefer queries while the device is active"),{exact:true}).waitFor()
+    const chargeSwitch = page.getByRole("switch",{name:local("监听充电变化","Watch for charging changes")})
+    assert.ok(await chargeSwitch.isChecked(),lang+" charging signal default")
+    const chargeRow = page.locator(".switch").filter({has:chargeSwitch})
+    await chargeRow.getByText(local("有可靠信号时提前确认充电状态，不额外轮询。没有信号时按原计划查询。",
+      "Use reliable signals to confirm charging status sooner without extra polling. Otherwise, check on schedule."),{exact:true}).waitFor()
+    assert.deepEqual(await chargeRow.locator("*").evaluateAll(nodes => nodes.filter(node =>
+      node.clientWidth > 1 && node.scrollWidth > node.clientWidth+2 && !node.closest("[aria-hidden=true]"))
+      .map(node=>node.innerText)),[],lang+" charging signal layout")
     await timing.getByRole("textbox",{name:local("首次回复额外等待","Extra wait for the first reply")}).waitFor()
     await timing.getByText(local("自动调整查询节奏，暂时跳过连续无效的重试。不增加次数或延长时限。",
       "Adjusts query timing and briefly skips retries after repeated failures. No extra attempts or longer time limits."),{exact:true}).waitFor()

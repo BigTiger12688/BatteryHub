@@ -120,6 +120,9 @@ fn initialize_and_list_match_local_tool_contract() {
                     options["idleWatch"]["enum"],
                     json!(["auto", "timed", "events"])
                 );
+                assert_eq!(options["chargeWatch"]["type"], "string");
+                assert_eq!(options["chargeWatch"]["default"], "auto");
+                assert_eq!(options["chargeWatch"]["enum"], json!(["auto", "scheduled"]));
                 assert_eq!(options["firstReplyExtraMs"]["minimum"], 0);
                 assert_eq!(options["firstReplyExtraMs"]["maximum"], 1000);
                 assert_eq!(options["firstReplyExtraMs"]["default"], 0);
@@ -145,6 +148,11 @@ fn initialize_and_list_match_local_tool_contract() {
                 assert_eq!(power["additionalProperties"], false);
                 assert_eq!(power["properties"]["preferActivity"]["default"], true);
                 assert_eq!(power["properties"]["idleWatch"]["default"], "auto");
+                assert_eq!(power["properties"]["chargeWatch"]["default"], "auto");
+                assert_eq!(
+                    power["properties"]["chargeWatch"]["enum"],
+                    json!(["auto", "scheduled"])
+                );
                 assert_eq!(power["properties"]["firstReplyExtraMs"]["maximum"], 1000);
             }
             if item["name"] == "monitorPolicy" {
@@ -326,7 +334,7 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
             "params":{"name":"monitorPolicy","arguments":{"task":"local:system","diagnostics":true,"rule":rule,"patch":patch}}})
     };
     let policy = json!({"mode":"fixed","idleIntervalSec":43,"retryMode":"configured","lateReplyMs":0,"commandGapMs":250,
-        "preferActivity":false,"idleWatch":"timed","firstReplyExtraMs":1000});
+        "preferActivity":false,"idleWatch":"timed","chargeWatch":"scheduled","firstReplyExtraMs":1000});
     let replies = messages(&[
         call(1, "3434:D030", json!({"powerPolicy":policy})),
         call(2, "galaxy", json!({"listen":true,"powerPolicy":policy})),
@@ -404,6 +412,17 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
             "3434:D030",
             json!({"powerPolicy":{"idleWatch":{"timed":null}}}),
         ),
+        call(
+            29,
+            "3434:D030",
+            json!({"powerPolicy":{"chargeWatch":"events"}}),
+        ),
+        call(
+            30,
+            "galaxy",
+            json!({"powerPolicy":{"chargeWatch":{"scheduled":null}}}),
+        ),
+        call(31, "galaxy", json!({"powerPolicy":{"chargeWatch":null}})),
     ]);
     for (i, r) in replies.iter().enumerate() {
         let answer = &r["result"];
@@ -421,6 +440,7 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
         assert!(value["current"]["powerPolicy"]["backoffSec"].is_u64());
         assert_eq!(value["current"]["powerPolicy"]["preferActivity"], true);
         assert_eq!(value["current"]["powerPolicy"]["idleWatch"], "auto");
+        assert_eq!(value["current"]["powerPolicy"]["chargeWatch"], "auto");
         assert_eq!(value["current"]["powerPolicy"]["firstReplyExtraMs"], 0);
         let file: Value = serde_json::from_str(value["json"].as_str().unwrap()).unwrap();
         assert_eq!(file["powerPolicy"], policy);
@@ -438,7 +458,7 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
     input["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":39,"interaction":"gentle","maxDeferralMs":3000,
         "backoffSec":0,"retryMode":"configured","lateReplyMs":500,"commandGapMs":60,
-        "preferActivity":false,"idleWatch":"timed","firstReplyExtraMs":110});
+        "preferActivity":false,"idleWatch":"timed","chargeWatch":"scheduled","firstReplyExtraMs":110});
     let original = json!([{"profile":input,"id":"abc123","enabled":false}]).to_string();
     let path = store.join("profiles.json");
     std::fs::write(&path, &original).unwrap();

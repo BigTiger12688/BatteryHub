@@ -23,9 +23,16 @@ export function requirements(row) {
   if (row.profile) caps.add('profile')
   if (row.driver) caps.add('binding')
   if (row.poll) caps.add('hid.poll')
-  if ([row.powerPolicy,row.profile?.powerPolicy].some(p=>p && Object.hasOwn(p,'idleWatch'))) caps.add('power.idleWatch')
+  for (const field of ['idleWatch','chargeWatch']) {
+    if ([row.powerPolicy,row.profile?.powerPolicy].some(p=>p && Object.hasOwn(p,field))) caps.add('power.'+field)
+  }
   const c = row.config ?? {}
   for (const field of ['notification','radio','endpoints','wireless']) if (c[field]) caps.add('hid.'+field)
+  // A link can report charging even when the default chargeWatch is omitted.
+  for (const route of c.wireless?.routes ?? []) {
+    const conditions = route.link?.frame?.charging
+    if (Array.isArray(conditions) && conditions.length) caps.add('power.chargeWatch')
+  }
   if (c.transactions) caps.add('protocol.transaction')
   if (c.calibration) caps.add('battery.calibration')
   for (const f of c.flows ?? []) {

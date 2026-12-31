@@ -543,6 +543,11 @@ impl Route {
         };
         data.get(usize::from(self.skip.unwrap_or_default())..)
     }
+    pub(super) fn has_charge_signal(&self, w: &Wire, raw: &[u8]) -> bool {
+        self.data(raw)
+            .and_then(|data| w.frames.iter().find(|f| f.accepts(data)))
+            .is_some_and(|f| f.has_charging())
+    }
     pub(super) fn decode(&self, w: &Wire, raw: &[u8], wired: bool) -> Option<Device> {
         let data = self.data(raw)?;
         if let Some([a, b, i]) = self.checksum {
