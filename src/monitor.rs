@@ -17,6 +17,7 @@ pub use icon_layout::{
 mod hover_defaults;
 mod initial;
 mod island;
+mod new_year;
 mod pairing;
 pub use island::BatteryIsland;
 mod shortcuts;

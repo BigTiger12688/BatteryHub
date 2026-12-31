@@ -19,6 +19,10 @@ const DAY: i64 = 24 * HOUR;
 const RETENTION: i64 = 30 * DAY;
 const MAX_GAP: i64 = 4 * HOUR;
 const MAX_AGE: i64 = 3 * HOUR;
+const MIN_CHARGE_POINTS: usize = 3;
+const MIN_CHARGE_MINUTES: i64 = 10;
+const MIN_CHARGE_RISE: i32 = 3;
+const MAX_CHARGE_POINT_AGE: i64 = 1800;
 const MAX_SAMPLES: usize = 16_000;
 const MAX_SESSIONS: usize = 500;
 // Cap JSON keys and the number of per-battery summaries as well.
@@ -141,7 +145,7 @@ impl Series {
                 self.charge_points.clear();
                 changed = true;
             } else {
-                if d.percent < last.to || now - last.end > 1800 {
+                if d.percent < last.to || now - last.end > MAX_CHARGE_POINT_AGE {
                     self.charge_points.clear();
                 }
                 last.end = now;
@@ -173,7 +177,7 @@ impl Series {
             if let Some(&(at, last)) = points.back() {
                 // Repeated reports are not independent increases. A plug spike
                 // or a long plateau cannot supply the rate for the next rise.
-                if now - at > 1800
+                if now - at > MAX_CHARGE_POINT_AGE
                     || (d.percent - last > 1 && i64::from(d.percent - last) * 60 > 5 * (now - at))
                 {
                     points.clear();
@@ -191,6 +195,12 @@ impl Series {
         changed
     }
 
+    fn current_charge(&self, now: i64, pct: i32) -> Option<&Session> {
+        self.sessions
+            .back()
+            .filter(|s| s.active && (0..=MAX_AGE).contains(&(now - s.end)) && s.to == pct)
+    }
+
     fn minutes_to_full(&self, now: i64) -> Option<i32> {
         let session = self.sessions.back().filter(|s| s.active)?;
         let points = &self.charge_points;
@@ -199,10 +209,10 @@ impl Series {
         let elapsed = session.end - time;
         let rise = session.to - level;
         if session.to >= 100
-            || points.len() < 3
-            || elapsed < 600
-            || rise < 3
-            || !(0..=1800).contains(&now.saturating_sub(at))
+            || points.len() < MIN_CHARGE_POINTS
+            || elapsed < MIN_CHARGE_MINUTES * 60
+            || rise < MIN_CHARGE_RISE
+            || !(0..=MAX_CHARGE_POINT_AGE).contains(&now.saturating_sub(at))
         {
             return None;
         }

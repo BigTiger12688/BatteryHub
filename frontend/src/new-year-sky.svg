@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 68" fill="none">
+  <defs>
+    <linearGradient id="foil" x1="0" y1="0" x2="0.86" y2="1">
+      <stop stop-color="#fff1be"/>
+      <stop offset=".45" stop-color="#ffc666"/>
+      <stop offset=".66" stop-color="#fff0bd"/>
+      <stop offset="1" stop-color="#e5a54f"/>
+    </linearGradient>
+    <path id="star" fill="#ffe6a2" d="M0-5Q.4-.6 3.8 0Q.4.6 0 5Q-.4.6-3.8 0Q-.4-.6 0-5"/>
+    <g id="rays" stroke="currentColor" stroke-linecap="round">
+      <path d="M0-10V-22M0-26V-31M0-36v-1M3-6l4-10M9-21l1-2M-2-7l-6-22M-9.5-34l-.5-2"/>
+      <path stroke-width="1.8" d="M0-43v-.3M12-28v-.3"/>
+    </g>
+    <g id="burst">
+      <use href="#rays"/>
+      <use href="#rays" transform="rotate(45) scale(.88)"/>
+      <use href="#rays" transform="rotate(90)"/>
+      <use href="#rays" transform="rotate(135) scale(.91)"/>
+      <use href="#rays" transform="rotate(180)"/>
+      <use href="#rays" transform="rotate(225) scale(.88)"/>
+      <use href="#rays" transform="rotate(270)"/>
+      <use href="#rays" transform="rotate(315) scale(.91)"/>
+      <use href="#star"/>
+    </g>
+      <radialGradient id="shine">
+      <stop stop-color="#ffb03c" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#ff6d42" stop-opacity="0"/>
+    </radialGradient>
+    <g id="trail">
+      <path d="M1 48q15 3 32-9M27 60q23-12 48-6t32-1M14 53q14-2 27-11" stroke="url(#foil)" opacity=".65"/>
+      <use href="#star" x="23" y="24"/>
+      <use href="#star" x="96" y="45"/>
+      <path d="M13 37h.1M34 13h.1M103 27h.1M79 61h.1" stroke="#ffd687" stroke-linecap="round" stroke-width="2.6"/>
+    </g>
+  </defs>
+  <use href="#trail"/>
+  <use href="#trail" transform="translate(312 0) scale(-1 1)"/>
+  <circle cx="56" cy="29" r="30" fill="url(#shine)"/>
+  <circle cx="253" cy="34" r="33" fill="url(#shine)"/>
+  <g stroke-width="1.95">
+    <use href="#burst" transform="translate(56 29) rotate(7) scale(.66)" color="#ffda90"/>
+    <use href="#burst" transform="translate(90 23) rotate(-8) scale(.35)" color="#ff9674"/>
+    <use href="#burst" transform="translate(253 34) rotate(-6) scale(.76)" color="#ffcd7e"/>
+    <use href="#burst" transform="translate(219 19) scale(.39)" color="#ff9575"/>
+  </g>
+  <g transform="translate(156 34) scale(1.08) translate(-100 -122)">
+  <g stroke="url(#foil)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M59 116a7.8 7.8 0 0 1 15.6 0c0 5-4.5 8-16 19h17m22-13c0 18-16 18-16 0s16-18 16 0Zm6-6a7.8 7.8 0 0 1 15.6 0c0 5-4.5 8-16 19h17m5-26H142l-13 26"/>
+  </g>
+  </g>
+  <use href="#star" x="153" y="10"/>
+  <use href="#star" x="169" y="57"/>
+</svg>

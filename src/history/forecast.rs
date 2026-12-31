@@ -2,6 +2,8 @@
 use super::*;
 use crate::Component;
 
+mod guidance;
+pub use guidance::Guidance;
 #[cfg(test)]
 mod long_tests;
 #[cfg(test)]
@@ -11,6 +13,8 @@ mod tests;
 #[serde(rename_all = "camelCase")]
 pub struct Forecast {
     pub part: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<Guidance>,
     pub runtime_checks: cycles::Validation,
     pub trend: Option<trend::Report>,
     pub learning: Option<habits::Learning>,
@@ -472,6 +476,9 @@ impl History {
                 l.next = None;
             }
         }
+        // Explain only the final decision. Private candidates used for model
+        // validation and non-numeric or offline readings have no guidance.
+        f.guidance = Some(Guidance::from_result(&f, series, pct, now));
         f
     }
 
@@ -519,11 +526,13 @@ impl History {
             }
             let mut value = self.part_forecast(d, &c.name, now);
             // A voluntary charge of one component is not a device-wide event.
+            // Keep historical stats but only invite training per component.
             if multiple {
                 value.trend = None;
-            }
-            if multiple && let Some(l) = &mut value.learning {
-                l.next = None;
+                if let Some(l) = &mut value.learning {
+                    l.next = None;
+                    l.part_only = true;
+                }
             }
             // Missing evidence for one active part cannot establish the
             // shortest runtime (or the time until all cells finish charging).
@@ -804,11 +813,7 @@ impl Series {
             return;
         }
         if charging {
-            if self
-                .sessions
-                .back()
-                .is_some_and(|s| s.active && (0..=MAX_AGE).contains(&(now - s.end)) && s.to == pct)
-            {
+            if self.current_charge(now, pct).is_some() {
                 f.to_full = self.minutes_to_full(now).filter(|m| *m > 0);
             }
             f.reason = if f.to_full.is_some() {

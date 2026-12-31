@@ -731,7 +731,8 @@ fn snapshot_data(
             {
                 row["historyAt"] = at.into();
             }
-            if need_forecasts && d.live() {
+            let in_details = !hover && detail_key.as_deref() == Some(d.key.as_str());
+            if (need_forecasts || (in_details && m.settings.record)) && d.live() {
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
@@ -1446,6 +1447,13 @@ async fn settings(
             update_idle(&state, &m);
         }
         m.persist(true);
+        if ["dark", "theme_dark", "theme_light"]
+            .iter()
+            .any(|key| patch.get(key).is_some())
+            && let Err(e) = m.remember_manual_theme(chrono::Local::now().date_naive())
+        {
+            eprintln!("BatteryHub: could not record the manual theme choice ({e})");
+        }
         m.error.clone()
     };
     if patch.get("language").is_some() {
@@ -2042,7 +2050,13 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     let Some(_instance) = platform::claim_desktop(demo, tray, launch_history)? else {
         return Ok(());
     };
-    let m = Monitor::open(demo);
+    let mut m = Monitor::open(demo);
+    if !demo
+        && !launch_history
+        && let Err(e) = m.apply_new_year_theme(chrono::Local::now().date_naive())
+    {
+        eprintln!("BatteryHub: could not save the New Year theme ({e})");
+    }
     let locale = language(&m.settings);
     if !demo {
         batteryhub::energy::start(m.settings.record);

@@ -1,3 +1,4 @@
+import { RuntimeGuidance } from "./RuntimeGuidance"
 import { pollVisible } from "./visibility"
 import { useEffect, useRef, useState } from "react"
 import { Button, Modal, Tabs } from "@heroui/react"
@@ -237,13 +238,13 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
     : f?.reason === "externalPower" ? t("已接通电源")
     : f?.reason === "unknownPower" ? t("电源状态未知")
     : f?.reason === "full" ? ""
+    : f?.guidance && !value ? ""
     : f?.reason === "changed" ? t("近期耗电速度已变化")
     : f?.trend?.stage === "changed" && !f.charging ? t("近期耗电速度已变化")
     : !value && f?.learning?.next ? t("充电习惯")
-    : !value && f?.trend?.stage === "validated" ? t("尚缺少稳定的充电时间记录")
     : !value && f?.trend?.stage === "verify" ? t("正在验证耗电规律")
     : !value && f?.trend && !f.charging ? t("正在收集放电记录")
-    : !value ? ""
+    : !value || !f?.confidence ? ""
     : f?.confidence === 2 ? t("可信度高") : t("可信度中等")
   const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
   return (
@@ -253,18 +254,21 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
       </div>
       {record && f && f.reason !== "scale" && f.reason !== "offline" &&
         runtimeMetrics(f).map(([name, text]) => <Metric key={name} name={name} value={text} />)}
+      {record && <RuntimeGuidance forecast={f} />}
       {f?.updated && record ? (
         <details className="an-forecast">
           <summary><span>{[info, t("上次更新")].filter(Boolean).join(" · ")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
           {f.trend && <TrendStats trend={f.trend} />}
           {f.learning && <LearningStats data={f.learning} />}
-          {value && f.toFull !== 0 && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
+          {value && !!f.confidence && f.toFull !== 0 && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
           {f.rate != null && <Metric name={t("放电速度")} value={speed(f.rate)} />}
           {f.weekRate != null && <Metric name={t("放电速度") + " · " + t("7 天")} value={speed(f.weekRate)} />}
           {f.monthRate != null && <Metric name={t("放电速度") + " · " + t("30 天")} value={speed(f.monthRate)} />}
-          <Metric name={t("有效放电时长")} value={f.observedHours ? runtimeDuration(f.observedHours) : "—"} />
-          <Metric name={t("近期放电周期")} value={f.cycles.toLocaleString(dateLocale())} />
-          <Metric name={t("有效放电区间")} value={f.runs.toLocaleString(dateLocale())} />
+          {f.guidance && <>
+            <Metric name={t("有效放电时长")} value={f.observedHours ? runtimeDuration(f.observedHours) : "—"} />
+            <Metric name={t("近期放电周期")} value={f.cycles.toLocaleString(dateLocale())} />
+            <Metric name={t("有效放电区间")} value={f.runs.toLocaleString(dateLocale())} />
+          </>}
           <p className="text-muted">{t("续航根据实际放电记录估算，使用强度变化会影响结果。")}</p>
         </details>
       ) : info && <p className="text-muted">{info}</p>}
@@ -378,7 +382,7 @@ export function Analysis({
           <Modal.Dialog className="analysis-dialog sm:max-w-[552px]">
             <Modal.CloseTrigger />
             <Modal.Header>
-              <div className="flex items-center gap-3 min-w-0 pr-6">
+              <div className="device-heading flex items-center gap-3 min-w-0 pr-6">
                 {back && (
                   <Button variant="ghost" size="sm" isIconOnly aria-label={t("设备详情")} onPress={back}>
                     <ArrowLeft size={17} />
@@ -388,6 +392,7 @@ export function Analysis({
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-muted text-xs mt-1">{subtitle}</div>
                 </div>
+                <span aria-hidden className="year-art" />
               </div>
             </Modal.Header>
             <Modal.Body ref={body}>

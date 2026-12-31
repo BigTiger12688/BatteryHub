@@ -378,6 +378,11 @@ mod tests {
         assert_eq!(day.ink, icons::accent("#102e31"));
         s.dark = Some(true);
         assert_eq!(Palette::resolve(&s).accent, icons::accent("#ff8cb1"));
+        s.theme_dark = "new-year-2027".into();
+        let holiday = Palette::resolve(&s);
+        assert_eq!(holiday.paper, icons::accent("#290e18"));
+        assert_eq!(holiday.ink, icons::accent("#fff5e8"));
+        assert_eq!(holiday.accent, icons::accent("#ffda8a"));
         s.game_overlay.appearance = "custom".into();
         s.game_overlay.background = "#192340".into();
         s.game_overlay.foreground = "#ffccaa".into();

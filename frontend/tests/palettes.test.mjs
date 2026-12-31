@@ -20,12 +20,12 @@ function luminance(hex) {
   return .2126 * r + .7152 * g + .0722 * b
 }
 
-test("50 distinct palettes have readable content and action labels", () => {
-  assert.equal(palettes.length, 50)
-  assert.equal(palettes.filter(p => p.dark).length, 25)
-  assert.equal(new Set(palettes.map(p => p.id)).size, 50)
-  assert.equal(new Set(palettes.map(p => p.zh)).size, 50)
-  assert.equal(new Set(palettes.map(p => p.accent)).size, 50)
+test("51 distinct palettes have readable content and action labels", () => {
+  assert.equal(palettes.length, 51)
+  assert.equal(palettes.filter(p => p.dark).length, 26)
+  assert.equal(new Set(palettes.map(p => p.id)).size, 51)
+  assert.equal(new Set(palettes.map(p => p.zh)).size, 51)
+  assert.equal(new Set(palettes.map(p => p.accent)).size, 51)
   for (const p of palettes) {
     const base = luminance(p.background) + .05
     for (const color of [p.foreground, p.accent]) {
@@ -40,7 +40,7 @@ test("pixel themes add five independent motifs to each mode", () => {
   assert.equal(pixels.length,10)
   assert.equal(pixels.filter(p => p.dark).length,5)
   assert.equal(new Set(pixels.map(p => p.pixel.sprite)).size,10)
-  assert.equal(palettes.filter(p => !p.pixel).length,40)
+  assert.equal(palettes.filter(p => !p.pixel).length,41)
 })
 
 test("choosing any theme pins its brightness even when the OS currently matches", () => {

@@ -100,7 +100,9 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 ### Themes and motion
 
-**Snow** is the default theme. Open **Settings → Themes** and select a theme to switch immediately. There are 25 light and 25 dark themes, with five pixel art themes in each group. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
+**Snow** is the default theme. Open **Settings → Themes** and select a theme to switch immediately. Both light and dark themes include pixel art options. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
+
+From December 31, 2026 through January 7, 2027 (local time), BatteryHub automatically switches to **New Year 2027** only once, on the first normal startup during that period. If you choose another theme afterward, BatteryHub keeps your choice.
 
 ### Hold a shortcut to see batteries on your preferred screen
 

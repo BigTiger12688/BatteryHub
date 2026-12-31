@@ -53,6 +53,25 @@
 .theme-swatches .radio__indicator:empty::before {
   content: none;
 }
+.theme-swatches .radio[data-palette-id="new-year-2027"] {
+  grid-column: 1 / -1;
+}
+.theme-swatches [data-palette-id="new-year-2027"] .radio__content {
+  background: linear-gradient(110deg, var(--sample-bg), #8e2132);
+  color: var(--sample-accent);
+  font-weight: 600;
+}
+/* Let the flex row reserve the real space left over after the translated label. */
+.theme-swatches [data-palette-id="new-year-2027"] .radio__content::after {
+  content: "";
+  flex: 0 1 46%;
+  max-width: 280px;
+  align-self: stretch;
+  margin-inline-start: auto;
+  margin-block: -.55rem;
+  background: url("./new-year-sky.svg") center / contain no-repeat;
+  pointer-events: none;
+}
 .pixel-swatches {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }

@@ -1,3 +1,5 @@
+import { cellName } from "./reading"
+import { RuntimeGuidance } from "./RuntimeGuidance"
 import { pollVisible } from "./visibility"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
@@ -416,7 +418,8 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
   )
 }
 
-function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
+function Metrics({ summary: s, name, kind }: { summary: Summary; name?: string; kind: string }) {
+  const part = cellName(s.forecast.part, kind)
   const metrics = [
     [
       t("电量范围"),
@@ -426,7 +429,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
       t("净变化"),
       s.change == null || s.count < 2 ? "—" : (s.change > 0 ? "+" : "") + s.change + " " + t("个百分点"),
     ],
-    ...runtimeMetrics(s.forecast, true),
+    ...runtimeMetrics(s.forecast, part),
   ]
   return (
     <div className="min-w-0">
@@ -443,6 +446,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
           </div>
         ))}
       </dl>
+      {s.forecast.guidance && <div className="mt-3"><RuntimeGuidance forecast={s.forecast} part={part} /></div>}
     </div>
   )
 }
@@ -781,8 +785,8 @@ export function History({ devices, selected, select }: Props) {
                   " " + t("· 最近采样") + " " + date(data.main.points.at(-1)!.time)}
               </span>
             </div>
-            <Metrics summary={data.main} name={compare ? device.title : undefined} />
-            {compare && data.second && <Metrics summary={data.second} name={compare.title} />}
+            <Metrics summary={data.main} kind={device.kind} name={compare ? device.title : undefined} />
+            {compare && data.second && <Metrics summary={data.second} kind={compare.kind} name={compare.title} />}
             <Chart key={key + ":" + days + ":" + second} data={data} device={device} compare={compare} />
           </Card>
           <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4">

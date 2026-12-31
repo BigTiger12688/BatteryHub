@@ -376,6 +376,7 @@ function App() {
           ))}
         </nav>
         {page !== "capture" && <PixelScene palette={palette} devices={snap.devices} settings={snap.settings} />}
+        <span aria-hidden className="year-art year-rail" />
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
         </footer>
@@ -388,6 +389,7 @@ function App() {
         <div className="content">
           <header className="heading">
             <h1>{t(pages.find((p) => p[0] === page)![1])}</h1>
+            <span aria-hidden className="year-art" />
             {page === "overview" && (
               <div className="tools">
                 <Tool label={snap.gameActive ? t("退出游戏模式") : t("开启游戏模式")}

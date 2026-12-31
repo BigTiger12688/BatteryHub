@@ -1,11 +1,12 @@
+import { RuntimeHint } from "./RuntimeGuidance"
 import { QuickFrame, type QuickBox } from "./QuickFrame"
-import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
+import { pendingEstimate, RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
 import { StudioHistory, period as chartPeriod } from "./StudioHistory"
 import { cellCaptions, CellLine } from "./StudioCells"
 import { baseChart } from "./StudioLayers"
-import { type Design, type Layer, type Target, displayDesign, position, readLayouts, ringLabels, width } from "./CardStudioLayout"
+import { type Design, type Layer, type Target, displayDesign, resolveDesign, position, readLayouts, ringLabels, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
 import { useCharge, useDeviceEffects } from "./useMotion"
 import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from "react"
@@ -274,6 +275,7 @@ type FaceProps = {
   settings: Snapshot["settings"]
   updated?: number
   popup?: { polling: boolean; locked?: boolean }
+  builtinHover?: boolean
   editing?: boolean
 }
 
@@ -303,6 +305,7 @@ function PopupLayer({ item, control, style, deviceKey, popup }: {
         ? <Glyph aria-hidden className={item.kind === "refresh" && popup?.polling ? "animate-spin" : undefined} />
         : <img src="./batteryhub.svg" alt="" draggable={false} />)}
       {showText && <span>{text}</span>}
+      {title && <span aria-hidden className="year-art" />}
     </span>
   )
   const props = { className: "studio-content studio-control", "data-kind": item.kind, style }
@@ -334,7 +337,7 @@ function detailLabel(kind: Layer["kind"]) {
 
 // The editor preview and live surfaces share the same data formatting
 // and geometry. Drag handles live outside this clipped drawing.
-export function CardFace({ d, design, target, settings, updated, popup, editing }: FaceProps) {
+export function CardFace({ d, design, target, settings, updated, popup, builtinHover, editing }: FaceProps) {
   const limits = deviceLevels(d, settings)
   const face = useRef<HTMLSpanElement>(null)
   const { labels, clocks } = useMemo(() => ringLabels(design.items), [design.items])
@@ -381,7 +384,9 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         if (target === "hover" && item.showLabel === true) {
           if (!current || !settings.record) return "—"
           return runtimeValue(d.forecast) || (d.forecast?.reason === "externalPower" ? t("已接通电源") :
-            d.forecast?.reason === "unknownPower" ? t("电源状态未知") : t("样本不足"))
+            d.forecast?.reason === "unknownPower" ? t("电源状态未知") :
+            d.forecast?.reason === "scale" ? t("仅有电量档位，无法估算时间") :
+            d.forecast?.reason === "offline" ? "—" : pendingEstimate(d.forecast?.guidance?.state))
         }
         const text = current && settings.record && runtimeValue(d.forecast)
         return text && (d.forecast?.toFull === 0 ? text :
@@ -438,7 +443,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         a second time would square its alpha and darken translucent edges. */}
     {asArt && <span aria-hidden className="studio-contour-fill"
       style={{ backgroundImage: `url("${mask}")` }} />}
-    <span ref={face} className={"studio-face " + color(d, limits[0])} style={{
+    <span ref={face} className={"studio-face " + color(d, limits[0]) + (builtinHover ? " seasonal-caption" : "")} style={{
       visibility: design.mask && mask === undefined ? "hidden" : undefined,
       background: asArt ? "transparent" : picture ? `url("${picture}") center / cover no-repeat, ${paint}` : paint,
       maskImage: mask ? `url("${mask}")` : undefined,
@@ -471,7 +476,7 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         // A user-written dash is real content and must stay visible.
         const empty = item.kind === "tag" ? !item.text : !result && (item.kind === "cells" || item.kind === "runtime" || item.kind === "text")
         const label = target === "hover" && (item.kind === "runtime" && item.showLabel === true
-          ? t(d.forecast?.toFull != null || d.charging ? "预计充满" : "预计剩余")
+          ? t(d.forecast?.toFull != null || (d.forecast?.charging ?? d.charging) ? "预计充满" : "预计剩余")
           : item.kind === "historyStats" && item.showLabel === true ? t("电量走势") : detailLabel(item.kind))
         const tone = item.kind === "status" || (item.kind === "reading" && (recent ? d.hardwareLow || lowReading(d, limits[0]) : !clocks.has(item))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
@@ -481,9 +486,14 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
             ...style, color: item.color || design.ink || tone,
           }}>
             {label && item.showLabel !== false && typeof output === "string" ? (
-              <span className="studio-detail" title={label + " · " + output}>
+              <span className="studio-detail" title={item.kind === "runtime" && d.forecast?.guidance ? undefined : label + " · " + output}>
                 <span className="studio-detail-label">{label}</span>
-                {cells ? <CellLine captions={cells} item={item} detail /> : <span className="studio-detail-value">{output}</span>}
+                {cells ? <CellLine captions={cells} item={item} detail /> :
+                  item.kind === "runtime" && builtinHover && current && settings.record &&
+                    d.forecast?.guidance && d.forecast.guidance.state !== "ready"
+                    ? <RuntimeHint forecast={d.forecast} part={cellName(d.forecast.part, d.kind)}
+                        inspect={popup ? () => void action("inspect", { key: d.key }) : undefined} />
+                    : <span className="studio-detail-value">{output}</span>}
               </span>
             ) : cells ? <CellLine captions={cells} item={item} /> :
               typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}
@@ -686,7 +696,8 @@ export function Hover({ snap, quick }: { snap: Snapshot; quick?: QuickBox }) {
           style={{ width: `min(100%, ${w}px, ${100 * w / height}vh)` }}>
           <div className="studio-tile" data-device-key={d.key} style={{ aspectRatio: w + "/" + height }}>
             <CardFace d={d} target="hover" settings={snap.settings} design={design}
-              updated={snap.updated} popup={{ polling: !!snap.polling, locked: hover_locked }} />
+              updated={snap.updated} popup={{ polling: !!snap.polling, locked: hover_locked }}
+              builtinHover={!resolveDesign(layouts, "hover", d.key) && !resolveDesign(layouts, "tray", d.key)} />
           </div>
         </div>
       </section>

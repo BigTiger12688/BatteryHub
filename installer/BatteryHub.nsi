@@ -663,6 +663,7 @@ Function un.delete_user_data
   ClearErrors
   Delete "$R0\ai.json"
   Delete "$R0\settings.json"
+  Delete "$R0\new-year-2027.json"
   Delete "$R0\history.json"
   Delete "$R0\communication.json"
   Delete "$R0\runtime-learning.json"

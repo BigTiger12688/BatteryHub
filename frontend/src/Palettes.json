@@ -1,4 +1,5 @@
 [
+  {"dark":true,"name":"New Year 2027","zh":"新年 2027","background":"#290e18","foreground":"#fff5e8","accent":"#ffda8a"},
   {"dark":true,"name":"Black Vanilla","zh":"黑香草","background":"#090908","foreground":"#fff9e9","accent":"#ffe4a9"},
   {"dark":true,"name":"Umber","zh":"棕褐","background":"#1c1b19","foreground":"#faf8f4","accent":"#efc48e"},
   {"dark":true,"name":"Graphite","zh":"石墨","background":"#15181a","foreground":"#f5f8f8","accent":"#9ddcbe"},

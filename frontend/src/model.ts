@@ -199,6 +199,18 @@ export type Cell = {
   muted: boolean
 }
 export type ChargeLearning = {
+  partOnly?: boolean
+  currentSteps: number
+  currentDrop: number
+  minCurrentSteps: number
+  minCurrentDrop: number | null
+  chargeDrop: number
+  requiredDrop: number
+  validationFailed: boolean
+  requiredCharges: number
+  requiredTests: number
+  recentTests: number
+  requiredRecentTests: number
   charges: number
   target: number | null
   points: number
@@ -213,6 +225,14 @@ export type ChargeLearning = {
 }
 
 export type RuntimeTrend = {
+  intervals: number
+  span: number
+  minIntervals: number
+  minSpan: number
+  minDays: number
+  minChecks: number
+  eligibleChecks: number | null
+  validationFailed: boolean
   days: number
   dischargeDays: number
   drops: number
@@ -228,7 +248,21 @@ export type RuntimeTrend = {
   dwell: [string, number, number][]
 }
 
+type CycleState = "cycles" | "inconsistent" | "backtest" | "curve" | "ready"
 export type Forecast = {
+  guidance?: {
+    state: CycleState | "gap" | "changed" | "discharge" | "charging" | "chargeRate" | "fullSignal"
+    cycleState: CycleState
+    cyclesRequired: number | null
+    charge?: {
+      points: number
+      minutes: number
+      rise: number
+      minPoints: number
+      minMinutes: number
+      minRise: number
+    }
+  }
   trend?: RuntimeTrend | null
   learning?: ChargeLearning | null
   part: string

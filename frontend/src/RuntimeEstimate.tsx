@@ -13,6 +13,17 @@ export function runtimeDuration(hours: number) {
   }).format(amount)
 }
 
+// A reading can be pending even when there is ample history.
+export function pendingEstimate(state?: NonNullable<Forecast["guidance"]>["state"]) {
+  switch (state) {
+    case "fullSignal": return t("等待充满确认")
+    case "gap": return t("等待读数")
+    case "backtest": case "changed": case "inconsistent": case "curve": case "chargeRate":
+      return t("重新评估中")
+    default: return t("样本不足")
+  }
+}
+
 export function runtimeValue(f?: Forecast) {
   if (f?.toFull != null) return f.toFull === 0 ? t("已充满") : runtimeDuration(f.toFull / 60)
   if (f?.hours == null) return ""
@@ -26,28 +37,29 @@ export function runtimeValue(f?: Forecast) {
 
 function nextCharge(f: Forecast) {
   const next = f.learning?.next
-  if (!next || f.charging || f.toFull != null) return ""
+  if (!next || f.learning?.partOnly || f.charging || f.toFull != null) return ""
   const [low, high] = next.map(runtimeDuration)
   return low === high ? low : low + "–" + high
 }
 
 // Current-session ETA and the historical full-charge benchmark are
 // independent. Never substitute one for the other when a session restarts.
-export function runtimeMetrics(f: Forecast, includePart = false) {
-  const part = includePart && f.part ? " · " + f.part : ""
+export function runtimeMetrics(f: Forecast, component?: string) {
+  const part = component ? " · " + component : ""
   const current = runtimeValue(f)
   const missing = f.reason === "externalPower" ? t("已接通电源") : f.reason === "unknownPower" ? t("电源状态未知")
+    : f.guidance && f.guidance.state !== "cycles" ? pendingEstimate(f.guidance.state)
     : f.reason === "samples" && !f.charging && f.observedHours > 0 ? t("学习中") + " · " + t("样本不足")
     : ["samples", "gap", "changed"].includes(f.reason) ? t("样本不足") : "—"
   const low = f.fullLowHours == null ? "" : runtimeDuration(f.fullLowHours)
   const high = f.fullHighHours == null ? "" : runtimeDuration(f.fullHighHours)
-  const full = f.fullHours == null ? (f.updated ? t("样本不足") : "—")
+  const full = f.fullHours == null ? (f.guidance ? pendingEstimate(f.guidance.cycleState) : "—")
     : low && high && low !== high ? low + "–" + high : runtimeDuration(f.fullHours)
   const endpoint = f.endpoint > 0 ? " · " + f.endpoint + "%" : ""
   const projection = f.trend?.projection
   const drain = projection && !f.charging && f.toFull == null
     ? [[t("预计耗电") + " · " + runtimeDuration(24 * projection[0]) + part, projection[1] + "–" + projection[2] + "%"]] : []
-  const habit = f.learning && f.toFull == null && !f.charging
+  const habit = f.learning && !f.learning.partOnly && f.toFull == null && !f.charging
     ? [[t("预计下次充电") + part, nextCharge(f) || t("样本不足")]] : []
   return [
     ...drain,

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 146" fill="none">
+  <defs>
+    <linearGradient id="foil" x1="0" y1="0" x2="0.86" y2="1">
+      <stop stop-color="#fff1be"/>
+      <stop offset=".45" stop-color="#ffc666"/>
+      <stop offset=".66" stop-color="#fff0bd"/>
+      <stop offset="1" stop-color="#e5a54f"/>
+    </linearGradient>
+    <path id="star" fill="#ffe6a2" d="M0-5Q.4-.6 3.8 0Q.4.6 0 5Q-.4.6-3.8 0Q-.4-.6 0-5"/>
+    <g id="rays" stroke="currentColor" stroke-linecap="round">
+      <path d="M0-10V-22M0-26V-31M0-36v-1M3-6l4-10M9-21l1-2M-2-7l-6-22M-9.5-34l-.5-2"/>
+      <path stroke-width="1.8" d="M0-43v-.3M12-28v-.3"/>
+    </g>
+    <g id="burst">
+      <use href="#rays"/>
+      <use href="#rays" transform="rotate(45) scale(.88)"/>
+      <use href="#rays" transform="rotate(90)"/>
+      <use href="#rays" transform="rotate(135) scale(.91)"/>
+      <use href="#rays" transform="rotate(180)"/>
+      <use href="#rays" transform="rotate(225) scale(.88)"/>
+      <use href="#rays" transform="rotate(270)"/>
+      <use href="#rays" transform="rotate(315) scale(.91)"/>
+      <use href="#star"/>
+    </g>
+  </defs>
+  <use href="#burst" transform="translate(73 50) rotate(9)" color="#ffd087"/>
+  <use href="#burst" transform="translate(140 65) rotate(-15) scale(.73)" color="#ff8566"/>
+  <use href="#star" x="125" y="23"/>
+  <use href="#star" x="26" y="78"/>
+  <use href="#star" x="177" y="38"/>
+  <use href="#star" x="107" y="83"/>
+  <path d="M23 38h.2M31 26h.2M98 12h.2M159 29h.2M182 82h.2M44 91h.2M67 100h.2M122 97h.2M160 94h.2" stroke="#ffc284" stroke-width="2" stroke-linecap="round"/>
+  <g stroke="url(#foil)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M59 116a7.8 7.8 0 0 1 15.6 0c0 5-4.5 8-16 19h17m22-13c0 18-16 18-16 0s16-18 16 0Zm6-6a7.8 7.8 0 0 1 15.6 0c0 5-4.5 8-16 19h17m5-26H142l-13 26"/>
+  </g>
+  <path d="M22 122h21m114 0h21" stroke="#ffbe70" opacity=".65"/>
+  <use href="#star" x="47" y="122"/>
+  <use href="#star" x="153" y="122"/>
+</svg>

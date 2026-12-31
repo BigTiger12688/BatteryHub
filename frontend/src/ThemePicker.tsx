@@ -60,6 +60,7 @@ export function ThemePicker({ snap, change }: Props) {
   const name = (item: typeof active) => t(item.zh)
   const swatch = (item: typeof active) => (
     <Radio key={item.id} value={item.id} aria-label={name(item)}
+      data-palette-id={item.id}
       data-automatic={settings.dark == null && item === active || undefined}>
       <Radio.Content style={{
         "--sample-bg": item.background,

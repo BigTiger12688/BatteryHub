@@ -1,3 +1,97 @@
+/* The celebration uses only spare space. No timer, layout shift or hit target. */
+html[data-palette="new-year-2027"] .sidebar {
+  background: radial-gradient(ellipse at 60% 100%, #862134 0%, transparent 46%),
+    linear-gradient(160deg, #681426, var(--surface) 55%);
+}
+/* The artwork measures only the spare room. Neither the title nor the
+   interactive controls give up space to keep a decoration visible. */
+.year-art { display: none }
+html[data-palette="new-year-2027"] :is(.sidebar, .shell .heading, .device-heading, .seasonal-caption) .year-art {
+  display: block;
+  container: year-art / size;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  align-self: stretch;
+  pointer-events: none;
+}
+@container year-art (min-width: 24px) and (min-height: 20px) {
+  .year-art::after {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: url("./new-year-sparks.svg") center / min(100%, 58px) auto no-repeat;
+    background-size: min(100%, 58px, 145cqh) auto;
+  }
+}
+@container year-art (min-width: 108px) and (min-height: 24px) {
+  .year-art:not(.year-rail)::after {
+    background: url("./new-year-sky.svg") center / contain no-repeat;
+  }
+}
+@container year-art (min-width: 110px) and (min-height: 72px) {
+  .year-rail::after {
+    background: url("./new-year-2027.svg") center / contain no-repeat;
+  }
+}
+html[data-palette="new-year-2027"] .sidebar footer {
+  order: 2;
+  color: var(--accent);
+}
+html[data-palette="new-year-2027"] .sidebar nav .active {
+  background: #8e2632;
+  box-shadow: inset 0 0 0 1px #ffda8a45;
+}
+/* A single backdrop spans the Windows caption and the scrolling workspace. */
+html[data-palette="new-year-2027"] .shell {
+  --shell-backdrop: radial-gradient(ellipse 72% 310px at 55% 36px, #ac213b68, transparent);
+  background-image: var(--shell-backdrop);
+}
+/* The fireworks shrink into the gap between the title and its actions. */
+html[data-palette="new-year-2027"] .shell .heading {
+  column-gap: 8px;
+}
+html[data-palette="new-year-2027"] .shell .heading .year-art {
+  height: 66px;
+  margin-block: -12px -16px;
+}
+@media (max-height: 690px) {
+  html[data-palette="new-year-2027"] .shell .heading .year-art {
+    height: 52px;
+    margin-block: -4px -10px;
+  }
+}
+@media (max-width: 830px) {
+  html[data-palette="new-year-2027"] .shell .heading { column-gap: 5px }
+}
+html[data-palette="new-year-2027"] .seasonal-caption [data-kind="hoverTitle"] .studio-control-inner {
+  height: 100%;
+}
+html[data-palette="new-year-2027"] .seasonal-caption [data-kind="hoverTitle"] .studio-control-inner > span:not(.year-art) {
+  flex-shrink: 0;
+  max-width: calc(100% - 2.4em);
+}
+html[data-palette="new-year-2027"] .seasonal-caption::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 88% 94px at 55% 0, #b4254066, transparent);
+}
+/* Leave the user's custom card canvas and the battery level colours alone. */
+html[data-palette="new-year-2027"] .devices > .tile {
+  background-image: url("./new-year-clouds.svg"),
+    radial-gradient(ellipse at right top, #ad293f62, transparent 70%);
+  background-position: right top;
+  background-size: min(48%, 196px) auto, cover;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 1px #ffc2632e;
+}
+html[data-palette="new-year-2027"] .tile-inner .device-symbol:not(.quiet) {
+  background: linear-gradient(145deg, #8c2532, #641d29);
+  box-shadow: inset 0 0 0 1px #ffd88140;
+}
 /* Only use these tokens when a palette is active. The USB route clears the
    palette and keeps its own black/green tokens, including portal content. */
 html[data-palette] {

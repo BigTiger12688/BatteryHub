@@ -3,6 +3,10 @@
 use super::*;
 const HORIZONS: [i64; 4] = [1, 3, 7, 14];
 const MAX_DAYS: usize = 730;
+const MIN_INTERVALS: usize = 5;
+const MIN_SPAN: i32 = 8;
+const MIN_DAYS: usize = 5;
+const MIN_CHECKS: usize = 3;
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 struct Day {
@@ -35,7 +39,7 @@ impl Test {
     }
     fn trusted(&self, limit: f64) -> bool {
         let (n, mean) = self.result();
-        n >= 3
+        n >= MIN_CHECKS
             && mean.is_some_and(|e| e <= limit)
             && self
                 .errors
@@ -71,6 +75,14 @@ pub(super) struct Trend {
 #[derive(Default, Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    pub intervals: usize,
+    pub min_intervals: usize,
+    pub span: i32,
+    pub min_span: i32,
+    pub min_days: usize,
+    pub min_checks: usize,
+    pub eligible_checks: Option<usize>,
+    pub validation_failed: bool,
     pub days: usize,
     pub discharge_days: usize,
     pub drops: u32,
@@ -203,7 +215,7 @@ impl Trend {
         true
     }
     fn rate(&self, now: i64) -> Option<(f64, f64)> {
-        if self.steps.len() < 5 {
+        if self.steps.len() < MIN_INTERVALS {
             return None;
         }
         let mut v = Vec::new();
@@ -349,7 +361,7 @@ impl Trend {
                 {
                     self.tick.score(now, (expect / span as f64 - 1.) * 100.);
                 }
-                if self.steps.len() >= 5 {
+                if self.steps.len() >= MIN_INTERVALS {
                     let baseline = habits::middle(
                         self.steps
                             .iter()
@@ -394,6 +406,12 @@ impl Trend {
     pub(super) fn report(&self, now: i64, pct: i32, allow: bool) -> Report {
         let mut r = Report {
             stage: "collect",
+            intervals: self.steps.len(),
+            min_intervals: MIN_INTERVALS,
+            span: self.high.saturating_sub(pct).max(0),
+            min_span: MIN_SPAN,
+            min_days: MIN_DAYS,
+            min_checks: MIN_CHECKS,
             checks: self.checks.each_ref().map(Test::result),
             tick: self.tick.result(),
             ..Default::default()
@@ -444,7 +462,7 @@ impl Trend {
             r.stage = "changed";
             return r;
         }
-        if self.steps.len() >= 5 {
+        if self.steps.len() >= MIN_INTERVALS {
             r.stage = "verify";
         }
         if !allow
@@ -468,7 +486,9 @@ impl Trend {
         }
         // Short forecasts never stand in for a battery lifetime. Require
         // matching time AND level evidence plus a meaningful gauge range.
-        if !self.tick.trusted(20.) || self.high - pct < 8 || r.discharge_days < 5 {
+        let tick_ok = self.tick.trusted(20.);
+        r.validation_failed = !tick_ok && r.tick.0 >= MIN_CHECKS;
+        if !tick_ok || r.span < MIN_SPAN || r.discharge_days < MIN_DAYS {
             return r;
         }
         for (i, c) in self.checks.iter().enumerate().rev() {
@@ -476,14 +496,22 @@ impl Trend {
             if delta < step * 2.
                 || delta > f64::from(self.high - pct) / 2.
                 || delta + step >= f64::from(pct)
-                || !c.trusted((delta * 0.18).max(step * 0.5))
             {
+                continue;
+            }
+            // A frequently backtested short horizon may be below one gauge
+            // step. It cannot satisfy the checks for a longer horizon.
+            r.eligible_checks = Some(r.eligible_checks.unwrap_or(0).max(r.checks[i].0));
+            if !c.trusted((delta * 0.18).max(step * 0.5)) {
+                r.validation_failed |= r.checks[i].0 >= MIN_CHECKS;
                 continue;
             }
             let margin = c.errors.iter().map(|v| v.1.abs()).fold(step, f64::max);
             let lo = (delta - margin).floor().max(0.) as i32;
             let hi = (delta + margin).ceil() as i32;
             if lo > 0 && hi < pct {
+                r.eligible_checks = Some(r.checks[i].0);
+                r.validation_failed = false;
                 r.projection = Some((HORIZONS[i], lo, hi));
                 r.stage = "validated";
                 break;

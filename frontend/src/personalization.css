@@ -8,7 +8,9 @@
 }
 .tray-sections > .tabs__list-container::before {
   position: absolute; inset: -4px 0; z-index: -1; content: "";
-  background: var(--background);
+  /* Match the viewport-sized shell while obscuring rows scrolled behind the tabs. */
+  background: var(--background) var(--shell-backdrop, none) fixed;
+  pointer-events: none;
 }
 .tray-sections > .tabs__list-container > .tabs__list-container__scroller {
   border-radius: var(--radius); background: var(--surface-secondary);

@@ -2841,7 +2841,21 @@ async function personalization(page) {
   await checkMotion(page, tab)
   await tab("主题")
   assert.equal(await page.locator("footer button").count(),0)
-  assert.equal(await page.getByRole("radio").count(), 50)
+  assert.equal(await page.getByRole("radio").count(), 51)
+  const newYear = page.getByRole("radio",{name:"新年 2027",exact:true})
+  await page.locator('.theme-swatches [data-palette-id="new-year-2027"] .radio__content').click()
+  await page.waitForFunction(()=>window.preferences.theme_dark==="new-year-2027" && window.preferences.dark===true)
+  await page.locator('html.dark[data-palette="new-year-2027"]:not([data-pixel])').waitFor()
+  assert.ok(await newYear.isChecked())
+  const yearArt = page.locator(".shell .heading .year-art")
+  await yearArt.waitFor()
+  assert.ok(await yearArt.evaluate(el=>getComputedStyle(el,"::after").backgroundImage!=="none"))
+  await page.emulateMedia({colorScheme:"light"})
+  assert.equal(await page.locator("html").getAttribute("data-palette"), "new-year-2027")
+  await page.locator(".theme-swatches").getByText("初雪",{exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.dark===false && document.documentElement.dataset.palette==="snow")
+  assert.equal(await newYear.isChecked(),false)
+  assert.equal(await yearArt.isVisible(),false)
   assert.equal(await page.getByRole("group",{name:"外观模式"}).count(),0)
   await page.emulateMedia({colorScheme:"light"})
   await page.evaluate(()=>{window.preferences.dark=null;window.preferences.theme_light="snow";window.fire("changed")})
@@ -4071,6 +4085,35 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal(await labels.evaluateAll(t=>Date.parse(t[2].dateTime)-Date.parse(t[0].dateTime)),86400000)
     assert(await labels.evaluateAll(t=>t.every(el=>el.scrollWidth<=el.clientWidth)))
     assert.equal(await page.locator(".panel.studio-popup").count(),1)
+    await page.evaluate(() => {
+      Object.assign(window.preferences,{dark:true,theme_dark:"new-year-2027"})
+      window.setDeviceState(2, {forecast:{reason:"samples", cycles:1, guidance:{
+        state:"cycles", cycleState:"cycles", cyclesRequired:3,
+      }}})
+    })
+    const progress = focused.locator(".studio-estimate-hint")
+    await progress.waitFor()
+    assert.match(await progress.innerText(), /有效周期 1 \/ 3/)
+    assert(await progress.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    const captionArt = await focused.locator(".studio-control").evaluateAll(nodes =>
+      nodes.filter(el=>el.querySelector(".year-art") &&
+        getComputedStyle(el.querySelector(".year-art"),"::after").backgroundImage!=="none")
+        .map(el=>el.dataset.kind))
+    assert.deepEqual(captionArt,["hoverTitle"])
+    await page.mouse.move(4,4)
+    await progress.hover()
+    await page.getByRole("tooltip").getByText(/无需刻意耗尽电量/).waitFor()
+    await page.mouse.move(4,4)
+    await page.evaluate(() => window.setDeviceState(2,{forecast:{
+      reason:"samples", charging:true, cycles:0, guidance:{state:"charging",cycleState:"cycles",
+        cyclesRequired:null,charge:{points:2,minPoints:3,minutes:8,minMinutes:10,rise:2,minRise:3}},
+    }}))
+    await progress.getByText(/充电读数 2 \/ 3/).waitFor()
+    await page.evaluate(() => {
+      delete window.preferences.theme_dark
+      window.setDeviceState(2,{forecast:undefined})
+    })
+    await progress.waitFor({state:"detached"})
     const sprite = focused.locator('[data-kind="icon"] [data-pixel-device]')
     assert.equal(await sprite.count(), 0)
     await page.evaluate(()=>{
@@ -4267,6 +4310,48 @@ async function measure(folder, alert, check, previewScale=0) {
       assert.equal(await coarse.locator(".charge-track").count(),0)
       await page.locator('[data-device-key="k1"]').click()
       await page.getByRole("heading",{name:"Loaded detail"}).waitFor()
+      await page.evaluate(()=>window.setDeviceState(1,{forecast:{
+        reason:"samples", cycles:0, guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+        learning:{charges:2,requiredCharges:4,tests:1,requiredTests:2,chargeDrop:42,requiredDrop:90},
+        trend:{dischargeDays:5,minDays:4,intervals:11,minIntervals:10,span:21,minSpan:10,
+          tick:[12,1],minChecks:3,eligibleChecks:1},
+      }}))
+      const why = page.locator(".device-dialog .runtime-guidance")
+      await why.getByRole("button").click()
+      await why.getByText(/无需刻意耗尽电量/).waitFor()
+      assert.match(await why.innerText(),/2 \/ 4/)
+      assert.match(await why.innerText(),/1 \/ 2/)
+      assert.match(await why.innerText(),/42 \/ 90/)
+      assert.match(await why.innerText(),/1 \/ 3/)
+      await page.evaluate(()=>window.setDeviceState(1,{forecast:{
+        reason:"samples",cycles:0,guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+        learning:{charges:6,requiredCharges:6,tests:4,requiredTests:3,chargeDrop:120,requiredDrop:90,
+          currentSteps:2,minCurrentSteps:3,currentDrop:8,minCurrentDrop:12},
+      }}))
+      await why.getByText("本次放电",{exact:true}).waitFor()
+      assert.match(await why.innerText(),/8 \/ 12/)
+      await page.evaluate(()=>window.setDeviceState(1,{forecast:{
+        reason:"samples",cycles:0,guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+        learning:{charges:7,requiredCharges:6,tests:3,requiredTests:3,chargeDrop:120,requiredDrop:90,
+          recentTests:1,requiredRecentTests:2,currentSteps:2,minCurrentSteps:3,currentDrop:8,minCurrentDrop:12},
+      }}))
+      await why.getByText("近期放电周期 · 滚动回测",{exact:true}).waitFor()
+      assert.doesNotMatch(await why.innerText(),/本次放电|回测误差仍过大/)
+      await page.evaluate(()=>window.setDeviceState(1,{forecast:{
+        reason:"samples",cycles:0,guidance:{state:"cycles",cycleState:"cycles",cyclesRequired:null},
+        learning:{partOnly:true},
+      }}))
+      await why.getByText("预计下次充电",{exact:true}).waitFor({state:"detached"})
+      assert.match(await why.innerText(),/有效放电周期/)
+      await page.evaluate(()=>window.setDeviceState(1,{kind:"headset",forecast:{
+        part:"Right",reason:"samples",charging:true,cycles:2,
+        guidance:{state:"fullSignal",cycleState:"ready",cyclesRequired:2},
+      }}))
+      await why.getByText("右耳",{exact:true}).waitFor()
+      await why.getByText(/正在等待充满确认/).waitFor()
+      assert.doesNotMatch(await why.innerText(),/有效放电周期|预计下次充电/)
+      await page.evaluate(()=>window.setDeviceState(1,{forecast:undefined}))
+      await why.waitFor({state:"detached"})
       await page.evaluate(()=>{ window.blockNext=true; window.fire("route","device:k2") })
       await page.waitForFunction(()=>!!window.resume)
       await page.getByRole("heading",{name:"Test 2",exact:true}).waitFor()

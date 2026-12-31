@@ -17,6 +17,17 @@ struct Cycle {
     bands: [u32; 10],
 }
 
+impl Cycle {
+    fn usable(&self, now: i64) -> bool {
+        (1800..=MODEL_WINDOW).contains(&i64::from(self.seconds))
+            && (1..=12).contains(&self.step)
+            && self.end < 100
+            && (0..=MODEL_WINDOW).contains(&now.saturating_sub(self.recorded))
+            && self.top > self.end
+            && self.top <= 100
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Cycles {
     recent: [Cycle; 3],
@@ -357,21 +368,24 @@ impl Cycles {
         *self != before
     }
 
-    fn baseline(&self, now: i64) -> Option<(f64, f64, u8)> {
-        let n = if self.recent[1].end == 0 && self.recent[2].end == 0 {
-            2
+    // Before the first endpoint we cannot know whether this gauge reaches
+    // zero. The first real endpoint then selects the current evidence target.
+    pub(super) fn required(&self, now: i64) -> Option<usize> {
+        if !self.recent[2].usable(now) {
+            None
+        } else if self.recent[2].end == 0
+            && (self.recent[1].end == 0 || !self.recent[1].usable(now))
+        {
+            Some(2)
         } else {
-            3
-        };
+            Some(3)
+        }
+    }
+
+    fn baseline(&self, now: i64) -> Option<(f64, f64, u8)> {
+        let n = self.required(now)?;
         let sample = &self.recent[3 - n..];
-        if sample.iter().any(|c| {
-            !(1800..=MODEL_WINDOW).contains(&i64::from(c.seconds))
-                || !(1..=12).contains(&c.step)
-                || c.end >= 100
-                || !(0..=MODEL_WINDOW).contains(&now.saturating_sub(c.recorded))
-                || c.top <= c.end
-                || c.top > 100
-        }) {
+        if sample.iter().any(|c| !c.usable(now)) {
             return None;
         }
         let fast = sample.iter().map(|c| c.seconds).min()?;
@@ -421,7 +435,15 @@ impl Cycles {
     }
 
     pub(super) fn qualify(&self, f: &mut Forecast, pct: i32, now: i64) {
-        f.cycles = self.recent.iter().filter(|c| c.seconds > 0).count();
+        // Only consecutive usable cycles from the selected window can
+        // populate the baseline. The chart can outlive older model data.
+        f.cycles = self
+            .recent
+            .iter()
+            .rev()
+            .take(self.required(now).unwrap_or(0))
+            .take_while(|c| c.usable(now))
+            .count();
         if let Some((fast, slow, end)) = self.baseline(now) {
             f.endpoint = end;
             let n = if end == 0 { 2 } else { 3 };

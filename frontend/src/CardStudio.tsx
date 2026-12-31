@@ -380,12 +380,12 @@ export function CardStudio({ snap, session, entry }: {
   const edits = scope == null ? global : drafts.get(scope) ?? histories(devicePair(saved, scope))
   const current = edits[target]
   const base = current.now ?? global[target].now
+  const inheritedTray = edits.tray.now ?? global.tray.now
   const root = useMemo(() => {
     if (base) return target === "hover" ? editablePopup(base) : base
-    const tray = edits.tray.now ?? global.tray.now
-    if (target === "hover" && tray) return editablePopup(hoverTemplate(tray,snap.settings))
+    if (target === "hover" && inheritedTray) return editablePopup(hoverTemplate(inheritedTray,snap.settings))
     return builtInCard(target,snap.settings,scope == null ? undefined : d,pixel)
-  }, [target, base, edits.tray.now, global.tray.now, snap.settings, d, scope, pixel])
+  }, [target, base, inheritedTray, snap.settings, d, scope, pixel])
   const rules = root.rules ?? []
   const variant = rules[chosen] ? chosen : -1
   const rule = rules[variant]
@@ -893,7 +893,8 @@ export function CardStudio({ snap, session, entry }: {
           <div className="studio-stage" onPointerDown={() => select(-1)}>
             <div className="studio-art" ref={stage} tabIndex={0} aria-label={title}
               style={{ aspectRatio: w + "/" + design.height, maxWidth: w }}>
-              <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} editing />
+              <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} editing
+                builtinHover={target === "hover" && !base && !inheritedTray && !preview} />
               {design.items.map((item, i) => (
                 <button type="button" key={i} className="studio-hit" style={position(item, target, design.height, design.width)}
                   data-layer-kind={item.kind} aria-label={name(item.kind, target) + " " + (i + 1) +

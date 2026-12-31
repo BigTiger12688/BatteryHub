@@ -59,6 +59,112 @@ fn discharge(h: &mut History, start: i64, end: i32, hours: i64, offline: bool) -
 }
 
 #[test]
+fn guidance_tracks_actual_cycle_evidence_not_chart_volume() {
+    let mut h = History::default();
+    let f = h.forecast(&reading(76), NOW);
+    let g = f.guidance.unwrap();
+    assert_eq!((g.state, g.cycles_required), ("cycles", None));
+    let d = feed(&mut h, &[76; 320], 1800, NOW);
+    let f = h.forecast(&d, NOW);
+    let json = serde_json::to_value(&f).unwrap();
+    assert!(json["guidance"]["cyclesRequired"].is_null());
+    assert_eq!(json["guidance"]["cycleState"], "cycles");
+    assert_eq!(json["learning"]["requiredCharges"], 6);
+    assert_eq!(json["learning"]["requiredTests"], 3);
+    assert_eq!(json["learning"]["partOnly"], false);
+    assert_eq!(json["learning"]["minCurrentSteps"], 3);
+    assert_eq!(json["learning"]["minCurrentDrop"], 6);
+    assert_eq!(json["trend"]["intervals"], 0);
+    assert_eq!(json["trend"]["span"], 0);
+    assert_eq!(json["trend"]["minChecks"], 3);
+    assert_eq!(json["trend"]["minIntervals"], 5);
+    assert_eq!(json["trend"]["minDays"], 5);
+    assert_eq!(json["trend"]["minSpan"], 8);
+    assert!(json["guidance"].get("charge").is_none());
+    assert_eq!(f.cycles, 0);
+    assert!(f.hours.is_none() && f.full_hours.is_none());
+
+    let now = discharge(&mut h, NOW + HOUR, 0, 20, false);
+    let f = h.forecast(&reading(0), now);
+    let g = f.guidance.unwrap();
+    assert_eq!(
+        (f.cycles, g.cycles_required, g.cycle_state),
+        (1, Some(2), "cycles")
+    );
+    let now = discharge(&mut h, now, 0, 20, false);
+    h.record(&reading(90), now);
+    let f = h.forecast(&reading(90), now);
+    let g = f.guidance.unwrap();
+    assert_eq!(g.cycle_state, "ready");
+    assert_eq!(g.state, "discharge");
+    assert!(f.hours.is_none());
+    assert_eq!(f.full_hours, Some(20.));
+    assert_eq!(
+        h.forecast(&reading(90), now + 4 * HOUR)
+            .guidance
+            .unwrap()
+            .state,
+        "gap"
+    );
+}
+
+#[test]
+fn progress_only_counts_consecutive_eligible_cycles_at_read_time() {
+    let mut h = History::default();
+    let mut now = NOW;
+    for _ in 0..3 {
+        now = discharge(&mut h, now, 0, 20, false);
+    }
+    let f = h.forecast(&reading(60), now);
+    assert_eq!(f.cycles, 2);
+    assert_eq!(f.guidance.unwrap().cycles_required, Some(2));
+
+    // Forecasting can precede the next prune. The count must use exactly
+    // the same model time window as the baseline even without a write.
+    let partly_expired = now + MODEL_WINDOW - 10 * HOUR;
+    let f = h.forecast(&reading(60), partly_expired);
+    assert_eq!(f.cycles, 1);
+    let g = f.guidance.unwrap();
+    assert_eq!((g.cycle_state, g.cycles_required), ("cycles", Some(2)));
+    let f = h.forecast(&reading(60), now + MODEL_WINDOW);
+    assert_eq!(f.cycles, 0);
+    assert_eq!(f.guidance.unwrap().cycles_required, None);
+}
+
+#[test]
+fn charge_guidance_reports_independent_rises_and_waits_for_a_reliable_rate() {
+    let charging = |pct| Device {
+        charging: true,
+        ..reading(pct)
+    };
+    let mut h = History::default();
+    for (dt, pct) in [(0, 55), (60, 55), (300, 75)] {
+        h.record(&charging(pct), NOW + dt);
+    }
+    let g = h.forecast(&charging(75), NOW + 300).guidance.unwrap();
+    assert_eq!(g.state, "charging");
+    let c = g.charge.unwrap();
+    assert_eq!((c.points, c.minutes, c.rise), (2, 5, 20));
+    assert_eq!((c.min_points, c.min_minutes, c.min_rise), (3, 10, 3));
+    h.record(&charging(76), NOW + 600);
+    let f = h.forecast(&charging(76), NOW + 600);
+    assert!(f.to_full.is_none());
+    assert_eq!(f.guidance.unwrap().state, "chargeRate");
+    let g = h.forecast(&charging(76), NOW + 2401).guidance.unwrap();
+    assert_eq!(g.state, "gap");
+    assert!(g.charge.is_none());
+    h.record(&charging(100), NOW + 900);
+    let f = h.forecast(&charging(100), NOW + 900);
+    assert!(f.to_full.is_none());
+    assert_eq!(f.guidance.unwrap().state, "fullSignal");
+    let confirmed = Device {
+        full: true,
+        ..reading(100)
+    };
+    assert!(h.forecast(&confirmed, NOW + 900).guidance.is_none());
+}
+
+#[test]
 fn held_out_endpoints_survive_snapshot_and_exclude_topups() {
     let mut h = History::default();
     let mut now = NOW;
@@ -122,7 +228,9 @@ fn prior_misses_in_both_directions_withhold_runtime_until_revalidated() {
             },
             now + 300,
         );
-        let check = h.forecast(&reading(60), now + 300).runtime_checks;
+        let f = h.forecast(&reading(60), now + 300);
+        let check = f.runtime_checks;
+        assert_eq!(f.guidance.unwrap().state, "backtest");
         assert_eq!(check.comparisons, 2);
         assert!(check.withheld, "{check:?}");
         assert_eq!(check.bias_hours.unwrap() > 0., tail < HOUR);
@@ -170,6 +278,7 @@ fn conflicting_curve_withholds_times_only_for_affected_battery() {
     let withheld = h.forecast(&pair, now);
     assert!(withheld.hours.is_none() && withheld.full_hours.is_none());
     assert_eq!(withheld.cycles, 2);
+    assert_eq!(withheld.guidance.unwrap().state, "curve");
     assert!(withheld.learning.is_some());
     assert_eq!(h.part_forecast(&pair, "B", now).hours, Some(12.));
     assert_eq!(h.forecast(&d, now).hours, Some(12.));
@@ -244,6 +353,7 @@ fn two_measured_empty_cycles_and_a_compatible_current_session_are_required() {
     let d = feed(&mut h, &[80, 75, 70, 65, 60], HOUR, now + 4 * HOUR);
     let f = h.forecast(&d, now + 4 * HOUR);
     assert_eq!((f.full_hours, f.hours), (Some(20.), Some(12.)));
+    assert_eq!(f.guidance.unwrap().state, "ready");
     let fast = feed(&mut h, &[50, 40, 30, 20], 600, now + 5 * HOUR);
     assert!(h.forecast(&fast, now + 5 * HOUR).hours.is_none());
     assert!(h.clear(Some(&d.key)));
@@ -258,6 +368,7 @@ fn nonzero_endpoints_require_three_repeatable_disconnects_and_recharge() {
         for i in 1..=3 {
             now = discharge(&mut h, now, end, 20, true);
             let f = h.forecast(&reading(end), now);
+            assert_eq!(f.guidance.as_ref().unwrap().cycles_required, Some(3));
             assert_eq!(f.full_hours.is_some(), i == 3);
             if i == 3 {
                 assert_eq!(i32::from(f.endpoint), end);
@@ -283,7 +394,16 @@ fn topups_inconsistent_endpoints_or_durations_cannot_set_a_runtime() {
         for (end, hours, offline) in cases {
             now = discharge(&mut h, now, end, hours, offline);
         }
-        assert!(h.forecast(&reading(90), now).full_hours.is_none());
+        let f = h.forecast(&reading(90), now);
+        assert!(f.full_hours.is_none());
+        assert_eq!(
+            f.guidance.unwrap().cycle_state,
+            if f.cycles == 0 {
+                "cycles"
+            } else {
+                "inconsistent"
+            }
+        );
     }
 }
 
@@ -435,6 +555,7 @@ fn no_replayed_cached_or_coarse_evidence() {
     d.replayed = true;
     assert!(!h.observe(&d, NOW + 30, &study));
     assert!(h.forecast(&d, NOW + 30).hours.is_none());
+    assert!(h.forecast(&d, NOW + 30).guidance.is_none());
     d.replayed = false;
     d.cached_at = Some(NOW);
     assert!(h.observe(&d, NOW + 60, &study));
@@ -444,6 +565,7 @@ fn no_replayed_cached_or_coarse_evidence() {
     assert!(h.summary(&d, NOW + 120, 1).points.last().unwrap().gap);
     d.level = "2/4".into();
     assert_eq!(h.forecast(&d, NOW + 120).reason, "scale");
+    assert!(h.forecast(&d, NOW + 120).guidance.is_none());
 }
 #[test]
 fn confidence_requires_repeated_evidence_and_range_uses_real_rates() {
@@ -644,6 +766,9 @@ fn partial_cycles_use_prior_episodes_not_the_plug_spike_or_an_empty_endpoint() {
             let f = partial(&mut h, &mut time, top, stop, 1800, true);
             let l = f.learning.unwrap();
             assert_eq!(l.tests, i.saturating_sub(3));
+            assert_eq!(l.charge_drop, i as i32 * (top - stop));
+            assert_eq!(l.required_drop, if i == 0 { 90 } else { 150 });
+            assert!(!l.validation_failed);
             assert!(l.next.is_none());
             h = serde_json::from_slice(&serde_json::to_vec(&h).unwrap()).unwrap();
             h.prune(time);
@@ -655,6 +780,13 @@ fn partial_cycles_use_prior_episodes_not_the_plug_spike_or_an_empty_endpoint() {
         assert_eq!(l.tests, 3);
         assert_eq!(l.coverage, Some(100.));
         assert_eq!(l.charges, 6);
+        assert_eq!(l.charge_drop, 6 * (top - stop));
+        assert_eq!(
+            (l.current_steps, l.current_drop),
+            (((top - 60) / 2) as u8, top - 60)
+        );
+        assert_eq!((l.min_current_steps, l.min_current_drop), (3, Some(6)));
+        assert!(!l.validation_failed);
         assert!(l.points >= 360);
         let expected = 2.5 + f64::from(50 - stop) * 0.5;
         let (lo, hi) = l.next.unwrap_or_else(|| panic!("{l:?}"));
@@ -783,6 +915,61 @@ fn inconsistent_finish_or_changed_habits_revoke_the_range() {
     let f = partial(&mut h, &mut clock, 80, 60, 1800, false);
     let l = f.learning.unwrap();
     assert!(l.coverage.unwrap() < 100. && l.next.is_none());
+    assert!(l.validation_failed);
+}
+
+#[test]
+fn current_discharge_goal_tracks_gauge_steps_and_remaining_headroom() {
+    for (levels, goal) in [
+        ([96, 95, 94, 93], Some(6)),
+        ([96, 91, 89, 87], Some(15)),
+        ([96, 86, 76, 66], Some(30)),
+        ([96, 56, 55, 54], None),
+        ([22, 17, 16, 15], None),
+    ] {
+        let mut h = History::default();
+        let d = feed(&mut h, &levels, 1800, NOW);
+        let l = h.forecast(&d, NOW).learning.unwrap();
+        assert_eq!(l.min_current_drop, goal, "{levels:?}");
+        assert_eq!(l.current_steps, 3);
+        assert_eq!(l.current_drop, levels[0] - levels[3]);
+    }
+    let mut h = History::default();
+    let mut clock = NOW;
+    for _ in 0..6 {
+        partial(&mut h, &mut clock, 80, 20, 1800, true);
+    }
+    let f = partial(&mut h, &mut clock, 80, 24, 1800, false);
+    let l = f.learning.unwrap();
+    assert_eq!(l.target, Some(20));
+    assert!(l.min_current_drop.is_none() && l.next.is_none());
+}
+
+#[test]
+fn missing_recent_check_is_not_evidence_of_an_inaccurate_prediction() {
+    let mut h = History::default();
+    let mut clock = NOW;
+    for _ in 0..7 {
+        partial(&mut h, &mut clock, 80, 20, 1800, true);
+    }
+    let f = partial(&mut h, &mut clock, 80, 60, 1800, false);
+    assert!(f.learning.unwrap().next.is_some());
+    // A stored discharge may have ended before a forecast could be frozen.
+    let mut saved = serde_json::to_value(h).unwrap();
+    let model = &mut saved["series"]["sample"]["habits"];
+    model["recent"][6]["score"] = serde_json::Value::Null;
+    let restored: History = serde_json::from_value(saved).unwrap();
+    let l = restored.forecast(&reading(60), clock).learning.unwrap();
+    assert_eq!(l.tests, l.required_tests);
+    assert_eq!((l.recent_tests, l.required_recent_tests), (1, 2));
+    assert!(l.next.is_none() && !l.validation_failed);
+    let stale = restored
+        .forecast(&reading(60), clock + HOUR + 1)
+        .learning
+        .unwrap();
+    assert_eq!((stale.current_steps, stale.current_drop), (0, 0));
+    assert!(stale.min_current_drop.is_none());
+    assert_eq!(stale.charge_drop, l.charge_drop);
 }
 
 #[test]
@@ -816,11 +1003,14 @@ fn independent_batteries_and_old_chart_replay() {
             .charges,
         0
     );
-    assert!(
-        h.forecast(&d, clock + 1)
-            .learning
-            .is_none_or(|l| l.next.is_none())
-    );
+    let aggregate = h.forecast(&d, clock + 1);
+    let learning = aggregate.learning.unwrap();
+    assert!(aggregate.trend.is_none() && learning.part_only && learning.next.is_none());
+    assert_eq!(learning.charges, first.charges);
+    assert!(aggregate.guidance.is_some());
+    d.batteries.pop();
+    let single = h.forecast(&d, clock + 1).learning.unwrap();
+    assert!(single.next.is_some() && !single.part_only);
     assert!(h.pause_all());
     assert_eq!(
         h.part_forecast(&d, "one", clock + 1)

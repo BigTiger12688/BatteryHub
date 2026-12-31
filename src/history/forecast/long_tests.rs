@@ -58,9 +58,26 @@ fn months_between_charges_and_no_unseen_tail() {
         let (lo, hi) = l
             .next
             .expect("stable slow cycles with verified local forecasts");
+        assert_eq!((l.required_charges, l.required_tests), (4, 2));
         assert!((lo..=hi).contains(&(days as f64 * 12.)));
         assert!(f.hours.is_none() && f.full_hours.is_none());
     }
+}
+
+#[test]
+fn short_horizon_validation_cannot_fill_a_longer_horizons_progress() {
+    let mut h = History::default();
+    for j in 0..=10 * 24 {
+        h.record(&device(100 - (j / 24) as i32), START + j * HOUR);
+    }
+    // A gauge dropping 1 pp/day already has >=3 one-day checks. Only
+    // the three-day window both spans two ticks and fits the measured drop.
+    let f = h.forecast(&device(90), START + 10 * DAY);
+    let t = f.trend.unwrap();
+    assert!(t.tick.0 >= t.min_checks && t.checks[0].0 >= t.min_checks);
+    assert!(t.projection.is_none() && !t.validation_failed);
+    assert_eq!(t.eligible_checks, Some(t.checks[1].0));
+    assert!(t.eligible_checks.unwrap() < t.min_checks);
 }
 
 #[test]
@@ -79,6 +96,10 @@ fn before_first_charge_learn_only_validated_horizons() {
     assert!(t.days >= 60 && t.drops == 60);
     assert!(t.checks[0].0 <= 60 && t.checks[3].0 <= 4 && t.checks[1].0 > 3);
     assert!(t.projection.is_some());
+    assert!(t.eligible_checks.unwrap() >= t.min_checks && !t.validation_failed);
+    assert!(t.intervals >= t.min_intervals && t.span >= t.min_span);
+    assert!(t.discharge_days >= t.min_days && t.tick.0 >= t.min_checks);
+    assert_eq!(f.guidance.unwrap().cycle_state, "cycles");
     assert!(f.hours.is_none() && f.full_hours.is_none() && f.learning.unwrap().next.is_none());
     h.prune(START + 120 * DAY);
     assert_eq!(h.summary(&device(40), START + 120 * DAY, 30).count, 0);

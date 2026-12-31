@@ -1,3 +1,4 @@
+import { RuntimeGuidance } from "./RuntimeGuidance"
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useRef, useState, type KeyboardEvent } from "react"
@@ -116,7 +117,7 @@ export function Details({
           <Modal.Dialog className="device-dialog sm:max-w-[510px]">
             <Modal.CloseTrigger isDisabled={busy} />
             <Modal.Header>
-              <div className="flex gap-4 items-center min-w-0 pr-5">
+              <div className="device-heading flex gap-4 items-center min-w-0 pr-5">
                 <SymbolIcon d={{ ...d, pref }} />
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
@@ -124,6 +125,7 @@ export function Details({
                     {subtitle}{reading && reading !== deviceStatus && " " + reading}
                   </div>
                 </div>
+                <span aria-hidden className="year-art" />
               </div>
             </Modal.Header>
             <Modal.Body onKeyDown={shortcut}>
@@ -147,6 +149,7 @@ export function Details({
                   </div>
                 })}
                 <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
+                {snap.settings.record && d.live && !d.holding && <RuntimeGuidance forecast={d.forecast} part={cellName(d.forecast?.part ?? "", d.kind)} />}
                 {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={() => leave(capture)}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (

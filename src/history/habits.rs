@@ -4,6 +4,9 @@ use super::*;
 const KEEP: usize = 10;
 const TRAIN: usize = 3;
 const CHECKS: usize = 3;
+const RECENT_CHECKS: usize = 2;
+const MIN_CURRENT_STEPS: u8 = 3;
+const MIN_CURRENT_DROP: i32 = 6;
 const WINDOW: i64 = MODEL_WINDOW;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -47,7 +50,19 @@ struct Trace {
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Learning {
+    pub part_only: bool,
     pub charges: usize,
+    pub required_charges: usize,
+    pub required_tests: usize,
+    pub charge_drop: i32,
+    pub required_drop: i32,
+    pub current_steps: u8,
+    pub current_drop: i32,
+    pub min_current_steps: u8,
+    pub min_current_drop: Option<i32>,
+    pub recent_tests: usize,
+    pub required_recent_tests: usize,
+    pub validation_failed: bool,
     pub target: Option<i32>,
     pub points: i32,
     pub online_hours: f64,
@@ -73,6 +88,14 @@ fn overlap(lo: i32, hi: i32, i: usize) -> i32 {
 impl Episode {
     fn drop(&self) -> i32 {
         self.top - self.low
+    }
+    // Keep enough room for two more gauge ticks before the learned recharge
+    // threshold. A large jump can make further training on this trace futile.
+    fn min_current_drop(&self, cutoff: i32) -> Option<i32> {
+        let minimum = MIN_CURRENT_DROP.max(self.largest * 3);
+        let steps_left = i32::from(MIN_CURRENT_STEPS.saturating_sub(self.steps));
+        let needed = (minimum - self.drop()).max(steps_left);
+        (self.low - cutoff >= self.largest.max(3) * 2 + needed).then_some(minimum)
     }
     fn seconds(&self) -> u32 {
         self.bands.iter().sum::<u32>() + self.tail
@@ -222,12 +245,7 @@ fn target(history: &VecDeque<Episode>) -> Option<i32> {
 fn candidate(history: &VecDeque<Episode>, t: &Trace) -> Option<(u32, u32)> {
     let e = &t.data;
     let cutoff = target(history)?;
-    if t.sleeping
-        || e.steps < 3
-        || e.drop() < 6
-        || e.largest * 3 > e.drop()
-        || e.low - cutoff < e.largest.max(3) * 2
-    {
+    if t.sleeping || e.steps < MIN_CURRENT_STEPS || e.drop() < e.min_current_drop(cutoff)? {
         return None;
     }
     let mut remaining = Vec::new();
@@ -432,8 +450,17 @@ impl Habits {
         let mut l = Learning {
             charges: self.recent.len(),
             target: target(&self.recent),
+            min_current_steps: MIN_CURRENT_STEPS,
             ..Default::default()
         };
+        let current = self.current.as_ref().filter(|t| {
+            !t.sleeping && t.data.low == pct && (0..=HOUR).contains(&now.saturating_sub(t.last))
+        });
+        if let Some(t) = current {
+            l.current_steps = t.data.steps;
+            l.current_drop = t.data.drop();
+            l.min_current_drop = t.data.min_current_drop(l.target.unwrap_or(0));
+        }
         let mut sums = [(0., 0, 100, 0); 10];
         let mut errors = Vec::new();
         let mut weight = 0.;
@@ -487,7 +514,8 @@ impl Habits {
                 .all(|e| i64::from(e.seconds()) >= 14 * DAY && e.steps >= 20)
             && l.coverage == Some(100.)
             && errors.iter().all(|e| e.abs() <= 10.);
-        let required = if mature { 2 } else { CHECKS };
+        l.required_tests = if mature { 2 } else { CHECKS };
+        l.required_charges = if mature { 4 } else { TRAIN + CHECKS };
         let depth = self
             .recent
             .iter()
@@ -496,24 +524,29 @@ impl Habits {
             .map(Episode::drop)
             .min()
             .unwrap_or(0);
-        if allow
-            && !self.blocked
-            && self.recent.iter().map(Episode::drop).sum::<i32>() >= (depth * 3).clamp(90, 150)
-            && self.recent.len() >= if mature { 4 } else { TRAIN + CHECKS }
-            && errors.len() >= required
-            && l.error.is_some_and(|v| v <= 20.)
+        // Unlike l.points, only discharges ending in a confirmed recharge
+        // count against this gate. Ongoing traces and fragments never vote.
+        l.charge_drop = self.recent.iter().map(Episode::drop).sum();
+        l.required_drop = (depth * 3).clamp(90, 150);
+        let accuracy_ok = l.error.is_some_and(|v| v <= 20.)
             && l.bias.is_some_and(|v| v.abs() <= 12.)
             && hits * 4 >= errors.len() * 3
-            && errors.iter().all(|v| v.abs() <= 35.)
-            && self
-                .recent
-                .iter()
-                .rev()
-                .take(2)
-                .all(|e| e.score.is_some_and(|(v, hit)| hit && v.abs() <= 20))
-            && let Some(t) = &self.current
-            && t.data.low == pct
-            && (0..=HOUR).contains(&now.saturating_sub(t.last))
+            && errors.iter().all(|v| v.abs() <= 35.);
+        let mut recent = self.recent.iter().rev().take(RECENT_CHECKS);
+        l.required_recent_tests = RECENT_CHECKS;
+        l.recent_tests = recent.clone().filter(|e| e.score.is_some()).count();
+        // A missing recent check blocks an estimate but is not an accuracy failure.
+        l.validation_failed = l.tests >= l.required_tests
+            && (!accuracy_ok
+                || recent.any(|e| e.score.is_some_and(|(v, hit)| !hit || v.abs() > 20)));
+        if allow
+            && !self.blocked
+            && l.charge_drop >= l.required_drop
+            && l.charges >= l.required_charges
+            && l.tests >= l.required_tests
+            && !l.validation_failed
+            && l.recent_tests == l.required_recent_tests
+            && let Some(t) = current
             && let Some((lo, hi)) = candidate(&self.recent, t)
         {
             l.next = Some((f64::from(lo) / 3600., f64::from(hi) / 3600.));
