@@ -2220,10 +2220,29 @@ async function checkDisplayMap(page,device,pref) {
   const prior=await pref()
   await page.keyboard.up("ArrowLeft")
   assert.equal((await pref()).dock_position.x,prior.dock_position.x-200)
+  // A drag onto the rail is manual even when an undocked device would
+  // otherwise inherit the global auto-arrange policy.
+  await page.evaluate(()=>{window.preferences.dock_auto=true;window.fire("changed")})
+  await start()
+  await move(2,.45,-8)
+  await page.mouse.up()
+  await page.waitForFunction(()=>window.devicePrefs.k1.dock_floating===false)
+  assert.equal((await pref()).dock_auto,false)
+  await screen(2).locator(".placement-marker").waitFor()
+  await page.evaluate(p=>{
+    window.preferences.dock_auto=false
+    Object.assign(window.devicePrefs.k1,p,{dock_auto:p.dock_auto??null})
+    window.fire("changed")
+  },prior)
+  await screen(3).locator(".placement-marker").waitFor()
   // Disconnect the saved screen, then reconnect it with a different
   // display number. Refresh on focus must not overwrite the preference.
   const original=await pref()
+  await screen(3).focus()
+  await page.keyboard.down("ArrowLeft")
   await page.evaluate(()=>{
+    window.setDeviceState(1,{taskbar:{display:1,temporary:true,floating:false,
+      position:{monitor:"main",x:7100,y:10000}}})
     window.testDisplays=[{
       monitor:"main",name:"DISPLAY1",number:1,primary:true,available:true,edge:"top",
       width:1920,height:1080,left:0,top:0,dpi:96,
@@ -2231,7 +2250,10 @@ async function checkDisplayMap(page,device,pref) {
     window.dispatchEvent(new Event("focus"))
   })
   await position.getByText("已保存的显示器未连接。").waitFor()
+  await page.keyboard.up("ArrowLeft")
   assert.equal(await marker.count(),0)
+  await screen(1).press("ArrowLeft")
+  assert.deepEqual(await pref(),original,"a temporary placement must never become the saved anchor")
   await page.evaluate(()=>{
     window.testDisplays.push({
       monitor:"nonative",name:"DISPLAY7",number:7,primary:false,available:true,edge:"left",
@@ -2242,6 +2264,7 @@ async function checkDisplayMap(page,device,pref) {
   await screen(7).locator(".placement-marker").waitFor()
   assert.match(await position.locator(".select__trigger").innerText(),/显示器 7.*200%/)
   assert.deepEqual(await pref(),original)
+  await page.evaluate(()=>window.setDeviceState(1,{taskbar:undefined}))
   await screen(7).press("Enter")
   await position.getByText("任务栏停靠").waitFor()
   assert.deepEqual((await pref()).dock_position,{monitor:"nonative",x:0,y:5000})
@@ -3021,6 +3044,34 @@ async function personalization(page) {
   await button("Test 1 · 位置与大小").click()
   await selected(device,"位置与大小")
   const arrangement = device.getByRole("group",{name:"自动排列",exact:true})
+  // A saved monitor must not silently opt out of the global arrangement.
+  const previousSpot = (await pref()).dock_position
+  await page.evaluate(() => {
+    Object.assign(window.devicePrefs.k1, {dock_position:{monitor:"main",x:3600,y:9967},dock_floating:false})
+    window.preferences.dock_auto=true
+    window.fire("changed")
+  })
+  await selected(arrangement,"默认")
+  await device.locator(".placement-map").waitFor({state:"detached"})
+  const displayPicker=device.locator(".display-position .select__trigger")
+  await displayPicker.click()
+  await page.getByRole("option",{name:/显示器 2 /}).click()
+  await page.waitForFunction(()=>window.devicePrefs.k1.dock_position.monitor==="second")
+  assert.equal((await pref()).dock_auto ?? null,null)
+  await click(arrangement,"已停用")
+  await device.locator(".placement-map").waitFor()
+  await click(arrangement,"默认")
+  await device.locator(".placement-map").waitFor({state:"detached"})
+  await page.evaluate(() => {
+    window.preferences.dock_auto=false
+    window.fire("changed")
+  })
+  await device.locator(".placement-map").waitFor()
+  assert.equal((await pref()).dock_position.monitor,"second")
+  await page.evaluate(spot=>{
+    window.devicePrefs.k1.dock_position=spot
+    window.fire("changed")
+  }, previousSpot)
   await click(arrangement,"已启用")
   await page.waitForFunction(()=>window.devicePrefs.k1.dock_auto===true)
   await device.locator(".placement-map").waitFor({state:"detached"})

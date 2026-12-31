@@ -88,8 +88,10 @@ function DisplayMap({ displays, d, saved, patch, disabled }: MapProps) {
   const selectedDisplay = active && displays.find(s => matches(s, active.dock_position.monitor))
   const Icon = deviceIcon(d)
   useLayoutEffect(() => {
-    // The underlying topology can change while the pointer is captured.
+    // Both pointer drags and held arrow keys preview physical coordinates.
+    // Never commit an old preview after a DPI, edge or display change.
     if (drag.current) cancel()
+    else show(undefined)
   }, [displays, disabled])
   function start(e: PointerEvent<HTMLButtonElement>) {
     if (disabled || !begin(e, {
@@ -124,7 +126,10 @@ function DisplayMap({ displays, d, saved, patch, disabled }: MapProps) {
         const index = displays.findIndex(s => s.monitor === monitor)
         const screen = area.current.children[index]
         if (screen instanceof HTMLElement) screen.focus({ preventScroll: true })
-        patch(target)
+        // Choosing a monitor keeps the arrangement preference. Dragging a
+        // floating badge to a precise rail position is a manual drop.
+        patch(!tap && d.pref.dock_floating && !target.dock_floating
+          ? { ...target, dock_auto: false } : target)
       }
     } else show(target)
   }
@@ -195,7 +200,9 @@ export function Position({ d, patch, disabled, positionDraft, auto }: PositionPr
   const { dock_position, dock_floating } = d.pref
   const current = displays?.find(m => dock_position ? matches(m, dock_position.monitor) : m.primary)
   const actual = !positionDraft ? d.taskbar : undefined
-  const saved = actual?.position ? { dock_position: actual.position, dock_floating: actual.floating } :
+  // A temporary fallback belongs to the running window only. Nudging it
+  // must not replace the saved display or turn a dock into a floating badge.
+  const saved = actual?.position && !actual.temporary ? { dock_position: actual.position, dock_floating: actual.floating } :
     dock_position ? { dock_position, dock_floating: !!dock_floating } :
     current ? dockAt(current, 1000) : undefined
   return <>
@@ -216,7 +223,7 @@ export function Position({ d, patch, disabled, positionDraft, auto }: PositionPr
             if (!next) return
             const along = dock_position && !dock_floating && current ?
               (vertical(current) ? dock_position.y : dock_position.x) : 7500
-            patch({ ...dockAt(next, along), ...(auto && { dock_auto: true }) })
+            patch(dockAt(next, along))
           }}>
           <Select.Trigger className="w-full"><Monitor size={15} /><Select.Value /><Select.Indicator /></Select.Trigger>
           <Select.Popover><ListBox>

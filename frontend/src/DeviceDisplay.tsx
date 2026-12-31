@@ -352,7 +352,7 @@ function DockControls(props: PanelProps) {
           choices={[["default", "默认"], ["auto", "已启用"], ["manual", "已停用"]]}
           select={v => patch({ dock_auto: v === "default" ? null : v === "auto" })} />
       </div>}
-      <Position {...props} auto={!p.dock_floating && (p.dock_auto ?? (!!props.settings.dock_auto && !p.dock_position))} />
+      <Position {...props} auto={!p.dock_floating && (p.dock_auto ?? !!props.settings.dock_auto)} />
   </div>
 }
 

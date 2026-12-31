@@ -168,6 +168,17 @@ impl Item {
     }
 }
 
+// A saved position also selects the monitor. It is not a manual override:
+// the user can temporarily enable auto-arrange and later restore that position.
+fn arrangement(
+    global: bool,
+    pref: Option<&batteryhub::monitor::Preference>,
+    gap: u8,
+) -> Option<(i32, u8)> {
+    (pref.and_then(|p| p.dock_auto).unwrap_or(global) && !pref.is_some_and(|p| p.dock_floating))
+        .then_some((pref.map_or(0, |p| p.order), gap))
+}
+
 fn items(app: &AppHandle) -> Vec<Item> {
     let rt = app.state::<Runtime>();
     let m = rt.guard();
@@ -186,11 +197,7 @@ fn items(app: &AppHandle) -> Vec<Item> {
                 badge: Badge::from_monitor(d, &m).tagged(tags.get(&d.key).map(String::as_str)),
                 anchor: pref.and_then(|p| p.dock_position.clone()),
                 floating: pref.is_some_and(|p| p.dock_floating),
-                auto: pref
-                    .and_then(|p| p.dock_auto)
-                    .unwrap_or(s.dock_auto && pref.is_none_or(|p| p.dock_position.is_none()))
-                    .then_some((pref.map_or(0, |p| p.order), s.dock_gap))
-                    .filter(|_| pref.is_none_or(|p| !p.dock_floating)),
+                auto: arrangement(s.dock_auto, pref, s.dock_gap),
             }
         })
         .collect()
@@ -613,6 +620,17 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn clear_badges(&mut self) {
+        // No polling while hidden. Keep the last Explorer regions for the
+        // first frame after wake, but request fresh ones immediately. The
+        // topology comparison will discard stale coordinates before use.
+        *self = Self {
+            screens: std::mem::take(&mut self.screens),
+            buttons: std::mem::take(&mut self.buttons),
+            ..Self::default()
+        };
+    }
+
     // Return demand rather than the number of windows we happened to place.
     // Explorer or a graphics mode change can leave the monitor list empty
     // for a frame without sending another notification when it recovers.
@@ -622,7 +640,7 @@ impl Desktop {
             if let Some(key) = self.hover.take() {
                 on_badge(app, BadgeHover::Leave(key));
             }
-            *self = Self::default();
+            self.clear_badges();
             return false;
         }
         self.light = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
@@ -677,7 +695,12 @@ impl Desktop {
             let m = rt.guard();
             m.settings.game_hide && m.settings.game_mode == "auto"
         });
-        for (order, item) in desired.into_iter().enumerate() {
+        // Manual entries sort first. Plan each automatic row against their
+        // actual rectangles, never against stale windows from the last tick.
+        let mut rows = BTreeMap::new();
+        let mut pending = desired.into_iter();
+        while let Some(item) = pending.next() {
+            let order = self.entries.len();
             let Some(primary) = self.screens.first() else {
                 break;
             };
@@ -687,15 +710,30 @@ impl Desktop {
                 .filter(|e| item.auto.is_none() && e.item.auto.is_none())
                 .and_then(|e| e.home.clone());
             let anchor = item.anchor.as_ref().or(prior.as_ref());
-            let screen = anchor
-                .and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
-                .unwrap_or(primary);
+            let output = |pos: Option<&DockPosition>| {
+                pos.and_then(|a| self.screens.iter().find(|s| s.matches(&a.monitor)))
+                    .unwrap_or(primary)
+            };
+            let screen = output(anchor);
             let target = Target {
                 screen,
                 buttons: &self.buttons,
                 taken: &taken,
             };
-            let mut place = target.place(&item, anchor, None, item.floating);
+            let planned = item.auto.and_then(|(_, gap)| {
+                let host = screen.host.as_ref()?;
+                rows.entry(host.hwnd)
+                    .or_insert_with(|| {
+                        let rest = pending.as_slice().iter().filter(|next| {
+                            next.auto.is_some()
+                                && std::ptr::eq(output(next.anchor.as_ref()), screen)
+                        });
+                        target.row(std::iter::once(&item).chain(rest), gap)
+                    })
+                    .pop()
+            });
+            let mut place =
+                planned.unwrap_or_else(|| target.place(&item, anchor, None, item.floating));
             if place.covered_by(hidden_region) {
                 continue;
             }
@@ -717,15 +755,9 @@ impl Desktop {
                     continue;
                 }
                 batteryhub::trace("Taskbar unavailable, retrying with desktop badge");
-                place = Target {
-                    screen: &Screen {
-                        host: None,
-                        ..screen.clone()
-                    },
-                    buttons: &[],
-                    taken: &taken,
-                }
-                .place(&item, anchor, None, false);
+                // Keep the host geometry for auto-hide clearance even when
+                // Explorer cannot accept a child window.
+                place = target.place(&item, anchor, None, true);
                 if place.covered_by(hidden_region) {
                     continue;
                 }
@@ -895,7 +927,11 @@ impl Desktop {
             {
                 return true;
             }
-            pref.dock_auto = None;
+            // A deliberate drag out of the automatic row is an explicit
+            // manual choice. Do not lose a previous opt-out on subsequent drags.
+            if !floating && (entry.item.auto.is_some() || pref.dock_floating) {
+                pref.dock_auto = Some(false);
+            }
             pref.dock_position = Some(place.saved);
             pref.dock_floating = floating;
             m.persist(true);
@@ -1097,6 +1133,9 @@ fn run(app: AppHandle) {
             && desktop.drag.as_ref().is_some_and(|d| {
                 let m = rt.guard();
                 m.settings.dock_locked != d.locked
+                    || !m
+                        .visible()
+                        .any(|device| device.key == d.key && m.settings.on_taskbar(device))
                     || (rt.game_active.load(Ordering::Acquire)
                         && game::hide_overlays(&rt, &m.settings))
             })
@@ -1169,18 +1208,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hiding_the_last_badge_keeps_obstacles_but_resets_interaction_and_scan_time() {
+        let rect = Bounds {
+            x: -100,
+            y: 3,
+            w: 96,
+            h: 44,
+        };
+        let mut desktop = Desktop {
+            buttons: vec![(7, rect)],
+            scanned: Some(Instant::now()),
+            hover: Some("k".into()),
+            hover_rect: Some(rect),
+            suppressed: Some("k".into()),
+            context_press: Some(("k".into(), 7)),
+            ..Default::default()
+        };
+        desktop.clear_badges();
+        assert_eq!(desktop.buttons, [(7, rect)]);
+        assert!(desktop.scanned.is_none());
+        assert!(desktop.hover.is_none() && desktop.hover_rect.is_none());
+        assert!(desktop.suppressed.is_none() && desktop.context_press.is_none());
+    }
+
+    #[test]
+    fn saved_anchors_follow_global_arrangement_without_losing_explicit_modes() {
+        let mut pref = batteryhub::monitor::Preference {
+            dock_position: Some(DockPosition {
+                monitor: "left".into(),
+                x: 3647,
+                y: 9967,
+            }),
+            order: 7,
+            ..Default::default()
+        };
+        assert_eq!(arrangement(true, None, 4), Some((0, 4)));
+        assert_eq!(arrangement(true, Some(&pref), 4), Some((7, 4)));
+        assert_eq!(arrangement(false, Some(&pref), 4), None);
+        pref.dock_auto = Some(false);
+        assert_eq!(arrangement(true, Some(&pref), 4), None);
+        pref.dock_auto = Some(true);
+        assert_eq!(arrangement(false, Some(&pref), 0), Some((7, 0)));
+        pref.dock_floating = true;
+        assert_eq!(arrangement(true, Some(&pref), 4), None);
+    }
+
+    #[test]
     #[ignore = "Briefly show non-interactive sample badges in free taskbar space"]
     fn inspect_automatic_taskbar_badges_on_attached_displays() {
-        inspect_badges(false)
+        inspect_badges(false, None)
     }
 
     #[test]
     #[ignore = "Shows two labelled keyboards and a mouse in free Windows taskbar space"]
     fn inspect_tagged_taskbar_badges_on_attached_displays() {
-        inspect_badges(true)
+        inspect_badges(true, None)
     }
 
-    fn inspect_badges(tagged: bool) {
+    #[test]
+    #[ignore = "Toggle the offline sample in the middle of a row on attached displays"]
+    fn inspect_offline_taskbar_spacing_on_attached_displays() {
+        for show in [false, true] {
+            inspect_badges(true, Some(show));
+        }
+    }
+
+    fn inspect_badges(tagged: bool, offline: Option<bool>) {
         // SAFETY: on a dedicated test thread, keep ownership of every test HWND.
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1194,6 +1287,8 @@ mod tests {
         let buttons = screens::buttons(&hosts);
         let mut windows = Vec::new();
         let s = batteryhub::monitor::Settings {
+            dock_enabled: true,
+            show_offline_icons: offline.unwrap_or(true),
             dock_halo: !tagged,
             dock_icon_size: if tagged { 0 } else { 20 },
             dock_symbol_weight: if tagged { 70 } else { 100 },
@@ -1222,28 +1317,43 @@ mod tests {
                     ("headset", 47, true, None),
                 ]
             };
-            for (kind, pct, charging, tag) in samples {
-                let d = batteryhub::Device {
-                    key: kind.into(),
-                    kind: kind.into(),
-                    percent: pct,
-                    charging,
-                    ..Default::default()
-                };
-                let item = Item {
-                    key: kind.into(),
-                    title: "BatteryHub preview".into(),
-                    badge: Badge::new(&d, &s).tagged(tag),
-                    anchor: None,
-                    floating: false,
-                    auto: Some((0, 4)),
-                };
-                let place = Target {
-                    screen,
-                    buttons: &buttons,
-                    taken: &taken,
-                }
-                .place(&item, None, None, false);
+            let items: Vec<_> = samples
+                .into_iter()
+                .filter_map(|(kind, pct, charging, tag)| {
+                    let d = batteryhub::Device {
+                        key: kind.into(),
+                        kind: kind.into(),
+                        percent: pct,
+                        charging,
+                        connected: offline.is_none() || tag != Some("S21"),
+                        ..Default::default()
+                    };
+                    s.on_taskbar(&d).then(|| Item {
+                        key: kind.into(),
+                        title: "BatteryHub preview".into(),
+                        badge: Badge::new(&d, &s).tagged(tag),
+                        anchor: None,
+                        floating: false,
+                        auto: Some((0, 4)),
+                    })
+                })
+                .collect();
+            let mut row = Target {
+                screen,
+                buttons: &buttons,
+                taken: &[],
+            }
+            .row(items.iter(), 4);
+            for item in items {
+                let kind = &item.key;
+                let place = row.pop().unwrap_or_else(|| {
+                    Target {
+                        screen,
+                        buttons: &buttons,
+                        taken: &taken,
+                    }
+                    .place(&item, None, None, false)
+                });
                 if place.parent == 0 {
                     continue;
                 }

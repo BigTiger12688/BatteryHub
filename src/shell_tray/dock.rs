@@ -364,6 +364,7 @@ impl Badge {
                 width: h + span - side,
                 side,
                 left: (h - side) / 2,
+                right: 0,
                 font,
                 value: 0,
                 text: h,
@@ -371,18 +372,46 @@ impl Badge {
         }
         // Reserve the same space for 9%, 99% and 100%. The next badge
         // should not move on every new reading. Longer labels get more room.
-        let value = if self.taskbar
-            && self.value.ends_with('%')
-            && self
-                .value
-                .trim_end_matches('%')
-                .bytes()
-                .all(|b| b.is_ascii_digit())
+        // A disconnected or unread device draws one status glyph. Treating it
+        // as a three-character label leaves a second gap inside the badge.
+        let mut right = pad;
+        let mut text_gap = gap;
+        let percent = self
+            .value
+            .strip_suffix('%')
+            .map(|number| number.strip_prefix('~').unwrap_or(number))
+            .filter(|digits| {
+                (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+            });
+        let value = if self.taskbar && matches!(self.value.as_str(), "×" | "—") {
+            font + scale(2)
+        } else if self.taskbar
+            && let Some(digits) = percent
         {
-            if self.inline && self.pixel.is_none() {
-                percentage_width(font, self.name.is_empty()).unwrap_or(fallback_width)
+            let arial = self.inline && self.name.is_empty();
+            let normal = if self.inline && self.pixel.is_none() {
+                percentage_width(font, arial, 2, 0).unwrap_or(fallback_width)
             } else {
                 fallback_width
+            };
+            if self.value.starts_with('~') {
+                // The hold marker replaces the leading digit in the usual
+                // slot. Borrow a few pixels from its margins if the native
+                // font needs them. Only grow the badge if it still won't fit.
+                let raster_scale = if !self.inline && self.pixel.is_none() {
+                    1
+                } else {
+                    2
+                };
+                let needed = percentage_width(font, arial, raster_scale, digits.len())
+                    .unwrap_or_else(|| estimate(&self.value, font));
+                let excess = (needed - normal).max(0);
+                let trailing = excess.min(right - 1);
+                right -= trailing;
+                text_gap -= (excess - trailing).min(text_gap - 1);
+                normal + excess
+            } else {
+                normal
             }
         } else {
             estimate(&self.value, font).clamp(3 * font, 12 * font)
@@ -393,11 +422,12 @@ impl Badge {
             estimate(&self.name, font).min(12 * font) + if self.taskbar { scale(5) } else { gap }
         };
         let rail = self.gauge.span(h);
-        let text = pad + span + gap + if rail > 0 { rail + gap } else { 0 };
+        let text = pad + span + text_gap + if rail > 0 { rail + gap } else { 0 };
         Layout {
-            width: text + name + value + pad,
+            width: text + name + value + right,
             side,
             left: pad,
+            right,
             font,
             value,
             text,
@@ -605,7 +635,7 @@ impl Badge {
                 light,
             );
         }
-        let available = width - layout.text - layout.left;
+        let available = width - layout.text - layout.right;
         if !self.value.is_empty() && available > 0 {
             let muted = if light {
                 [80, 92, 110]
@@ -771,6 +801,7 @@ struct Layout {
     width: i32,
     side: i32,
     left: i32,
+    right: i32,
     font: i32,
     value: i32,
     text: i32,
@@ -943,20 +974,25 @@ fn text_font(height: i32, weight: i32, family: &[u16]) -> windows_sys::Win32::Gr
     }
 }
 
-// Measure the same 2x Windows font used by the native compositor. Cache only
+// Measure the same Windows font used by the native compositor. Cache only
 // integer advances, never a DC, font handle, user label or device identifier.
-fn percentage_width(font: i32, arial: bool) -> Option<i32> {
+fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> Option<i32> {
     use std::sync::OnceLock;
-    static WIDTHS: [[OnceLock<i32>; 137]; 2] = [const { [const { OnceLock::new() }; 137] }; 2];
-    let entry = WIDTHS[usize::from(arial)].get(font as usize)?;
+    let (slot, sample) = match held_digits {
+        0 => (0, "100%"),
+        1 | 2 => (1, "~99%"),
+        _ => (2, "~100%"),
+    };
+    static WIDTHS: [[OnceLock<i32>; 289]; 6] = [const { [const { OnceLock::new() }; 289] }; 6];
+    let entry = WIDTHS[slot * 2 + usize::from(arial)].get((font * scale) as usize)?;
     if let Some(w) = entry.get() {
-        return Some(*w);
+        return Some((*w + scale - 1) / scale);
     }
     let family: Vec<u16> = (if arial { "Arial" } else { "Segoe UI" })
         .encode_utf16()
         .chain([0])
         .collect();
-    let value = [49u16, 48, 48, 37]; // 100%
+    let value: Vec<u16> = sample.encode_utf16().collect();
     let mut size = SIZE::default();
     // SAFETY: private memory DC, exact UTF-16 length and a valid output buffer.
     // Restore the selected object before releasing the font on every path.
@@ -965,11 +1001,11 @@ fn percentage_width(font: i32, arial: bool) -> Option<i32> {
         if dc.is_null() {
             return None;
         }
-        let face = text_font(2 * font, 400, &family);
+        let face = text_font(scale * font, 400, &family);
         if !face.is_null() {
             let prior = SelectObject(dc, face);
             if !prior.is_null() {
-                if GetTextExtentPoint32W(dc, value.as_ptr(), 4, &mut size) == 0 {
+                if GetTextExtentPoint32W(dc, value.as_ptr(), value.len() as i32, &mut size) == 0 {
                     size.cx = 0;
                 }
                 SelectObject(dc, prior);
@@ -981,7 +1017,7 @@ fn percentage_width(font: i32, arial: bool) -> Option<i32> {
     if size.cx <= 0 {
         return None;
     }
-    Some(*entry.get_or_init(|| (size.cx + 1) / 2))
+    Some((*entry.get_or_init(|| size.cx) + scale - 1) / scale)
 }
 
 // Direct, hinted GDI at the final physical size for shell text. The layout
@@ -1264,6 +1300,66 @@ mod tests {
                     "clipped or ellipsized at {dpi} dpi"
                 );
                 assert!(reference[w as usize..].iter().all(|&a| a == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn taskbar_hold_keeps_the_slot_and_draws_the_complete_estimate() {
+        for (style, label) in [("inline", "value"), ("inline", "name"), ("glyph", "value")] {
+            let settings = Settings {
+                dock_default_style: Some(style.into()),
+                dock_default_label: Some(label.into()),
+                ..Default::default()
+            };
+            for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+                for pct in [9, 61, 99, 100] {
+                    let mut d = mouse(pct);
+                    let live = Badge::new(&d, &settings);
+                    d.cached_at = Some(10);
+                    d.sleep_hold_until = Some(20);
+                    let held = Badge::new(&d, &settings);
+                    let (width, height) = held.size(dpi, 256);
+                    if pct < 100 {
+                        assert_eq!(
+                            live.size(dpi, 256),
+                            (width, height),
+                            "{style} {label} {dpi} {pct}"
+                        );
+                    }
+                    assert_eq!(held.value, format!("~{pct}%"));
+                    assert_eq!(held.underline, None);
+                    let layout = held.layout(height);
+                    let draw = |w| {
+                        raster_text(
+                            if held.inline { 2 } else { 1 },
+                            "",
+                            &held.value,
+                            w,
+                            height,
+                            layout.font,
+                            0,
+                            if held.inline && held.name.is_empty() {
+                                "Arial"
+                            } else {
+                                "Segoe UI"
+                            },
+                            400,
+                            "left",
+                        )
+                    };
+                    let w = layout.value;
+                    let tight = draw(w);
+                    let wide = draw(w + 16);
+                    assert!(tight.iter().any(|&alpha| alpha > 128));
+                    for (row, reference) in tight
+                        .chunks_exact(w as usize)
+                        .zip(wide.chunks_exact((w + 16) as usize))
+                    {
+                        assert_eq!(row, &reference[..w as usize], "{style} {label} {dpi} {pct}");
+                        assert!(reference[w as usize..].iter().all(|&a| a == 0));
+                    }
+                }
             }
         }
     }
@@ -1717,6 +1813,12 @@ mod tests {
         assert_eq!(offline.value, "×");
         assert_eq!(offline.underline, None);
         assert_eq!(offline.mark, Some(Mark::Offline));
+        for dpi in [96, 120, 144, 168, 192] {
+            let (width, height) = offline.size(dpi, 128);
+            let layout = offline.layout(height);
+            assert!(layout.value >= layout.font && layout.value < 2 * layout.font);
+            assert!(width < charging.size(dpi, 128).0);
+        }
     }
 
     #[test]

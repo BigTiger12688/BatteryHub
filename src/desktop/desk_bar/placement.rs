@@ -88,34 +88,85 @@ fn saved(screen: &Screen, rect: Bounds) -> DockPosition {
     }
 }
 
-// Find the closest unoccupied start along either axis. Always clamp the
-// entire badge, not just its centre. Compensate for near-touching controls.
+// Half-open intervals, in physical pixels. Clip overlapping bounds from
+// different Windows providers before combining or expanding them.
+fn free_spans(start: i32, span: i32, mut occupied: Vec<(i32, i32)>, gap: i32) -> Vec<(i32, i32)> {
+    let end = start + span;
+    let mut cursor = start;
+    let mut free = Vec::new();
+    occupied.sort_unstable();
+    for (left, right) in occupied {
+        if right <= start || left >= end || left >= right {
+            continue;
+        }
+        let limit = left.saturating_sub(gap);
+        if cursor < limit {
+            free.push((cursor, limit))
+        }
+        cursor = cursor.max(right.saturating_add(gap));
+    }
+    if cursor < end {
+        free.push((cursor, end))
+    }
+    free
+}
+
+fn closest(free: &[(i32, i32)], width: i32, at: i32) -> Option<i32> {
+    free.iter()
+        .filter(|(a, b)| b - a >= width)
+        .map(|&(a, b)| at.clamp(a, b - width))
+        .min_by_key(|&p| (p.abs_diff(at), p < at))
+}
+
 fn nearest(
     start: i32,
     span: i32,
     width: i32,
     at: i32,
-    mut occupied: Vec<(i32, i32)>,
+    occupied: Vec<(i32, i32)>,
     gap: i32,
 ) -> Option<i32> {
-    let end = start + span;
-    let mut pos = start;
-    let mut options = vec![];
-    occupied.sort_unstable();
-    occupied.push((end + gap, end + gap));
-    for (left, right) in occupied {
-        if right <= start || left > end + gap {
-            continue;
-        }
-        let last = (left - gap).min(end) - width;
-        if pos <= last {
-            options.push(at.clamp(pos, last));
-        }
-        pos = pos.max(right + gap);
+    closest(&free_spans(start, span, occupied, gap), width, at)
+}
+
+fn free_x(area: Bounds, at: Bounds, taken: &[Bounds], gap: i32) -> Option<i32> {
+    let busy = taken
+        .iter()
+        .filter(|b| area.overlaps(**b) && b.y < at.y + at.h + gap && b.y + b.h + gap > at.y)
+        .map(|b| (b.x, b.x + b.w))
+        .collect();
+    nearest(area.x, area.w, at.w, at.x, busy, gap)
+}
+
+// With auto-hide or during an Explorer restart the reported work area can
+// include the visible taskbar. Keep temporary topmost windows off that strip.
+fn desktop_area(screen: &Screen) -> Bounds {
+    let mut area = screen.work;
+    let Some(host) = screen.host.as_ref() else {
+        return area;
+    };
+    let bar = host.area;
+    if !area.overlaps(bar) {
+        return area;
     }
-    options
-        .into_iter()
-        .min_by_key(|&p| (p.abs_diff(at), p < at))
+    match screen.edge() {
+        Some("left") => {
+            area.w -= bar.x + bar.w - area.x;
+            area.x = bar.x + bar.w;
+        }
+        Some("right") => area.w = bar.x - area.x,
+        Some("top") => {
+            area.h -= bar.y + bar.h - area.y;
+            area.y = bar.y + bar.h;
+        }
+        Some("bottom") => area.h = bar.y - area.y,
+        _ => {}
+    }
+    if area.w > 0 && area.h > 0 {
+        area
+    } else {
+        screen.work
+    }
 }
 
 // The closest free row is either the requested row or immediately above
@@ -133,12 +184,7 @@ fn desktop_position(area: Bounds, at: Bounds, taken: &[Bounds], gap: i32) -> Bou
         if y < area.y || y + at.h > area.y + area.h || dy * dy >= distance {
             continue;
         }
-        let busy = taken
-            .iter()
-            .filter(|b| area.overlaps(**b) && b.y < y + at.h + gap && b.y + b.h + gap > y)
-            .map(|b| (b.x, b.x + b.w))
-            .collect();
-        let Some(x) = nearest(area.x, area.w, at.w, at.x, busy, gap) else {
+        let Some(x) = free_x(area, Bounds { y, ..at }, taken, gap) else {
             continue;
         };
         let dx = i64::from(x - at.x);
@@ -163,7 +209,7 @@ impl Surface {
             }
             bar
         } else {
-            screen.work
+            desktop_area(screen)
         };
         Self {
             dpi: screen.dpi,
@@ -203,6 +249,84 @@ pub(super) struct Target<'a> {
 }
 
 impl Target<'_> {
+    fn slots(&self, host: &Host, spacing: i32) -> Vec<(i32, i32)> {
+        let bar = host.area;
+        let gap = (self.screen.dpi as i32 / 48).max(2);
+        // Keep Explorer controls clear even when inter-badge spacing is zero.
+        let busy = controls(host, self.buttons)
+            .map(|r| along(bar, r))
+            .map(|(a, b)| (a - gap, b + gap))
+            .chain(
+                self.taken
+                    .iter()
+                    .copied()
+                    .filter(|r| bar.overlaps(*r))
+                    .map(|r| along(bar, r))
+                    .map(|(a, b)| (a - spacing, b + spacing)),
+            )
+            .collect();
+        let (start, end) = along(bar, bar);
+        free_spans(start, end - start, busy, 0)
+    }
+
+    fn docked(&self, host: &Host, pos: i32, (w, h): (i32, i32)) -> Place {
+        let bar = host.area;
+        let (x, y) = if bar.w >= bar.h {
+            (pos, bar.y + (bar.h - h) / 2)
+        } else {
+            (bar.x + (bar.w - w) / 2, pos)
+        };
+        let rect = Bounds { x, y, w, h };
+        Place {
+            parent: host.hwnd,
+            rect,
+            saved: saved(self.screen, rect),
+        }
+    }
+
+    // Prefer one continuous span, even when an isolated slot closer to the
+    // tray would fit a single badge. Pop from the end in placement order.
+    // If the whole row cannot fit, retain the individual slot fallback.
+    pub(super) fn row<'a>(&self, items: impl Iterator<Item = &'a Item>, dip: u8) -> Vec<Place> {
+        let Some(host) = self.screen.host.as_ref() else {
+            return vec![];
+        };
+        let surface = Surface::for_screen(self.screen, false);
+        let horizontal = host.area.w >= host.area.h;
+        let spacing = (i32::from(dip) * self.screen.dpi as i32 + 48) / 96;
+        let span = |(w, h)| if horizontal { w } else { h };
+        let sizes: Vec<_> = items.map(|item| surface.fit(&item.badge)).collect();
+        let Some(total) = sizes
+            .iter()
+            .copied()
+            .map(span)
+            .reduce(|a, b| a.saturating_add(spacing).saturating_add(b))
+        else {
+            return vec![];
+        };
+        let free = self.slots(host, spacing);
+        let mut slots = free.iter().rev().copied();
+        // Skip isolated holes if one interval can take the whole group.
+        let mut slot = free.iter().rev().copied().find(|&(a, b)| b - a >= total);
+        let mut planned = Vec::with_capacity(sizes.len());
+        for size in sizes {
+            let width = span(size);
+            let Some((left, right)) = slot
+                .filter(|&(a, b)| b - a >= width)
+                .or_else(|| slots.find(|&(a, b)| b - a >= width))
+            else {
+                // No ordered fit. Regular per-badge placement can still use
+                // leftover holes before having to float a device.
+                break;
+            };
+            let start = right - width;
+            planned.push(self.docked(host, start, size));
+            slot = Some((left, start - spacing));
+        }
+        planned.reverse();
+        planned
+    }
+
     pub fn place(
         &self,
         item: &Item,
@@ -234,71 +358,38 @@ impl Target<'_> {
             let spacing = auto.map_or(gap, |(_, dip)| {
                 (i32::from(dip) * screen.dpi as i32 + 48) / 96
             });
-            // Keep Explorer controls clear even when inter-badge spacing is zero.
-            let busy = controls(host, self.buttons)
-                .map(|r| along(bar, r))
-                .map(|(a, b)| (a - gap, b + gap))
-                .chain(
-                    self.taken
-                        .iter()
-                        .copied()
-                        .filter(|r| bar.overlaps(*r))
-                        .map(|r| along(bar, r))
-                        .map(|(a, b)| (a - spacing, b + spacing)),
-                )
-                .collect();
-            let along = if horizontal {
-                nearest(
-                    bar.x,
-                    bar.w,
-                    w,
-                    if auto.is_some() { bar.x + bar.w } else { x },
-                    busy,
-                    0,
-                )
-            } else {
-                nearest(
-                    bar.y,
-                    bar.h,
-                    h,
-                    if auto.is_some() { bar.y + bar.h } else { y },
-                    busy,
-                    0,
-                )
-            };
-            if let Some(p) = along {
-                let rect = if horizontal {
-                    Bounds {
-                        x: p,
-                        y: bar.y + (bar.h - h) / 2,
-                        w,
-                        h,
-                    }
-                } else {
-                    Bounds {
-                        x: bar.x + (bar.w - w) / 2,
-                        y: p,
-                        w,
-                        h,
-                    }
-                };
-                return Place {
-                    parent: host.hwnd,
-                    rect,
-                    saved: saved(screen, rect),
-                };
+            let at = auto.is_none().then_some(if horizontal { x } else { y });
+            let span = if horizontal { w } else { h };
+            if let Some(pos) = closest(&self.slots(host, spacing), span, at.unwrap_or(i32::MAX)) {
+                return self.docked(host, pos, (w, h));
             }
         }
         // A display may have no taskbar, or Explorer can be rebuilding it.
         // Keep the user's dock preference so we will retry on the next refresh.
         // Even when the pointer is just outside the taskbar, a floating
         // badge must leave the full strip of Explorer controls accessible.
-        let area = screen.work;
+        let area = desktop_area(screen);
         let (w, h) = Surface::for_screen(screen, true).fit(&item.badge);
-        let (x, y) = goal(w, h);
+        let automatic = item.auto.filter(|_| drag.is_none() && !item.floating);
+        let gap = automatic.map_or(gap, |(_, dip)| {
+            (i32::from(dip) * screen.dpi as i32 + 48) / 96
+        });
+        let (x, y) = if automatic.is_some() {
+            // Saved coordinates describe the manual placement only. A
+            // temporary desktop fallback still belongs to the automatic row.
+            (area.x + area.w - w, area.y + area.h - h)
+        } else {
+            goal(w, h)
+        };
         let x = x.clamp(area.x, area.x + (area.w - w).max(0));
         let y = y.clamp(area.y, area.y + (area.h - h).max(0));
-        let rect = desktop_position(area, Bounds { x, y, w, h }, self.taken, gap);
+        let at = Bounds { x, y, w, h };
+        let rect = if automatic.is_some() {
+            free_x(area, at, self.taken, gap).map(|x| Bounds { x, ..at })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| desktop_position(area, at, self.taken, gap));
         Place {
             parent: 0,
             rect,
@@ -320,6 +411,281 @@ mod tests {
             anchor: None,
             auto: None,
             floating: false,
+        }
+    }
+
+    #[test]
+    fn row_closes_offline_gaps_and_avoids_isolated_slots_near_the_tray() {
+        let mut settings = batteryhub::monitor::Settings {
+            dock_enabled: true,
+            dock_auto: true,
+            ..Default::default()
+        };
+        let devices = ["mouse", "keyboard", "keyboard"].map(|kind| batteryhub::Device {
+            kind: kind.into(),
+            connected: true,
+            percent: 75,
+            ..Default::default()
+        });
+        let mut devices = devices;
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let scale = |n: i32| (n * dpi as i32 + 48) / 96;
+            for vertical in [false, true] {
+                let bar = Bounds {
+                    x: -4000,
+                    y: -4000,
+                    w: if vertical { scale(48) } else { 3600 },
+                    h: if vertical { 3600 } else { scale(48) },
+                };
+                let mut screen = Screen {
+                    id: "left".into(),
+                    name: "left".into(),
+                    primary: false,
+                    dpi,
+                    area: Bounds {
+                        w: 3600,
+                        h: 3600,
+                        ..bar
+                    },
+                    work: bar,
+                    host: Some(Host {
+                        hwnd: 1,
+                        area: bar,
+                        controls: vec![],
+                        widgets: vec![],
+                    }),
+                };
+                let make_item =
+                    |d: &batteryhub::Device, settings: &batteryhub::monitor::Settings| Item {
+                        badge: Badge::new(d, settings)
+                            .tagged((d.kind == "keyboard").then_some("K01")),
+                        auto: Some((0, 4)),
+                        ..example()
+                    };
+                let mut items = devices.each_ref().map(|d| make_item(d, &settings));
+                let (w, h) = Surface::for_screen(&screen, false).fit(&items[0].badge);
+                // Leave room for one badge, but not two, beyond the meter.
+                let slot = if vertical { h } else { w } + scale(4);
+                let meter = if vertical {
+                    Bounds {
+                        y: bar.y + bar.h - slot - scale(90),
+                        h: scale(90),
+                        ..bar
+                    }
+                } else {
+                    Bounds {
+                        x: bar.x + bar.w - slot - scale(90),
+                        w: scale(90),
+                        ..bar
+                    }
+                };
+                screen.host.as_mut().unwrap().widgets.push(meter);
+                let target = Target {
+                    screen: &screen,
+                    buttons: &[],
+                    taken: &[],
+                };
+                let single = target.place(&items[0], None, None, false);
+                assert!(along(bar, single.rect).0 >= along(bar, meter).1);
+                let mut original = None;
+                // The middle badge goes through hold, sleep, wake, disconnect and reconnect.
+                // Opposite filters expose any confusion between asleep and disconnected.
+                for (connected, asleep, hold, show_sleep, show_offline, visible) in [
+                    (true, false, false, false, false, true),
+                    (true, true, true, false, false, true),
+                    (true, true, false, false, true, false),
+                    (true, true, false, true, false, true),
+                    (true, false, false, false, false, true),
+                    (false, true, false, true, false, false),
+                    (false, true, false, false, true, true),
+                    (false, false, false, false, false, false),
+                    (true, false, false, false, false, true),
+                ] {
+                    settings.show_sleeping_icons = show_sleep;
+                    settings.show_offline_icons = show_offline;
+                    let d = &mut devices[1];
+                    d.connected = connected;
+                    d.asleep = asleep;
+                    d.cached_at = asleep.then_some(10);
+                    d.sleep_hold_until = hold.then_some(20);
+                    items[1] = make_item(d, &settings);
+                    for gap in [0, 4, 32] {
+                        let active = items
+                            .iter()
+                            .zip(&devices)
+                            .filter_map(|(i, d)| settings.on_taskbar(d).then_some(i));
+                        let row = target.row(active, gap);
+                        assert_eq!(row.len(), if visible { 3 } else { 2 });
+                        if gap == 4 && connected && !asleep {
+                            let positions: Vec<_> = row.iter().map(|p| p.rect).collect();
+                            assert_eq!(
+                                &positions,
+                                original.get_or_insert_with(|| positions.clone())
+                            );
+                        }
+                        assert!(along(bar, row.last().unwrap().rect).1 <= along(bar, meter).0);
+                        for pair in row.windows(2) {
+                            assert_eq!(
+                                along(bar, pair[1].rect).0 - along(bar, pair[0].rect).1,
+                                scale(i32::from(gap))
+                            );
+                        }
+                    }
+                }
+                let blocked = Target {
+                    screen: &screen,
+                    buttons: &[(1, bar)],
+                    taken: &[],
+                };
+                assert!(blocked.row(items.iter(), 4).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn fragmented_row_does_not_backfill_skipped_slots_when_an_ordered_fit_exists() {
+        let devices = batteryhub::demo();
+        let d = &devices[0];
+        let items = [72, 67, 51].map(|width| {
+            let mut s = batteryhub::monitor::Settings::default();
+            s.edit(&d.key).dock_layout =
+                Some(crate::shell_tray::dock::example_layout(width, 32, "shape"));
+            Item {
+                badge: Badge::new(d, &s),
+                auto: Some((0, 4)),
+                ..example()
+            }
+        });
+        let bar = Bounds {
+            x: -330,
+            y: 0,
+            w: 330,
+            h: 48,
+        };
+        let meter = |x| Bounds { x, w: 16, ..bar };
+        // 80, 150 and 60 px intervals: only the last (narrow) badge fits
+        // the isolated 60px hole. It must remain left of the other two.
+        let mut screen = Screen {
+            id: "test".into(),
+            name: "test".into(),
+            primary: true,
+            dpi: 96,
+            area: Bounds { h: 1080, ..bar },
+            work: Bounds {
+                y: 48,
+                h: 1032,
+                ..bar
+            },
+            host: Some(Host {
+                hwnd: 1,
+                area: bar,
+                widgets: vec![meter(-248), meter(-78)],
+                controls: vec![],
+            }),
+        };
+        for contiguous in [false, true] {
+            if contiguous {
+                screen.host.as_mut().unwrap().widgets.clear();
+            }
+            let row = Target {
+                screen: &screen,
+                buttons: &[],
+                taken: &[],
+            }
+            .row(items.iter(), 4);
+            assert_eq!(row.len(), 3);
+            let rects: Vec<_> = row.iter().map(|p| p.rect).collect();
+            assert_eq!(rects.iter().map(|r| r.w).collect::<Vec<_>>(), [51, 67, 72]);
+            assert_eq!(rects[2].x + rects[2].w, if contiguous { 0 } else { -80 });
+            assert_eq!(rects[1].x + rects[1].w + 4, rects[2].x);
+            assert_eq!(
+                rects[0].x + rects[0].w,
+                if contiguous { rects[1].x - 4 } else { -250 }
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_fallback_ignores_manual_coordinates_until_the_host_recovers() {
+        let area = Bounds {
+            x: -3840,
+            y: -2160,
+            w: 3840,
+            h: 2160,
+        };
+        let mut item = example();
+        item.auto = Some((0, 4));
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let thickness = dpi as i32 / 2;
+            for bar in [
+                Bounds {
+                    h: thickness,
+                    ..area
+                },
+                Bounds {
+                    y: -thickness,
+                    h: thickness,
+                    ..area
+                },
+                Bounds {
+                    w: thickness,
+                    ..area
+                },
+                Bounds {
+                    x: -thickness,
+                    w: thickness,
+                    ..area
+                },
+            ] {
+                let mut screen = Screen {
+                    id: "left".into(),
+                    name: "left".into(),
+                    primary: false,
+                    dpi,
+                    area,
+                    work: area,
+                    host: None,
+                };
+                for state in ["missing", "full", "restored"] {
+                    if state != "missing" {
+                        screen.host = Some(Host {
+                            hwnd: 5,
+                            area: bar,
+                            controls: if state == "full" { vec![bar] } else { vec![] },
+                            widgets: vec![],
+                        });
+                    }
+                    let mut taken = Vec::new();
+                    for x in [100, 6900, 4000] {
+                        let anchor = DockPosition {
+                            monitor: screen.id.clone(),
+                            x,
+                            y: 2900,
+                        };
+                        let placed = Target {
+                            screen: &screen,
+                            buttons: &[],
+                            taken: &taken,
+                        }
+                        .place(&item, Some(&anchor), None, false);
+                        assert_eq!(placed.parent == 0, state != "restored");
+                        let r = placed.rect;
+                        if placed.parent == 0 {
+                            if state == "full" {
+                                assert!(!r.overlaps(bar));
+                            }
+                            assert!(
+                                r.x >= area.x && r.y >= area.y && r.x + r.w <= 0 && r.y + r.h <= 0
+                            );
+                            if let Some(prev) = taken.last() {
+                                assert_eq!(prev.x - r.x - r.w, (4 * dpi as i32 + 48) / 96);
+                                assert_eq!(prev.y, r.y);
+                            }
+                        }
+                        taken.push(r);
+                    }
+                }
+            }
         }
     }
 
