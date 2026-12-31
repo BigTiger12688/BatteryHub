@@ -53,22 +53,28 @@ pub(in crate::desktop::desk_bar) fn viewport(app: &AppHandle) -> Option<serde_js
     )
 }
 
-// Move before sizing: WM_DPICHANGED can replace the first suggested rectangle.
-fn place(hwnd: HWND, rect: Bounds, valid: impl Fn() -> bool) {
+// A wide panel moving to a six-pixel tab at a monitor seam would still
+// belong to the old screen if the first move kept its old size. Apply the
+// full destination twice, since WM_DPICHANGED may adjust the first rectangle.
+pub(super) fn place(hwnd: HWND, rect: Bounds, valid: impl Fn() -> bool) -> bool {
     // SAFETY: the caller borrows the host on its owner thread. Neither move
     // activates the window. A late response cannot show a released hold.
     unsafe {
-        SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            rect.x,
-            rect.y,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE,
-        );
-        if valid() {
-            SetWindowPos(
+        if !valid()
+            || SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ) == 0
+        {
+            return false;
+        }
+        valid()
+            && SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
                 rect.x,
@@ -76,8 +82,7 @@ fn place(hwnd: HWND, rect: Bounds, valid: impl Fn() -> bool) {
                 rect.w,
                 rect.h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
+            ) != 0
     }
 }
 

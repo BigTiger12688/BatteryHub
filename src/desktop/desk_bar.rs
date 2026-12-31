@@ -48,6 +48,7 @@ pub(super) struct Bar {
     quick: Mutex<Option<island::quick::Request>>,
     shortcuts: Mutex<BTreeMap<&'static str, &'static str>>,
     island_links: Mutex<IslandReports>,
+    island_web: island::web::Bridge,
     island_notices: Mutex<Vec<(Instant, u8, super::battery_alerts::Notice)>>,
     thread: AtomicU32,
     buttons: Mutex<ButtonScan>,
@@ -245,6 +246,31 @@ pub(super) fn quick_ready(window: tauri::WebviewWindow, ticket: u32, width: u32,
 }
 
 #[tauri::command]
+pub(super) fn island_input(
+    window: tauri::WebviewWindow,
+    action: String,
+    ticket: u32,
+    key: Option<String>,
+) {
+    if window.label() == "island" {
+        island::web::input(&window, action, ticket, key);
+    }
+}
+
+#[tauri::command]
+pub(super) fn island_model(
+    state: tauri::State<'_, Runtime>,
+    stage: String,
+) -> Option<serde_json::Value> {
+    let view = {
+        let m = state.guard();
+        crate::shell_tray::island::Content::capture(&m, &super::language(&m.settings))
+    };
+    let g = island::preview_geometry(&view, 96)?;
+    Some(view.web_frame(&g, &stage, 0, None, true))
+}
+
+#[tauri::command]
 pub(super) async fn preview_island(
     state: tauri::State<'_, Runtime>,
     dpi: u32,
@@ -326,6 +352,7 @@ const RETRY_SHORTCUTS: u32 = WM_APP + 83;
 const METRICS_CHANGED: u32 = WM_APP + 84;
 const FOREGROUND_CHANGED: u32 = WM_APP + 85;
 const GAME_CHORD: u32 = WM_APP + 86;
+const ISLAND_INPUT: u32 = WM_APP + 87;
 
 // A per-window DPI change is sent directly to the window procedure. It may
 // never appear in PeekMessage, and the hidden controller may be on another
@@ -1126,6 +1153,7 @@ fn run(app: AppHandle) {
                 METRICS_CHANGED | WM_DPICHANGED | WM_DPICHANGED_AFTERPARENT => metrics = true,
                 WM_SETTINGCHANGE if msg.wParam == SPI_SETWORKAREA as usize => metrics = true,
                 WAKE => notified = true,
+                ISLAND_INPUT => {}
                 WM_QUIT => return,
                 WM_LBUTTONDOWN if desktop.drag.is_none() => {
                     desktop.press(&app, msg.hwnd, Some(msg.pt))
@@ -1199,6 +1227,7 @@ fn run(app: AppHandle) {
         }
         if switched || topology || metrics {
             desktop.context_press = None;
+            bar.island_web.invalidate();
             quick.display_changed();
         }
         // A deferred refresh stays dirty while dragging. Check settings only

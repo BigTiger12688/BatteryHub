@@ -196,6 +196,7 @@ fn exercise() {
                 c.edge = edge.into();
                 c.visibility = visibility.into();
                 c.offset = [50, 0, 36, 100][i];
+                c.edge_inset = 48;
                 let through = visibility == "events";
                 c.interaction = if through { "through" } else { "hover" }.into();
                 c.shape = if i % 2 == 0 { "pill" } else { "notch" }.into();

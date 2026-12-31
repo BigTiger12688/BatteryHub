@@ -20,7 +20,7 @@
         },
         {
           "identifier": "battery-alert",
-          "windows": ["battery-alert", "quick"],
+          "windows": ["battery-alert", "quick", "island"],
           "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
         },
         {

@@ -42,6 +42,11 @@ fn welcome_fits_all_languages() {
 
 type Rgb = [u8; 3];
 
+/// The resting tab is an affordance, never a battery indicator.
+pub(super) fn tab_color(light: bool) -> Rgb {
+    if light { [255; 3] } else { [0; 3] }
+}
+
 fn ink([r, g, b]: Rgb, alpha: u8) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color_rgba8(r, g, b, alpha);
@@ -69,30 +74,47 @@ fn silhouette(pix: &mut Pixmap, g: &Geometry, phase: f32, paper: Rgb) {
     let (width, height) = (pix.width() as f32, pix.height() as f32);
     let depth = if g.vertical { width } else { height };
     let length = if g.vertical { height } else { width };
-    let flat = if g.notch {
-        1.
-    } else if g.edge_tab {
-        (1. - 2. * phase).max(0.)
-    } else {
-        0.
-    };
-    let shoulder = (g.px(10) as f32).min(depth * 0.28) * flat;
-    let tip = (depth / 2.).min(length / 2.).min(g.px(32) as f32);
-    let radius = tip.min(length * 0.5 - shoulder);
-    let r = radius * (1. - flat);
     let mut path = PathBuilder::new();
-    let l = shoulder;
-    let z = length - shoulder;
-    path.move_to(0. + r, 0.);
-    path.line_to(length - r, 0.);
-    path.cubic_to(length - r * 0.45, 0., z, 0.45 * r, z, r + shoulder);
-    path.line_to(z, depth - radius);
-    let v = radius * 0.44771525;
-    path.cubic_to(z, depth - v, z - v, depth, z - radius, depth);
-    path.line_to(l + radius, depth);
-    path.cubic_to(l + v, depth, l, depth - v, l, depth - radius);
-    path.line_to(l, r + shoulder);
-    path.cubic_to(l, 0.45 * r, r * 0.45, 0., r, 0.);
+    if g.edge_tab && phase == 0. {
+        // Match EdgeNotch in IslandVisual.tsx. Tangents are horizontal at
+        // the screen edge and at both ends of the narrower inside edge.
+        path.move_to(0., 0.);
+        path.line_to(length, 0.);
+        path.cubic_to(
+            length * 0.91,
+            0.,
+            length * 0.92,
+            depth,
+            length * 0.80,
+            depth,
+        );
+        path.line_to(length * 0.20, depth);
+        path.cubic_to(length * 0.08, depth, length * 0.09, 0., 0., 0.);
+    } else {
+        let flat = if g.notch {
+            1.
+        } else if g.edge_tab {
+            (1. - 2. * phase).max(0.)
+        } else {
+            0.
+        };
+        let shoulder = (g.px(10) as f32).min(depth * 0.28) * flat;
+        let tip = (depth / 2.).min(g.px(32) as f32);
+        let radius = tip.min(length * 0.5 - shoulder);
+        let r = radius * (1. - flat);
+        let l = shoulder;
+        let z = length - shoulder;
+        path.move_to(0. + r, 0.);
+        path.line_to(length - r, 0.);
+        path.cubic_to(length - r * 0.45, 0., z, 0.45 * r, z, r + shoulder);
+        path.line_to(z, depth - radius);
+        let v = radius * 0.44771525;
+        path.cubic_to(z, depth - v, z - v, depth, z - radius, depth);
+        path.line_to(l + radius, depth);
+        path.cubic_to(l + v, depth, l, depth - v, l, depth - radius);
+        path.line_to(l, r + shoulder);
+        path.cubic_to(l, 0.45 * r, r * 0.45, 0., r, 0.);
+    }
     path.close();
     let flipped = if g.reverse { -1. } else { 1. };
     let offset = if g.reverse { depth } else { 0. };
@@ -697,7 +719,12 @@ impl Artwork {
     pub fn pixels(&self, g: &Geometry, progress: f32) -> Option<Vec<u8>> {
         let frame = self.placement(g, progress);
         let mut image = Pixmap::new(frame.w as u32, frame.h as u32)?;
-        silhouette(&mut image, g, progress, self.palette.paper);
+        let paper = if g.edge_tab && progress == 0. {
+            tab_color(self.palette.light)
+        } else {
+            self.palette.paper
+        };
+        silhouette(&mut image, g, progress, paper);
         let wide = (2. * progress).clamp(0., 1.);
         let open = (2. * progress - 1.).clamp(0., 1.);
         let mut layer = |art: &Pixmap, x: i32, y: i32, opacity: f32| {

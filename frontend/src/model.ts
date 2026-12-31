@@ -58,6 +58,7 @@ export type BatteryIsland = {
   edge: "top" | "bottom" | "left" | "right"
   offset: number
   inset: number
+  edge_inset: number
   shape: "pill" | "notch"
   visibility: "always" | "edge" | "events" | "low" | "charging"
   scale: number

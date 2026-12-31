@@ -12,6 +12,9 @@ pub struct BatteryIsland {
     /// Percentage along the selected edge, relative to available space.
     pub offset: u8,
     pub inset: u8,
+    /// Distance from the edge for the open pill and alerts in edge mode.
+    /// The resting tab and all notch layouts stay flush.
+    pub edge_inset: u8,
     pub shape: String,
     pub visibility: String,
     pub scale: u16,
@@ -40,6 +43,7 @@ impl Default for BatteryIsland {
             edge: "top".into(),
             offset: 50,
             inset: 8,
+            edge_inset: 0,
             shape: "pill".into(),
             visibility: "always".into(),
             scale: 100,
@@ -82,6 +86,7 @@ impl BatteryIsland {
             && matches!(self.edge.as_str(), "top" | "bottom" | "left" | "right")
             && self.offset <= 100
             && self.inset <= 64
+            && self.edge_inset <= 64
             && matches!(self.shape.as_str(), "pill" | "notch")
             && matches!(
                 self.visibility.as_str(),
@@ -178,11 +183,31 @@ mod tests {
     }
 
     #[test]
+    fn old_edge_settings_keep_the_tab_flush_and_preserve_the_normal_inset() {
+        let old: super::super::Settings = serde_json::from_value(json!({
+            "island":{"enabled":true,"visibility":"edge","inset":37}
+        }))
+        .unwrap();
+        let mut island = old.island;
+        assert!(island.enabled);
+        assert_eq!((island.inset, island.edge_inset), (37, 0));
+        island.edge_inset = 64;
+        assert!(island.valid());
+        let saved = serde_json::to_value(&island).unwrap();
+        assert_eq!(saved["edge_inset"], 64);
+        assert_eq!(
+            serde_json::from_value::<BatteryIsland>(saved).unwrap(),
+            island
+        );
+    }
+
+    #[test]
     fn malformed_geometry_and_ambiguous_selections_are_not_applied() {
         for v in [
             json!({"edge":"corner"}),
             json!({"offset":101}),
             json!({"inset":65}),
+            json!({"edge_inset":65}),
             json!({"shape":"none"}),
             json!({"visibility":"edge","interaction":"through"}),
             json!({"visibility":"events","on_connect":false,"on_sleep":false,"on_charge":false,"on_low":false}),

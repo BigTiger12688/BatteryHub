@@ -2,6 +2,7 @@ use crate::shell_tray::island::Hit;
 use std::time::{Duration, Instant};
 
 const GRACE: Duration = Duration::from_millis(280);
+const CROSSING_CHECK: Duration = Duration::from_millis(500);
 const DURATION: Duration = Duration::from_millis(296);
 
 #[derive(Default)]
@@ -12,6 +13,8 @@ pub(super) struct Interaction {
     pressed: Option<Hit>,
     /// A deliberate close must not immediately reopen under a stationary mouse.
     suppressed: bool,
+    /// The open panel moved away from its tab, leaving no HWND in between.
+    pub(super) crossing: bool,
     due: Option<Instant>,
     transition: Option<(Instant, f32)>,
     pulse: Option<Instant>,
@@ -24,6 +27,7 @@ impl Interaction {
     pub fn enter(&mut self, now: Instant, hover_ms: Option<u16>) {
         if !self.inside {
             self.inside = true;
+            self.crossing = false;
             self.keyboard = None;
             self.due = hover_ms
                 .filter(|_| !self.open && !self.suppressed)
@@ -33,11 +37,43 @@ impl Interaction {
 
     pub fn leave(&mut self, now: Instant) {
         self.inside = false;
+        self.crossing = false;
         self.wheel_remainder = 0;
         self.suppressed = false;
         self.pressed = None;
         self.hover = None;
         self.due = self.open.then_some(now + GRACE);
+    }
+
+    pub(super) fn leave_edge(&mut self, now: Instant) -> u32 {
+        // A size change may also deliver a delayed leave for the old window.
+        // Never restart the grace period or adopt a keyboard-only opening.
+        if self.inside {
+            self.leave(now);
+            self.crossing = self.open;
+        }
+        GRACE.as_millis() as u32
+    }
+
+    pub(super) fn check_crossing(&mut self, now: Instant, in_gap: impl FnOnce() -> bool) {
+        if self.crossing && self.due.is_some_and(|t| now >= t) {
+            self.crossing = in_gap();
+            if self.crossing {
+                self.due = Some(now + CROSSING_CHECK);
+            }
+        }
+    }
+
+    pub(super) fn settle_close(&mut self, now: Instant, on_tab: impl FnOnce() -> bool) {
+        // There is no window in the gap to send a final leave. Suppress a
+        // stationary mouse over the tab, but never its next genuine entry.
+        if !self.open && self.suppressed {
+            if on_tab() {
+                self.inside = true;
+            } else {
+                self.leave(now);
+            }
+        }
     }
 
     /// Windows can deliver a single notch as several fractional deltas
@@ -101,7 +137,8 @@ impl Interaction {
             self.reset_scroll();
             self.pulse = None;
             self.keyboard = None;
-            self.suppressed = self.inside && !open;
+            self.suppressed = (self.inside || self.crossing) && !open;
+            self.crossing = false;
             self.cancel_press();
         }
     }
@@ -260,6 +297,73 @@ mod tests {
         assert_eq!(ui.update(at(980), true), (1., u32::MAX));
         ui.leave(at(995));
         assert_eq!(ui.update(at(1275), false), (0., u32::MAX));
+    }
+
+    #[test]
+    fn a_stationary_pointer_on_the_old_tab_only_checks_at_close_deadlines() {
+        let mut ui = Interaction::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        ui.enter(t, Some(140));
+        assert_eq!(ui.update(at(140), false).0, 1.);
+        ui.leave_edge(at(140));
+        let mut checks = 0;
+        for ms in 141..=2000 {
+            let now = at(ms);
+            ui.leave_edge(now);
+            ui.check_crossing(now, || {
+                checks += 1;
+                true
+            });
+            assert_eq!(ui.update(now, false).0, 1.);
+        }
+        assert_eq!(checks, 4);
+        ui.enter(at(2001), Some(140));
+        ui.check_crossing(at(3000), || panic!("panel owns the pointer"));
+        assert_eq!(ui.update(at(3000), false), (1., u32::MAX));
+        ui.leave_edge(at(3100));
+        ui.check_crossing(at(3380), || false);
+        assert_eq!(ui.update(at(3380), false), (0., u32::MAX));
+        ui.check_crossing(at(4000), || panic!("collapsed tab has no cursor timer"));
+    }
+
+    #[test]
+    fn an_explicit_close_over_the_tab_waits_for_a_real_reentry() {
+        let mut ui = Interaction::default();
+        let t = Instant::now();
+        ui.enter(t, Some(0));
+        ui.update(t, false);
+        ui.leave_edge(t);
+        ui.toggle_keyboard(t, 4, false);
+        ui.settle_close(t, || true);
+        ui.enter(t, Some(0));
+        assert_eq!(ui.update(t, false), (0., u32::MAX));
+        ui.leave(t);
+        ui.enter(t, Some(0));
+        assert_eq!(ui.update(t, false), (1., u32::MAX));
+        ui.detach();
+        ui.toggle_keyboard(t, 4, false);
+        ui.leave_edge(t);
+        assert_eq!(ui.update(t, false), (1., 4000));
+    }
+
+    #[test]
+    fn closing_in_the_gap_does_not_consume_the_next_hover() {
+        let mut ui = Interaction::default();
+        let t = Instant::now();
+        ui.enter(t, Some(0));
+        ui.update(t, false);
+        ui.leave_edge(t);
+        ui.toggle_keyboard(t, 4, false);
+        ui.settle_close(t, || false);
+        assert_eq!(ui.update(t, false), (0., u32::MAX));
+        ui.settle_close(t, || panic!("no more cursor checks"));
+        ui.enter(t, Some(100));
+        assert_eq!(ui.update(t, false), (0., 100));
+        assert_eq!(
+            ui.update(t + Duration::from_millis(100), false),
+            (1., u32::MAX)
+        );
     }
 
     #[test]

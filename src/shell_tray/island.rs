@@ -5,6 +5,7 @@ use events::Observations;
 pub(crate) use events::{LinkHistory, Pulse};
 mod layout;
 mod paint;
+mod presentation;
 
 use super::{composition::single_line, dock::GamePalette, icons};
 use batteryhub::{

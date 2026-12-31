@@ -34,19 +34,24 @@ const severities = ["low", "critical", "emergency"] as const
 type Severity = typeof severities[number]
 type Action = "preview" | "place" | "cancel" | "retry" | `signal-${Severity}`
 
-export function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit }: {
+export function SliderControl({ label, min, max, value, step = 1, unit = "%", onCommit, onPreview, thumb }: {
   label: string; min: number; max: number; value: number; step?: number; unit?: string
   onCommit: (value: number) => void
+  onPreview?: (value: number | undefined) => void
+  thumb?: React.ReactNode
 }) {
   const [drag, setDrag] = useState<number>()
   return <Slider className="game-slider" value={drag ?? value} minValue={min} maxValue={max}
-    step={step} aria-label={label} onChange={n => { if (typeof n === "number") setDrag(n) }}
+    step={step} aria-label={label} onChange={n => {
+      if (typeof n === "number") { setDrag(n); onPreview?.(n) }
+    }}
     onChangeEnd={n => {
       setDrag(undefined)
+      onPreview?.(undefined)
       if (typeof n === "number" && value !== n) onCommit(n)
     }}>
     <Label>{label}</Label><Slider.Output>{({ state }) => state.values[0] + unit}</Slider.Output>
-    <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+    <Slider.Track><Slider.Fill />{thumb ?? <Slider.Thumb />}</Slider.Track>
   </Slider>
 }
 

@@ -50,6 +50,7 @@ function installMock() {
       }
       if (cmd==="window_release") window.releases.push(args)
       if (cmd==="window_ready") window.ready=true
+      if (cmd==="island_input") return (window.islandInputs ??= []).push(args)
 
       if (cmd==="window_in_foreground") {
         window.foregroundChecks = (window.foregroundChecks || 0) + 1
@@ -198,16 +199,14 @@ function installMock() {
         window.readyQuick=args
         return
       }
-      if (cmd==="preview_island") {
+      if (cmd==="island_model") {
         window.islandStages ??= []
         window.islandStages.push(args.stage)
         const [w,h]=args.stage==="expanded"?[356,150]:args.stage==="event"?[286,66]:[122,36]
-        const width=Math.round(w*args.dpi/96),height=Math.round(h*args.dpi/96)
-        const data=new Uint8Array(4+width*height*4)
-        const header=new DataView(data.buffer)
-        header.setUint16(0,width,true);header.setUint16(2,height,true)
-        data.fill(255,4)
-        return data.buffer
+        const row={key:"k1",name:"Keyboard",icon:"keyboard",live:true,charging:false,value:"42%",gauge:42,subtitle:"Connected",severity:"Normal"}
+        return {ticket:1,stage:args.stage,width:w,height:h,edge:"top",motion:"full",opacity:100,light:false,
+          paper:[0,0,0],ink:[250,250,252],accent:[74,231,133],rows:[row],hero:row,total:1,page:0,pages:1,
+          labels:{expand:"Expand",settings:"Settings",collapse:"Collapse",overview:"Overview"}}
       }
       if (cmd==="preview_game_overlay") {
         const width=Math.round(178*args.dpi/96), height=Math.round(42*args.dpi/96)
@@ -2309,14 +2308,45 @@ async function checkIslandSettings(page) {
   }
   await option("展开方式","鼠标穿透").click()
   await checkAlertRows()
+  const distance = name => page.locator(".island-config").getByRole("slider",{name,exact:true})
+  const inset = () => page.locator(".island-stage").evaluate(el => parseFloat(getComputedStyle(el).paddingTop))
+  const fromTop = distance("距顶部")
+  assert.equal(await fromTop.inputValue(),"8")
+  await fromTop.press("End")
+  await page.waitForFunction(()=>window.preferences.island?.inset===64)
+  assert.equal(await inset(),64)
+  await option("浮窗外观","刘海").click()
+  assert.equal(await fromTop.count(),0)
+  assert.equal(await inset(),0)
+  await option("屏幕边缘","左侧").click()
+  assert.equal(await fromTop.count(),0)
+  assert.equal(await distance("纵向位置").inputValue(),"50")
+  await option("屏幕边缘","顶部").click()
+  await option("浮窗外观","胶囊").click()
+  assert.equal(await fromTop.inputValue(),"64")
   await option("显示时机","贴边收起").click()
   await page.waitForFunction(()=>window.preferences.island?.interaction==="hover")
   assert.equal(await option("展开方式","鼠标穿透").count(),0)
+  assert.equal(await fromTop.inputValue(),"0")
+  await fromTop.press("ArrowRight")
+  await page.waitForFunction(()=>window.preferences.island?.edge_inset===1)
+  assert.equal(await inset(),1)
+  await option("预览","收起").click()
+  assert.equal(await inset(),0)
+  await option("预览","动态提醒").click()
+  assert.equal(await inset(),1)
+  await option("浮窗外观","刘海").click()
+  assert.equal(await fromTop.count(),0)
+  assert.equal(await inset(),0)
+  await option("浮窗外观","胶囊").click()
+  assert.equal(await inset(),1)
   for(const [name,mode] of [["低电时常驻","low"],["充电时常驻","charging"],["仅提醒时显示","events"]]){
     await option("显示时机",name).click()
     await page.waitForFunction(v=>window.preferences.island?.visibility===v,mode)
+    assert.equal(await fromTop.inputValue(),"64")
   }
   await option("屏幕边缘","右侧").click()
+  assert.equal(await distance("距右侧").inputValue(),"64")
   await page.waitForFunction(()=>document.querySelector(".island-stage")?.dataset.edge==="right")
   await page.waitForFunction(()=>window.islandStages?.includes("event"))
   await nav("设置").click()
@@ -3957,6 +3987,136 @@ async function rendererPage(folder, options) {
   return {page, errors, loaded}
 }
 
+async function checkIslandHost(){
+  const {page,errors}=await rendererPage(outDir,{viewport:{width:330,height:94}})
+  await page.goto("http://127.0.0.1/index.html#island")
+  await page.waitForFunction(()=>window.islandInputs?.some(i=>i.action==="ready"))
+  const frame=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("island_model",{stage:"expanded"}))
+  async function send(ticket,frame){
+    await page.evaluate(p=>window.fire("island-frame",p),{ticket,frame,exit:true})
+    if(frame) await page.waitForFunction(t=>window.islandInputs.some(i=>i.ticket===t && i.action==="painted"),ticket)
+  }
+  await send(1,frame)
+  await page.locator(".island-slot.button").click()
+  assert.ok(await page.evaluate(()=>window.islandInputs.some(i=>i.action==="device"&&i.key==="k1")))
+  const icons=["mouse","keyboard","headset","gamepad","microphone","phone","speaker","tablet","battery","laptop"]
+  let geometryTicket=100
+  async function checkCenters(count){
+    const centers=await page.locator(".orb .island-glyph").evaluateAll(glyphs=>glyphs.map(g=>{
+      const b=g.getBBox(), ring=g.closest(".orb").querySelector(".orbit").getBoundingClientRect()
+      const p=new DOMPoint(b.x+b.width/2,b.y+b.height/2).matrixTransform(g.getScreenCTM())
+      return Math.hypot(p.x-ring.left-ring.width/2,p.y-ring.top-ring.height/2)
+    }))
+    assert.equal(centers.length,count)
+    assert.ok(centers.every(delta=>delta<.08),"Glyph bounds must stay centred in each ring: "+centers.join(","))
+  }
+  for(const scale of [1,1.25,1.5,1.75,2]){
+    await page.setViewportSize({width:356*scale,height:Math.round(150*scale)})
+    for(const offset of [0,5]){
+      const rows=icons.slice(offset,offset+5).map(icon=>({...frame.hero,key:icon,icon,name:icon}))
+      await send(++geometryTicket,{...frame,stage:"expanded",motion:"off",total:10,pages:2,page:offset/5,rows})
+      await checkCenters(5)
+    }
+    for(const [stage,edge,w,h] of [["event","top",286,66],["compact","bottom",122,36],["compact","right",54,84]]){
+      await page.setViewportSize({width:Math.round(w*scale),height:Math.round(h*scale)})
+      await send(++geometryTicket,{...frame,stage,edge,motion:"off",tab:false,hero:{...frame.hero,icon:"laptop",charging:true}})
+      await checkCenters(1)
+    }
+  }
+  await page.setViewportSize({width:122,height:36})
+  await send(2,null)
+  await send(3,{...frame,motion:"off",stage:"compact",tab:true})
+  await page.locator(".island-face").click()
+  assert.equal(await page.locator("canvas[data-particles]").count(),0)
+  await page.setViewportSize({width:286,height:66})
+  await send(4,{...frame,stage:"event",motion:"reduced",hero:{...frame.hero,gauge:null,value:"",live:false,subtitle:"休眠"}})
+  await page.getByText("休眠").waitFor()
+  assert.equal(await page.locator(".orbit,.island-value,canvas[data-particles]").count(),0)
+  await send(5,null)
+  await page.waitForFunction(()=>window.islandInputs.some(i=>i.ticket===5&&i.action==="hidden"))
+  // Match the HWND protocol: commit the larger frame while the viewport
+  // is still just a handle, and only resize after the acknowledgement.
+  const handle={...frame,stage:"compact",edge:"top",tab:true,notch:false,width:78,height:6,motion:"full"}
+  const panel={...frame,tab:true,notch:false,motion:"full"}
+  const particles=page.locator("canvas[data-particles=island]")
+  await page.setViewportSize({width:78,height:6})
+  await send(6,handle)
+  await particles.waitFor({state:"attached"})
+  await particles.waitFor({state:"detached"})
+  assert.equal(await page.locator(".island-face").getAttribute("aria-label"),"Expand")
+  const face=page.locator(".island-face")
+  async function checkHandle(color){
+    assert.equal(await face.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)")
+    const outline=await face.locator(".island-notch path").evaluate(path=>[
+      getComputedStyle(path).fill,...[[10,5],[10,95],[50,95],[90,95],[90,5]].map(([x,y])=>path.isPointInFill(new DOMPoint(x,y)))
+    ])
+    assert.deepEqual(outline,[color,true,false,true,false,true])
+  }
+  await checkHandle("rgb(0, 0, 0)")
+  await send(7,{...handle,notch:true,light:true,hero:{...frame.hero,severity:"Emergency"}})
+  await checkHandle("rgb(255, 255, 255)")
+  await face.click()
+  assert.ok(await page.evaluate(()=>window.islandInputs.some(i=>i.ticket===7&&i.action==="toggle")))
+  await send(8,panel)
+  await page.setViewportSize({width:frame.width,height:frame.height})
+  await particles.waitFor({state:"attached"})
+  assert.ok(await particles.evaluate((c,w)=>c.width>=w,frame.width))
+  await particles.waitFor({state:"detached"})
+  assert.equal(await page.locator(".island-glass").getAttribute("data-notch"),"false")
+  assert.equal(await page.locator(".island-notch").count(),0)
+  await page.evaluate(frame=>window.fire("island-frame",{ticket:9,frame}),handle)
+  await particles.waitFor({state:"attached"})
+  assert.equal(await page.locator(".island-glass").getAttribute("data-stage"),"expanded")
+  await send(10,panel)
+  await particles.waitFor({state:"detached"})
+  assert.equal(await page.locator(".island-glass").getAttribute("data-stage"),"expanded")
+  assert.equal(await page.evaluate(()=>window.islandInputs.some(i=>i.ticket===9&&i.action==="painted")),false)
+  await send(11,handle)
+  await page.setViewportSize({width:78,height:6})
+  await particles.waitFor({state:"detached"})
+  assert.equal(await page.locator(".island-glass").getAttribute("data-tab"),"true")
+  await page.emulateMedia({reducedMotion:"reduce"})
+  await send(12,{...panel,motion:"auto"})
+  assert.equal(await particles.count(),0)
+  await page.emulateMedia({reducedMotion:"no-preference"})
+  await page.setViewportSize({width:356,height:150})
+  const devices=icons.slice(0,5).map(icon=>({...frame.hero,key:icon,icon,name:icon}))
+  const paged={...panel,total:10,pages:2,page:0,rows:devices,motion:"off",
+    labels:{...panel.labels,next:"Next",previous:"Previous"}}
+  await send(13,paged)
+  const header=page.locator(".island-toolbar strong")
+  await page.locator(".island-slot").nth(1).hover()
+  assert.equal(await header.innerText(),"keyboard")
+  // Swapping out a hovered row can remove it without a pointerleave.
+  await send(14,{...paged,stage:"event",rows:[],width:286,height:66})
+  await page.mouse.move(5,5)
+  await send(15,paged)
+  assert.equal(await header.innerText(),"BatteryHub")
+  await page.getByRole("button",{name:"Next",exact:true}).click()
+  await send(16,{...paged,page:1})
+  assert.ok(await page.getByRole("button",{name:"Next",exact:true}).isDisabled())
+  for(const name of ["Previous","Overview","Settings","Collapse"]){
+    await page.getByRole("button",{name,exact:true}).click()
+  }
+  const actions=await page.evaluate(()=>window.islandInputs.filter(i=>i.ticket===15||i.ticket===16).map(i=>i.action))
+  for(const action of ["next","previous","overview","settings","toggle"]) assert.ok(actions.includes(action),action)
+  // A monitor change must supersede an exit in progress. A late completion
+  // must not restore the previous monitor's horizontal tab.
+  await page.evaluate(h=>{
+    window.fire("island-frame",{ticket:17,frame:h})
+    window.fire("island-frame",{ticket:18,frame:{...h,edge:"right",width:6,height:64},reposition:true})
+  },handle)
+  await page.waitForFunction(()=>window.islandInputs.some(i=>i.ticket===18&&i.action==="painted"))
+  await page.setViewportSize({width:6,height:64})
+  await page.waitForTimeout(850)
+  assert.equal(await page.locator(".island-glass").getAttribute("data-edge"),"right")
+  assert.equal(await page.evaluate(()=>window.islandInputs.some(i=>i.ticket===17&&i.action==="painted")),false)
+  assert.equal(await particles.count(),0)
+  assert.equal(await page.evaluate(()=>window.snapshots.length),0)
+  assert.deepEqual(errors,[])
+  await page.close()
+}
+
 async function checkAlertMotion() {
   for (const [preference, action, signal] of [["full",".ba-body","open"],["full",".ba-x","close"],["off",".ba-body","open"]]) {
     const {page, errors} = await rendererPage(outDir, {viewport:{width:376,height:180}})
@@ -4814,6 +4974,7 @@ async function measure(folder, alert, check, previewScale=0) {
   return result
 }
 try {
+  await checkIslandHost()
   await checkAlertMotion()
   await checkControlMotion()
   for(const scale of [1,1.25,1.5,1.75,2]) await measure(outDir,false,true,scale)

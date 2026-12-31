@@ -1,0 +1,135 @@
+/* The same logical grid is used by the preview and the physical HWND. Its
+   unit is derived from the local viewport, not the primary monitor DPI. */
+.island-host { background: transparent !important; user-select: none }
+.island-viewport {
+  container-type:inline-size;
+  position:relative;
+  width:100%; height:100%; max-width:100%;
+  font-family:var(--font-sans); font-variant-numeric:tabular-nums;
+  line-height:1.2; isolation:isolate;
+}
+.island-sample .island-viewport { height:auto }
+.island-host .island-viewport[data-fitting] { opacity:0 !important }
+.island-viewport .island-glass {
+  --u:var(--unit);
+  --color:color-mix(in srgb,var(--signal),var(--ink) 9%);
+  --hint:color-mix(in srgb,var(--ink) 73%,var(--paper));
+  --edge:color-mix(in srgb,var(--ink) 14%,transparent);
+  --arc:calc(24 * var(--u));
+  display:flex; flex-direction:column; position:relative; width:100%; height:100%;
+  border:none; color:var(--ink); border-radius:var(--arc);
+  background:radial-gradient(ellipse 65% 120% at 0 20%,color-mix(in srgb,var(--signal) 10%,transparent),transparent),
+    linear-gradient(155deg,color-mix(in srgb,var(--ink) 6%,var(--paper)),var(--paper) 70%) var(--paper);
+  padding:0; gap:0; overflow:hidden;
+  box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 #ffffff0c;
+}
+.island-glass[data-light=true] { --color:color-mix(in srgb,var(--signal),var(--ink) 26%) }
+.island-glass[data-stage=compact] { --arc:calc(22 * var(--u)) }
+.island-glass[data-edge=top] { transform-origin:50% 0 }
+.island-glass[data-edge=bottom] { transform-origin:50% 100% }
+.island-glass[data-edge=left] { transform-origin:0 50% }
+.island-glass[data-edge=right] { transform-origin:100% 50% }
+.island-viewport .island-glass[data-notch=true][data-edge=top] { border-radius:0 0 var(--arc) var(--arc) }
+.island-viewport .island-glass[data-notch=true][data-edge=bottom] { border-radius:var(--arc) var(--arc) 0 0 }
+.island-viewport .island-glass[data-notch=true][data-edge=left] { border-radius:0 var(--arc) var(--arc) 0 }
+.island-viewport .island-glass[data-notch=true][data-edge=right] { border-radius:var(--arc) 0 0 var(--arc) }
+.island-glass .island-flare {
+  position:absolute; left:0; top:0; height:100%; width:50%; pointer-events:none; z-index:3;
+  background:linear-gradient(112deg,transparent 12%,color-mix(in srgb,var(--signal) 12%,transparent) 48%,#ffffff1f 51%,transparent 76%);
+}
+.island-glass .button {
+  color:inherit; box-shadow:none; display:flex; align-items:center; justify-content:center; gap:0;
+  height:100%; width:auto; min-width:0; max-width:100%; padding:0;
+  flex:none; border:0; background:transparent; font-size:calc(14 * var(--u));
+  line-height:1.2; border-radius:inherit; font-weight:500; letter-spacing:normal;
+}
+.island-glass .button:is(:hover,[data-hovered]) { background:color-mix(in srgb,var(--ink) 7%,transparent) }
+.island-glass .button:focus-visible { outline:2px solid var(--color); outline-offset:-2px }
+/* A button's optical icon margins also affect absolutely positioned SVGs.
+   The gauge and the glyph must share a centre at every monitor scale. */
+.island-glass .button svg { margin:0; padding:0; }
+.island-glass [data-live=false] { --color:var(--hint) }
+.island-glass [data-live=true][data-severity=Low] { --color:#ffc43c }
+.island-glass [data-live=true][data-severity=Critical] { --color:#ff8b4b }
+.island-glass [data-live=true][data-severity=Emergency] { --color:#ff6572 }
+.island-glass[data-light=true] [data-live=true][data-severity=Low] { --color:#946300 }
+.island-glass[data-light=true] [data-live=true][data-severity=Critical] { --color:#ad4300 }
+.island-glass[data-light=true] [data-live=true][data-severity=Emergency] { --color:#bf1532 }
+.island-glass .island-face {
+  width:100%; gap:calc(11 * var(--u)); padding:0 calc(17 * var(--u));
+}
+.island-glass .orb {
+  width:calc(40 * var(--u)); aspect-ratio:1; display:grid; place-items:center; flex:none;
+  position:relative; color:var(--color); border-radius:50%;
+  background:color-mix(in srgb,currentColor 7%,transparent);
+  box-shadow:0 0 calc(18 * var(--u)) color-mix(in srgb,currentColor 9%,transparent);
+}
+.island-glass .orb .orbit { position:absolute; inset:0; width:100%; height:100%; color:inherit }
+.island-glass .orb .island-glyph { width:53%; height:53%; color:inherit; position:absolute; inset:23.5%; }
+.island-glass .orb i { display:grid; place-items:center; position:absolute; right:-8%; bottom:-1%; width:40%; aspect-ratio:1; background:var(--paper); border-radius:50% }
+.island-glass .orb i svg { width:88%; height:88% }
+.island-glass .island-value { font-size:calc(21 * var(--u)); font-weight:640; letter-spacing:-.035em; flex:none; color:var(--ink); font-family:var(--font-display) }
+.island-glass .island-value small { margin-left:.08em; font-size:.68em; font-weight:540; color:var(--hint) }
+.island-glass [data-live=false] .island-value { color:var(--hint) }
+.island-glass .island-value[data-text=true] { font-size:calc(12 * var(--u)); max-width:36%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.island-glass .island-copy { display:flex; min-width:0; flex:1 1 auto; flex-direction:column; align-items:stretch; gap:calc(4 * var(--u)); text-align:left }
+.island-glass .island-copy strong, .island-glass .island-copy span, .island-toolbar strong, .island-foot {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.25;
+}
+.island-glass .island-copy strong { font-weight:610; font-size:calc(14 * var(--u)) }
+.island-glass .island-copy span { font-size:calc(12 * var(--u)); color:var(--hint); font-weight:450 }
+.island-glass[data-stage=compact] .island-face { gap:calc(9 * var(--u)); padding:0 calc(7 * var(--u)) }
+.island-glass[data-stage=compact] .orb { width:calc(26 * var(--u)) }
+.island-glass[data-stage=compact] .island-value { font-size:calc(16 * var(--u)) }
+.island-glass[data-stage=compact] .island-value[data-text=true] { font-size:calc(11 * var(--u)); max-width:45% }
+.island-glass[data-stage=compact] .island-copy strong { font-size:calc(11 * var(--u)) }
+.island-glass[data-stage=compact][data-vertical=true] .island-face { flex-direction:column; gap:calc(5 * var(--u)); padding:calc(7 * var(--u)) 0 }
+.island-glass[data-stage=compact][data-vertical=true] .island-copy { flex:none; max-width:92% }
+.island-glass[data-stage=compact][data-vertical=true] .island-value[data-text=true] { max-width:94% }
+.island-glass .island-meter { display:flex; gap:calc(2 * var(--u)); align-items:center }
+.island-glass .island-meter i { display:block; width:calc(2.5 * var(--u)); border-radius:999px; background:var(--color) }
+/* The resting edge handle always flares into the screen edge. Only its
+   SVG paints the surface. The full rectangular button remains clickable. */
+.island-viewport .island-glass[data-stage=compact][data-tab=true] {
+  --handle:#000;
+  border-radius:0; background:transparent; box-shadow:none; overflow:visible;
+}
+.island-viewport .island-glass[data-tab=true][data-light=true] { --handle:#fff }
+.island-viewport .island-glass[data-tab=true] .island-face {
+  display:block; min-height:0; min-width:0; width:100%; height:100%; padding:0;
+  border-radius:0; background:transparent; box-shadow:none; color:var(--handle); opacity:1;
+  transition:none;
+}
+.island-glass .island-face svg.island-notch {
+  display:block; position:absolute; inset:0; width:100%; height:100%;
+  pointer-events:none;
+}
+.island-host .island-face svg.island-notch { overflow:visible }
+.island-glass[data-tab=true] .island-face:focus-visible {
+  outline:none;
+}
+.island-glass[data-tab=true] .island-face:focus-visible .island-notch path {
+  stroke:var(--ink); stroke-width:2; vector-effect:non-scaling-stroke;
+}
+.island-glass[data-stage=expanded] { padding:calc(7 * var(--u)) calc(11 * var(--u)) calc(6 * var(--u)) }
+.island-glass .island-toolbar { display:flex; align-items:center; gap:calc(3 * var(--u)); height:calc(28 * var(--u)); flex:none; }
+.island-toolbar strong { font-size:calc(13 * var(--u)); flex:auto; min-width:0; font-weight:610; text-align:left }
+.island-glass .island-control { width:calc(27 * var(--u)); height:calc(27 * var(--u)); border-radius:50%; color:var(--hint) }
+.island-control:first-child { color:var(--color) }
+.island-glass .island-control svg { width:calc(15 * var(--u)); height:calc(15 * var(--u)) }
+.island-glass .island-count { background:var(--edge); color:var(--ink); font-size:calc(10.5 * var(--u)); min-width:calc(18 * var(--u)); height:calc(18 * var(--u)); padding:0 calc(6 * var(--u)); border-radius:999px }
+.island-glass .island-slots { display:flex; flex:auto; align-items:center; justify-content:center; min-height:0; gap:calc(3 * var(--u)) }
+.island-glass .island-slot { flex:1 1 0; flex-direction:column; gap:calc(3 * var(--u)); border-radius:calc(13 * var(--u)); padding:0 calc(3 * var(--u)) }
+.island-slot .orb { width:calc(34 * var(--u)) }
+.island-slot .orb .island-glyph { width:calc(18 * var(--u)); height:calc(18 * var(--u)); inset:calc(8 * var(--u)) }
+.island-slot .orb:not(:has(.orbit)) { box-shadow:inset 0 0 0 calc(1.5 * var(--u)) var(--edge) }
+.island-slot .island-copy { flex:none; width:100%; text-align:center; order:1 }
+.island-slot .island-copy strong { font-size:calc(11 * var(--u)); font-weight:500; color:var(--hint) }
+.island-slot .island-value { font-size:calc(15 * var(--u)) }
+.island-slot .island-value[data-text=true] { max-width:100% }
+.island-slots[data-single=true] .island-slot { flex-direction:row; padding:0 calc(6 * var(--u)); gap:calc(10 * var(--u)) }
+.island-slots[data-single=true] .island-copy { flex:1 1 auto; text-align:left; order:0 }
+.island-slots[data-single=true] .island-copy strong { font-size:calc(13 * var(--u)); font-weight:620; color:var(--ink) }
+.island-glass .island-foot { height:calc(18 * var(--u)); font-size:calc(11 * var(--u)); text-align:center; color:var(--hint) }
+.island-glass .island-handle { display:block; margin:calc(5 * var(--u)) auto; width:calc(30 * var(--u)); height:calc(3 * var(--u)); background:var(--edge); border-radius:999px }
+.island-glass .island-empty { font-size:calc(13 * var(--u)); color:var(--hint) }

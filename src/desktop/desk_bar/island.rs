@@ -10,6 +10,7 @@ use alerts::{Alert, Queued};
 mod native_test;
 pub(super) mod quick;
 mod surface;
+pub(super) mod web;
 use super::{Bounds, Runtime, Screen, game, reveal, screens};
 use crate::shell_tray::island::{Artwork, Content, Geometry, Hit, Placement, Pulse};
 use interaction::Interaction;
@@ -49,6 +50,10 @@ fn motion(choice: &str) -> bool {
 }
 
 pub(super) fn preview(view: &Content, dpi: u32, stage: &str) -> Option<Vec<u8>> {
+    Artwork::preview(view, &preview_geometry(view, dpi)?, stage)
+}
+
+pub(super) fn preview_geometry(view: &Content, dpi: u32) -> Option<Geometry> {
     let dpi = dpi.clamp(96, 768);
     let monitors = screens::list(false);
     let work = target(&monitors, &view.config.monitor);
@@ -58,8 +63,7 @@ pub(super) fn preview(view: &Content, dpi: u32, stage: &str) -> Option<Vec<u8>> 
         let at_dpi = |v: i32| (i64::from(v) * i64::from(dpi) / i64::from(s.dpi.max(1))) as i32;
         (at_dpi(s.work.w), at_dpi(s.work.h))
     });
-    let g = Geometry::fit(&view.config, view.len(), dpi, w, h)?;
-    Artwork::preview(view, &g, stage)
+    Geometry::fit(&view.config, view.len(), dpi, w, h)
 }
 
 fn absolute(work: Bounds, local: Placement) -> Bounds {
@@ -71,13 +75,31 @@ fn absolute(work: Bounds, local: Placement) -> Bounds {
     }
 }
 
+fn cursor() -> Option<POINT> {
+    let mut point = POINT::default();
+    // SAFETY: the desk bar and both renderers use physical screen coordinates.
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some(point)
+}
+
+// Keep a short-lived notice or an open panel on the same HWND until it
+// finishes. The bridge can finish booting in parallel without replacing it.
+fn use_native(available: Option<bool>, showing_native: bool, active: bool) -> bool {
+    match available {
+        Some(false) => true,
+        Some(true) => showing_native && active,
+        None => active,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Island {
     view: Option<Content>,
+    session: Option<u64>,
     initialized: bool,
     starting_until: Option<Instant>,
     pending_feeds: u64,
     screen: Option<Screen>,
+    retry_screen: Option<Instant>,
     geometry: Option<Geometry>,
     surface: Option<Surface>,
     art: Option<Artwork>,
@@ -96,6 +118,20 @@ pub(super) struct Island {
 }
 
 impl Island {
+    fn sync_session(&mut self, epoch: u64, paused: bool, pending_feeds: u64) -> bool {
+        // A complete lock/unlock can be coalesced into a single desk-bar wake.
+        let changed = self.session.replace(epoch).is_some_and(|old| old != epoch);
+        if paused || changed {
+            *self = Self {
+                session: Some(epoch),
+                initialized: self.initialized && self.starting_until.is_none(),
+                pending_feeds,
+                ..Default::default()
+            };
+        }
+        paused || changed
+    }
+
     fn close(&mut self) {
         self.surface = None;
         self.reset_interaction();
@@ -123,6 +159,7 @@ impl Island {
 
     pub fn display_changed(&mut self) {
         self.screen = None;
+        self.retry_screen = None;
         self.geometry = None;
         self.check = None;
         // Windows can briefly enumerate zero displays when a cable, dock or
@@ -148,7 +185,7 @@ impl Island {
         self.pending = None;
         self.ui.reset_scroll();
         self.tracking = false;
-        if self.ui.inside {
+        if self.ui.inside || self.ui.crossing {
             self.hover(None);
             self.ui.leave(Instant::now());
         }
@@ -156,6 +193,7 @@ impl Island {
 
     pub fn metrics_changed(&mut self) {
         self.screen = None;
+        self.retry_screen = None;
         self.geometry = None;
         if let Some(surface) = &mut self.surface {
             surface.rect = Bounds::default();
@@ -194,6 +232,36 @@ impl Island {
         }
     }
 
+    // The pointer can reach its destination before WebView2 has moved the
+    // window. Include the panel in the route, without expanding hit testing.
+    fn edge_path(&self) -> Option<(Bounds, Bounds)> {
+        let c = &self.view.as_ref()?.config;
+        if c.visibility != "edge" || c.shape != "pill" || c.edge_inset == 0 {
+            return None;
+        }
+        let work = self.screen.as_ref()?.work;
+        let g = self.geometry?;
+        let panel = absolute(work, g.panel);
+        let tab = absolute(work, g.compact);
+        let x = panel.x.min(tab.x);
+        let y = panel.y.min(tab.y);
+        let path = Bounds {
+            x,
+            y,
+            w: (panel.x + panel.w).max(tab.x + tab.w) - x,
+            h: (panel.y + panel.h).max(tab.y + tab.h) - y,
+        };
+        (path != panel).then_some((path, panel))
+    }
+
+    fn pointer_left(&mut self, now: Instant) {
+        if self.ui.open && self.edge_path().is_some() {
+            self.ui.leave_edge(now);
+        } else {
+            self.ui.leave(now);
+        }
+    }
+
     pub fn handle(&mut self, msg: &MSG) -> bool {
         let (Some(s), Some(view)) = (&self.surface, &self.view) else {
             return false;
@@ -229,7 +297,11 @@ impl Island {
                 }
                 self.tracking = false;
                 self.hover(None);
-                self.ui.leave(now);
+                if msg.message == WM_MOUSELEAVE {
+                    self.pointer_left(now);
+                } else {
+                    self.ui.leave(now);
+                }
             }
             WM_MOUSEWHEEL if self.ui.open && self.phase == Some(1.) => {
                 if self.pending.is_none()
@@ -311,6 +383,7 @@ impl Island {
         if !m.settings.island.enabled || game::hide_all_outputs(rt, &m.settings) {
             drop(m);
             *self = Self {
+                session: self.session,
                 initialized: true,
                 pending_feeds: waiting,
                 ..Default::default()
@@ -337,7 +410,13 @@ impl Island {
             .view
             .as_ref()
             .is_some_and(|old| old.config != next.config);
-        if reconfigure {
+        // A conditional compact view can disappear without changing settings.
+        // No final mouse leave arrives once we stop presenting its window.
+        let compact_hidden = !self.ui.open
+            && !self.ui.pulsing()
+            && next.transient()
+            && self.view.as_ref().is_some_and(|v| !v.transient());
+        if reconfigure || compact_hidden {
             // Pointer state belongs to the old window. Battery warnings and
             // their original deadlines belong to the monitored devices.
             self.reset_surface_interaction();
@@ -375,8 +454,11 @@ impl Island {
         }
         drop(m);
         if reconfigure {
-            self.surface = None;
             self.screen = None;
+            self.retry_screen = None;
+        }
+        if reconfigure || compact_hidden {
+            self.surface = None;
             self.geometry = None;
             self.check = None;
         }
@@ -400,19 +482,52 @@ impl Island {
             return fallback();
         };
         // A borderless game can extend a few pixels onto a second screen.
-        // Use the whole expanded panel, which encloses every animation
-        // frame. No part of an interactive island may cover the game.
+        // An inset panel no longer contains the tab or its opening frames.
         match (&self.screen, self.geometry) {
-            (Some(screen), Some(g)) => absolute(screen.work, g.panel).overlaps(client),
+            (Some(screen), Some(g)) => {
+                [g.panel, g.peek, g.compact]
+                    .into_iter()
+                    .any(|r| absolute(screen.work, r).overlaps(client))
+                    || self
+                        .edge_path()
+                        .is_some_and(|(path, _)| path.overlaps(client))
+            }
             _ => true,
         }
     }
 
+    fn select_screen(&mut self, now: Instant, list: impl FnOnce() -> Vec<Screen>) {
+        if self.screen.is_some() && self.retry_screen.is_none_or(|at| now < at) {
+            return;
+        }
+        let Some(view) = &self.view else { return };
+        let saved = &view.config.monitor;
+        let available = list();
+        let selected = target(&available, saved);
+        let preferred = selected.is_some_and(|s| {
+            if saved.is_empty() {
+                s.primary
+            } else {
+                s.matches(saved)
+            }
+        });
+        // A dock can publish only the primary screen during WM_DISPLAYCHANGE.
+        // Retry once after it settles, never poll a permanently detached output.
+        if self.screen.is_some() {
+            self.retry_screen = None;
+            if !preferred {
+                return;
+            }
+            self.display_changed();
+        } else {
+            self.retry_screen =
+                (!preferred && selected.is_some()).then_some(now + Duration::from_secs(2));
+        }
+        self.screen = selected.cloned();
+    }
+
     fn position(&mut self) -> bool {
         let Some(view) = &self.view else { return false };
-        if self.screen.is_none() {
-            self.screen = target(&screens::list(false), &view.config.monitor).cloned();
-        }
         let Some(screen) = self.screen.as_ref() else {
             return false;
         };
@@ -493,10 +608,17 @@ impl Island {
     pub fn tick(&mut self, app: &AppHandle, notified: bool, toggle: bool) -> u32 {
         let now = Instant::now();
         let rt = app.state::<Runtime>();
-        if batteryhub::screen::paused() {
+        let bar = app.state::<super::Bar>();
+        let bridge = &bar.island_web;
+        let epoch = batteryhub::screen::epoch();
+        let paused = batteryhub::screen::paused();
+        let reset = self.sync_session(epoch, paused, rt.initial_feeds.load(Ordering::Acquire));
+        if reset {
+            bridge.hide(app, false);
+        }
+        if paused {
             // The first normal inventory refresh after resume will rebuild
             // the baseline. Never play a locked session's queue on unlock.
-            let bar = app.state::<super::Bar>();
             let _m = rt.guard();
             bar.island_notices
                 .lock()
@@ -504,20 +626,21 @@ impl Island {
                 .clear();
             *bar.island_links.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
             drop(_m);
-            *self = Self {
-                initialized: self.initialized && self.starting_until.is_none(),
-                pending_feeds: rt.initial_feeds.load(Ordering::Acquire),
-                ..Default::default()
-            };
             return u32::MAX;
         }
-        if notified || !self.initialized || self.starting_until.is_some_and(|end| now >= end) {
-            self.refresh(&rt, &app.state::<super::Bar>(), now)
+        let refreshed = reset
+            || notified
+            || !self.initialized
+            || self.starting_until.is_some_and(|end| now >= end);
+        if refreshed {
+            self.refresh(&rt, &bar, now)
         }
         let Some(view) = &self.view else {
+            bridge.hide(app, false);
             return u32::MAX;
         };
         let transient = view.transient();
+        let duration = view.config.duration_sec;
         let startup_wait = self.starting_until.map_or(u32::MAX, |end| {
             end.saturating_duration_since(now).as_millis().max(1) as u32
         });
@@ -528,22 +651,39 @@ impl Island {
             && self.surface.is_none()
             && self.changes.is_empty()
         {
+            // A later shortcut can arrive without a new inventory event.
+            // Refit to the current row count before opening it.
+            self.geometry = None;
+            self.reset_interaction();
+            bridge.hide(app, true);
             return startup_wait;
         }
-        let duration = view.config.duration_sec;
+        self.select_screen(now, || screens::list(false));
+        if self.geometry.is_none() {
+            // A reconfigured island must not inherit hits from the previous
+            // position, even if the new work area has the same dimensions.
+            bridge.invalidate();
+        }
         if self.geometry.is_none() || self.screen.is_none() || notified {
-            self.animate = motion(&view.motion);
+            self.animate = self.view.as_ref().is_some_and(|v| motion(&v.motion));
             if !self.position() {
+                bridge.hide(app, false);
                 self.display_changed();
                 return 1000;
             }
         }
+        self.web_input(bridge, now);
         let due = self.check.is_none_or(|at| now >= at);
+        if due && self.ui.inside && bridge.pointer_left() {
+            // A leave event can race a telemetry update and carry an older
+            // ticket. Verify the committed HWND on the existing check only.
+            self.pointer_left(now);
+        }
         if due
             || self.pending.is_some()
             || self.ui.wheel_page.is_some()
             || toggle
-            || (self.surface.is_none() && self.ui.pulsing())
+            || (self.surface.is_none() && self.ui.pulsing() && !bridge.presenting())
         {
             self.fullscreen = self.covered_by_game(
                 game::fullscreen_bounds().map(Bounds::from),
@@ -555,11 +695,20 @@ impl Island {
             at.saturating_duration_since(now).as_millis().max(1) as u32
         });
         if self.fullscreen || rt.stopped.load(Ordering::Acquire) {
-            if self.surface.is_some() || self.ui.pulsing() || self.ui.open {
+            bridge.hide(app, false);
+            if self.surface.is_some() || self.ui.pulsing() || self.ui.open || self.ui.inside {
                 self.close()
             }
             return delay;
         }
+        let renderer = bridge.available(app);
+        // Motion owns web transitions. Also show the very first native frame
+        // immediately if a short alert or a hotkey beats WebView startup.
+        let animate = self.animate;
+        if renderer != Some(false) && self.surface.is_none() {
+            self.animate = false;
+        }
+        let was_open = self.ui.open;
         if toggle {
             self.ui.toggle_keyboard(now, duration, self.animate);
             self.art = None;
@@ -571,16 +720,44 @@ impl Island {
         {
             // Only retry a failed leave registration while the pointer is over
             // this surface. There is no idle cursor sampling on a desktop.
-            let mut point = POINT::default();
-            // SAFETY: the POINT is initialized before use.
-            if unsafe { GetCursorPos(&mut point) } == 0 || !s.rect.contains(point) {
+            if !cursor().is_some_and(|point| s.rect.contains(point)) {
                 self.hover(None);
-                self.ui.leave(now);
+                self.pointer_left(now);
             } else {
                 self.tracking = s.track_leave();
             }
         }
-        let (phase, transition) = self.advance(now);
+        if self.ui.crossing {
+            let path = self.edge_path();
+            self.ui.check_crossing(now, || {
+                path.is_some_and(|(r, _)| cursor().is_some_and(|p| r.contains(p)))
+            });
+        }
+        let (phase, mut transition) = self.advance(now);
+        self.animate = animate;
+        if phase == 0.
+            && (was_open || self.phase.is_some_and(|p| p > 0.))
+            && self.edge_path().is_some()
+            && let (Some(screen), Some(g)) = (&self.screen, self.geometry)
+        {
+            let tab = absolute(screen.work, g.compact);
+            self.ui
+                .settle_close(now, || cursor().is_some_and(|p| tab.contains(p)));
+            if !self.ui.inside {
+                self.tracking = false;
+            }
+        }
+        // A stationary pointer may get no leave when the WebView changes
+        // tickets or the native window jumps straight to its final bounds.
+        if !was_open
+            && self.ui.open
+            && self.ui.inside
+            && self.edge_path().is_some_and(|(path, panel)| {
+                cursor().is_some_and(|p| path.contains(p) && !panel.contains(p))
+            })
+        {
+            transition = transition.min(self.ui.leave_edge(now));
+        }
         // Keep the narrower status layer until the transition reaches the
         // panel. Dropping it on the first hover frame jumps to normal width.
         let opening_status = phase < 1. && self.pulse.as_ref().is_some_and(Pulse::status_only);
@@ -598,14 +775,30 @@ impl Island {
                 self.alert = None
             }
         }
-        if !self.paint(phase) {
-            self.display_changed();
-            return delay;
+        let active = self.ui.open || self.ui.pulsing() || phase > 0.;
+        if use_native(renderer, self.surface.is_some(), active) {
+            if !self.paint(phase) {
+                self.display_changed();
+                return delay;
+            }
+        } else {
+            if self.surface.take().is_some() {
+                // A held mouse button belongs to the outgoing HWND. Keep
+                // deliberate close suppression across the handoff.
+                self.ui.cancel_press();
+                self.tracking = false;
+                self.art = None;
+                self.phase = None;
+            }
+            if renderer.is_none() {
+                return delay.min(transition).min(startup_wait);
+            }
+            self.show_web(app, bridge, refreshed);
         }
         if transient && phase == 0. && !self.ui.pulsing() && !self.ui.open {
             return startup_wait;
         }
-        let retry = if self.ui.inside && !self.tracking {
+        let retry = if self.surface.is_some() && self.ui.inside && !self.tracking {
             100
         } else {
             u32::MAX
@@ -651,6 +844,96 @@ mod tests {
             island.refresh(&rt, &bar, during);
             assert_eq!(island.view.as_ref().unwrap().motion, effective);
             assert!(!island.animate);
+        }
+    }
+
+    #[test]
+    fn a_complete_sleep_cycle_between_ticks_cancels_old_input_and_deadlines() {
+        let now = Instant::now();
+        let mut island = Island {
+            initialized: true,
+            tracking: true,
+            pending: Some(Hit::Settings),
+            page: 2,
+            ..Default::default()
+        };
+        assert!(!island.sync_session(64, false, 0));
+        island.ui.toggle_keyboard(now, 4, false);
+        assert!(!island.sync_session(64, false, 0));
+        assert!(island.ui.open && island.pending.is_some());
+        assert!(island.sync_session(128, false, 3));
+        assert!(island.initialized && !island.tracking);
+        assert!(island.pending.is_none());
+        assert_eq!(island.pending_feeds, 3);
+        assert_eq!(island.page, 0);
+        assert_eq!(island.advance(now), (0., u32::MAX));
+        island.ui.show(now, now + Duration::from_secs(2), false);
+        assert!(island.sync_session(161, true, 0));
+        assert!(island.sync_session(192, false, 0));
+        assert!(!island.ui.pulsing());
+    }
+
+    #[test]
+    fn a_hidden_conditional_island_forgets_pending_hover_and_activation() {
+        for mode in ["charging", "low"] {
+            let mut m = batteryhub::monitor::Monitor::default();
+            m.demo = true;
+            m.devices = batteryhub::demo();
+            m.devices.truncate(1);
+            m.settings.island.enabled = true;
+            m.settings.island.visibility = mode.into();
+            m.settings.island.on_charge = false;
+            m.settings.island.on_low = false;
+            let d = &mut m.devices[0];
+            d.batteries.clear();
+            d.connected = true;
+            d.asleep = false;
+            d.charging = mode == "charging";
+            d.percent = if d.charging { 65 } else { 3 };
+            let rt = crate::desktop::desktop_runtime(m, false);
+            let bar = super::super::Bar::default();
+            let mut island = Island::default();
+            let now = Instant::now();
+            island.refresh(&rt, &bar, now);
+            assert!(!island.view.as_ref().unwrap().transient());
+            island.geometry = Geometry::fit(&rt.guard().settings.island, 1, 96, 1920, 1040);
+            island.ui.enter(now, Some(150));
+            island.pending = Some(Hit::Toggle);
+            island.tracking = true;
+            {
+                let mut m = rt.guard();
+                m.devices[0].charging = false;
+                m.devices[0].percent = 65;
+            }
+            island.refresh(&rt, &bar, now);
+            assert!(island.view.as_ref().unwrap().transient());
+            assert!(island.geometry.is_none());
+            assert!(!island.tracking && !island.ui.inside && island.pending.is_none());
+            assert_eq!(island.advance(now + Duration::from_secs(1)), (0., u32::MAX));
+        }
+    }
+
+    #[test]
+    fn cold_start_shows_short_notices_and_shortcuts_without_a_mid_frame_handoff() {
+        let now = Instant::now();
+        for shortcut in [false, true] {
+            let mut island = Island::default();
+            assert!(!use_native(None, false, false));
+            if shortcut {
+                island.ui.toggle_keyboard(now, 2, false);
+            } else {
+                island.ui.show(now, now + Duration::from_secs(2), true);
+            }
+            let (phase, delay) = island.advance(now);
+            assert_eq!(phase, if shortcut { 1. } else { 0.5 });
+            assert_eq!(delay, 2000);
+            assert!(use_native(None, false, phase > 0.));
+            let (phase, _) = island.advance(now + Duration::from_secs(1));
+            assert!(use_native(Some(true), true, phase > 0.));
+            assert!(!use_native(Some(true), false, phase > 0.));
+            let (phase, _) = island.advance(now + Duration::from_secs(2));
+            assert!(!use_native(Some(true), true, phase > 0.));
+            assert!(use_native(Some(false), true, false));
         }
     }
 
@@ -777,6 +1060,70 @@ mod tests {
     }
 
     #[test]
+    fn an_inset_panel_protects_its_tab_and_opening_path_on_the_selected_monitor() {
+        let work = Bounds {
+            x: -2512,
+            y: -720,
+            w: 2512,
+            h: 1440,
+        };
+        let mut m = batteryhub::monitor::Monitor::default();
+        m.settings.island.visibility = "edge".into();
+        m.settings.island.edge_inset = 64;
+        for edge in ["top", "bottom", "left", "right"] {
+            m.settings.island.edge = edge.into();
+            for (dpi, offset) in [(96, 0), (144, 50), (192, 100)] {
+                m.settings.island.offset = offset;
+                let mut bar = Island {
+                    view: Some(Content::capture(&m, "en")),
+                    screen: Some(Screen {
+                        id: "DP-left".into(),
+                        name: "DISPLAY3".into(),
+                        primary: false,
+                        area: Bounds {
+                            x: -2560,
+                            w: 2560,
+                            ..work
+                        },
+                        work,
+                        dpi,
+                        host: None,
+                    }),
+                    ..Default::default()
+                };
+                assert!(bar.position());
+                let g = bar.geometry.unwrap();
+                let (path, panel) = bar.edge_path().unwrap();
+                let tab = absolute(work, g.compact);
+                assert!(!panel.overlaps(tab) && panel.overlaps(path));
+                let (x, y) = g.compact.center();
+                assert!(path.contains(POINT {
+                    x: x + work.x,
+                    y: y + work.y
+                }));
+                assert!(!bar.covered_by_game(Some(Bounds { x: 0, ..work }), || true));
+                for frame in 0..=20 {
+                    let r = absolute(work, g.at(frame as f32 / 20.));
+                    let point = Bounds {
+                        x: r.x + r.w / 2,
+                        y: r.y + r.h / 2,
+                        w: 1,
+                        h: 1,
+                    };
+                    assert!(bar.covered_by_game(Some(point), || false));
+                }
+                let now = Instant::now();
+                bar.ui.enter(now, Some(0));
+                bar.ui.update(now, false);
+                bar.pointer_left(now);
+                assert!(bar.ui.crossing);
+                bar.metrics_changed();
+                assert!(!bar.ui.crossing);
+            }
+        }
+    }
+
+    #[test]
     fn detached_display_uses_primary_and_returns_to_the_same_physical_screen() {
         let base = Screen {
             id: "primary".into(),
@@ -823,6 +1170,37 @@ mod tests {
         assert_eq!(target(&list[1..], "DP-alt"), Some(&base));
         let mut m = batteryhub::monitor::Monitor::default();
         m.settings.island.monitor = left.id.clone();
+        let mut island = Island {
+            view: Some(Content::capture(&m, "en")),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        island.select_screen(now, || vec![base.clone()]);
+        assert!(island.position());
+        assert_eq!(island.screen.as_ref(), Some(&base));
+        island.pending = Some(Hit::Toggle);
+        island.select_screen(now + Duration::from_secs(1), || panic!("too early"));
+        let restored = Screen {
+            name: "DISPLAY5".into(),
+            dpi: 168,
+            ..left.clone()
+        };
+        island.select_screen(now + Duration::from_secs(2), || {
+            vec![base.clone(), restored.clone()]
+        });
+        assert_eq!(island.screen.as_ref(), Some(&restored));
+        assert!(island.geometry.is_none() && island.pending.is_none());
+        assert!(island.position());
+        let view = island.view.as_ref().unwrap();
+        assert_eq!(
+            island.geometry,
+            Geometry::fit(&view.config, view.len(), 168, 2512, 1440)
+        );
+        island.display_changed();
+        island.select_screen(now, || vec![base.clone()]);
+        island.select_screen(now + Duration::from_secs(2), || vec![base.clone()]);
+        island.select_screen(now + Duration::from_secs(60), || panic!("no more retries"));
+        assert_eq!(island.screen.as_ref(), Some(&base));
         for edge in ["top", "left", "bottom", "right"] {
             m.settings.island.edge = edge.into();
             let mut island = Island {

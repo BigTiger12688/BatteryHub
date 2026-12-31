@@ -517,6 +517,84 @@ fn status_preview_matches_actual_alerts_without_simulating_state_changes() {
 }
 
 #[test]
+fn edge_tab_ignores_telemetry_but_events_and_panels_keep_it() {
+    let mut m = Monitor::default();
+    m.settings.island.visibility = "edge".into();
+    m.settings.island.opacity = 81;
+    m.devices = vec![sample("mouse", 3)];
+    for (appearance, dark, light) in [
+        ("dark", false, false),
+        ("light", true, true),
+        ("theme", false, true),
+        ("theme", true, false),
+    ] {
+        m.settings.island.appearance = appearance.into();
+        m.settings.dark = Some(dark);
+        m.devices[0].percent = 3;
+        let c = Content::capture(&m, "en");
+        let g = Geometry::fit(&c.config, 1, 96, 1920, 1080).unwrap();
+        let idle = c.web_frame(&g, "compact", 0, None, false);
+        let color = if light { [255; 3] } else { [0; 3] };
+        assert_eq!(idle["paper"], serde_json::json!(color));
+        assert_eq!(idle["accent"], idle["paper"]);
+        assert_eq!(idle["opacity"], 81);
+        assert!(idle["hero"].is_null());
+        assert_eq!(idle, c.web_frame(&g, "compact", 0, None, true));
+        let event = c.web_frame(&g, "event", 0, None, false);
+        let panel = c.web_frame(&g, "expanded", 0, None, false);
+        assert_eq!(event["hero"]["gauge"], 3);
+        assert_eq!(panel["rows"][0]["gauge"], 3);
+        assert_eq!(panel["accent"], serde_json::json!(c.palette().accent));
+        m.devices[0].percent = 92;
+        let next = Content::capture(&m, "en");
+        assert_eq!(idle, next.web_frame(&g, "compact", 0, None, false));
+    }
+}
+
+#[test]
+fn native_edge_tab_is_flush_and_monochrome_on_all_sides() {
+    let mut m = Monitor::default();
+    m.devices = vec![sample("mouse", 3)];
+    let mut c = Content::capture(&m, "en");
+    c.config.visibility = "edge".into();
+    for shape in ["pill", "notch"] {
+        for appearance in ["dark", "light"] {
+            c.config.shape = shape.into();
+            c.config.appearance = appearance.into();
+            for edge in ["top", "bottom", "left", "right"] {
+                c.config.edge = edge.into();
+                for dpi in [96, 120, 144, 168, 192] {
+                    let g = Geometry::fit(&c.config, 1, dpi, 1920, 1080).unwrap();
+                    let art = Artwork::prepare(&c, &g, false, 0, None, None).unwrap();
+                    let pixels = art.pixels(&g, 0.).unwrap();
+                    let (w, h) = (g.compact.w, g.compact.h);
+                    let (length, depth) = if g.vertical { (h, w) } else { (w, h) };
+                    assert_eq!(length, g.px(if g.vertical { 64 } else { 78 }));
+                    assert_eq!(depth, g.px(6));
+                    let alpha = |u: i32, v: i32| {
+                        let v = if g.reverse { depth - 1 - v } else { v };
+                        let (x, y) = if g.vertical { (v, u) } else { (u, v) };
+                        pixels[((y * w + x) * 4 + 3) as usize]
+                    };
+                    for u in [0, length - 1] {
+                        assert_eq!(alpha(u, depth - 1), 0);
+                    }
+                    for u in [length / 10, length - 1 - length / 10] {
+                        assert!(alpha(u, 0) > 220);
+                        assert!(alpha(u, depth - 1) < 24);
+                    }
+                    assert_eq!(alpha(length / 2, depth - 1), 255);
+                    for &[b, g, r, a] in pixels.as_chunks::<4>().0 {
+                        let shade = if appearance == "light" { a } else { 0 };
+                        assert_eq!([b, g, r], [shade; 3]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn preview_and_native_match_across_dpi_themes_and_edges() {
     let m = Monitor::open(true);
     let mut c = Content::capture(&m, "en");

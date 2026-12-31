@@ -2193,6 +2193,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         fonts::installed_fonts,
         desk_bar::taskbars,
         desk_bar::preview_island,
+        desk_bar::island_model,
+        desk_bar::island_input,
         desk_bar::quick_viewport,
         desk_bar::quick_ready,
         desk_bar::suggest_shortcut,
@@ -2717,11 +2719,17 @@ mod personalization_tests {
             &json!({"island":{"enabled":true,"focus":"a","devices":["a"],"monitor":"display-A"}}),
         )
         .unwrap();
-        patch_settings(&mut m, &json!({"island":{"edge":"right","opacity":85}})).unwrap();
+        patch_settings(
+            &mut m,
+            &json!({"island":{"edge":"right","opacity":85,"edge_inset":23}}),
+        )
+        .unwrap();
         let saved = json!(m.settings);
         assert_eq!(saved["island"]["focus"], "a");
         assert_eq!(saved["island"]["monitor"], "display-A");
         assert_eq!(saved["island"]["edge"], "right");
+        assert_eq!(saved["island"]["edge_inset"], 23);
+        assert_eq!(saved["island"]["inset"], before["island"]["inset"]);
         for (key, value) in before.as_object().unwrap() {
             if key != "island" {
                 assert_eq!(&saved[key], value);
@@ -2729,6 +2737,8 @@ mod personalization_tests {
         }
         for patch in [
             json!({"interaction":"unknown"}),
+            json!({"edge_inset":65}),
+            json!({"edge_inset":-1}),
             json!({"opacity":-1}),
             json!({"devices":[]}),
             json!({"enabled":"true"}),
