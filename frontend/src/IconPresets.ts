@@ -7,6 +7,7 @@ import { defaultIconFont } from "./StudioFonts.ts"
 export type Frame = Pick<IconLayout, "width" | "height">
 export const defaultDeviceTrayStyle = "halo"
 export const meterFaces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
+export const inlineFace = ["inline","读数下方电量条"] as const
 export const symbolFaces = [["device", "图标＋电量条"], ["halo", "图标＋电量环"], ["glyph", "仅彩色图标"]] as const
 export const maxItems = 24
 export const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
@@ -20,12 +21,14 @@ export function dockRingWidth(s: Settings) {
 
 export function dockAppearance(s: Settings, p?: Device["pref"]) {
   const shared = !p?.dock_style && !p?.dock_image && !p?.dock_layout
-  const style = shared ? s.dock_default_style ?? (s.dock_halo ? "halo" : "glyph") : p?.dock_style ?? "glyph"
+  const style = shared ? s.dock_default_style ?? (s.dock_halo ? "halo" : "inline") : p?.dock_style ?? "glyph"
   const color = p?.dock_color ?? (shared ? s.dock_default_color : null) ?? "#58a6ff"
   const label = p?.dock_label ?? (shared ? s.dock_default_label : null) ??
     (shared && (style === "halo" || style === "number") ? "icon" : "value")
-  const themed = shared && !p?.dock_color && !s.dock_default_style && !s.dock_default_color && !s.dock_halo
-  return { style, color, label, themed }
+  const themed = shared && !p?.dock_symbol_color && !s.dock_default_symbol_color && !p?.dock_digit_color && !s.dock_default_digit_color && !p?.dock_color && !s.dock_default_style && !s.dock_default_color && !s.dock_halo
+  const symbolColor = p?.dock_symbol_color ?? (shared ? s.dock_default_symbol_color : null)
+  const digitColor = p?.dock_digit_color ?? (shared ? s.dock_default_digit_color : null)
+  return { style, color, label, themed, symbolColor, digitColor }
 }
 
 export function iconColor(d: Device, settings: Settings, dock: boolean) {
@@ -164,11 +167,19 @@ export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: Gauge
   if (icons.length !== 1 || items.filter(l => l.kind === "bar").length !== 1) return
   const icon = icons[0]
   const box = faceBox(side, Math.floor((height - side) / 2))
-  const current = devicePair(box, !gauge.vertical)
+  const offsets = dock && width > height ? [0, 2 - Math.floor((height - side) / 2)] : [0]
+  const pairAt = (vertical: boolean, dx: number) => {
+    const pair = devicePair(box,vertical)
+    return { icon:{...pair.icon,x:pair.icon.x+dx}, bar:{...pair.bar,x:pair.bar.x+dx} }
+  }
   const matches = (l: IconLayer, r: ReturnType<typeof box>) =>
     l.x === r.x && l.y === r.y && l.w === r.w && l.h === r.h
-  if (!matches(bar, current.bar) || !matches(icon, current.icon) || icon.iconFit !== current.icon.iconFit) return
-  const next = devicePair(box, gauge.vertical)
+  const dx = offsets.find(offset => {
+    const current = pairAt(!gauge.vertical,offset)
+    return matches(bar,current.bar) && matches(icon,current.icon) && icon.iconFit === current.icon.iconFit
+  })
+  if (dx === undefined) return
+  const next = pairAt(gauge.vertical,dx)
   return { ...layout, items: items.map(l => l === icon ? { ...l, ...next.icon }
     : l === bar ? { ...l, ...next.bar, gauge } : l) }
 }
@@ -177,19 +188,25 @@ export function rotatePresetBar(layout: IconLayout, bar: IconLayer, gauge: Gauge
 // Layer edits are saved to a new canvas. The underlying preset stays intact
 // so removing the override restores its original appearance and colour.
 export function starter(d: Device, settings: Settings, dock: boolean, color: string,
-  image: string | null, preset?: Settings["tray_style"]): IconLayout {
+  image: string | null, preset?: Settings["tray_style"] | "inline"): IconLayout {
   const p = d.pref
   const appearance = dockAppearance(settings, p)
-  const label = appearance.label
+  const label = preset === "inline" && appearance.label === "icon" ? "value" : appearance.label
   const style = preset ?? (dock ? appearance.style : p.tray_style ?? settings.device_tray_style ?? defaultDeviceTrayStyle)
   const scale = p.dock_size ?? settings.dock_size ?? "normal"
   const custom = dock && !p.dock_size && settings.dock_icon_size
-  const [height, mark, font, gap] = custom ? [Math.max(24, custom + 6), custom, clamp(Math.floor(custom / 2) + 2, 12, 18), 5]
-    : scale === "compact" ? [26,20,12,4] : scale === "large" ? [42,31,16,7] : [34,26,14,5]
-  const nameWidth = label === "name" ? font * 7 + gap : 0
-  const valueWidth = label === "icon" ? 0 : font * 3 + gap
+  const [height, normalMark] = custom ? [Math.max(24, custom + 6), custom]
+    : scale === "compact" ? [26,20] : scale === "large" ? [42,31] : [34,26]
+  // Keep the editable starter aligned with Badge::layout in the Windows taskbar.
+  const inline = dock && style === "inline" && label !== "icon"
+  const mark = inline && !custom ? (height === 26 ? 17 : height === 42 ? 25 : 21) : normalMark
+  const font = inline ? clamp(Math.floor(mark / 4) + 9, 12, 17) : clamp(Math.floor(mark / 3) + 7, 12, 18)
+  const gap = inline ? 3 : 2
+  const pad = inline ? 3 : 2
+  const nameWidth = label === "name" ? font * 7 + 5 : 0
+  const valueWidth = label === "icon" ? 0 : Math.ceil(font * (inline ? 2.6 : 2.7)) + gap
   const layout: IconLayout = { version: 1,
-    width: dock ? height + nameWidth + valueWidth : 64,
+    width: dock ? (valueWidth ? 2 * pad + mark : height) + nameWidth + valueWidth : 64,
     height: dock ? height : 64, items: [] }
   const side = dock ? mark : 64
   const inset = dock ? Math.floor((height - side) / 2) : 0
@@ -202,15 +219,21 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
   const full = box(0,0,64,64)
   const weight = (dock ? settings.dock_symbol_weight : settings.tray_symbol_weight) ?? 100
   const roundedIcon = (dock ? settings.dock_rounded_icons : settings.tray_rounded_icons) ?? true
+  const symbolColor = dock ? appearance.symbolColor : p.tray_symbol_color ?? settings.device_tray_symbol_color
+  const digitColor = dock ? appearance.digitColor : p.tray_digit_color ?? settings.device_tray_digit_color
+  const symbolTone = symbolColor ? { color: symbolColor, tone: "adaptive" as const } : { tone: "foreground" as const }
   const stroke = { roundedIcon, ...(weight === 100 ? {} : { iconWeight: weight }) }
   if (image && !preset) put("image", full)
   else switch (style) {
+    case "inline":
+      put("icon", { ...full, ...stroke, icon: deviceIcon, warning: true, ...symbolTone })
+      break
     case "glyph":
       put("icon", { ...full, ...stroke, icon: deviceIcon, warning: true, tone: "adaptive" })
       break
     case "device": {
       const pair = devicePair(box, false)
-      put("icon", { ...pair.icon, ...stroke, icon: deviceIcon, warning: true, tone: "foreground" })
+      put("icon", { ...pair.icon, ...stroke, icon: deviceIcon, warning: true, ...symbolTone })
       put("bar", { ...pair.bar, radius: size(4), tone: "adaptive", trackAuto: true, trackOpacity: 25 })
       break
     }
@@ -220,7 +243,7 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       const track = dock ? settings.dock_ring_track ?? 25 : 25
       put("ring", { ...full, size: size(dock ? dockRingWidth(settings) : settings.tray_ring_width ?? 4),
         tone: "adaptive", trackAuto: true, trackOpacity: track })
-      put("icon", { ...box(margin,margin,symbol,symbol), ...stroke, icon: deviceIcon, warning: true, tone: "foreground" })
+      put("icon", { ...box(margin,margin,symbol,symbol), ...stroke, icon: deviceIcon, warning: true, ...symbolTone })
       break
     }
     case "ring":
@@ -228,7 +251,7 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
       break
     case "number":
       put("shape", { ...box(0,2,64,60), radius: size(14), warning: true })
-      put("reading", { ...box(4,5,56,54), size: size(62), percent: false, tone: "contrast", warning: false })
+      put("reading", { ...box(4,5,56,54), size: size(62), percent: false, warning: !!digitColor, ...(digitColor ? { color:digitColor } : {tone:"contrast" as const}) })
       break
     case "classic":
     case "battery": {
@@ -242,11 +265,16 @@ export function starter(d: Device, settings: Settings, dock: boolean, color: str
     }
   }
   if (dock && label !== "icon") {
-    const left = inset + mark + gap
-    if (nameWidth) put("name", { x: left, y: 0, w: nameWidth-gap, h: height,
+    for (const item of layout.items) item.x += pad-inset
+    const left = pad + mark + gap
+    if (nameWidth) put("name", { x: left, y: 0, w: nameWidth-5, h: height,
       align: "left", size: font, bold: false, tone: "foreground" })
-    put("reading", { x: left+nameWidth, y: 0, w: valueWidth-gap, h: height,
-      percent: true, size: font, tone: "foreground" })
+    const rail = style === "inline"
+    put("reading", { x: left+nameWidth, y: 0, w: valueWidth-gap, h: rail ? height - 2 * Math.floor(font / 5) : height,
+      percent: true, size: font, bold:false, ...(digitColor ? {color:digitColor} : {tone:"foreground" as const}) })
+    if (rail) put("bar", {x:left+nameWidth, y:Math.floor((height+font)/2)+1, w:valueWidth-gap,
+      h:Math.floor((font+3)/7), radius:0, trackAuto:true, trackOpacity:22,
+      tone:d.pref.dock_color || settings.dock_default_color ? "adaptive" : "foreground"})
   }
   return layout
 }

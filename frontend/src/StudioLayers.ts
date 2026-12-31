@@ -157,6 +157,26 @@ export function parseChart(input: unknown): ChartStyle {
   }
 }
 
+// Positions in chart data are relative to a fixed elapsed-time window.
+// Format each instant independently so midnight and DST use local time.
+export function chartTicks(end: number, hours: number, width: number, locale: string) {
+  if (!Number.isFinite(end) || end <= 0 || width < 152 || !hours) return []
+  const begin = end - hours * 3600
+  const date = new Intl.DateTimeFormat(locale, {month:"numeric",day:"numeric"})
+  const time = new Intl.DateTimeFormat(locale, {hour:"2-digit",minute:"2-digit",hourCycle:"h23"})
+  const crossDay = hours >= 24 || date.format(begin * 1000) !== date.format(end * 1000)
+  const ticks = width >= 238 ? [0, .5, 1] : [0, 1]
+  return ticks.map(fraction => {
+    const at = (begin + fraction * hours * 3600) * 1000
+    // Localized dates can contain RTL marks. Isolate the two fields so
+    // the day cannot run into the hour on a left-to-right time axis.
+    const stamp = "⁨" + date.format(at) + "⁩ ⁨" + time.format(at) + "⁩"
+    const label = hours > 24 ? date.format(at) :
+      crossDay && fraction !== .5 ? stamp : time.format(at)
+    return {fraction, at, label, stamp}
+  })
+}
+
 export function chartBounds(points: ChartPoint[], auto: boolean): Point {
   if (!auto || !points.length) return [0, 100]
   const levels = points.map(p => p.percent)

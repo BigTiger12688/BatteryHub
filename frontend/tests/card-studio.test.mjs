@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { cssFamily, fontChoices, fontName, fontStyle, needsFontInfo } from "../src/StudioFonts.ts"
 import {
-  baseChart, changeShape, chartBounds, chartMetrics, chartModes, chartRuns,
+  baseChart, changeShape, chartTicks, chartBounds, chartMetrics, chartModes, chartRuns,
   chartWindows, openSpot, parseChart, shapeNames, parseGeometry, turnPoint,
 } from "../src/StudioLayers.ts"
 import {
@@ -386,8 +386,13 @@ test("old version 1 layouts remain valid up to the UTF-8 byte limit", () => {
 
 test("hover starts with editable live fields, including for existing compact tray designs", () => {
   const defaultDesign = resolveHover({}, "mouse")
-  assert.equal(defaultDesign.height, 176)
-  assert.deepEqual(defaultDesign.items.slice(-4).map(l => l.kind), ["connection", "batteryInfo", "lowAlert", "updated"])
+  assert.equal(defaultDesign.height, 236)
+  assert.deepEqual(defaultDesign.items.slice(-5).map(l => l.kind), ["connection", "batteryInfo", "runtime", "historyStats","history"])
+  const [link, battery] = defaultDesign.items.slice(-5)
+  assert.equal(link.y,battery.y)
+  assert(link.x+link.w < battery.x && !link.showLabel && !battery.showLabel)
+  assert.equal(defaultDesign.items.at(-1).h,78)
+  assert.deepEqual(displayDesign({},"hover",{key:"a"}), editablePopup(defaultDesign))
   const options = { record: true, hover_runtime: true, hover_percent: false }
   const minimal = hoverTemplate(undefined, options)
   assert.equal(minimal.items.some(l => l.kind === "reading"), false)
@@ -397,9 +402,9 @@ test("hover starts with editable live fields, including for existing compact tra
   const custom = { ...tray, height: 220, items: Array.from({length: maxLayers}, () => layer("icon", 0, 5)) }
   const original = { tray, byDevice: { mic: { tray: custom } } }
   const hover = resolveHover(original, "mic")
-  assert.equal(hover.height, 328)
-  assert.equal(hover.items.length, maxLayers + 4)
-  assert.equal(resolveHover(original, "other").height, tray.height + 108)
+  assert.equal(hover.height, 388)
+  assert.equal(hover.items.length, maxLayers + 5)
+  assert.equal(resolveHover(original, "other").height, tray.height + 168)
   hover.items[0].x = 66
   hover.items.splice(-4, 4)
   const restored = readLayouts(writeLayouts({tray, byDevice:{mic:{tray:custom, hover}}}))
@@ -407,7 +412,7 @@ test("hover starts with editable live fields, including for existing compact tra
   assert.deepEqual(resolveDesign(restored, "tray", "mic"), custom)
   assert.equal(custom.items[0].x, 0)
   const inherited = hoverTemplate({ ...tray, items: [layer("connection", 24, 12), layer("updated", 152, 12)] })
-  assert.deepEqual(inherited.items.map(l => l.kind), ["connection", "updated", "batteryInfo", "lowAlert"])
+  assert.deepEqual(inherited.items.map(l => l.kind), ["connection", "updated", "batteryInfo", "runtime","historyStats","history"])
   assert.equal(inherited.items[0].showLabel, false)
   assert.equal(inherited.items[1].showLabel, false)
 })
@@ -416,7 +421,7 @@ test("legacy single-device cards become editable without changing other saved de
   const old = hoverTemplate()
   const saved = writeLayouts({hover:old})
   const expanded = editablePopup(old)
-  assert.deepEqual([expanded.width,expanded.height],[344,288])
+  assert.deepEqual([expanded.width,expanded.height],[344,348])
   assert.deepEqual(expanded.items.slice(-5).map(l=>l.kind),["hoverTitle","refresh","pin","settings","inspect"])
   assert.equal(editablePopup(expanded), expanded)
   assert.equal(writeLayouts({hover:old}),saved)
@@ -432,12 +437,12 @@ test("legacy single-device cards become editable without changing other saved de
 
 test("edge-to-edge popups honor custom dimensions and bound every layer including action buttons", () => {
   const base = editablePopup(hoverTemplate())
-  const double = resizePopup(base,688,576,true)
-  const steps = resizePopup(resizePopup(base,688,288,true),688,576,true)
-  const exact = resizePopup(base,688,576,false)
+  const double = resizePopup(base,688,696,true)
+  const steps = resizePopup(resizePopup(base,688,348,true),688,696,true)
+  const exact = resizePopup(base,688,696,false)
   assert.deepEqual(exact.items,base.items)
   for(const [i,item] of base.items.entries()){
-    assert.deepEqual(position(double.items[i],"hover",576,688),position(item,"hover",288,344))
+    assert.deepEqual(position(double.items[i],"hover",696,688),position(item,"hover",348,344))
     assert(Math.abs(steps.items[i].size-double.items[i].size)<=1)
     assert.equal(double.items[i].size,item.kind==="ring" ? item.size : item.size*2)
   }
@@ -455,6 +460,20 @@ test("edge-to-edge popups honor custom dimensions and bound every layer includin
   assert.deepEqual([blank.width,blank.height,blank.items],[201,32,[]])
   const bad = readLayouts(writeLayouts({hover:{width:"auto",height:999,items:[]}})).hover
   assert.deepEqual([bad.width,bad.height],[undefined,420])
+})
+
+test("time labels are opt-in on saved hover graphs, including per-device designs", () => {
+  const hover = editablePopup(hoverTemplate())
+  const history = hover.items.find(l => l.kind === "history")
+  assert.equal(history.showLabel,true)
+  const old = {...history}
+  delete old.showLabel
+  const custom = {...hover,items:[old]}
+  const hidden = {...hover,items:[{...history,showLabel:false}]}
+  const layouts = readLayouts(writeLayouts({hover,byDevice:{a:{hover:custom},b:{hover:hidden}}}))
+  assert.deepEqual(resolveHover(layouts,"a"),custom)
+  assert.deepEqual(resolveHover(layouts,"b"),hidden)
+  assert.equal(resolveHover(layouts,"c").items.find(l=>l.kind==="history").showLabel,true)
 })
 
 test("independent hover drafts round trip, including empty designs, fonts and hidden labels", () => {
@@ -481,4 +500,22 @@ test("independent hover drafts round trip, including empty designs, fonts and hi
   assert.equal(hostile.items.length, layerLimit("hover"))
   assert.equal(hostile.items[0].font, undefined)
   assert.equal(hostile.items[0].showLabel, undefined)
+})
+
+test("hover time axes follow the queried range, not the first and last nonempty sample", () => {
+  const end = new Date(2027,0,1,6,15).getTime()/1000
+  for (const locale of ["zh-CN","en-US","ar","ko","ja","de","uk","fr"]) {
+    for (const hours of chartWindows) {
+      const ticks = chartTicks(end,hours,294,locale)
+      assert.equal(ticks.length,3)
+      assert.equal(ticks[0].at,(end-hours*3600)*1000)
+      assert.equal(ticks[1].at,(end-hours*1800)*1000)
+      assert.equal(ticks[2].at,end*1000)
+      assert.notEqual(ticks[0].label,ticks[2].label)
+    }
+  }
+  assert.equal(chartTicks(end,24,110,"zh-CN").length,0)
+  const narrow = chartTicks(end,24,160,"zh-CN")
+  assert.equal(narrow.length,2)
+  assert.notEqual(narrow[0].label,narrow[1].label)
 })

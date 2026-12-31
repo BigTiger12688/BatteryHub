@@ -62,7 +62,7 @@ function installMock() {
       if (cmd==="reset_device_icons") {
         if (window.rejectBulkReset) throw new Error("Reset failed")
         const dock = args.channel === "taskbar"
-        const fields = ["style","icon","image","layout","color",...(dock ? ["size","label"] : [])]
+        const fields = ["style","icon","image","layout","color","digit_color","symbol_color",...(dock ? ["size","label"] : [])]
         for (const d of devices) for (const field of fields) d.pref[(dock?"dock_":"tray_")+field] = null
         window.fire("changed")
         return
@@ -219,7 +219,7 @@ function installMock() {
       }
       if (cmd==="preview_taskbar_icon") {
         window.badgeRequests.push(args)
-        const device=devices.find(d=>d.key===args.key)
+        const device=args.sample ? {percent:args.sample[1]} : devices.find(d=>d.key===args.key)
         const pref=args.draft ?? device.pref
         const layout=pref.dock_layout
         const h={compact:26,normal:34,large:42}[pref.dock_size] ?? 34
@@ -273,9 +273,9 @@ function installMock() {
           await new Promise(resolve=>{ window.resumeChart=resolve })
         }
         if (window.chartError) throw new Error("Unavailable")
-        return [[0,85],[640,80],[1430,73],[1750,71],[2600,65],[3340,63],[4520,54],[5920,50],[6150,46],[7000,49],
+        return {end:window.sampleTime ?? 1798704400,points:[[0,85],[640,80],[1430,73],[1750,71],[2600,65],[3340,63],[4520,54],[5920,50],[6150,46],[7000,49],
           [7500,58],[8050,70],[8470,82],[9210,94],[9600,93],[10000,args.key==="k1"?86:90]]
-          .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===7}))
+          .slice(0,window.chartCount ?? 16).map(([at,percent],i)=>({at,percent,charging:i>=8&&i<14,gap:i===7}))}
       }
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="phrases") return args.labels.map(([,en])=>en)
@@ -1292,7 +1292,7 @@ async function checkTaskbarDesigner(page) {
   assert.equal(await page.locator("[data-taskbar-design]").count(),1)
   await open(16)
   await target.filter({hasText:"Test 16"}).waitFor()
-  assert.deepEqual(await marks(),["icon","reading"])
+  assert.deepEqual(await marks(),["icon","reading","bar"])
   await btn("清空画布").click()
   await icon.locator("[data-add=text]").click()
   await icon.getByLabel("文字内容",{exact:true}).fill("A16")
@@ -1305,13 +1305,13 @@ async function checkTaskbarDesigner(page) {
   await switchTo(17)
   await btn("保存并切换",page.getByRole("alertdialog")).click()
   await target.filter({hasText:"Test 17"}).waitFor()
-  assert.deepEqual(await marks(),["icon","reading"])
+  assert.deepEqual(await marks(),["icon","reading","bar"])
   await btn("从…复制").click()
   await copyDesign(page,"Test 16",{search:"Test 16"})
   assert.deepEqual(await marks(),["text"])
   assert.deepEqual(await pref("k17"),b)
   await btn("撤销").click()
-  assert.deepEqual(await marks(),["icon","reading"])
+  assert.deepEqual(await marks(),["icon","reading","bar"])
   await btn("重做").click()
   await icon.locator("[data-layer-kind=text]").click()
   const field=icon.getByLabel("文字内容",{exact:true})
@@ -1483,6 +1483,9 @@ async function iconCanvas(page, device, pref) {
   assert(await percent.isChecked())
   await tool("重做").click()
   assert(!await percent.isChecked())
+  assert.equal(await layer("bar").count(),1)
+  await layer("bar").click()
+  await tool("删除图层").click()
   assert.equal(await layer("bar").count(),0)
   await add("bar").click()
   const oldSize = [await value("宽度"), await value("高度")]
@@ -2872,6 +2875,19 @@ async function personalization(page) {
     await page.locator(".tray-defaults").getByRole("button",{name,exact:true}).click()
     await page.waitForFunction(v=>window.preferences.tray_rounded_icons===v,rounded)
   }
+  const trayProfile = page.locator(".tray-defaults .tray-design-profile")
+  await trayProfile.getByRole("button",{name:"图标颜色",exact:true}).click()
+  await trayProfile.getByRole("button",{name:"#9470ff",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.device_tray_symbol_color==="#9470ff" &&
+    window.previewRequests.some(p=>p.style==="halo" && p.symbolColor==="#9470ff" && p.color==="#58a6ff"))
+  await trayProfile.getByRole("button",{name:"恢复自动",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.device_tray_symbol_color===null)
+  await button("数字").click()
+  await trayProfile.getByRole("button",{name:"数字颜色",exact:true}).click()
+  await trayProfile.getByRole("button",{name:"#34d4cf",exact:true}).click()
+  await page.waitForFunction(()=>window.preferences.device_tray_digit_color==="#34d4cf" &&
+    window.previewRequests.some(p=>p.style==="number" && p.digitColor==="#34d4cf" && p.color==="#58a6ff"))
+  await button("图标＋电量环").click()
   const strokeControl = name => page.locator(".tray-defaults").getByRole("slider",{name,exact:true})
   await strokeControl("电量环 · 线宽").press("ArrowLeft")
   await page.waitForFunction(()=>window.preferences.tray_ring_width===3)
@@ -2953,9 +2969,9 @@ async function personalization(page) {
   await defaults.locator(".dock-tuning .switch").first().click()
   await defaults.getByText("图标间距",{exact:true}).waitFor()
   const trayStyle = await page.evaluate(()=>window.preferences.device_tray_style)
-  await selected(defaults,"仅彩色图标")
+  await selected(defaults,"读数下方电量条")
   for(const [label,style] of [["经典","classic"],["彩色电池","battery"],["圆环","ring"],["数字","number"],
-    ["仅彩色图标","glyph"],["图标＋电量条","device"],["图标＋电量环","halo"]]) {
+    ["仅彩色图标","glyph"],["读数下方电量条","inline"],["图标＋电量条","device"],["图标＋电量环","halo"]]) {
     await click(defaults,label)
     await page.waitForFunction(v=>window.preferences.dock_default_style===v,style)
     await selected(defaults,label)
@@ -2968,6 +2984,12 @@ async function personalization(page) {
   await tab("托盘图标")
   await tab("任务栏与屏幕")
   await selected(defaults,"图标＋电量环")
+  const distinguish = page.getByRole("switch",{name:"用短标签区分同类设备"})
+  assert.equal(await distinguish.isChecked(),true)
+  await distinguish.press("Space")
+  await page.waitForFunction(el=>!el.checked && window.preferences.dock_distinguish===false,await distinguish.elementHandle())
+  await distinguish.press("Space")
+  await page.waitForFunction(el=>el.checked && window.preferences.dock_distinguish===true,await distinguish.elementHandle())
   await selected(defaults,"图标、名称和读数")
   await selected(defaults,"#9470ff")
   const family = defaults.locator(".icon-palette .select__trigger")
@@ -2988,7 +3010,7 @@ async function personalization(page) {
   await hex.press("Enter")
   await page.waitForFunction(()=>window.preferences.dock_default_color==="#aa26f1")
   await click(defaults,"恢复默认外观")
-  await selected(defaults,"仅彩色图标")
+  await selected(defaults,"读数下方电量条")
   await selected(defaults,"图标和读数")
   assert.equal(await page.evaluate(()=>window.preferences.device_tray_style),trayStyle)
   await defaults.locator(".dock-tuning .switch").first().click()
@@ -3034,7 +3056,20 @@ async function personalization(page) {
   await click(tray,"#f472b6")
   await selected(tray,"#f472b6")
   await click(device,"任务栏外观")
-  await selected(dock,"仅彩色图标")
+  await selected(dock,"读数下方电量条")
+  const tagField=device.getByRole("textbox",{name:"任务栏短标签"})
+  assert.equal(await tagField.getAttribute("maxlength"),"3")
+  await tagField.fill("S21")
+  await page.waitForFunction(()=>window.devicePrefs.k1.dock_tag==="S21")
+  for (const bad of ["办公","A-B"]) {
+    await tagField.fill(bad)
+    assert.equal(await tagField.inputValue(),"S21")
+    assert.equal(await tagField.getAttribute("aria-invalid"),"true")
+  }
+  await tagField.fill("Key")
+  await page.waitForFunction(()=>window.badgeRequests.some(r=>r.key==="k1" && r.draft?.dock_tag==="Key"))
+  await tagField.fill("")
+  await page.waitForFunction(()=>window.devicePrefs.k1.dock_tag===null)
   await click(dock,"手柄")
   await selected(dock,"手柄")
   await click(dock,"经典")
@@ -3065,9 +3100,10 @@ async function personalization(page) {
   assert.equal((await pref("k0")).tray_icon,undefined)
   await page.waitForFunction(()=>window.previewRequests.some(x=>x.kind==="gamepad"&&x.style==="device"&&x.color==="#9a16df"))
   await device.locator(".channel-faces canvas").nth(6).waitFor()
-  assert.equal(await device.locator(".channel-faces canvas").count(),7)
+  assert.equal(await device.locator(".channel-faces canvas").count(),8)
   await page.waitForFunction(()=>[...document.querySelectorAll(".channel-faces")].every(group=>
     [...group.querySelectorAll("canvas")].every((c,i)=>{
+      if(c.closest(".inline-level-face")) return c.width>c.height && c.height>0
       const size = i >= 4 && group.closest('[data-icon-channel="tray"]') ? 32 : 26
       return c.width===Math.round(size*devicePixelRatio) && c.height===c.width && c.getBoundingClientRect().width===size && c.style.imageRendering!=="pixelated"
     })))
@@ -3589,17 +3625,28 @@ async function personalization(page) {
   await studio.locator(".studio-owner button").getByText("Test 1",{exact:true}).waitFor()
   const hit = kind => art.locator('[data-layer-kind="'+kind+'"]')
   const layers = ["connection","batteryInfo","lowAlert","updated"]
-  for (const kind of layers) assert.equal(await hit(kind).count(),1)
+  const defaultsHover = ["connection","batteryInfo","runtime","historyStats","history"]
+  assert.equal(await hit("lowAlert").count(),0)
+  for (const kind of defaultsHover) assert.equal(await hit(kind).count(),1)
   const controls = ["hoverTitle","refresh","pin","settings","inspect"]
   for (const kind of controls) assert.equal(await hit(kind).count(),1)
   const axis = n => studio.locator('.studio-axis input[type=number]').nth(n)
   const dims = async () => Promise.all([0,1].map(async i=>Number(await axis(i).inputValue())))
   const initial = await dims()
-  assert.deepEqual(initial,[344,288])
+  assert.deepEqual(initial,[344,348])
+  await hit("history").click()
+  const axisSwitch = studio.getByRole("switch",{name:"显示标签",exact:true})
+  assert(await axisSwitch.isChecked())
+  await studio.locator(".studio-label").click()
+  assert(!await axisSwitch.isChecked())
+  await click(studio,"撤销")
+  // Undo can clear the selection when restoring an inherited design.
+  await hit("history").click()
+  assert(await axisSwitch.isChecked())
   await click(studio,"只保留卡片")
-  assert.deepEqual(await dims(),[326,176])
+  assert.deepEqual(await dims(),[326,236])
   assert.equal(await art.locator(".studio-control").count(),0)
-  for(const kind of layers) assert.equal(await hit(kind).count(),1)
+  for(const kind of defaultsHover) assert.equal(await hit(kind).count(),1)
   await click(studio,"撤销")
   assert.deepEqual(await dims(),initial)
   await click(studio,"重做")
@@ -3690,7 +3737,7 @@ async function personalization(page) {
   await click(studio,"重做")
   assert.equal(await hit("lowAlert").count(),0)
   await choose(2)
-  await hit("lowAlert").waitFor()
+  await hit("runtime").waitFor()
   await click(studio,"清空画布")
   await click(studio,"应用设计")
   await button("已应用").waitFor()
@@ -3715,7 +3762,7 @@ async function personalization(page) {
   assert.equal(await face.inputValue(),"霞鹜文楷")
   assert.equal(await page.evaluate(()=>window.fontRequests),1)
   await click(studio,"恢复跟随")
-  await hit("lowAlert").waitFor()
+  await hit("runtime").waitFor()
   await click(studio,"应用设计")
   await button("使用模板").waitFor()
   assert.equal(await page.evaluate(()=>JSON.parse(window.preferences.card_layouts).byDevice.k1),undefined)
@@ -3940,8 +3987,8 @@ async function measure(folder, alert, check, previewScale=0) {
       window.fire("hover-target",window.hoverKey = "k1")
     })
     await page.locator('[data-hover-key="k1"]').waitFor()
-    assert.equal((await customized.boundingBox()).height,194)
-    assert.equal(await customized.locator(".studio-detail").count(),4)
+    assert.equal((await customized.boundingBox()).height,86+168+112)
+    assert.equal(await customized.locator(".studio-detail").count(),2)
     await customized.getByText("Only 1").waitFor()
     assert.equal(await page.locator(".peek").count(),0)
     assert.equal(await customized.count(),1)
@@ -3961,11 +4008,18 @@ async function measure(folder, alert, check, previewScale=0) {
     await focused.waitFor()
     assert.equal(await page.locator(".peek").count(),0)
     assert.equal(await customized.count(),0)
-    await page.setViewportSize({width:344,height:288})
-    assert.equal((await focused.boundingBox()).height,184)
-    assert.equal(await focused.locator(".studio-detail").count(),4)
-    assert.match(await focused.innerText(), /30% \/ 20% \/ 10%/)
-    assert(await page.locator(".hover-list").evaluate(el=>el.scrollHeight<=el.clientHeight))
+    await page.setViewportSize({width:344,height:348})
+    assert.equal((await focused.boundingBox()).height,348)
+    assert.equal(await focused.locator(".studio-detail").count(),2)
+    assert.equal(await focused.locator('[data-kind="lowAlert"]').count(),0)
+    await focused.getByText("电量走势").waitFor()
+    await page.evaluate(()=>{window.sampleTime=1798704400; window.setDeviceState(2,{historyAt:1798704400})})
+    const labels = focused.locator(".studio-times time")
+    await labels.first().waitFor()
+    assert.equal(await labels.count(),3)
+    assert.equal(await labels.evaluateAll(t=>Date.parse(t[2].dateTime)-Date.parse(t[0].dateTime)),86400000)
+    assert(await labels.evaluateAll(t=>t.every(el=>el.scrollWidth<=el.clientWidth)))
+    assert.equal(await page.locator(".panel.studio-popup").count(),1)
     const sprite = focused.locator('[data-kind="icon"] [data-pixel-device]')
     assert.equal(await sprite.count(), 0)
     await page.evaluate(()=>{
@@ -3973,7 +4027,7 @@ async function measure(folder, alert, check, previewScale=0) {
       window.fire("changed")
     })
     await sprite.waitFor()
-    assert.equal((await focused.boundingBox()).height,184)
+    assert.equal((await focused.boundingBox()).height,348)
     await page.evaluate(()=>{
       delete window.preferences.dark
       delete window.preferences.theme_light
@@ -3981,9 +4035,8 @@ async function measure(folder, alert, check, previewScale=0) {
     })
     await sprite.waitFor({state:"detached"})
     const clock=focused.locator('[data-kind="updated"]')
-    const previousTime=await clock.innerText()
-    await page.evaluate(()=>{ window.sampleTime=1777777777; window.fire("changed") })
-    await page.waitForFunction(prev=>document.querySelector('[data-kind="updated"]').innerText!==prev, previousTime)
+    assert.equal(await clock.count(),0)
+    assert.equal(await focused.locator('[data-kind="history"]').evaluate(el=>el.offsetHeight),78)
     // The history indicator belongs above the percentage, never through the
     // centre. A live zero still needs a real zero mark, not a stale clock.
     const dial=focused.locator('[data-meter="ring"]')
@@ -4005,14 +4058,15 @@ async function measure(folder, alert, check, previewScale=0) {
     await page.evaluate(()=>window.setDeviceState(2,{percent:81,lastReadingAt:1777777777}))
     await focused.locator('[data-kind="reading"] > span[title="81%"]').waitFor()
     // A different device can update the snapshot without refreshing this sample.
-    const measuredTime=await clock.innerText()
+    const measuredValue=await digit.innerText()
+    const priorSnapshots=await page.evaluate(()=>window.snapshots.length)
     await page.evaluate(()=>{
       window.sampleTime+=3600
       window.devicePrefs.k2.levels=[19,10,5]
       window.setDeviceState(2,{lastReadingAt:1777777777})
     })
-    await focused.getByText("19% / 10% / 5%").waitFor()
-    assert.equal(await clock.innerText(),measuredTime)
+    await page.waitForFunction(n=>window.snapshots.length>n,priorSnapshots)
+    assert.equal(await digit.innerText(),measuredValue)
     await page.evaluate(()=>{
       const data=JSON.parse(window.preferences.card_layouts)
       data.hover={height:123,items:[{kind:"text",text:"Shared detail"}]}

@@ -2,6 +2,8 @@
 //! live in the snapshot, so it is cheap to compare before repainting.
 mod game;
 mod pixels;
+pub(super) mod symbol;
+mod tags;
 use super::{
     Meter, Severity,
     canvas::{Composition, RingMetrics},
@@ -14,13 +16,15 @@ use batteryhub::{
 };
 pub(crate) use game::Palette as GamePalette;
 use std::ptr::null_mut;
+pub(crate) use tags::device_tags;
 use windows_sys::Win32::{
-    Foundation::RECT,
+    Foundation::{RECT, SIZE},
     Graphics::Gdi::{
         ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC,
         CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS,
         DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-        DrawTextW, FW_SEMIBOLD, GdiFlush, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        DrawTextW, FW_SEMIBOLD, GdiFlush, GetTextExtentPoint32W, SelectObject, SetBkMode,
+        SetTextColor, TRANSPARENT,
     },
 };
 
@@ -36,6 +40,11 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Badge {
     face: Face,
+    taskbar: bool,
+    inline: bool,
+    tag: String,
+    underline: Option<u8>,
+    rail_color: Option<Rgb>,
     ring: RingMetrics,
     signal: icons::Signal,
     icon_size: Option<i32>,
@@ -60,6 +69,18 @@ impl Badge {
             composition.load_charts(m, &d.key);
         }
         badge
+    }
+
+    pub(crate) fn tagged(mut self, tag: Option<&str>) -> Self {
+        if let Some(tag) = tag
+            && self.taskbar
+            && batteryhub::monitor::valid_taskbar_tag(tag)
+            && self.composition.is_none()
+            && self.artwork.is_none()
+        {
+            self.tag = tag.to_owned();
+        }
+        self
     }
 
     pub(crate) fn new(d: &Device, s: &Settings) -> Self {
@@ -115,15 +136,16 @@ impl Badge {
         let style = if shared {
             s.dock_default_style
                 .as_deref()
-                .unwrap_or(if s.dock_halo { "halo" } else { "glyph" })
+                .unwrap_or(if s.dock_halo { "halo" } else { "inline" })
         } else {
             pref.and_then(|p| p.dock_style.as_deref())
                 .unwrap_or("glyph")
         };
+        let inline = style == "inline";
         let color = pref
             .and_then(|p| p.dock_color.as_deref())
             .or_else(|| s.dock_default_color.as_deref().filter(|_| shared))
-            .unwrap_or("#58a6ff");
+            .unwrap_or(if inline { "" } else { "#58a6ff" });
         let label = game_label
             .or_else(|| pref.and_then(|p| p.dock_label.as_deref()))
             .or_else(|| s.dock_default_label.as_deref().filter(|_| shared))
@@ -188,13 +210,17 @@ impl Badge {
                 .map_or_else(|| reading(d, s), |c| c.reading.clone())
         };
         let pixel = if (shared
-            && (style != "glyph"
+            && (!matches!(style, "glyph" | "inline")
+                || s.dock_default_symbol_color.is_some()
                 || s.dock_default_color.is_some()
+                || s.dock_default_digit_color.is_some()
                 || s.dock_default_style.is_some()))
             || composition.is_some()
             || pref.is_some_and(|p| {
                 p.dock_style.is_some()
                     || p.dock_color.is_some()
+                    || p.dock_symbol_color.is_some()
+                    || p.dock_digit_color.is_some()
                     || p.dock_image.is_some()
                     || p.dock_layout.is_some()
             }) {
@@ -204,11 +230,32 @@ impl Badge {
         };
         Self {
             pixel,
-            face: Face::new(meter, style, color, named, Some(icon)),
+            taskbar: game_label.is_none(),
+            inline,
+            tag: String::new(),
+            rail_color: (inline && !color.is_empty()).then(|| icons::accent(color)),
+            underline: (inline
+                && label != "icon"
+                && d.live()
+                && !named
+                && (0..=100).contains(&d.percent))
+            .then_some(d.percent as u8),
+            face: Face::new(
+                meter,
+                if inline { "glyph" } else { style },
+                if color.is_empty() { "#19212d" } else { color },
+                named,
+                Some(icon),
+            ),
             icon_size,
             signal: icons::Signal::of(d),
             ring: if game_label.is_none() {
-                RingMetrics::from_settings(s, true)
+                RingMetrics::from_settings(s, true).with_colors(
+                    pref.and_then(|p| p.dock_symbol_color.as_deref())
+                        .or_else(|| s.dock_default_symbol_color.as_deref().filter(|_| shared)),
+                    pref.and_then(|p| p.dock_digit_color.as_deref())
+                        .or_else(|| s.dock_default_digit_color.as_deref().filter(|_| shared)),
+                )
             } else {
                 RingMetrics::default()
             },
@@ -262,6 +309,10 @@ impl Badge {
         (layout.width, h)
     }
 
+    fn corner(&self, side: i32, h: i32) -> Option<tags::Corner> {
+        tags::Corner::new(&self.tag, side, h, self.face)
+    }
+
     fn layout(&self, h: i32) -> Layout {
         let scale = |n: i32| ((n * h + self.height / 2) / self.height).max(1);
         let (side, pad, gap, font) = if let Some(size) = self.icon_size {
@@ -281,13 +332,36 @@ impl Badge {
                 _ => (26, 4, 5, 14),
             }
         };
+        // Size the taskbar content independently of the game HUD. The
+        // glyph's transparent margins already contribute to the visual gap.
+        let (side, pad, gap, font) = if self.taskbar && !self.value.is_empty() && self.inline {
+            // Match the symbol to the height of the percentage and its rail.
+            // Explicit icon sizes still refer to the full symbol box.
+            let side = self.icon_size.unwrap_or(match self.height {
+                26 => 17,
+                42 => 25,
+                _ => 21,
+            });
+            (
+                side,
+                3,
+                if self.tag.is_empty() { 3 } else { 2 },
+                (side / 4 + 9).clamp(12, 17),
+            )
+        } else if self.taskbar && !self.value.is_empty() {
+            (side, 2, 2, (side / 3 + 7).clamp(12, 18))
+        } else {
+            (side, pad, gap, font)
+        };
         let side = scale(side);
         let pad = scale(pad);
         let gap = scale(gap);
+        let span = self.corner(side, h).map_or(side, |tag| side.max(tag.end()));
+        let fallback_width = scale((font * 27 + 9) / 10);
         let font = scale(font);
         if self.value.is_empty() {
             return Layout {
-                width: h,
+                width: h + span - side,
                 side,
                 left: (h - side) / 2,
                 font,
@@ -297,14 +371,29 @@ impl Badge {
         }
         // Reserve the same space for 9%, 99% and 100%. The next badge
         // should not move on every new reading. Longer labels get more room.
-        let value = estimate(&self.value, font).clamp(3 * font, 12 * font);
+        let value = if self.taskbar
+            && self.value.ends_with('%')
+            && self
+                .value
+                .trim_end_matches('%')
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        {
+            if self.inline && self.pixel.is_none() {
+                percentage_width(font, self.name.is_empty()).unwrap_or(fallback_width)
+            } else {
+                fallback_width
+            }
+        } else {
+            estimate(&self.value, font).clamp(3 * font, 12 * font)
+        };
         let name = if self.name.is_empty() {
             0
         } else {
-            estimate(&self.name, font).min(12 * font) + gap
+            estimate(&self.name, font).min(12 * font) + if self.taskbar { scale(5) } else { gap }
         };
         let rail = self.gauge.span(h);
-        let text = pad + side + gap + if rail > 0 { rail + gap } else { 0 };
+        let text = pad + span + gap + if rail > 0 { rail + gap } else { 0 };
         Layout {
             width: text + name + value + pad,
             side,
@@ -425,7 +514,8 @@ impl Badge {
         };
         let side = (slot - 2 * inset).max(1);
         let left = start + (slot - side) / 2;
-        let top = (height - side) / 2;
+        let corner = self.corner(slot, height);
+        let top = (height - side) / 2 - corner.as_ref().map_or(0, |c| c.symbol_lift);
         let integrated = self.artwork.is_none()
             && pixel.is_none()
             && matches!(self.face, Face::Halo(..) | Face::Device(..));
@@ -457,6 +547,31 @@ impl Badge {
                     None
                 }
             })
+            .or_else(|| {
+                if self.taskbar
+                    && let Face::Glyph(color, kind, severity) = self.face
+                {
+                    let ink = if !self.current {
+                        icons::IDLE_SYMBOL
+                    } else if let Some(warn) = icons::warning_stroke(severity, light) {
+                        warn
+                    } else if self.inline {
+                        self.ring
+                            .symbol_color
+                            .unwrap_or_else(|| icons::foreground(light))
+                    } else {
+                        color
+                    };
+                    return Some(symbol::draw(
+                        side as usize,
+                        kind,
+                        icons::fine_stroke(ink, if light { [244; 3] } else { [32; 3] }),
+                        self.ring.stroke,
+                        self.ring.rounded,
+                    ));
+                }
+                None
+            })
             .unwrap_or_else(|| {
                 self.face
                     .on_light(light)
@@ -465,8 +580,16 @@ impl Badge {
         for (index, rgba) in icon.rgba().as_chunks::<4>().0.iter().enumerate() {
             let x = left + index as i32 % side;
             let y = top + index as i32 / side;
+            // Let the real taskbar (or floating plate) show through behind
+            // the letters, including on translucent and tinted desktops.
+            if corner.as_ref().is_some_and(|c| c.overlaps(x - left, y)) {
+                continue;
+            }
             let i = ((y * width + x) * 4) as usize;
             over(&mut image[i..i + 4], [rgba[0], rgba[1], rgba[2]], rgba[3]);
+        }
+        if let Some(c) = corner {
+            c.paint(&mut image, width, left, &self.tag, light, self.current);
         }
         if !integrated
             && let Some(mark) = self.mark
@@ -491,9 +614,18 @@ impl Badge {
             };
             let ink = match (self.current, light, self.severity) {
                 (false, _, _) => muted,
+
                 (_, true, Severity::Normal) => [25, 33, 45],
                 (_, false, Severity::Normal) => [248, 250, 255],
                 (_, _, level) => icons::alert_text(level, if light { [244; 3] } else { [32; 3] }),
+            };
+            let ink = if self.current
+                && self.severity == Severity::Normal
+                && let Some(c) = self.ring.digit_color
+            {
+                icons::text_on(c, if light { [244; 3] } else { [32; 3] })
+            } else {
+                ink
             };
             let value_x = if self.name.is_empty() {
                 0
@@ -513,19 +645,38 @@ impl Badge {
             // Device names still use Windows text shaping. Give the reading
             // its own pixel grid whether or not a name precedes it.
             let value_width = available - value_x;
+            let bar = self.inline && height >= layout.font + 5;
+            let lift = if bar { (layout.font / 5).max(2) } else { 0 };
             let raster =
                 pixel.and_then(|_| pixels::digits(&self.value, value_width, height, layout.font));
             let windows_text = |value: &str| {
-                text_mask(
+                raster_text(
+                    if self.taskbar && !self.inline && pixel.is_none() {
+                        1
+                    } else {
+                        2
+                    },
                     &self.name,
                     value,
                     available,
                     height,
                     layout.font,
                     value_x,
-                    "Segoe UI",
-                    FW_SEMIBOLD as i32,
-                    "center",
+                    if self.taskbar && self.inline && self.name.is_empty() {
+                        "Arial"
+                    } else {
+                        "Segoe UI"
+                    },
+                    if self.taskbar {
+                        400
+                    } else {
+                        FW_SEMIBOLD as i32
+                    },
+                    if self.taskbar && pixel.is_none() && !self.inline {
+                        "left"
+                    } else {
+                        "center"
+                    },
                 )
             };
             let mask = match raster {
@@ -542,18 +693,69 @@ impl Badge {
                     combined
                 }
             };
+            let mut bounds = (available, 0, 0);
             for (i, alpha) in mask.into_iter().enumerate() {
                 if alpha == 0 {
                     continue;
                 }
                 let x = i as i32 % available;
-                let y = i as i32 / available;
+                let mut y = i as i32 / available;
+                if x >= value_x {
+                    y -= lift;
+                    if y < 0 {
+                        continue;
+                    }
+                    bounds = (bounds.0.min(x), bounds.1.max(x + 1), bounds.2.max(y + 1));
+                }
                 let at = ((y * width + layout.text + x) * 4) as usize;
                 over(
                     &mut image[at..at + 4],
                     if x < value_x { muted } else { ink },
                     alpha,
                 );
+            }
+            // Align the rail to the actual reading, excluding reserved
+            // whitespace, the name and the device symbol. Never graph a
+            // stale reading, a named level or the placeholder dash.
+            if bar
+                && let Some(pct) = self.underline
+                && bounds.1 > bounds.0
+            {
+                // A stable full-width track is also a reference for single-digit levels.
+                if self.taskbar
+                    && pixel.is_none()
+                    && self.value.ends_with('%')
+                    && self
+                        .value
+                        .trim_end_matches('%')
+                        .bytes()
+                        .all(|b| b.is_ascii_digit())
+                {
+                    bounds.0 = value_x;
+                    bounds.1 = available;
+                }
+                let w = bounds.1 - bounds.0;
+                let fill = ((w * i32::from(pct) + 50) / 100).clamp(i32::from(pct > 0), w);
+                let h = ((layout.font + 3) / 7).max(1);
+                let top = (bounds.2 + (layout.font / 4).max(2)).min(height - h);
+                let color = if self.severity == Severity::Normal && pixel.is_none() {
+                    self.rail_color.map_or_else(
+                        || icons::foreground(light),
+                        |c| icons::visible_ink(c, light),
+                    )
+                } else {
+                    ink
+                };
+                for y in top..(top + h).min(height) {
+                    for dx in 0..w {
+                        let at = ((y * width + layout.text + bounds.0 + dx) * 4) as usize;
+                        over(
+                            &mut image[at..at + 4],
+                            color,
+                            if dx < fill { 255 } else { 56 },
+                        );
+                    }
+                }
             }
         }
         if self.gauge == game::Gauge::Minimal
@@ -711,11 +913,97 @@ pub(super) fn text_mask(
     weight: i32,
     align: &str,
 ) -> Vec<u8> {
+    raster_text(
+        2, name, value, width, height, font, value_x, family, weight, align,
+    )
+}
+
+fn text_font(height: i32, weight: i32, family: &[u16]) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+    // SAFETY: pass a terminated family name for the duration of CreateFontW.
+    if family.last() != Some(&0) {
+        return null_mut();
+    }
+    unsafe {
+        CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            u32::from(DEFAULT_CHARSET),
+            0,
+            0,
+            u32::from(ANTIALIASED_QUALITY),
+            0,
+            family.as_ptr(),
+        )
+    }
+}
+
+// Measure the same 2x Windows font used by the native compositor. Cache only
+// integer advances, never a DC, font handle, user label or device identifier.
+fn percentage_width(font: i32, arial: bool) -> Option<i32> {
+    use std::sync::OnceLock;
+    static WIDTHS: [[OnceLock<i32>; 137]; 2] = [const { [const { OnceLock::new() }; 137] }; 2];
+    let entry = WIDTHS[usize::from(arial)].get(font as usize)?;
+    if let Some(w) = entry.get() {
+        return Some(*w);
+    }
+    let family: Vec<u16> = (if arial { "Arial" } else { "Segoe UI" })
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let value = [49u16, 48, 48, 37]; // 100%
+    let mut size = SIZE::default();
+    // SAFETY: private memory DC, exact UTF-16 length and a valid output buffer.
+    // Restore the selected object before releasing the font on every path.
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return None;
+        }
+        let face = text_font(2 * font, 400, &family);
+        if !face.is_null() {
+            let prior = SelectObject(dc, face);
+            if !prior.is_null() {
+                if GetTextExtentPoint32W(dc, value.as_ptr(), 4, &mut size) == 0 {
+                    size.cx = 0;
+                }
+                SelectObject(dc, prior);
+            }
+            DeleteObject(face);
+        }
+        DeleteDC(dc);
+    }
+    if size.cx <= 0 {
+        return None;
+    }
+    Some(*entry.get_or_init(|| (size.cx + 1) / 2))
+}
+
+// Direct, hinted GDI at the final physical size for shell text. The layout
+// editor and game HUD keep their own supersampled text contract.
+#[allow(clippy::too_many_arguments)]
+fn raster_text(
+    scale: i32,
+    name: &str,
+    value: &str,
+    width: i32,
+    height: i32,
+    font: i32,
+    value_x: i32,
+    family: &str,
+    weight: i32,
+    align: &str,
+) -> Vec<u8> {
     if !(1..=32768).contains(&width) || !(1..=1024).contains(&height) {
         return Vec::new();
     }
-    let w = width * 2;
-    let h = height * 2;
+    let w = width * scale;
+    let h = height * scale;
     let font = font.clamp(1, 4096);
     let value_x = value_x.clamp(0, width);
     let align = match align {
@@ -750,22 +1038,7 @@ pub(super) fn text_mask(
         }
         let mut bits = null_mut();
         let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let face = CreateFontW(
-            -2 * font,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            u32::from(DEFAULT_CHARSET),
-            0,
-            0,
-            u32::from(ANTIALIASED_QUALITY),
-            0,
-            family.as_ptr(),
-        );
+        let face = text_font(scale * font, weight, &family);
         if !bitmap.is_null() && !bits.is_null() && !face.is_null() {
             let old_bitmap = SelectObject(dc, bitmap);
             let old_font = SelectObject(dc, face);
@@ -789,16 +1062,20 @@ pub(super) fn text_mask(
                 );
             };
             if value_x > 0 && !name.is_empty() {
-                draw(&name, 0, (2 * value_x - font / 2).max(1), 0);
+                draw(&name, 0, (scale * value_x - scale * font / 4).max(1), 0);
             }
             if !value.is_empty() {
-                draw(&value, 2 * value_x, w, align);
+                draw(&value, scale * value_x, w, align);
             }
             if GdiFlush() != 0 {
                 let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), len);
                 let stride = (w * 4) as usize;
                 for (row, dst) in mask.chunks_exact_mut(width as usize).enumerate() {
                     for (col, pixel) in dst.iter_mut().enumerate() {
+                        if scale == 1 {
+                            *pixel = bytes[row * stride + col * 4];
+                            continue;
+                        }
                         let i = row * 2 * stride + col * 8;
                         let sum = u16::from(bytes[i])
                             + u16::from(bytes[i + 4])
@@ -911,6 +1188,153 @@ mod tests {
         }
     }
 
+    #[test]
+    fn taskbar_tag_and_live_bar_keep_the_reading_in_its_own_slot() {
+        let s = Settings {
+            dock_icon_size: 20,
+            ..Default::default()
+        };
+        for dpi in [96, 120, 144, 168, 192] {
+            for tag in ["S21", "Q10", "Key", "WWW"] {
+                let sample = |pct| Badge::new(&mouse(pct), &s).tagged(Some(tag));
+                let (w, h) = sample(0).size(dpi, 96);
+                for pct in [0, 1, 50, 99, 100] {
+                    let badge = sample(pct);
+                    assert_eq!(badge.underline, Some(pct as u8));
+                    assert_eq!(badge.size(dpi, 96), (w, h));
+                    let layout = badge.layout(h);
+                    assert!(layout.text > layout.side + layout.left);
+                    for light in [true, false] {
+                        let plain = Badge::new(&mouse(pct), &s);
+                        let pixels = badge.render(w, h, light, false, false);
+                        assert_ne!(pixels, plain.render(w, h, light, false, false));
+                        assert!(
+                            pixels
+                                .chunks_exact(4)
+                                .enumerate()
+                                .any(|(i, p)| i as i32 % w >= layout.text && p[3] > 100)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inline_reading_fits_the_full_percentage_at_every_shell_scale() {
+        let settings = Settings {
+            dock_default_style: Some("inline".into()),
+            ..Default::default()
+        };
+        for dpi in [96, 120, 144, 168, 192] {
+            let badge = Badge::new(&mouse(100), &settings);
+            let (width, height) = badge.size(dpi, 96);
+            for pct in [0, 9, 33, 99] {
+                assert_eq!(
+                    Badge::new(&mouse(pct), &settings).size(dpi, 96),
+                    (width, height)
+                );
+            }
+            let layout = badge.layout(height);
+            let draw = |w| {
+                raster_text(
+                    2,
+                    "",
+                    "100%",
+                    w,
+                    height,
+                    layout.font,
+                    0,
+                    "Arial",
+                    400,
+                    "left",
+                )
+            };
+            let w = layout.value;
+            let tight = draw(w);
+            let wide = draw(w + 10);
+            assert!(tight.iter().any(|&alpha| alpha > 180));
+            for (row, reference) in tight
+                .chunks_exact(w as usize)
+                .zip(wide.chunks_exact((w + 10) as usize))
+            {
+                assert_eq!(
+                    row,
+                    &reference[..w as usize],
+                    "clipped or ellipsized at {dpi} dpi"
+                );
+                assert!(reference[w as usize..].iter().all(|&a| a == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn tagged_keyboard_aligns_with_single_mouse_without_moving_the_reading() {
+        let settings = Settings {
+            dock_symbol_weight: 70,
+            dock_default_style: Some("inline".into()),
+            ..Default::default()
+        };
+        let keyboard = Device {
+            kind: "keyboard".into(),
+            key: "k".into(),
+            ..mouse(75)
+        };
+        let mouse = Badge::new(&mouse(75), &settings);
+        for dpi in [96, 120, 144, 168, 192] {
+            for light in [false, true] {
+                let measure = |badge: &Badge| {
+                    let (w, h) = badge.size(dpi, 96);
+                    let start = badge.layout(h).text as usize;
+                    let pixels = badge.render(w, h, light, false, false);
+                    let mut ink = Vec::new();
+                    let mut reading = Vec::new();
+                    for (y, row) in pixels.chunks_exact(w as usize * 4).enumerate() {
+                        let (icon, number) = row.split_at(start * 4);
+                        if icon.chunks_exact(4).any(|p| p[3] > 64) {
+                            ink.push(y);
+                        }
+                        reading.extend_from_slice(number);
+                    }
+                    (ink[0], *ink.last().unwrap(), reading)
+                };
+                let (top, bottom, reading) = measure(&mouse);
+                for tag in ["S21", "Q10", "Key"] {
+                    let badge = Badge::new(&keyboard, &settings).tagged(Some(tag));
+                    let (first, last, digits) = measure(&badge);
+                    assert_eq!(digits, reading);
+                    assert!(first.abs_diff(top) <= 1, "{dpi} {tag}: {first} vs {top}");
+                    assert!(
+                        last.abs_diff(bottom)
+                            <= if tag == "S21" {
+                                1
+                            } else {
+                                (dpi as usize * 2).div_ceil(96)
+                            },
+                        "{dpi} {tag}: {last} vs {bottom}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn numeric_plate_does_not_shrink_at_the_alert_threshold() {
+        let s = Settings {
+            dock_default_style: Some("number".into()),
+            ..Default::default()
+        };
+        for dpi in [96, 120, 144, 168, 192] {
+            let bounds = |pct| {
+                let b = Badge::new(&mouse(pct), &s);
+                let (w, h) = b.size(dpi, 100);
+                let rgba = b.render(w, h, true, false, false);
+                rgba.chunks_exact(4).map(|p| p[3] > 128).collect::<Vec<_>>()
+            };
+            assert_eq!(bounds(20), bounds(76));
+            assert_eq!(bounds(20), bounds(32));
+        }
+    }
     fn mouse(percent: i32) -> Device {
         Device {
             key: "mouse:desk".into(),
@@ -927,7 +1351,7 @@ mod tests {
         let base = Settings::default();
         let hud = Badge::build(&d, &base, Some("value"));
         for style in [
-            "classic", "battery", "ring", "number", "device", "halo", "glyph",
+            "classic", "battery", "ring", "number", "device", "halo", "glyph", "inline",
         ] {
             let mut s = Settings {
                 dock_default_style: Some(style.into()),
@@ -1071,7 +1495,10 @@ mod tests {
         let standard = Badge::new(&d, &s);
         let normal = standard.size(96, 48);
         assert_eq!(normal.1, 34);
-        assert_eq!(standard.size(192, 96), (normal.0 * 2, 68));
+        let double = standard.size(192, 96);
+        assert_eq!(double.1, 68);
+        // Windows hints the four glyphs at each target DPI independently.
+        assert!(double.0.abs_diff(normal.0 * 2) <= 3);
         assert_eq!(standard.size(192, 34), normal);
         for pct in [0, 9, 99, 100] {
             assert_eq!(Badge::new(&mouse(pct), &s).size(96, 48), normal);
@@ -1150,6 +1577,14 @@ mod tests {
                 .iter()
                 .all(|p| p[3] >= 1 && p[..3].iter().all(|c| *c <= p[3]))
         );
+        settings.edit(&d.key).dock_symbol_color = Some("#914CD9".into());
+        let custom_ink = draw(&settings);
+        assert_ne!(custom_ink, stock);
+        settings.theme_light = "snow".into();
+        assert_eq!(draw(&settings), custom_ink);
+        settings.theme_light = "mint-sprout".into();
+        settings.edit(&d.key).dock_symbol_color = None;
+        assert_eq!(draw(&settings), stock);
         settings.edit(&d.key).dock_style = Some("number".into());
         let chosen = draw(&settings);
         assert_ne!(chosen, stock);
@@ -1215,11 +1650,12 @@ mod tests {
         let mut d = mouse(2);
         d.level = "Medium".into();
         for style in [
-            "classic", "halo", "glyph", "device", "number", "battery", "ring",
+            "classic", "halo", "glyph", "device", "number", "battery", "ring", "inline",
         ] {
             s.edit(&d.key).dock_style = Some(style.into());
             let badge = Badge::new(&d, &s);
             assert_eq!(badge.value, "电量适中");
+            assert_eq!(badge.underline, None);
             assert_eq!(badge.severity, Severity::Normal);
             assert!(!matches!(badge.face, Face::Number(..)));
             let changed_weight = Device {
@@ -1273,11 +1709,13 @@ mod tests {
         let held = Badge::new(&d, &s);
         assert_eq!(held.value, "~61%");
         assert_eq!(held.mark, None);
+        assert_eq!(held.underline, None);
         d.sleep_hold_until = None;
         assert_eq!(Badge::new(&d, &s).value, "—");
         d.connected = false;
         let offline = Badge::new(&d, &s);
         assert_eq!(offline.value, "×");
+        assert_eq!(offline.underline, None);
         assert_eq!(offline.mark, Some(Mark::Offline));
     }
 
@@ -1285,6 +1723,7 @@ mod tests {
     fn layered_bitmap_has_visible_text_a_hit_target_and_premultiplied_alpha() {
         let d = mouse(78);
         let mut s = Settings::default();
+        s.edit(&d.key).dock_style = Some("glyph".into());
         s.edit(&d.key).dock_color = Some("#f14a2a".into());
         let badge = Badge::new(&d, &s);
         let (w, h) = badge.size(144, 64);

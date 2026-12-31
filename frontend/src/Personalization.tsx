@@ -186,6 +186,8 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
                   onCommit={dock_ring_track => change({ dock_ring_track })} />
               </div>
             </>}
+            <Setting label={t("用短标签区分同类设备")} value={s.dock_distinguish !== false}
+              set={dock_distinguish => change({ dock_distinguish })} />
             <Setting label={t("锁定任务栏和桌面图标位置")} value={!!s.dock_locked}
               set={dock_locked => change({ dock_locked })} />
           </div>
@@ -193,14 +195,21 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
             <div className="display-field">
               <strong>{t("通用样式")}</strong>
               <Button variant="ghost" size="sm" onPress={() => chooseDock({
-                dock_default_style:null, dock_default_color:null, dock_default_label:null, dock_halo:false,
+                dock_default_style:null, dock_default_color:null, dock_default_symbol_color:null, dock_default_digit_color:null, dock_default_label:null, dock_halo:false,
               })}>{t("恢复默认外观")}</Button>
             </div>
-            <IconPresets dock style={dock.style} color={dock.color} levels={s.levels} dark={dark}
+            <IconPresets dock style={dock.style} color={dock.style === "inline" && !s.dock_default_color
+              ? ((snap.taskbarLight ?? !dark) ? "#19212d" : "#f8faff") : dock.color} levels={s.levels} dark={snap.taskbarLight == null ? dark : !snap.taskbarLight}
+              symbolColor={dock.symbolColor} digitColor={dock.digitColor} showDigits={dock.label !== "icon"}
+              setSymbol={dock_default_symbol_color => chooseDock({dock_default_symbol_color})}
+              setDigits={dock_default_digit_color => chooseDock({dock_default_digit_color})}
               rounded={s.dock_rounded_icons} symbolWeight={s.dock_symbol_weight} ringWidth={dockRingWidth(s)}
               ringSymbol={s.dock_ring_symbol} ringTrack={s.dock_ring_track}
+              automaticBar={!s.dock_default_color}
+              setInline={() => chooseDock({dock_default_style:"inline", dock_halo:false,
+                ...(dock.label === "icon" && {dock_default_label:"value"})})}
               setStyle={face => chooseDock({ dock_default_style:face, dock_halo:face === "halo" })}
-              setColor={dock_default_color => chooseDock({ dock_default_color })} />
+              setColor={dock_default_color => chooseDock({ dock_default_color, ...(dock.style === "classic" && {dock_default_style:"battery"}) })} />
             {dockError && <p role="alert" className="text-danger">{dockError}</p>}
             <p className="display-caption">{t("点图标单独设计。修改通用样式会保留独立设计。")}</p>
           </div>

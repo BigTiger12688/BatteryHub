@@ -1,5 +1,6 @@
 import { ResetDeviceIcons } from "./ResetDeviceIcons"
-import { defaultDeviceTrayStyle } from "./IconPresets"
+import { InlineSample } from "./NativeBadgePreview"
+import { defaultDeviceTrayStyle, inlineFace } from "./IconPresets"
 import { useTrayVersion } from "./pixelRatio"
 import { SliderControl } from "./GameOverlaySettings"
 import { StyleFiles } from "./StyleFiles"
@@ -11,7 +12,7 @@ import { DeviceSearch } from "./DeviceSearch"
 import { Battery, ChevronDown, ChevronLeft, ChevronRight, Layers, Mouse, PencilRuler, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
 import { deviceIcon } from "./Devices"
 import { OutlineChoice, Options, faceHint, meterFaces as faces, symbolFaces as symbols } from "./DeviceDisplay"
-import { IconPalette } from "./IconPalette"
+import { PresetPalette, type Foregrounds } from "./IconPalette"
 import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
 import { activeRule } from "./batteryRules"
@@ -65,11 +66,12 @@ function Source({ devices, labels, focus, set }: {
   </div>
 }
 
-export function IconPresets({ dock = false, ringSymbol, ringTrack, rounded, ringWidth, symbolWeight, style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: {
+export function IconPresets({ setInline, automaticBar, symbolColor, digitColor, setSymbol, setDigits, showDigits, dock = false, ringSymbol, ringTrack, rounded, ringWidth, symbolWeight, style, color: committed, kind, dark, levels: [low, critical, emergency], setStyle, setColor }: Foregrounds & {
   dock?: boolean; ringSymbol?: number; ringTrack?: number
   ringWidth?: number; symbolWeight?: number; rounded?: boolean
   levels: Settings["levels"]
-  style: Face; color: string; kind?: string; dark: boolean
+  style: Face | "inline"; color: string; kind?: string; dark: boolean
+  setInline?: () => void; automaticBar?: boolean
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
   const { side, symbolSide } = usePresetSides()
@@ -82,7 +84,7 @@ export function IconPresets({ dock = false, ringSymbol, ringTrack, rounded, ring
       const normal = Math.min(100, Math.max(75, low + 1))
       const readings = [100, normal, low, critical, emergency]
       const sample = async (style: Face, symbol?: string, percent = 76) =>
-        (await previewMeters({ dock, levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side: symbol ? symbolSide : side }))[0]
+        (await previewMeters({ dock, symbolColor, digitColor, levels: [low, critical, emergency], style, color, kind: symbol, percent, light: !dark, side: symbol ? symbolSide : side }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
         ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map((icon, i) =>
@@ -92,11 +94,21 @@ export function IconPresets({ dock = false, ringSymbol, ringTrack, rounded, ring
       })
     }, 45)
     return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark, kind, side, symbolSide, low, critical, emergency, rounded, ringWidth, symbolWeight, dock, ringSymbol, ringTrack])
+  }, [color, symbolColor, digitColor, dark, kind, side, symbolSide, low, critical, emergency, rounded, ringWidth, symbolWeight, dock, ringSymbol, ringTrack])
   const single = !!kind
-  const colorTitle = t(style === "halo" ? "电量环颜色" : style === "device" ? "电量条颜色" : "图标颜色")
+  const colorTitle = t(style === "halo" ? "电量环颜色" : style === "device" || style === "inline" ? "电量条颜色" : "图标颜色")
   return <>
     <div className="tray-faces" role="group" aria-label={t("图标样式")} data-single={single}>
+      {dock && setInline && <Button variant="ghost" className="tray-device-face inline-level-face"
+        aria-pressed={style === "inline"} onPress={setInline}>
+        <span className="flex flex-wrap items-center justify-center gap-1" aria-hidden>
+          {["mouse","headset","keyboard"].map((kind,i) =>
+            <InlineSample key={kind} kind={kind} percent={[76,32,low][i]} light={!dark}
+              color={automaticBar && color===committed ? null : color} symbolColor={symbolColor} digitColor={digitColor}
+              metrics={[low,critical,emergency,rounded,symbolWeight]}/>)}
+        </span>
+        <span>{t(inlineFace[1])}</span>
+      </Button>}
       {faces.map(([face, name], i) => <button key={face} aria-pressed={style === face}
         onClick={() => setStyle(face)}>
         {samples[i] ? <Meter pixels={samples[i]} size={presetSize} /> : <Battery size={25} />}
@@ -112,8 +124,10 @@ export function IconPresets({ dock = false, ringSymbol, ringTrack, rounded, ring
         <span>{t(label)}</span>
       </button>)}
     </div>
-    {style !== "classic" && <div className="tray-ink">
-      <IconPalette label={colorTitle} color={color} paint={paint} flush={flush} />
+    {(style !== "classic" || showDigits) && <div className="tray-ink">
+      <PresetPalette key={style} style={style} light={!dark} active={style !== "classic"} showDigits={showDigits}
+        symbolColor={symbolColor} digitColor={digitColor} setSymbol={setSymbol} setDigits={setDigits}
+        label={colorTitle} color={color} paint={paint} flush={flush} />
       <p className="display-caption">{faceHint(style)}</p>
     </div>}
   </>
@@ -143,6 +157,8 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const [requested, go] = useState(0)
   const style = single ? s.tray_style || "classic" : s.device_tray_style || defaultDeviceTrayStyle
   const color = single ? s.tray_color || "#22c55e" : s.device_tray_color || "#58a6ff"
+  const symbolColor = single ? s.tray_symbol_color : s.device_tray_symbol_color
+  const digitColor = single ? s.tray_digit_color : s.device_tray_digit_color
   const layout = single ? s.single_tray_layout : s.device_tray_layout
   const image = single ? s.single_tray_image : s.device_tray_image
   const tray = devices.filter(d => iconsVisible(d, s) && d.pref.display_location !== "taskbar")
@@ -158,7 +174,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
   const inherited = available.filter(d => !hasTrayDesign(d.pref))
   const example = (single ? source : inherited[0]) ?? tray[0] ?? sampleDevice()
   const shared = (d: Device): Device => ({ ...d, pref: { ...d.pref, tray_style: style, tray_icon: null,
-    tray_color: color, tray_layout: layout, tray_image: image } })
+    tray_symbol_color: symbolColor, tray_digit_color: digitColor, tray_color: color, tray_layout: layout, tray_image: image } })
   const varies = layout?.rules?.length || layout?.items.some(l => l.kind === "name" || l.kind === "history" || (l.kind === "icon" && !l.icon))
   const samples = !single && varies && inherited.length ? inherited.slice(0, 5).map(shared) : [shared(example)]
   // Hold the source steady when the lowest battery changes mid-edit.
@@ -308,8 +324,11 @@ function Profile({ snap, names: labels, change, save }: Props) {
             </div>
           })}
         </div>)}
-      </div> : <IconPresets rounded={settings.tray_rounded_icons} ringWidth={settings.tray_ring_width} symbolWeight={settings.tray_symbol_weight} style={style} color={color} dark={appDark} levels={(single && example.pref.levels) || s.levels}
+      </div> : <IconPresets rounded={settings.tray_rounded_icons} ringWidth={settings.tray_ring_width} symbolWeight={settings.tray_symbol_weight} style={style} color={color} dark={dark} levels={(single && example.pref.levels) || s.levels}
         kind={single ? example.pref.display_icon ?? example.icon ?? example.kind : undefined}
+        symbolColor={symbolColor} digitColor={digitColor}
+        setSymbol={ink => void choose(single ? {tray_symbol_color:ink} : {device_tray_symbol_color:ink})}
+        setDigits={ink => void choose(single ? {tray_digit_color:ink} : {device_tray_digit_color:ink})}
         setStyle={face => void choose(single ? { tray_style: face } : { device_tray_style: face })}
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
       {!layout && (style === "halo" || style === "device" || style === "glyph") && <>
@@ -332,7 +351,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
       names={labels}
       targets={single ? undefined : { value: editing.id, choices, select: open,
         follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}
-      channelTitle={individual ? t("系统托盘图标") : heading} settings={s} taskbarLight={!dark} dock={false} deferred={false}
+      channelTitle={individual ? t("系统托盘图标") : heading} settings={single ? {...s, device_tray_symbol_color:null, device_tray_digit_color:null} : s} taskbarLight={!dark} dock={false} deferred={false}
       onClose={() => edit(undefined)}
       onSave={(layout, image) => write(editing.id, { layout, image })} />}
   </>

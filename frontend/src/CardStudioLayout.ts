@@ -334,30 +334,44 @@ export function hoverTemplate(tray?: Design, settings?: HoverSettings, pixel = f
     ...hoverTemplate(baseOnly(tray), settings),
     rules: tray.rules.map(r => ({ condition: r.condition, design: hoverTemplate(r.design, settings) })),
   }
-  const runtime = settings?.record && settings.hover_runtime
+  const record = settings?.record !== false
+  const runtime = record && settings?.hover_runtime !== false
   const base = tray ?? {
     height: 68, radius: 14, background: "", gradient: "", ink: "",
     items: [
       // A saved tray or hover card owns its icon style, even in a pixel theme.
       layer("icon", 16, 18, { w: 32, h: 32, ...(pixel && { pixel: true }) }),
       layer("name", 60, 12, { w: 194, size: 15 }),
-      layer("status", 60, 36, { w: runtime ? 88 : 194, size: 12 }),
-      ...(runtime ? [layer("runtime", 148, 36, { w: 106, h: 20, size: 11, align: "right" })] : []),
-      layer("ring", 260, 10, { w: 50, h: 50 }),
+      layer("status", 60, 36, { w: 194, size: 12 }),
+      layer("ring", 260, 13, { w: 50, h: 50 }),
       ...(settings?.hover_percent === false ? [] :
-        [layer("reading", 263, 24, { w: 44, h: 22, size: 12, align: "center" })]),
+        [layer("reading", 263, 27, { w: 44, h: 22, size: 12, align: "center" })]),
     ],
   }
   // Keep existing compact fields where the user placed them. Adding a
   // label to an inherited 88px clock would push its time out of view.
-  const fields = detailKinds.filter(kind => !base.items.some(item => item.kind === kind))
-  const items = base.items.map(item => detailKinds.includes(item.kind)
+  const items: Layer[] = base.items.map(item => detailKinds.includes(item.kind)
     ? { ...item, showLabel: false } : { ...item })
-  for (const [i, kind] of fields.entries()) {
-    const center = Math.round(96 * (i + 0.5) / fields.length)
-    items.push({ ...hoverField(kind), x: 16, y: base.height + center - 12 })
+  const needs = (kind: Kind) => !items.some(l => l.kind === kind)
+  // LayoutSizes::detail reserves the same height for the native popup.
+  const extra = record ? 168 : 36
+  let y = base.height
+  const link = needs("connection"), battery = needs("batteryInfo")
+  if (link) items.push({ ...hoverField("connection"), x:16, y, w:battery ? 92 : 294, align:"left", showLabel:false })
+  if (battery) items.push({ ...hoverField("batteryInfo"), x:link ? 112 : 16, y, w:link ? 198 : 294, showLabel:false })
+  if (link || battery) y += 24
+  if (runtime && needs("runtime")) {
+    items.push({ ...hoverField("runtime"), x:16, y, showLabel:true })
+    y += 24
   }
-  return { ...base, height: base.height + 108, items }
+  if (record && needs("history")) {
+    if (needs("historyStats")) {
+      items.push(layer("historyStats",16,y,{w:294,h:22,size:12,metric:"period",showLabel:true,align:"right"}))
+      y += 26
+    }
+    items.push(layer("history",16,y,{w:294,h:base.height + extra - y - 16,showLabel:true,chart:{...baseChart,auto:true}}))
+  }
+  return { ...base, height: base.height + extra, items }
 }
 
 // Only expand a legacy layout in the editor. Merely visiting it or editing
@@ -373,11 +387,11 @@ export function editablePopup(body: Design): Design {
     ...body, width: 344, height,
     items: [
       ...body.items.map(l => ({ ...l, x: l.x + 9, y: l.y + 57 })),
-      layer("hoverTitle", 16, 10, { w: 234, bold: true }),
-      layer("refresh", 264, 10),
-      layer("pin", 300, 10),
-      layer("settings", 8, height - 42),
-      layer("inspect", 202, height - 42, { w: 134 }),
+      layer("hoverTitle", 16, 11, { w: 234, bold: true }),
+      layer("refresh", 264, 11),
+      layer("pin", 300, 11),
+      layer("settings", 8, height - 44),
+      layer("inspect", 202, height - 44, { w: 134 }),
     ],
   }
 }
@@ -540,7 +554,7 @@ export function displayDesign(layouts: Layouts, target: Target, d: Device, setti
   if (root) return activeRule(root.rules, d)?.design ?? root
   if (target === "hover") {
     const tray = resolveDesign(layouts, "tray", d.key)
-    return hoverTemplate(tray && (activeRule(tray.rules, d)?.design ?? baseOnly(tray)), settings, pixel)
+    return editablePopup(hoverTemplate(tray && (activeRule(tray.rules, d)?.design ?? baseOnly(tray)), settings, pixel))
   }
 }
 

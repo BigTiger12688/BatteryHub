@@ -25,19 +25,21 @@ const surfaces:Surface[] = ["tray","single","dock"]
 // before copying so another device never supplies the destination's readings.
 function common(d:Device, s:Settings, surface:Surface, builtin = false, pixel = false):Draft {
   if (surface === "dock") {
-    const defaults = builtin ? { ...s, dock_default_style:null, dock_default_color:null, dock_default_label:null, dock_halo:false } : s
+    const defaults = builtin ? { ...s, dock_default_style:null, dock_default_color:null, dock_default_symbol_color:null, dock_default_digit_color:null, dock_default_label:null, dock_halo:false } : s
     return readIconDesign({...d,pref:{...d.pref,...defaultDockAppearance}},defaults,true,pixel)
   }
   const single = surface === "single"
   const preset = {
     tray_style: single ? s.tray_style : s.device_tray_style,
+    tray_symbol_color: single ? s.tray_symbol_color : s.device_tray_symbol_color,
+    tray_digit_color: single ? s.tray_digit_color : s.device_tray_digit_color,
     tray_color: single ? s.tray_color : s.device_tray_color,
     tray_layout: single ? s.single_tray_layout : s.device_tray_layout,
     tray_image: single ? s.single_tray_image : s.device_tray_image,
   }
   const factory = single ? {tray_style:"classic" as const,tray_color:"#22c55e"} :
     {tray_style:defaultDeviceTrayStyle,tray_color:"#58a6ff"} as const
-  return readIconDesign({...d,pref:{...d.pref,...followSharedTray,...(builtin ? factory : preset)}},s,false)
+  return readIconDesign({...d,pref:{...d.pref,...followSharedTray,...(builtin ? factory : preset)}},{...s,device_tray_symbol_color:null,device_tray_digit_color:null},false)
 }
 
 export function IconCopy({d,settings,devices=[],names,dock,scope,draft,saved,variant,height,percent,light,reading,apply}:Props) {

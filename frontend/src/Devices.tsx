@@ -2,7 +2,7 @@ import { QuickFrame, type QuickBox } from "./QuickFrame"
 import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
-import { StudioHistory } from "./StudioHistory"
+import { StudioHistory, period as chartPeriod } from "./StudioHistory"
 import { cellCaptions, CellLine } from "./StudioCells"
 import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, displayDesign, position, readLayouts, ringLabels, width } from "./CardStudioLayout"
@@ -378,6 +378,11 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
       case "lowAlert": return settings.low_alerts === false || d.pref.levels?.[0] === 0
         ? t("已关闭") : limits.map(n => n + "%").join(" / ")
       case "runtime": {
+        if (target === "hover" && item.showLabel === true) {
+          if (!current || !settings.record) return "—"
+          return runtimeValue(d.forecast) || (d.forecast?.reason === "externalPower" ? t("已接通电源") :
+            d.forecast?.reason === "unknownPower" ? t("电源状态未知") : t("样本不足"))
+        }
         const text = current && settings.record && runtimeValue(d.forecast)
         return text && (d.forecast?.toFull === 0 ? text :
           t(d.forecast?.toFull != null ? "约 %s 充满" : "约剩 %s").replace("%s", text))
@@ -405,8 +410,11 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         limits={limits} alerts={settings.low_alerts !== false && d.pref.levels?.[0] !== 0}
         current={current && d.connected && !d.asleep} />
       case "text": return item.text
-      case "history":
-      case "historyStats": return <StudioHistory chart={item.chart ?? baseChart}
+      case "historyStats":
+        if (target === "hover" && item.showLabel === true && item.metric === "period")
+          return chartPeriod((item.chart ?? baseChart).hours)
+        // fall through
+      case "history": return <StudioHistory timeline={target === "hover" && item.showLabel === true} chart={item.chart ?? baseChart}
         metric={item.kind === "historyStats" ? item.metric ?? "range" : undefined}
         d={d} updated={updated} record={settings.record} w={item.w} h={item.h} />
       case "icon": {
@@ -462,7 +470,9 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         // Optional layers without content remain selectable in the editor.
         // A user-written dash is real content and must stay visible.
         const empty = item.kind === "tag" ? !item.text : !result && (item.kind === "cells" || item.kind === "runtime" || item.kind === "text")
-        const label = target === "hover" && detailLabel(item.kind)
+        const label = target === "hover" && (item.kind === "runtime" && item.showLabel === true
+          ? t(d.forecast?.toFull != null || d.charging ? "预计充满" : "预计剩余")
+          : item.kind === "historyStats" && item.showLabel === true ? t("电量走势") : detailLabel(item.kind))
         const tone = item.kind === "status" || (item.kind === "reading" && (recent ? d.hardwareLow || lowReading(d, limits[0]) : !clocks.has(item))) ? "var(--status)" :
           ["bar", "ring", "icon", "shape", "history"].includes(item.kind) ? "var(--meter)" :
           label || ["name", "text", "reading", "tag", "scale", "statusLight", "corners"].includes(item.kind) ? undefined : "var(--muted)"

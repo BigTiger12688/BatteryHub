@@ -74,6 +74,8 @@ struct Canvas {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RingMetrics {
+    pub symbol_color: Option<Rgb>,
+    pub digit_color: Option<Rgb>,
     pub width: u8,
     pub stroke: u8,
     pub rounded: bool,
@@ -85,6 +87,8 @@ pub(crate) struct RingMetrics {
 impl Default for RingMetrics {
     fn default() -> Self {
         Self {
+            symbol_color: None,
+            digit_color: None,
             width: HALO_WIDTH,
             stroke: 100,
             rounded: true,
@@ -96,12 +100,33 @@ impl Default for RingMetrics {
 }
 
 impl RingMetrics {
+    pub(crate) fn with_colors(mut self, symbol: Option<&str>, digits: Option<&str>) -> Self {
+        self.symbol_color = symbol.map(icons::accent);
+        self.digit_color = digits.map(icons::accent);
+        self
+    }
+
+    pub(super) fn symbol_ink(self, meter: super::Meter, ink: Rgb, light: bool) -> Rgb {
+        if meter.severity != Severity::Normal {
+            ink
+        } else if meter.pct.is_none() {
+            icons::IDLE_SYMBOL
+        } else {
+            self.symbol_color.map_or_else(
+                || icons::foreground(light),
+                |c| icons::visible_ink(c, light),
+            )
+        }
+    }
+
     pub(crate) fn from_settings(s: &batteryhub::monitor::Settings, dock: bool) -> Self {
         if dock {
             // Keep custom percentages from the original 7-unit control exact
             // until the user chooses an absolute width.
             let legacy = s.dock_ring_width.is_none() && s.dock_ring_weight != 100;
             Self {
+                symbol_color: None,
+                digit_color: None,
                 weight: if legacy { s.dock_ring_weight } else { 100 },
                 stroke: s.dock_symbol_weight,
                 rounded: s.dock_rounded_icons,
@@ -173,13 +198,7 @@ pub(super) fn halo(
         halo_inset(side, margin)
     };
     let size = side - 2 * start;
-    let main = if meter.severity != Severity::Normal {
-        ink
-    } else if meter.pct.is_none() {
-        icons::IDLE_SYMBOL
-    } else {
-        icons::foreground(light)
-    };
+    let main = metrics.symbol_ink(meter, ink, light);
     let body = if compact {
         icons::rounded_preset(
             side,
@@ -404,7 +423,7 @@ impl Composition {
                         };
                         Some(self.signal)
                     } else if item.icon_fit.as_deref() == Some("wide")
-                        && item.tone.as_deref() == Some("foreground")
+                        && matches!(item.tone.as_deref(), Some("foreground" | "adaptive"))
                         && (item.x, item.y, item.w, item.h) == (0, 0, 64, 48)
                         && self.layout.items.iter().any(|g| {
                             g.kind == "bar"
@@ -446,7 +465,7 @@ impl Composition {
                     image
                 } else if item.pixel {
                     icons::pixel::tinted(area.w, area.h, item.icon.unwrap_or(self.icon), ink)
-                } else if item.tone.as_deref() == Some("foreground")
+                } else if matches!(item.tone.as_deref(), Some("foreground" | "adaptive"))
                     && self.layout.items.iter().any(|g| {
                         g.track_auto == Some(true)
                             && g.tone.as_deref() == Some("adaptive")

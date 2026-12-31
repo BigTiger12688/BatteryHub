@@ -3,6 +3,7 @@ import type { Interaction } from "./multiProfile"
 import type { IconLayout } from "./IconLayout"
 
 export type Levels = [number, number, number]
+export type DockStyle = Settings["tray_style"] | "inline"
 export type Preference = {
   normal_sound?: string | null
   game_sound?: string | null
@@ -13,11 +14,15 @@ export type Preference = {
   show_offline_icons?: boolean | null
   show_sleeping_icons?: boolean | null
   tray_style?: Settings["tray_style"] | null
+  tray_symbol_color?: string | null
+  tray_digit_color?: string | null
   tray_color?: string | null
   tray_icon?: string | null
   tray_image?: string | null
   tray_layout?: IconLayout | null
-  dock_style?: Settings["tray_style"] | null
+  dock_style?: DockStyle | null
+  dock_symbol_color?: string | null
+  dock_digit_color?: string | null
   dock_color?: string | null
   dock_icon?: string | null
   dock_image?: string | null
@@ -26,6 +31,7 @@ export type Preference = {
   dock_size?: Settings["dock_size"] | null
   dock_position?: Settings["dock_position"]
   dock_floating?: boolean
+  dock_tag?: string | null
   dock_label?: "value" | "icon" | "name" | null
   query_mode?: Interaction
   alias: string
@@ -118,11 +124,15 @@ export type Settings = {
   show_sleeping_icons: boolean
   tray_style: "classic" | "battery" | "ring" | "number" | "device" | "halo" | "glyph"
   tray_auto_show: boolean
+  tray_symbol_color?: string | null
+  tray_digit_color?: string | null
   tray_color: string
   tray_focus?: string | null
   single_tray_layout?: IconLayout | null
   single_tray_image?: string | null
   device_tray_style: Settings["tray_style"]
+  device_tray_symbol_color?: string | null
+  device_tray_digit_color?: string | null
   device_tray_color: string
   device_tray_layout?: IconLayout | null
   device_tray_image?: string | null
@@ -131,7 +141,10 @@ export type Settings = {
   dock_gap?: number
   dock_icon_size?: number
   dock_halo?: boolean
-  dock_default_style?: Settings["tray_style"] | null
+  dock_distinguish?: boolean
+  dock_default_style?: DockStyle | null
+  dock_default_symbol_color?: string | null
+  dock_default_digit_color?: string | null
   dock_default_color?: string | null
   dock_default_label?: Preference["dock_label"]
   tray_ring_width?: number
@@ -312,6 +325,7 @@ export type Energy = {
 export type Device = {
   previousPairings?: string[]
   historyAt?: number
+  dockTag?: string
   taskbar?: {
     display: number; floating: boolean; temporary: boolean; position?: NonNullable<Settings["dock_position"]>
     surface?: { dpi: number; width: number; height: number }
@@ -377,22 +391,22 @@ export function iconsVisible(d: Device, settings: Settings): boolean {
 // Only the tray appearance follows the shared style. A reset must keep
 // placement, card artwork, badge design and visibility overrides intact.
 export const followSharedTray = {
-  tray_layout: null, tray_image: null, tray_icon: null, tray_style: null, tray_color: null,
+  tray_layout: null, tray_image: null, tray_icon: null, tray_style: null, tray_color: null, tray_symbol_color: null, tray_digit_color: null,
 } satisfies Partial<Preference>
 
 export function hasTrayDesign(p: Preference) {
-  return !!(p.tray_style || p.tray_color || p.tray_icon || p.tray_image || p.tray_layout)
+  return !!(p.tray_style || p.tray_color || p.tray_symbol_color || p.tray_digit_color ||  p.tray_icon || p.tray_image || p.tray_layout)
 }
 
 // Restoring the appearance must not move the device to a different screen,
 // change how it is attached, or touch its tray and hover designs.
 export const defaultDockAppearance = {
   dock_layout: null, dock_image: null, dock_icon: null, dock_style: null,
-  dock_color: null, dock_size: null, dock_label: null,
+  dock_color: null, dock_symbol_color: null, dock_digit_color: null, dock_size: null, dock_label: null,
 } satisfies Partial<Preference>
 
 export function hasDockDesign(p: Preference) {
-  return !!(p.dock_layout || p.dock_image || p.dock_icon || p.dock_style || p.dock_color || p.dock_size || p.dock_label)
+  return !!(p.dock_layout || p.dock_image || p.dock_icon || p.dock_style || p.dock_color || p.dock_symbol_color || p.dock_digit_color ||  p.dock_size || p.dock_label)
 }
 export type UpdateResult = {
   state?: "unpublished" | "current" | "available" | "installed" | "error"

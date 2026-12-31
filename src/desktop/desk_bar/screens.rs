@@ -49,6 +49,9 @@ pub(super) struct Host {
     pub hwnd: isize,
     pub area: Bounds,
     pub controls: Vec<Bounds>,
+    // Third-party meters can resize every second. Their geometry is available
+    // synchronously and must not trigger a fresh Explorer UIA scan.
+    pub widgets: Vec<Bounds>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,28 +169,71 @@ unsafe extern "system" fn screen(hm: HMONITOR, _: HDC, _: *mut RECT, data: LPARA
     1
 }
 
+struct ControlScan<'a> {
+    host: &'a mut Host,
+    shell_pid: u32,
+}
+
+// Intersect in desktop physical pixels. A full-client container does not
+// describe the space consumed by the widgets it contains.
+fn occupied(bar: Bounds, r: Bounds) -> Option<Bounds> {
+    let x = bar.x.max(r.x);
+    let y = bar.y.max(r.y);
+    let right = (bar.x + bar.w).min(r.x + r.w);
+    let bottom = (bar.y + bar.h).min(r.y + r.h);
+    if x >= right || y >= bottom {
+        return None;
+    }
+    let clipped = Bounds {
+        x,
+        y,
+        w: right - x,
+        h: bottom - y,
+    };
+    (clipped != bar).then_some(clipped)
+}
+
+fn on_taskbar(hwnd: HWND, bar: HWND, shell: bool) -> bool {
+    // GetParent can report the owner of an embedded WS_POPUP. Follow the
+    // real parent tree. Explorer's nested XAML surfaces use UIA instead.
+    // SAFETY: only compare handles. A vanished window yields a null handle.
+    unsafe { GetAncestor(hwnd, GA_PARENT) == bar || (!shell && GetAncestor(hwnd, GA_ROOT) == bar) }
+}
+
 unsafe extern "system" fn control(hwnd: HWND, data: LPARAM) -> i32 {
-    // SAFETY: EnumChildWindows is synchronous. Inspect only direct shell controls.
+    // SAFETY: EnumChildWindows calls synchronously with exclusive access to
+    // the scan. Query geometry only, never send messages to the other app.
     unsafe {
-        let host = &mut *(data as *mut Host);
-        if GetParent(hwnd) as isize != host.hwnd || IsWindowVisible(hwnd) == 0 {
+        let scan = &mut *(data as *mut ControlScan<'_>);
+        let host = &mut scan.host;
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == std::process::id() || IsWindowVisible(hwnd) == 0 {
             return 1;
         }
-        let mut name = [0u16; 128];
-        let n = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32);
-        let mut owner = 0;
-        GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner == std::process::id()
-            || String::from_utf16_lossy(&name[..n as usize])
-                == "Windows.UI.Composition.DesktopWindowContentBridge"
-        {
+        let shell = pid == scan.shell_pid;
+        if !on_taskbar(hwnd, host.hwnd as HWND, shell) {
             return 1;
+        }
+        if shell {
+            let mut name = [0u16; 128];
+            let n = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32);
+            if name[..n as usize]
+                .iter()
+                .copied()
+                .eq("Windows.UI.Composition.DesktopWindowContentBridge".encode_utf16())
+            {
+                return 1;
+            }
         }
         let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect) != 0 {
-            let r = Bounds::from(rect);
-            if r.w > 0 && r.h > 0 && (r.w < host.area.w || r.h < host.area.h) {
+        if GetWindowRect(hwnd, &mut rect) != 0
+            && let Some(r) = occupied(host.area, Bounds::from(rect))
+        {
+            if shell {
                 host.controls.push(r);
+            } else {
+                host.widgets.push(r);
             }
         }
     }
@@ -234,10 +280,20 @@ pub(super) fn list(with_controls: bool) -> Vec<Screen> {
                         h: rect.bottom,
                     },
                     controls: Vec::new(),
+                    widgets: Vec::new(),
                 };
                 if with_controls {
-                    EnumChildWindows(h, Some(control), (&raw mut host) as LPARAM);
-                    host.controls.sort_unstable_by_key(|b| (b.x, b.y, b.w, b.h));
+                    let mut shell_pid = 0;
+                    GetWindowThreadProcessId(h, &mut shell_pid);
+                    let mut scan = ControlScan {
+                        host: &mut host,
+                        shell_pid,
+                    };
+                    EnumChildWindows(h, Some(control), (&raw mut scan) as LPARAM);
+                    for regions in [&mut host.controls, &mut host.widgets] {
+                        regions.sort_unstable_by_key(|b| (b.x, b.y, b.w, b.h));
+                        regions.dedup();
+                    }
                 }
                 s.host = Some(host);
             }
@@ -318,6 +374,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn embedded_popup_keeps_its_owner_but_belongs_to_its_actual_host() {
+        // SAFETY: create only hidden STATIC windows on this test thread.
+        // No Explorer windows or external applications are changed.
+        unsafe {
+            let create = |style, owner| {
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    w!("STATIC"),
+                    std::ptr::null(),
+                    style,
+                    0,
+                    0,
+                    24,
+                    24,
+                    owner,
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                );
+                assert!(!hwnd.is_null());
+                hwnd
+            };
+            let bar = create(WS_POPUP, null_mut());
+            let owner = create(WS_POPUP, null_mut());
+            let wrapper = create(WS_CHILD, bar);
+            let meter = create(WS_POPUP, owner);
+            assert!(!on_taskbar(meter, bar, false));
+            SetParent(meter, bar);
+            assert_eq!(GetParent(meter), owner);
+            assert!(on_taskbar(meter, bar, false));
+            assert!(on_taskbar(meter, bar, true));
+            assert!(!on_taskbar(meter, owner, false));
+            SetParent(meter, wrapper);
+            assert!(on_taskbar(meter, bar, false));
+            assert!(!on_taskbar(meter, bar, true));
+            DestroyWindow(meter);
+            DestroyWindow(bar);
+            DestroyWindow(owner);
+        }
+    }
+
+    #[test]
+    fn taskbar_occupancy_is_clipped_to_the_owning_client() {
+        let bar = Bounds {
+            x: -2560,
+            y: -96,
+            w: 2560,
+            h: 96,
+        };
+        assert_eq!(occupied(bar, bar), None);
+        assert_eq!(occupied(bar, Bounds { x: 0, ..bar }), None);
+        assert_eq!(occupied(bar, Bounds { y: 0, ..bar }), None);
+        assert_eq!(occupied(bar, Bounds { w: 0, ..bar }), None);
+        assert_eq!(
+            occupied(
+                bar,
+                Bounds {
+                    x: -120,
+                    y: -100,
+                    w: 180,
+                    h: 68
+                }
+            ),
+            Some(Bounds {
+                x: -120,
+                y: -96,
+                w: 120,
+                h: 64
+            })
+        );
+    }
+
+    #[test]
     fn a_renumbered_monitor_matches_its_interface_and_current_legacy_name() {
         let mut display = Screen {
             id: r"\\?\DISPLAY#panel-a".into(),
@@ -352,6 +481,7 @@ mod tests {
                 hwnd: 1,
                 area: Bounds { x, y, w, h },
                 controls: vec![],
+                widgets: Vec::new(),
             });
             assert_eq!(display.edge(), Some(edge));
         }

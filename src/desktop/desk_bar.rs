@@ -175,6 +175,7 @@ fn items(app: &AppHandle) -> Vec<Item> {
     if game::hide_all_outputs(&rt, s) || rt.stopped.load(Ordering::Acquire) {
         return vec![];
     }
+    let tags = crate::shell_tray::dock::device_tags(m.visible(), s);
     m.visible()
         .filter(|d| s.on_taskbar(d))
         .map(|d| {
@@ -182,7 +183,7 @@ fn items(app: &AppHandle) -> Vec<Item> {
             Item {
                 key: d.key.clone(),
                 title: format!("BatteryHub · {}", s.name(d)),
-                badge: Badge::from_monitor(d, &m),
+                badge: Badge::from_monitor(d, &m).tagged(tags.get(&d.key).map(String::as_str)),
                 anchor: pref.and_then(|p| p.dock_position.clone()),
                 floating: pref.is_some_and(|p| p.dock_floating),
                 auto: pref
@@ -629,7 +630,6 @@ impl Desktop {
             .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme"))
             .map_or(self.light, |v| v != 0);
         let screens = screens::list(true);
-        let changed = screens != self.screens;
         let moved = screens.len() != self.screens.len()
             || screens
                 .iter()
@@ -640,7 +640,11 @@ impl Desktop {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .collect(moved, &mut self.buttons);
-        if changed
+        let shell_changed = screens.iter().zip(&self.screens).any(|(a, b)| {
+            a.host.as_ref().map(|h| &h.controls) != b.host.as_ref().map(|h| &h.controls)
+        });
+        if moved
+            || shell_changed
             || self
                 .scanned
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(12))
@@ -858,12 +862,12 @@ impl Desktop {
         }
 
         // Fit, avoid controls and resolve collisions only once, at release.
-        if !screens::list(false)
-            .iter()
-            .any(|s| same_drop_target(screen, s))
-        {
+        // The monitor can stay unchanged while a meter moves or grows
+        // during a drag. Use fresh bounds once on release, never per pixel.
+        let current = screens::list(true);
+        let Some(screen) = current.iter().find(|s| same_drop_target(screen, s)) else {
             return true;
-        }
+        };
         let floating = !screen.host.as_ref().is_some_and(|h| h.area.contains(pt));
         let taken: Vec<_> = self
             .entries
@@ -1167,6 +1171,16 @@ mod tests {
     #[test]
     #[ignore = "Briefly show non-interactive sample badges in free taskbar space"]
     fn inspect_automatic_taskbar_badges_on_attached_displays() {
+        inspect_badges(false)
+    }
+
+    #[test]
+    #[ignore = "Shows two labelled keyboards and a mouse in free Windows taskbar space"]
+    fn inspect_tagged_taskbar_badges_on_attached_displays() {
+        inspect_badges(true)
+    }
+
+    fn inspect_badges(tagged: bool) {
         // SAFETY: on a dedicated test thread, keep ownership of every test HWND.
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1180,8 +1194,10 @@ mod tests {
         let buttons = screens::buttons(&hosts);
         let mut windows = Vec::new();
         let s = batteryhub::monitor::Settings {
-            dock_halo: true,
-            dock_icon_size: 20,
+            dock_halo: !tagged,
+            dock_icon_size: if tagged { 0 } else { 20 },
+            dock_symbol_weight: if tagged { 70 } else { 100 },
+            dock_default_style: tagged.then(|| "inline".into()),
             dock_ring_weight: 85,
             ..Default::default()
         };
@@ -1191,12 +1207,22 @@ mod tests {
                 continue;
             };
             let buttons = areas.iter().map(|&r| (host.hwnd, r)).collect::<Vec<_>>();
+            eprintln!("host {} widgets {:?}", host.hwnd, host.widgets);
             let mut taken = vec![];
-            for (kind, pct, charging) in [
-                ("keyboard", 81, false),
-                ("mouse", 32, false),
-                ("headset", 47, true),
-            ] {
+            let samples = if tagged {
+                [
+                    ("mouse", 33, false, None),
+                    ("keyboard", 100, false, Some("S21")),
+                    ("keyboard", 75, false, Some("Q10")),
+                ]
+            } else {
+                [
+                    ("keyboard", 81, false, None),
+                    ("mouse", 32, false, None),
+                    ("headset", 47, true, None),
+                ]
+            };
+            for (kind, pct, charging, tag) in samples {
                 let d = batteryhub::Device {
                     key: kind.into(),
                     kind: kind.into(),
@@ -1207,7 +1233,7 @@ mod tests {
                 let item = Item {
                     key: kind.into(),
                     title: "BatteryHub preview".into(),
-                    badge: Badge::new(&d, &s),
+                    badge: Badge::new(&d, &s).tagged(tag),
                     anchor: None,
                     floating: false,
                     auto: Some((0, 4)),
@@ -1233,6 +1259,7 @@ mod tests {
                 // SAFETY: win remains alive on the owning thread.
                 assert_ne!(unsafe { GetWindowRect(win.hwnd, &mut rect) }, 0);
                 assert_eq!(Bounds::from(rect), place.rect);
+                assert!(host.widgets.iter().all(|w| !w.overlaps(place.rect)));
                 eprintln!(
                     "badge {} {} {} {} {} {}",
                     screen.dpi, kind, place.rect.x, place.rect.y, place.rect.w, place.rect.h
@@ -1465,6 +1492,7 @@ mod tests {
                     h: 48,
                 },
                 controls: vec![],
+                widgets: Vec::new(),
             }),
         };
         let monitors = std::slice::from_ref(&display);

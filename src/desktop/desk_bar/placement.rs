@@ -56,6 +56,7 @@ fn controls<'a>(
 ) -> impl Iterator<Item = Bounds> + 'a {
     host.controls
         .iter()
+        .chain(&host.widgets)
         .copied()
         .chain(
             buttons
@@ -323,6 +324,113 @@ mod tests {
     }
 
     #[test]
+    fn embedded_meters_reserve_space_for_auto_and_manual_across_displays() {
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let scale = |n: i32| (n * dpi as i32 + 48) / 96;
+            for vertical in [false, true] {
+                for opposite_edge in [false, true] {
+                    let area = Bounds {
+                        x: -3000,
+                        y: -2600,
+                        w: 2800,
+                        h: 2400,
+                    };
+                    let cross = scale(48);
+                    let bar = if vertical {
+                        Bounds {
+                            x: area.x + if opposite_edge { area.w - cross } else { 0 },
+                            w: cross,
+                            ..area
+                        }
+                    } else {
+                        Bounds {
+                            y: area.y + if opposite_edge { area.h - cross } else { 0 },
+                            h: cross,
+                            ..area
+                        }
+                    };
+                    let (_, end) = along(bar, bar);
+                    let obstacle = |offset, width| {
+                        if vertical {
+                            Bounds {
+                                x: bar.x + scale(8),
+                                y: end - offset - width,
+                                w: scale(32),
+                                h: width,
+                            }
+                        } else {
+                            Bounds {
+                                x: end - offset - width,
+                                y: bar.y + scale(8),
+                                w: width,
+                                h: scale(32),
+                            }
+                        }
+                    };
+                    let tray = obstacle(0, scale(120));
+                    let mut screen = Screen {
+                        id: "left".into(),
+                        name: "left".into(),
+                        primary: false,
+                        area,
+                        work: area,
+                        dpi,
+                        host: Some(Host {
+                            hwnd: 1,
+                            area: bar,
+                            controls: vec![tray],
+                            widgets: Vec::new(),
+                        }),
+                    };
+                    let mut item = example();
+                    item.auto = Some((0, 0));
+                    let buttons = [(2, bar)]; // a different monitor's stale UIA result
+                    let place = |screen: &Screen, item: &Item, taken: &[Bounds], drag| {
+                        Target {
+                            screen,
+                            buttons: &buttons,
+                            taken,
+                        }
+                        .place(item, None, drag, false)
+                    };
+                    let before = place(&screen, &item, &[], None);
+                    for width in [94, 163, 76] {
+                        let meter = obstacle(scale(118), scale(width));
+                        screen.host.as_mut().unwrap().widgets = vec![meter, meter];
+                        assert!(before.displaced(std::slice::from_ref(&screen), &buttons));
+                        let last = place(&screen, &item, &[], None);
+                        let first = place(&screen, &item, &[last.rect], None);
+                        assert_eq!(last.parent, 1);
+                        assert_eq!(
+                            along(bar, last.rect).1,
+                            along(bar, meter).0 - (dpi as i32 / 48).max(2)
+                        );
+                        assert_eq!(along(bar, first.rect).1, along(bar, last.rect).0);
+                        assert!(!last.displaced(std::slice::from_ref(&screen), &buttons));
+                        let mut manual = item.clone();
+                        manual.auto = None;
+                        let drop = Some((
+                            POINT {
+                                x: meter.x,
+                                y: meter.y,
+                            },
+                            0.,
+                            0.,
+                        ));
+                        let moved = place(&screen, &manual, &[last.rect], drop);
+                        assert_eq!(moved.parent, 1);
+                        assert!(!moved.rect.overlaps(last.rect));
+                        assert!(!moved.rect.overlaps(meter));
+                        assert!(!moved.rect.overlaps(tray));
+                    }
+                    screen.host.as_mut().unwrap().widgets.clear();
+                    assert_eq!(place(&screen, &item, &[], None), before);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn automatic_row_follows_tray_resizes_and_preserves_user_positions() {
         for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
             for vertical in [false, true] {
@@ -367,6 +475,7 @@ mod tests {
                             hwnd: 1,
                             area: bar,
                             controls: vec![tray],
+                            widgets: Vec::new(),
                         }),
                     };
                     let place = |i: &Item, taken: &[Bounds]| {
@@ -449,6 +558,7 @@ mod tests {
                     hwnd: 12,
                     area: bar,
                     controls: vec![],
+                    widgets: Vec::new(),
                 }),
             };
             let target = Target {
@@ -510,6 +620,7 @@ mod tests {
                         hwnd: 7,
                         area: bar,
                         controls: vec![],
+                        widgets: Vec::new(),
                     }),
                 };
                 let dock = |s: &Screen, item: &Item, taken: &[Bounds]| {
@@ -582,6 +693,7 @@ mod tests {
                         h: bar_height,
                     },
                     controls: vec![],
+                    widgets: Vec::new(),
                 }),
             };
             let t = Target {
@@ -664,6 +776,7 @@ mod tests {
                     ..Default::default()
                 },
                 controls: vec![],
+                widgets: Vec::new(),
             }),
         };
         for dpi in [96, 120, 144, 192] {
@@ -730,6 +843,7 @@ mod tests {
                 hwnd: 8,
                 area,
                 controls: vec![],
+                widgets: Vec::new(),
             }),
         };
         let t = Target {
@@ -784,6 +898,7 @@ mod tests {
                     h: 1440,
                 },
                 controls: vec![],
+                widgets: Vec::new(),
             }),
         };
         let target = Target {

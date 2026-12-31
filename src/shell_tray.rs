@@ -195,6 +195,7 @@ pub(super) fn preview_meters(
     kind: Option<&str>,
 ) -> Vec<Vec<u8>> {
     preview_meters_at(
+        false,
         Default::default(),
         levels,
         style,
@@ -210,6 +211,7 @@ pub(super) fn preview_meters(
 // in a different window and can be on a monitor with another scale factor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn preview_meters_at(
+    taskbar: bool,
     metrics: canvas::RingMetrics,
     levels: [i32; 3],
     style: &str,
@@ -223,6 +225,14 @@ pub(super) fn preview_meters_at(
     let symbol = icons::symbol(kind.unwrap_or("mouse"));
     let sample = |pct| {
         let meter = Meter::from_level(Some(pct), levels);
+        if taskbar && style == "glyph" {
+            let ink = icons::warning_stroke(meter.severity, light)
+                .unwrap_or_else(|| icons::accent(color));
+            let ink = icons::fine_stroke(ink, if light { [244; 3] } else { [32; 3] });
+            return dock::symbol::draw(side, symbol, ink, metrics.stroke, metrics.rounded)
+                .rgba()
+                .to_vec();
+        }
         icons::Face::new(meter, style, color, false, Some(symbol))
             .on_light(light)
             .with_metrics(side, icons::Signal::Normal, metrics)
@@ -1614,6 +1624,7 @@ mod tests {
                 "device", "halo", "glyph", "number", "classic", "battery", "ring",
             ] {
                 let actual = preview_meters_at(
+                    false,
                     Default::default(),
                     DEFAULT_LEVELS,
                     style,

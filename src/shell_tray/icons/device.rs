@@ -260,15 +260,10 @@ pub(super) fn image(
     kind: DeviceIcon,
     light: bool,
     signal: super::Signal,
-    pen: (u8, bool),
+    metrics: super::super::canvas::RingMetrics,
 ) -> Image<'static> {
-    let main = if meter.severity != super::Severity::Normal {
-        ink
-    } else if meter.pct.is_none() {
-        super::IDLE_SYMBOL
-    } else {
-        super::foreground(light)
-    };
+    let pen = (metrics.stroke, metrics.rounded);
+    let main = metrics.symbol_ink(meter, ink, light);
     // Round the same 64-unit edges as the editable two-layer preset.
     let edge = |v: usize| (side * v + 32) / 64;
     let body = if pen.1 {

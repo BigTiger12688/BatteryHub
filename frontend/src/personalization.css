@@ -143,9 +143,18 @@
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px;
   border: 1px solid var(--border); border-radius: 10px; min-height: 84px; padding: 10px 3px; font-size: 13px;
 }
+.channel-faces .inline-level-face, .tray-faces .inline-level-face {
+  width: 100%; height: auto; min-width: 0; white-space: normal; font-weight: inherit;
+}
+.inline-level-face canvas { max-width: 100%; flex: none }
 .tray-faces button:hover { background: var(--surface-secondary) }
 .tray-faces .tray-device-face { grid-column: 1 / -1; min-height: 54px; flex-direction: row; flex-wrap: wrap; justify-content: space-between; padding-inline: 14px }
 .tray-faces button[aria-pressed=true] { border-color: var(--accent); background: var(--rail); color: var(--accent-ink) }
+.preset-parts { display:flex; flex-wrap:wrap; gap:4px }
+.preset-parts .button { flex:1 1 auto; min-width:0; height:auto; min-height:32px; padding:6px 9px; white-space:normal; overflow-wrap:anywhere; gap:6px }
+.preset-parts .button[aria-pressed=true] { box-shadow:inset 0 0 0 1px currentColor }
+.preset-parts .color-swatch, .preset-auto { width:13px; height:13px; flex:none; border-radius:50%; border:1px solid var(--border) }
+.preset-auto { background:linear-gradient(135deg,#fafbfe 50%,#141921 50%) }
 .icon-palette { display:grid; gap:6px; min-width:0; container-type:inline-size }
 .icon-palette-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px }
 .icon-palette-row .select { flex:1 1 108px }

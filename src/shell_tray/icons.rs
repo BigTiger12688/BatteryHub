@@ -226,7 +226,7 @@ pub(super) fn rail(light: bool) -> Rgb {
     if light { [202, 211, 222] } else { [64, 76, 90] }
 }
 
-fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+pub(super) fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
     let dx = (x.abs() - w + r).max(0.);
     let dy = (y.abs() - h + r).max(0.);
     dx * dx + dy * dy <= r * r
@@ -259,7 +259,7 @@ impl Painted {
                 kind,
                 light,
                 signal,
-                (metrics.stroke, metrics.rounded),
+                metrics,
             ),
             Face::Halo(meter, ink, kind) => super::canvas::halo(
                 side,
@@ -335,7 +335,10 @@ impl Painted {
                 })
             }
             Face::Number(meter, ink) => {
-                let paper = contrast(ink);
+                let paper = metrics
+                    .digit_color
+                    .filter(|_| meter.pct.is_some() && meter.severity == Severity::Normal)
+                    .map_or_else(|| contrast(ink), |c| text_on(c, ink));
                 // Round each edge of the editable preset's 56x54 reading
                 // independently, including half pixels at fractional DPI.
                 let edge = |unit: usize| (side * unit + 32) / 64;
@@ -384,7 +387,7 @@ fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'sta
     rasterize_box(side, side, 16., pixel)
 }
 
-fn rasterize_box(
+pub(super) fn rasterize_box(
     width: usize,
     height: usize,
     units_y: f32,
@@ -772,6 +775,36 @@ mod tests {
             }
         }
         std::fs::write(path, rgba).unwrap();
+    }
+
+    #[test]
+    fn separate_foregrounds_preserve_warning_and_idle_colors() {
+        for face in ["halo", "device", "number"] {
+            for light in [true, false] {
+                for side in [16, 20, 24, 28, 32] {
+                    for pct in [Some(76), Some(18), Some(8), Some(2), None] {
+                        let meter = Meter::from_level(pct, [20, 10, 5]);
+                        let paint = |color| {
+                            Face::new(meter, face, "#202040", false, Some(symbol("mouse")))
+                                .on_light(light)
+                                .with_metrics(
+                                    side,
+                                    Signal::Normal,
+                                    crate::shell_tray::canvas::RingMetrics::default()
+                                        .with_colors(color, color),
+                                )
+                        };
+                        let default = paint(None);
+                        let chosen = paint(Some("#34d4cf"));
+                        assert_eq!(
+                            default.rgba() != chosen.rgba(),
+                            pct == Some(76),
+                            "{face} {side} {pct:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

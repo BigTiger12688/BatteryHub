@@ -85,6 +85,8 @@ export const personalizationLabels = {
   "彩色电池": "Colored battery",
   "圆环": "Ring",
   "数字": "Digits",
+  "数字颜色": "Digit color",
+  "背景颜色": "Background color",
   "图标颜色": "Icon color",
   "自定义颜色": "Custom color",
   "低电量时自动改用黄、橙、红三档警示色。": "Low battery warnings use yellow, orange and red as the charge drops.",

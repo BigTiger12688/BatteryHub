@@ -13,7 +13,7 @@ import { BatteryRuleEditor, ruleTitle } from "./BatteryRuleEditor"
 import { baseOnly, editVariant, withRules, type Rule } from "./batteryRules"
 import {
   clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, iconExample, maxItems, meterFaces, nextId,
-  readIconDesign, rotatePresetBar, starter, symbolFaces, trackOpacity, words, type Frame,
+  readIconDesign, rotatePresetBar, starter, inlineFace, symbolFaces, trackOpacity, words, type Frame,
 } from "./IconPresets"
 import { IconCopy } from "./IconCopy"
 import { iconDraftFile } from "./iconFile"
@@ -398,7 +398,7 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
       ["bold", "font", "fitText", "align", "percent", "warning", "icon", "pixel", "iconFit", "geometry", "chart", "gauge", "tone", "trackAuto"].includes(key) ? "" : item.id + "/" + key
     commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
   }
-  function loadPreset(face?: Settings["tray_style"]) {
+  function loadPreset(face?: Settings["tray_style"] | "inline") {
     commit(starter(d, settings, dock, color, image, face))
     select(undefined)
     showPanel("stack")
@@ -631,8 +631,8 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
                   <span title={t("载入预设")}>{t("载入预设")}</span><ChevronDown size={14} aria-hidden />
                 </Button>
                 <Dropdown.Popover>
-                  <Dropdown.Menu aria-label={t("载入预设")} onAction={id => loadPreset(id as Settings["tray_style"])}>
-                    {[...symbolFaces, ...meterFaces].map(([id, name]) =>
+                  <Dropdown.Menu aria-label={t("载入预设")} onAction={id => loadPreset(id as Settings["tray_style"] | "inline")}>
+                    {[...(dock ? [inlineFace] : []), ...symbolFaces, ...meterFaces].map(([id, name]) =>
                       <Dropdown.Item key={id} id={id} textValue={t(name)}><Label>{t(name)}</Label></Dropdown.Item>)}
                   </Dropdown.Menu>
                 </Dropdown.Popover>

@@ -288,8 +288,9 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             onChange={e => edit({ text: e.target.value })} />}
           {item.kind === "hoverTitle" && <p>{t("在弹窗上拖动此标题可移动窗口。")}</p>}
         </>}
-        {target === "hover" && detailKinds.includes(item.kind) && (
-          <Switch className="studio-label" aria-label={t("显示标签")} isSelected={item.showLabel !== false}
+        {target === "hover" && (detailKinds.includes(item.kind) || item.kind === "history") && (
+          <Switch className="studio-label" aria-label={t("显示标签")}
+            isSelected={item.kind === "history" ? item.showLabel === true : item.showLabel !== false}
             onChange={showLabel => edit({ showLabel })}>
             <Switch.Content className="w-full justify-between">
               <span>{t("显示标签")}</span>
@@ -473,7 +474,9 @@ export function CardStudio({ snap, session, entry }: {
   useLayoutEffect(() => {
     retain(changed ? { target, global, drafts, device, scope, variant, index, scale } : null)
   }, [changed, target, global, drafts, device, scope, variant, index, scale, retain])
-  const starter = !changed && !base
+  // A shared, untouched hover template is already active. Writing it out
+  // would freeze today's settings and prevent future template updates.
+  const starter = !changed && !base && (target !== "hover" || scope != null)
   const limit = layerLimit(target)
   const atLimit = source.items.length >= limit
   function switchScope(key: string | null) {
@@ -564,6 +567,8 @@ export function CardStudio({ snap, session, entry }: {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
       : layer(kind, 0, 0, { text: kind === "text" ? t("自定义文字") : kind === "tag" ? t("文字标签") : "" })
+    // Old chart layers without this field retain their full plotting area.
+    if (target === "hover" && kind === "history") item.showLabel = true
     if (shape) {
       item.geometry = changeShape(shape)
       item.opacity = 100
@@ -799,8 +804,8 @@ export function CardStudio({ snap, session, entry }: {
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
             <RotateCcw size={14} />{scope == null ? t("恢复内置") : t("恢复跟随")}
           </Button>
-          <Button ref={applyButton} size="sm" data-saved={!changed && base ? "" : undefined}
-            isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
+          <Button ref={applyButton} size="sm" data-saved={!changed && !starter ? "" : undefined}
+            isPending={session.saving} isDisabled={session.saving || (!changed && !starter)} onPress={save}>
             <Check size={15} />{starter ? t("使用模板") :
               changed ? t("应用设计") : t("已应用")}
           </Button>

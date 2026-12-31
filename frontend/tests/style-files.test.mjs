@@ -4,6 +4,21 @@ import { layer, template, hoverTemplate } from "../src/CardStudioLayout.ts"
 import { starter } from "../src/IconPresets.ts"
 import { cardFile, decodeStyle, deviceFile, encodeStyle, trayFile } from "../src/styleDocument.ts"
 
+test("separate normal icon and digit colors survive export, editing and reset",()=>{
+  const s={device_tray_style:"halo",device_tray_color:"#123456",device_tray_symbol_color:"#26804a",device_tray_digit_color:"#4012af"}
+  const prefs=trayFile(s,false)
+  const halo=starter({pref:{}},prefs,false,s.device_tray_color,null)
+  assert.deepEqual(halo.items.map(i=>i.color),["#123456","#26804a"])
+  const number=starter({pref:{}},prefs,false,s.device_tray_color,null,"number")
+  assert.deepEqual(number.items.map(i=>i.color),["#123456","#4012af"])
+  const personal=deviceFile({dock_style:"device",dock_symbol_color:"#604111",dock_digit_color:"#0c8234"},"taskbar")
+  const dock=starter({pref:personal},prefs,true,"#224455",null)
+  assert.deepEqual(dock.items.map(i=>i.color),["#604111","#224455","#0c8234"])
+  assert.throws(()=>trayFile({...s,device_tray_digit_color:"#fff"},false))
+  assert.throws(()=>deviceFile({dock_symbol_color:"pink"},"taskbar"))
+  assert.equal(trayFile({...s,device_tray_symbol_color:undefined},false).device_tray_symbol_color,null)
+})
+
 test("tray stroke settings survive sharing without affecting older designs",()=>{
   const data={device_tray_style:"halo",device_tray_color:"#2156ab",tray_ring_width:4,tray_rounded_icons:false,tray_symbol_weight:115}
   const layout=starter({pref:{}},data,false,data.device_tray_color,null)

@@ -171,6 +171,13 @@ test("shared taskbar styles and their editor agree without changing separate art
   }
   assert.equal(dockAppearance({dock_halo:true}).style,"halo")
   assert.equal(dockAppearance({}).themed,true)
+  assert.equal(dockAppearance({}).style,"inline")
+  for (const label of ["icon","name","value"]) {
+    const layers = readIconDesign({pref:{dock_label:label}}, {}, true).layout.items
+    assert.deepEqual(layers.map(i=>i.kind), label==="icon" ? ["icon"] :
+      label==="name" ? ["icon","name","reading","bar"] : ["icon","reading","bar"])
+    if (label!=="icon") assert.equal(layers.at(-1).x,layers.at(-2).x)
+  }
 })
 
 test("taskbar defaults preserve explicit presets and custom canvas sizes", () => {
@@ -200,4 +207,14 @@ test("taskbar defaults preserve explicit presets and custom canvas sizes", () =>
   assert.deepEqual(build({dock_style:"device"}).items.map(i=>i.kind), ["icon","bar","reading"])
   assert.equal(build({dock_label:"value"}).items.at(-1).kind, "reading")
   assert.deepEqual(starter({pref:{}},globals,false,color,null),make({}))
+})
+
+test("inline taskbar starts with the native symbol, gap, reading and rail sizes", () => {
+  for (const [dock_size,mark,font] of [["compact",17,13],["normal",21,14],["large",25,15]]) {
+    const layout = starter({pref:{}},{dock_size},true,color,null,"inline")
+    const [icon,reading,bar] = layout.items
+    assert.deepEqual([icon.w,reading.x,reading.size,bar.h],[mark,mark+6,font,2])
+    assert.equal(bar.x,reading.x)
+  }
+  assert.equal(starter({pref:{}},{dock_icon_size:28},true,color,null,"inline").items[0].w,28)
 })

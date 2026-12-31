@@ -245,7 +245,7 @@ pub(super) fn compact_pair(ring: &IconLayer, icon: &IconLayer) -> bool {
         && !icon.pixel
         && icon.opacity > 0
         && icon.rounded_icon == Some(true)
-        && icon.tone.as_deref() == Some("foreground")
+        && matches!(icon.tone.as_deref(), Some("foreground" | "adaptive"))
         && icon.icon_fit.is_none()
         && icon.x == 10
         && icon.y == 10

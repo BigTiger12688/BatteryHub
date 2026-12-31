@@ -1,6 +1,7 @@
 import { Button, ColorSwatch, Input, ListBox, Select } from "@heroui/react"
 import { Check } from "lucide-react"
 import { useState } from "react"
+import { useSwatch } from "./usePendingAppearance"
 import { t } from "./i18n"
 
 // Save only the selected RGB value. Browsing a palette never edits the design.
@@ -91,5 +92,55 @@ export function IconPalette({label, color, disabled, active = true, paint, flush
         })}
       </div>
     </div>
+  </div>
+}
+
+export type Foregrounds = {
+  symbolColor?: string | null
+  digitColor?: string | null
+  showDigits?: boolean
+  inheritedSymbol?: boolean
+  inheritedDigits?: boolean
+  setSymbol: (ink: string | null) => void
+  setDigits: (ink: string | null) => void
+}
+
+type Part = "base" | "symbol" | "digits"
+
+// Keep one color editor, with independent swatches for the visible parts.
+// The original accent still controls the meter or the number plate.
+export function PresetPalette({ symbolColor, digitColor, showDigits, inheritedSymbol, inheritedDigits, setSymbol, setDigits, style, light, ...base }:
+    Props & Foregrounds & {style: string; light: boolean}) {
+  const [part, select] = useState<Part>("base")
+  const parts: Part[] = ["base"]
+  if (style === "halo" || style === "device" || style === "inline") parts.push("symbol")
+  if (style === "number" || showDigits) parts.push("digits")
+  const selected = parts.includes(part) ? part : parts[0]
+  const labels = {base:style === "number" ? t("背景颜色") : base.label, symbol:t("图标颜色"), digits:t("数字颜色")}
+  const colors = {base:base.color, symbol:symbolColor, digits:digitColor}
+  const rgb = [1,3,5].map(i => parseInt(base.color.slice(i,i+2),16) / 255)
+  const [r,g,b] = rgb.map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+  const lightSurface = style === "number" ? .2126*r + .7152*g + .0722*b >= .19 : light
+  const automatic = style === "number" ? (lightSurface ? "#0f1520" : "#fcfdff")
+    : selected === "digits" ? (light ? "#19212d" : "#f8faff") : (light ? "#141921" : "#fafbfe")
+  const inherited = selected === "digits" ? inheritedDigits : inheritedSymbol
+  const reset = selected === "digits" ? setDigits : setSymbol
+  const value = colors[selected]
+  const [color, paint, flush] = useSwatch(value ?? automatic, reset)
+  const label = labels[selected]
+  return <div className="grid min-w-0 gap-2">
+    {parts.length > 1 && <div className="preset-parts" role="group" aria-label={t("自定义颜色")}>
+      {parts.map(key => <Button key={key} size="sm" variant={selected === key ? "secondary" : "ghost"}
+        aria-label={labels[key]} aria-pressed={selected === key} isDisabled={base.disabled} onPress={() => select(key)}>
+        {colors[key] ? <ColorSwatch color={colors[key]!} aria-hidden /> : <span className="preset-auto" aria-hidden />}
+        {labels[key]}
+      </Button>)}
+    </div>}
+    {selected === "base" ? <IconPalette {...base} label={label} /> : <>
+      <IconPalette key={selected} label={label} color={color} paint={paint} flush={flush}
+        active={!!value} disabled={base.disabled} immediate={base.immediate} />
+      <Button className="justify-self-start" size="sm" variant="ghost" isDisabled={base.disabled || !value || inherited}
+        onPress={() => reset(null)}>{t(inherited ? "跟随通用" : "恢复自动")}</Button>
+    </>}
   </div>
 }

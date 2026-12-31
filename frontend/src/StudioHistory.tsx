@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react"
-import { t } from "./i18n"
+import { Typography } from "@heroui/react"
+import { dateLocale, t } from "./i18n"
 import { call, type Device } from "./model"
 import {
-  chartBounds, chartRuns, type ChartMetric, type ChartPoint, type ChartStyle,
+  chartBounds, chartRuns, chartTicks, type ChartMetric, type ChartPoint, type ChartStyle,
 } from "./StudioLayers"
 
-const pending = new Map<string, Promise<ChartPoint[]>>()
+type HistoryWindow = { end: number; points: ChartPoint[] }
+const pending = new Map<string, Promise<HistoryWindow>>()
 
 // The explicit "Example data" entry is the only place a synthetic plot is
 // shown. A real device with no readings must never receive the example line.
@@ -16,7 +18,7 @@ const example = [79,76,72,68,63,61,52,47,44,42,40,35,31,28,26,30,46,61,76,92,91,
 export const period = (hours: number) => hours <= 24 ?
   t("{n} 小时").replace("{n}", String(hours)) : t("{n} 天").replace("{n}", String(hours / 24))
 
-type Sample = { key: string; at: number; points?: ChartPoint[]; failed?: boolean }
+type Sample = { key: string; at: number; end?: number; points?: ChartPoint[]; failed?: boolean }
 export type Source = { d: Device; updated?: number; record: boolean }
 
 export function useSeries({ d, record, updated }: Source, hours: number, allowExample: boolean) {
@@ -34,13 +36,13 @@ export function useSeries({ d, record, updated }: Source, hours: number, allowEx
     const id = JSON.stringify([identity, historyAt, minute])
     let request = pending.get(id)
     if (!request) {
-      request = call<ChartPoint[]>("history_series", { key, hours })
+      request = call<HistoryWindow>("history_series", { key, hours })
         .finally(() => { pending.delete(id) })
       pending.set(id, request)
     }
     let active = true
     request.then(data => {
-      if (active) set({ key: identity, at: historyAt!, points: data })
+      if (active) set({ key: identity, at: historyAt!, ...data })
     }).catch(() => {
       if (active) set({ key: identity, at: historyAt!, failed: true })
     })
@@ -57,7 +59,8 @@ export function useSeries({ d, record, updated }: Source, hours: number, allowEx
     !points ? t("读取中…") :
     !points.length ? t("该时段暂无记录") :
     points.length === 1 ? t("仅有 1 次记录") : ""
-  return { points, hint, sample }
+  const end = sample ? updated || Math.floor(Date.now() / 1000) : same ? ready?.end : undefined
+  return { points, hint, sample, end }
 }
 
 function summary(points: ChartPoint[], hours: number, metric?: ChartMetric) {
@@ -73,19 +76,21 @@ function summary(points: ChartPoint[], hours: number, metric?: ChartMetric) {
   }
 }
 
-type Props = Source & { chart: ChartStyle; w: number; h: number; metric?: ChartMetric }
+type Props = Source & { chart: ChartStyle; w: number; h: number; timeline?: boolean; metric?: ChartMetric }
 
 // Mirror the native plot in shell_tray/canvas/chart.rs. A time gap starts
 // a new path even when both readings have exactly the same percentage.
-export function StudioHistory({ chart, w, h, metric, ...source }: Props) {
+export function StudioHistory({ chart, w, h: height, metric, timeline, ...source }: Props) {
   const { hours, mode, charging, grid, dots, auto } = chart
-  const { points, hint, sample } = useSeries({ ...source, record: source.record && metric !== "period" }, hours, true)
+  const { points, hint, sample, end } = useSeries({ ...source, record: source.record && metric !== "period" }, hours, true)
   if (metric === "period") return <span>{period(hours)}</span>
   if (hint || !points) return <span className="studio-history-empty" title={hint}>
-    {w < 84 || h < 11 ? "—" : hint}
+    {w < 84 || height < 11 ? "—" : hint}
   </span>
   const caption = summary(points, hours, metric)
   if (metric) return <span title={caption}>{caption}</span>
+  const ticks = timeline && height >= 52 && end ? chartTicks(end, hours, w, dateLocale()) : []
+  const h = height - (ticks.length ? 18 : 0)
   const [low, high] = chartBounds(points, auto)
   const line = Math.min(chart.width, Math.min(w, h) * .75)
   const radius = Math.min(line * .9, Math.min(w, h) * .45)
@@ -122,7 +127,7 @@ export function StudioHistory({ chart, w, h, metric, ...source }: Props) {
     }
     if (mode === "area") area += `V${bottom}H${start}Z`
   }
-  return <svg role="img" aria-label={periodLabel} data-chart-kind={mode} data-chart-runs={runs.length}
+  const plot = <svg role="img" aria-label={periodLabel} data-chart-kind={mode} data-chart-runs={runs.length}
     width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none"
     strokeLinecap="round" strokeLinejoin="round" fill="none">
     <title>{periodLabel}</title>
@@ -130,10 +135,19 @@ export function StudioHistory({ chart, w, h, metric, ...source }: Props) {
       const y = pad + (h - 2 * pad) * i / 4
       return <line key={i} x1={pad} x2={w - pad} y1={y} y2={y} stroke={ink} opacity=".21" />
     })}
+    {ticks.length > 2 && <line x1={w/2} x2={w/2} y1={pad} y2={bottom}
+      stroke={ink} opacity=".22" strokeDasharray="2 3" />}
     {area && <path d={area} fill={ink} opacity=".19" />}
     {[ink, charging].map((color, i) => color && <g key={i} stroke={color}>
       {path[i] && <path d={path[i]} strokeWidth={line} />}
       {marks[i] && <path d={marks[i]} strokeWidth={radius * 2} />}
     </g>)}
   </svg>
+  if (!ticks.length) return plot
+  return <span className="studio-timeline" dir="ltr" style={{gridTemplateRows: h/height*100 + "% 1fr"}}>
+    {plot}
+    <Typography className="studio-times">
+      {ticks.map(({at,label,stamp}) => <time key={at} dateTime={new Date(at).toISOString()} title={stamp}>{label}</time>)}
+    </Typography>
+  </span>
 }

@@ -687,6 +687,11 @@ fn snapshot_data(
     } else {
         bar.status()
     };
+    let tags = if !hover && page.as_deref() == Some("settings") {
+        crate::shell_tray::dock::device_tags(m.visible(), &m.settings)
+    } else {
+        Default::default()
+    };
     let devices: Vec<_> = visible
         .map(|d| {
             let mut row = json!(d);
@@ -751,6 +756,9 @@ fn snapshot_data(
                 if !previous.is_empty() {
                     row["previousPairings"] = json!(previous);
                 }
+            }
+            if let Some(tag) = tags.get(&d.key) {
+                row["dockTag"] = json!(tag);
             }
             if let Some(status) = locations.get(&d.key) {
                 row["taskbar"] = json!(status);
@@ -835,12 +843,18 @@ fn history(
     }
     Ok(stats)
 }
+#[derive(serde::Serialize)]
+struct HistoryWindow {
+    end: i64,
+    points: Vec<batteryhub::history::ChartPoint>,
+}
+
 #[tauri::command]
 fn history_series(
     state: State<'_, Runtime>,
     key: String,
     hours: u16,
-) -> Result<Vec<batteryhub::history::ChartPoint>, String> {
+) -> Result<HistoryWindow, String> {
     let m = state.guard();
     if !m.devices.iter().any(|d| d.key == key) {
         return Err("设备已移除".into());
@@ -848,7 +862,10 @@ fn history_series(
     if !batteryhub::history::CHART_WINDOWS.contains(&hours) {
         return Err("无效的时间范围".into());
     }
-    Ok(m.chart(&key, hours))
+    // Keep the axis tied to this exact query, even when the frontend
+    // reuses a request across layers or the device goes to sleep.
+    let (end, points) = m.chart_window(&key, hours);
+    Ok(HistoryWindow { end, points })
 }
 
 #[tauri::command]
@@ -891,6 +908,8 @@ async fn preview_meters(
     levels: [i32; 3],
     style: Option<String>,
     color: Option<String>,
+    symbol_color: Option<String>,
+    digit_color: Option<String>,
     percent: Option<i32>,
     kind: Option<String>,
     light: Option<bool>,
@@ -908,13 +927,15 @@ async fn preview_meters(
         (
             style.unwrap_or_else(|| defaults.0.clone()),
             color.unwrap_or_else(|| defaults.1.clone()),
-            crate::shell_tray::canvas::RingMetrics::from_settings(s, dock.unwrap_or(false)),
+            crate::shell_tray::canvas::RingMetrics::from_settings(s, dock.unwrap_or(false))
+                .with_colors(symbol_color.as_deref(), digit_color.as_deref()),
         )
     };
     // Several palettes are visible at once. Pass contiguous RGBA bytes
     // directly to WebView2 rather than serializing every pixel to JSON.
     let pixels = tauri::async_runtime::spawn_blocking(move || {
         crate::shell_tray::preview_meters_at(
+            dock.unwrap_or(false),
             metrics,
             levels,
             &style,
@@ -978,6 +999,7 @@ async fn preview_taskbar_icon(
     draft: Option<batteryhub::monitor::Preference>,
     tray: Option<bool>,
     surface: Option<desk_bar::Surface>,
+    sample: Option<(String, u8)>,
 ) -> Result<tauri::ipc::Response, String> {
     use crate::shell_tray::{TrayState, dock::Badge};
     let render = move |badge: Badge| -> Box<dyn FnOnce() -> Vec<u8> + Send> {
@@ -995,22 +1017,56 @@ async fn preview_taskbar_icon(
     }
     let preview: Box<dyn FnOnce() -> Vec<u8> + Send> = {
         let monitor = state.guard();
-        let device = monitor
-            .devices
-            .iter()
-            .find(|d| d.key == key)
-            .ok_or_else(|| "未找到设备".to_string())?;
+        let mut example;
+        let device = if let Some((kind, percent)) = sample {
+            example = IconReading::Sample.example("", percent.min(100));
+            example.kind = kind;
+            &example
+        } else {
+            monitor
+                .devices
+                .iter()
+                .find(|d| d.key == key)
+                .ok_or_else(|| "未找到设备".to_string())?
+        };
         if let Some(mut pref) = draft {
             pref.alias = pref.alias.trim().chars().take(64).collect();
-            let mut settings = view_settings(&monitor.settings, false, false, std::iter::empty());
-            *settings.edit(&key) = pref;
+            let mut settings = monitor.settings.clone();
+            // A style draft intentionally omits placement. Retain it when
+            // resolving duplicate icons and when previewing a cleared tag.
+            if let Some(saved) = settings.devices.get(&device.key) {
+                pref.display_location = saved.display_location;
+                pref.show_offline_icons = saved.show_offline_icons;
+                pref.show_sleeping_icons = saved.show_sleeping_icons;
+                pref.hidden = saved.hidden;
+            }
+            if device.key.is_empty() {
+                settings.dock_icon_size = 0;
+                settings.dock_size = "normal".into();
+                settings.dock_default_color = None;
+            }
+            *settings.edit(&device.key) = pref;
             if tray == Some(true) {
                 Box::new(TrayState::draft_preview(device, &settings, light))
             } else {
-                render(Badge::new(device, &settings))
+                let tags = if device.key.is_empty() {
+                    Default::default()
+                } else {
+                    crate::shell_tray::dock::device_tags(monitor.visible(), &settings)
+                };
+                let tag = settings
+                    .devices
+                    .get(&device.key)
+                    .and_then(|p| p.dock_tag.as_deref())
+                    .or_else(|| tags.get(&device.key).map(String::as_str));
+                render(Badge::new(device, &settings).tagged(tag))
             }
         } else {
-            render(Badge::from_monitor(device, &monitor))
+            let tags = crate::shell_tray::dock::device_tags(monitor.visible(), &monitor.settings);
+            render(
+                Badge::from_monitor(device, &monitor)
+                    .tagged(tags.get(&device.key).map(String::as_str)),
+            )
         }
     };
     let pixels = tauri::async_runtime::spawn_blocking(preview)
@@ -1302,7 +1358,7 @@ fn preference_groups() -> [(&'static str, &'static str); 8] {
         ("theme", "dark theme_dark theme_light motion"),
         (
             "tray",
-            "tray_mode tray_auto_show tray_style tray_color tray_focus device_tray_style device_tray_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_auto dock_gap dock_icon_size dock_halo dock_default_style dock_default_color dock_default_label tray_ring_width tray_symbol_weight dock_symbol_weight tray_rounded_icons dock_rounded_icons dock_ring_weight dock_ring_width dock_ring_symbol dock_ring_track dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
+            "tray_mode tray_auto_show tray_style tray_color tray_symbol_color tray_digit_color tray_focus device_tray_style device_tray_color device_tray_symbol_color device_tray_digit_color show_offline_icons show_sleeping_icons dock_enabled dock_size dock_auto dock_gap dock_icon_size dock_halo dock_distinguish dock_default_style dock_default_color dock_default_symbol_color dock_default_digit_color dock_default_label tray_ring_width tray_symbol_weight dock_symbol_weight tray_rounded_icons dock_rounded_icons dock_ring_weight dock_ring_width dock_ring_symbol dock_ring_track dock_position hover pinned hover_locked dock_locked hover_percent card_runtime hover_runtime",
         ),
         ("game", "game_mode game_performance game_hide game_overlay"),
         ("island", "island"),

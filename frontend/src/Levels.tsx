@@ -41,7 +41,7 @@ function rasters(bytes: ArrayBuffer, count: number, expected?: number): MeterIma
 }
 
 export async function previewMeters(args: {
-  dock?: boolean; levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean; side: number
+  dock?: boolean; symbolColor?: string | null; digitColor?: string | null; levels: Levels; kind?: string; style?: Settings["tray_style"]; color?: string; percent?: number; light: boolean; side: number
 }): Promise<MeterImage[]> {
   const bytes = await call<ArrayBuffer>("preview_meters", args)
   return rasters(bytes, args.percent == null ? 3 : 1, args.side)

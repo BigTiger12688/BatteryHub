@@ -10,8 +10,10 @@ import { observePixelRatio, useTrayVersion } from "./pixelRatio"
 export function badgeData(d: Device, settings: Settings) {
   const p = d.pref
   const layout = activeRule(p.dock_layout?.rules, d)?.design ?? p.dock_layout
-  return [d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
+  return [d.dockTag,p.dock_tag,settings.dock_distinguish,d.title,d.name,d.kind,d.icon,d.percent,d.charging,d.level,d.inferredFull,d.full,d.hardwareLow,
     d.connected,d.live,d.asleep,d.holding,p.display_icon,p.dock_size ?? settings.dock_size,p.dock_label,
+    p.tray_style,p.tray_icon,p.tray_color,p.tray_symbol_color,p.tray_digit_color,p.dock_symbol_color,p.dock_digit_color,
+    settings.dock_default_symbol_color,settings.dock_default_digit_color,settings.device_tray_symbol_color,settings.device_tray_digit_color,
     p.dock_icon,p.dock_color,p.dock_style,p.dock_layout,p.dock_image,deviceLevels(d,settings),
     settings.dock_default_style,settings.dock_default_color,settings.dock_default_label,
     settings.dock_halo,settings.dock_icon_size,settings.dock_symbol_weight,settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,settings.tray_ring_width,settings.dock_ring_width, settings.dock_ring_weight,settings.dock_ring_symbol,settings.dock_ring_track,
@@ -23,6 +25,14 @@ type Props = {
   command: "preview_taskbar_icon" | "preview_game_overlay" | "preview_island"
   args?: Record<string, unknown>
   data: unknown[]
+}
+
+export function InlineSample({kind,percent,light,color,symbolColor,digitColor,metrics}: {
+  kind:string; percent:number; light:boolean; color?:string | null; symbolColor?:string | null; digitColor?:string | null; metrics:unknown[]
+}) {
+  return <NativeBadgePreview command="preview_taskbar_icon" data={metrics}
+    args={{ key:"", light, floating:false, sample:[kind,percent], draft:{dock_style:"inline",dock_label:"value",
+      dock_color:color, dock_symbol_color:symbolColor, dock_digit_color:digitColor} }} />
 }
 
 export function NativeBadgePreview({ command, args, data }: Props) {

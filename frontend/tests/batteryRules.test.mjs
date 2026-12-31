@@ -42,13 +42,13 @@ test("conditional cards survive serialization, legacy hover adaptation, and brok
   assert.equal(layouts.tray.rules[1].design.rules, undefined)
   const row = { ...d, percent: 10, key: "plain" }
   assert.equal(displayDesign(layouts, "tray", row).height, 90)
-  assert.equal(displayDesign(layouts, "hover", row).height, 198)
-  assert.equal(displayDesign(layouts, "hover", { ...row, charging: true }).height, 208)
+  assert.equal(displayDesign(layouts, "hover", row).height, 370)
+  assert.equal(displayDesign(layouts, "hover", { ...row, charging: true }).height, 380)
   assert.equal(displayDesign(layouts, "hover", { ...row, key: "single" }).width, 444)
   const adapted = editablePopup(hoverTemplate(layouts.tray))
-  assert.equal(adapted.rules[0].design.height, 310)
+  assert.equal(adapted.rules[0].design.height, 370)
   assert.equal(adapted.rules[0].design.width, 344)
-  assert.equal(adapted.rules[1].design.height, 320)
+  assert.equal(adapted.rules[1].design.height, 380)
 })
 
 test("inclusive battery intervals, holes, exact levels and status overrides", () => {

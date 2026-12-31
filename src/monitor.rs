@@ -14,6 +14,7 @@ pub use icon_layout::{
     ChartStyle, GaugeStyle, Geometry, IconLayer, IconLayout, IconRule, ShapeSpec, shapes,
     valid_icon_image,
 };
+mod hover_defaults;
 mod initial;
 mod island;
 mod pairing;
@@ -92,6 +93,8 @@ pub struct Preference {
     pub show_offline_icons: Option<bool>,
     pub show_sleeping_icons: Option<bool>,
     pub tray_style: Option<String>,
+    pub tray_symbol_color: Option<String>,
+    pub tray_digit_color: Option<String>,
     pub tray_color: Option<String>,
     pub tray_icon: Option<crate::DeviceIcon>,
     /// Hex-encoded 64x64 RGBA pixels only. Never persist an original file
@@ -100,6 +103,8 @@ pub struct Preference {
     #[serde(deserialize_with = "icon_layout::tray")]
     pub tray_layout: Option<std::sync::Arc<IconLayout>>,
     pub dock_style: Option<String>,
+    pub dock_symbol_color: Option<String>,
+    pub dock_digit_color: Option<String>,
     pub dock_color: Option<String>,
     pub dock_icon: Option<crate::DeviceIcon>,
     pub dock_image: Option<std::sync::Arc<str>>,
@@ -107,6 +112,8 @@ pub struct Preference {
     pub dock_layout: Option<std::sync::Arc<IconLayout>>,
     pub dock_size: Option<String>,
     pub dock_label: Option<String>,
+    /// Device identity, like the alias. Never included in shared style files.
+    pub dock_tag: Option<String>,
     pub dock_position: Option<DockPosition>,
     pub dock_floating: bool,
     pub dock_auto: Option<bool>,
@@ -130,10 +137,20 @@ fn valid_icon_style(style: &str) -> bool {
     )
 }
 
+fn valid_dock_style(style: &str) -> bool {
+    style == "inline" || valid_icon_style(style)
+}
+
+pub fn valid_taskbar_tag(tag: &str) -> bool {
+    (1..=3).contains(&tag.len()) && tag.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 impl Preference {
     pub fn has_tray_design(&self) -> bool {
         self.tray_style.is_some()
             || self.tray_icon.is_some()
+            || self.tray_symbol_color.is_some()
+            || self.tray_digit_color.is_some()
             || self.tray_color.is_some()
             || self.tray_image.is_some()
             || self.tray_layout.is_some()
@@ -151,7 +168,23 @@ impl Preference {
                 layout.valid(true) && (!layout.needs_image() || self.dock_image.is_some())
             })
             && self.tray_style.as_deref().is_none_or(valid_icon_style)
-            && self.dock_style.as_deref().is_none_or(valid_icon_style)
+            && self.dock_style.as_deref().is_none_or(valid_dock_style)
+            && self
+                .tray_symbol_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .tray_digit_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .dock_symbol_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .dock_digit_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
             && self.tray_color.as_deref().is_none_or(color)
             && self.dock_color.as_deref().is_none_or(color)
             && self
@@ -162,6 +195,7 @@ impl Preference {
                 .dock_label
                 .as_deref()
                 .is_none_or(|s| matches!(s, "value" | "icon" | "name"))
+            && self.dock_tag.as_deref().is_none_or(valid_taskbar_tag)
             && self
                 .dock_position
                 .as_ref()
@@ -213,6 +247,8 @@ pub struct Settings {
     pub tray_auto_show: bool,
     /// The original fields belong to the single, combined slot.
     pub tray_style: String,
+    pub tray_symbol_color: Option<String>,
+    pub tray_digit_color: Option<String>,
     pub tray_color: String,
     pub tray_focus: Option<String>,
     #[serde(deserialize_with = "icon_layout::tray")]
@@ -222,6 +258,9 @@ pub struct Settings {
     /// modes. Materialize a separate copy once in read_from.
     #[serde(default)]
     pub device_tray_style: String,
+    #[serde(default)]
+    pub device_tray_symbol_color: Option<String>,
+    pub device_tray_digit_color: Option<String>,
     #[serde(default)]
     pub device_tray_color: String,
     #[serde(deserialize_with = "icon_layout::tray")]
@@ -235,8 +274,11 @@ pub struct Settings {
     pub dock_gap: u8,
     pub dock_icon_size: u8,
     pub dock_halo: bool,
+    pub dock_distinguish: bool,
     // None preserves the legacy ring toggle and theme-specific pixel glyphs.
     pub dock_default_style: Option<String>,
+    pub dock_default_symbol_color: Option<String>,
+    pub dock_default_digit_color: Option<String>,
     pub dock_default_color: Option<String>,
     pub dock_default_label: Option<String>,
     pub tray_ring_width: u8,
@@ -307,11 +349,15 @@ impl Default for Settings {
             tray_mode: "single".into(),
             tray_auto_show: true,
             tray_style: "classic".into(),
+            tray_symbol_color: None,
+            tray_digit_color: None,
             tray_color: "#22c55e".into(),
             tray_focus: None,
             single_tray_layout: None,
             single_tray_image: None,
             device_tray_style: "halo".into(),
+            device_tray_symbol_color: None,
+            device_tray_digit_color: None,
             device_tray_color: "#58a6ff".into(),
             device_tray_layout: None,
             device_tray_image: None,
@@ -323,7 +369,10 @@ impl Default for Settings {
             dock_gap: 4,
             dock_icon_size: 0,
             dock_halo: false,
+            dock_distinguish: true,
             dock_default_style: None,
+            dock_default_symbol_color: None,
+            dock_default_digit_color: None,
             dock_default_color: None,
             dock_default_label: None,
             tray_ring_width: 4,
@@ -423,7 +472,7 @@ impl Settings {
             && self
                 .dock_default_style
                 .as_deref()
-                .is_none_or(valid_icon_style)
+                .is_none_or(valid_dock_style)
             && self
                 .dock_default_color
                 .as_deref()
@@ -432,6 +481,30 @@ impl Settings {
                 self.dock_default_label.as_deref(),
                 None | Some("icon" | "value" | "name")
             )
+            && self
+                .tray_symbol_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .tray_digit_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .device_tray_symbol_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .device_tray_digit_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .dock_default_symbol_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
+            && self
+                .dock_default_digit_color
+                .as_deref()
+                .is_none_or(icon_layout::color)
             && icon_layout::color(&self.tray_color)
             && icon_layout::color(&self.device_tray_color)
             && self.tray_focus.as_deref().is_none_or(|k| {
@@ -547,7 +620,7 @@ impl Settings {
                 *weight = 100;
             }
         }
-        s.dock_default_style = s.dock_default_style.filter(|style| valid_icon_style(style));
+        s.dock_default_style = s.dock_default_style.filter(|style| valid_dock_style(style));
         s.dock_default_color = s
             .dock_default_color
             .filter(|color| icon_layout::color(color));
@@ -583,6 +656,18 @@ impl Settings {
         if !valid_icon_style(&s.tray_style) {
             s.tray_style = defaults.tray_style.clone();
         }
+        for ink in [
+            &mut s.tray_symbol_color,
+            &mut s.tray_digit_color,
+            &mut s.device_tray_symbol_color,
+            &mut s.device_tray_digit_color,
+            &mut s.dock_default_symbol_color,
+            &mut s.dock_default_digit_color,
+        ] {
+            if ink.as_deref().is_some_and(|v| !icon_layout::color(v)) {
+                *ink = None;
+            }
+        }
         if !icon_layout::color(&s.tray_color) {
             s.tray_color = defaults.tray_color.clone();
         }
@@ -612,6 +697,7 @@ impl Settings {
         ] {
             icon_layout::restore_artwork(layout, image, false);
         }
+        initialize |= hover_defaults::upgrade(&mut s.card_layouts, s.hover_percent);
         Ok((s, initialize))
     }
     pub fn load_current() -> Self {
@@ -1294,6 +1380,8 @@ impl IconChannel {
             Self::Tray => p.has_tray_design(),
             Self::Taskbar => {
                 p.dock_style.is_some()
+                    || p.dock_symbol_color.is_some()
+                    || p.dock_digit_color.is_some()
                     || p.dock_color.is_some()
                     || p.dock_icon.is_some()
                     || p.dock_image.is_some()
@@ -1316,6 +1404,8 @@ impl IconChannel {
         match self {
             Self::Tray => {
                 p.tray_style = None;
+                p.tray_symbol_color = None;
+                p.tray_digit_color = None;
                 p.tray_color = None;
                 p.tray_icon = None;
                 p.tray_image = None;
@@ -1323,6 +1413,8 @@ impl IconChannel {
             }
             Self::Taskbar => {
                 p.dock_style = None;
+                p.dock_symbol_color = None;
+                p.dock_digit_color = None;
                 p.dock_color = None;
                 p.dock_icon = None;
                 p.dock_image = None;
@@ -2534,15 +2626,21 @@ impl Monitor {
     /// Anchor the time window to the latest scan so different views of the
     /// same device agree and a repaint alone cannot move historical samples.
     pub fn chart(&self, key: &str, hours: u16) -> Vec<crate::history::ChartPoint> {
-        if !self.settings.record {
-            return Vec::new();
-        }
-        let now = if self.updated > 0 {
+        self.chart_window(key, hours).1
+    }
+
+    pub fn chart_window(&self, key: &str, hours: u16) -> (i64, Vec<crate::history::ChartPoint>) {
+        let end = if self.updated > 0 {
             self.updated
         } else {
             Utc::now().timestamp()
         };
-        self.history.chart(key, now, hours)
+        let points = if self.settings.record {
+            self.history.chart(key, end, hours)
+        } else {
+            Vec::new()
+        };
+        (end, points)
     }
 
     pub fn forecast(&self, d: &Device, now: i64) -> crate::history::Forecast {
@@ -2818,7 +2916,7 @@ mod tests {
         let mut raw = json!({
             "tray_style": "glyph", "tray_color": "#CaB384", "tray_icon": "microphone",
             "dock_style": "ring", "dock_color": "#0080ff", "dock_icon": "keyboard",
-            "dock_label": "name", "dock_size": "large", "dock_floating": true,
+            "dock_label": "name", "dock_size": "large", "dock_tag":"Key", "dock_floating": true,
             "dock_position": {"monitor":"Display 2", "x":0, "y":10000}
         });
         let pref: Preference = serde_json::from_value(raw.clone()).unwrap();
@@ -2850,6 +2948,11 @@ mod tests {
             ("dock_color", json!("#f0z000")),
             ("dock_size", json!("medium")),
             ("dock_label", json!("value-only")),
+            ("dock_tag", json!("1234")),
+            ("dock_tag", json!("中文")),
+            ("dock_tag", json!("A-B")),
+            ("dock_tag", json!("")),
+            ("dock_tag", json!("A\nB")),
             ("dock_position", json!({"monitor":"M","x":10001,"y":0})),
             ("dock_position", json!({"monitor":"M","x":0,"y":10001})),
             (

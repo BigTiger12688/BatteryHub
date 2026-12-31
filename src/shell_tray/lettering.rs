@@ -159,6 +159,46 @@ pub(super) fn compact(
     } else {
         (w / 16).max(1)
     };
+    // On the smallest stock plates, reducing a bold font to four columns
+    // fills the counters of both zeroes. Keep two open columns, a slim 1,
+    // and a full pixel of clear space between neighbours.
+    if n == 3 && (12..=18).contains(&w) && height >= 8 && side <= 22 {
+        let zero = if w >= 15 { 5 } else { 4 };
+        let one = if w >= 15 { 3 } else { 2 };
+        let start = left(one + 2 * (zero + 1));
+        let top = (h - height) / 2;
+        for y in 0..height {
+            let row = (top + y) * w + start;
+            let edge = y.min(height - 1 - y);
+            mask[row + one - 1] = 255;
+            if y == 1 {
+                mask[row + one - 2] = 255;
+            }
+            if y == 0 {
+                mask[row + one - 2] = 72;
+            }
+            if one == 3 {
+                mask[row + one - 2] = if y < 2 { 255 } else { 138 };
+                if y == 1 {
+                    mask[row] = 196
+                }
+            }
+            for offset in [one + 1, one + 2 + zero] {
+                for x in 0..zero {
+                    let col = x.min(zero - 1 - x);
+                    mask[row + offset + x] = match (col, edge) {
+                        (0, 0) => 45,
+                        (0, 1) | (1, 0) => 221,
+                        (0, _) | (_, 0) => 255,
+                        (1, 1) => 77,
+                        (1, _) if zero == 5 => 48,
+                        _ => 0,
+                    };
+                }
+            }
+        }
+        return Some(mask);
+    }
     let stem = if n == 3 { (w + 2) / 5 } else { 0 };
     let cells = n.min(2);
     let width = ((w - stem - (n - 1) * gap) / cells).min((height * 2 + 1) / 3);
@@ -184,6 +224,31 @@ pub(super) fn compact(
         start += slot + gap;
     }
     Some(mask)
+}
+
+#[test]
+fn compact_hundred_keeps_distinct_digits_and_open_counters() {
+    for (side, w, zero, one) in [(16, 14, 4, 2), (20, 18, 5, 3)] {
+        let style = Style {
+            family: "Segoe UI",
+            bold: true,
+            size: side,
+            align: "center",
+        };
+        let mask = compact("100", w, w, side, &style).unwrap();
+        let start = (w - one - 2 * (zero + 1)) / 2;
+        for row in mask.chunks_exact(w) {
+            assert_eq!(row[start + one], 0);
+            assert_eq!(row[start + one + zero + 1], 0);
+        }
+        let row = &mask[w / 2 * w..];
+        assert_eq!(row[start + one - 1], 255);
+        for x in [start + one + 1, start + one + zero + 2] {
+            assert_eq!(row[x], 255);
+            assert_eq!(row[x + zero - 1], 255);
+            assert_eq!(row[x + zero / 2], 0);
+        }
+    }
 }
 
 #[test]

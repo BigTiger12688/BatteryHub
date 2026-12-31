@@ -1,20 +1,20 @@
 import { StyleFiles } from "./StyleFiles"
 import { deviceFile } from "./styleDocument"
 import { useEffect, useId, useRef, useState } from "react"
-import { Button, Switch } from "@heroui/react"
+import { Button, Input, Switch } from "@heroui/react"
 import {
   Battery, ChevronDown, CircleGauge, Layers, Moon, MousePointer2, PanelBottom, PencilRuler, RotateCcw, Unplug,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
-import { IconPalette } from "./IconPalette"
+import { PresetPalette } from "./IconPalette"
 import { ImageImport } from "./IconImage"
-import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
+import { badgeData, InlineSample, NativeBadgePreview } from "./NativeBadgePreview"
 import { IconPreview, useIconRaster } from "./IconLayout"
 import { activeRule } from "./batteryRules"
 import { ruleTitle } from "./BatteryRuleEditor"
 import { IconStudio } from "./IconStudio"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
-import { defaultDeviceTrayStyle, dockAppearance, iconColor, meterFaces, symbolFaces } from "./IconPresets"
+import { defaultDeviceTrayStyle, dockAppearance, iconColor, inlineFace, meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter, presetSize, symbolPresetSize, previewMeters, usePresetSides, type MeterImage } from "./Levels"
@@ -41,8 +41,8 @@ type PanelProps = {
 type Face = Settings["tray_style"]
 export { meterFaces, symbolFaces }
 const faces = [...meterFaces, ...symbolFaces]
-const usesSymbol = (style: Face) => symbolFaces.some(([id]) => id === style)
-export const faceHint = (face: Face) => t(face === "device"
+const usesSymbol = (style: Face | "inline") => style === "inline" || symbolFaces.some(([id]) => id === style)
+export const faceHint = (face: Face | "inline") => t(face === "device"
   ? "彩色条越长，剩余电量越多。低电时电量条变色。"
   : face === "glyph" ? "不显示电量条。低电时图标变色，悬停可查看电量。"
   : "低电量时自动改用黄、橙、红三档警示色。")
@@ -116,7 +116,7 @@ function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
 
 // Render from the same native rasterizer as the Windows notification area.
 // Use one reference level so a low-battery alert never masks a color choice.
-function useSamples(kind: string, color: string, dark: boolean, enabled: boolean, [low, critical, emergency]: Settings["levels"], dock: boolean, settings: Settings) {
+function useSamples(kind: string, color: string, dark: boolean, enabled: boolean, [low, critical, emergency]: Settings["levels"], dock: boolean, settings: Settings, symbolColor?: string | null, digitColor?: string | null) {
   const { side, symbolSide } = usePresetSides()
   const [samples, setSamples] = useState<Partial<Record<Face, MeterImage>>>({})
   useEffect(() => {
@@ -125,7 +125,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
     const timer = setTimeout(() => {
       void Promise.all(faces.map(async ([style]) => {
         const [pixels] = await previewMeters({
-          levels: [low, critical, emergency], kind, color, style, dock, percent: 76, light: !dark,
+          levels: [low, critical, emergency], kind, color, style, dock, symbolColor, digitColor, percent: 76, light: !dark,
           side: !dock && usesSymbol(style) ? symbolSide : side,
         })
         return [style, pixels] as const
@@ -134,7 +134,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
       }).catch(() => { if (!stopped) setSamples({}) })
     }, 60)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [kind, color, dark, enabled, side, symbolSide, low, critical, emergency, dock, settings.tray_ring_width, settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,
+  }, [kind, color, symbolColor, digitColor, dark, enabled, side, symbolSide, low, critical, emergency, dock, settings.tray_ring_width, settings.tray_rounded_icons, settings.dock_rounded_icons, settings.tray_symbol_weight,
     settings.dock_ring_width, settings.dock_ring_weight, settings.dock_symbol_weight, settings.dock_ring_symbol, settings.dock_ring_track])
   return samples
 }
@@ -153,10 +153,14 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
   const style = (dock ? dockAppearance(settings, p).style : p.tray_style ?? settings.device_tray_style) || defaultDeviceTrayStyle
-  const baseColor = iconColor(d, settings, dock) || "#58a6ff"
+  const taskbar = dockAppearance(settings, p)
+  const symbolColor = dock ? taskbar.symbolColor : p.tray_symbol_color ?? settings.device_tray_symbol_color
+  const digitColor = dock ? taskbar.digitColor : p.tray_digit_color ?? settings.device_tray_digit_color
+  const light = props.taskbarLight ?? !dark
+  const baseColor = dock && style === "inline" && !p.dock_color && (p.dock_style || !settings.dock_default_color)
+    ? (light ? "#19212d" : "#f8faff") : iconColor(d, settings, dock) || "#58a6ff"
   const [color, swatch, flush] = useSwatch(baseColor, paint)
   const size = p.dock_size ?? settings.dock_size ?? "normal"
-  const light = props.taskbarLight ?? !dark
   const [raster, onRaster] = useIconRaster()
   const target = props.positionDraft ? { ...d, taskbar: undefined } : d
   const floating = props.positionDraft ? !!p.dock_floating : d.taskbar?.floating ?? !!p.dock_floating
@@ -165,20 +169,22 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const draft = {
     alias: p.alias, display_icon: p.display_icon, levels: p.levels,
     ...dock ? {
+      dock_symbol_color:p.dock_symbol_color, dock_digit_color:p.dock_digit_color,
       dock_style: p.dock_style, dock_color: color === baseColor ? p.dock_color : color, dock_icon: p.dock_icon,
-      dock_image: p.dock_image, dock_size: p.dock_size, dock_label: p.dock_label,
+      dock_image: p.dock_image, dock_size: p.dock_size, dock_label: p.dock_label, dock_tag: p.dock_tag,
     } : {
+      tray_symbol_color:p.tray_symbol_color, tray_digit_color:p.tray_digit_color,
       tray_style: p.tray_style, tray_color: color === baseColor ? p.tray_color : color,
       tray_icon: p.tray_icon, tray_image: p.tray_image,
     },
   }
   const colorTitle = t(image || inherited ? "图标颜色"
-    : style === "halo" ? "电量环颜色" : style === "device" ? "电量条颜色" : "图标颜色")
+    : style === "halo" ? "电量环颜色" : style === "device" || style === "inline" ? "电量条颜色" : "图标颜色")
   const location = p.display_location ?? "default"
   const active = dock ? location === "both" || location === "taskbar" || (location === "default" && settings.dock_enabled)
     : location !== "taskbar"
   const custom = dock ? hasDockDesign(p) : hasTrayDesign(p)
-  const samples = useSamples(kind, color, dark, !layout || inherited, p.levels ?? settings.levels, dock, settings)
+  const samples = useSamples(kind, color, !light, !layout || inherited, p.levels ?? settings.levels, dock, settings, symbolColor, digitColor)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
   const SectionIcon = dock ? PanelBottom : Battery
@@ -258,6 +264,13 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     <ImageImport key={[style, kind, color, !!image].join("/")} image={inherited ? null : image} disabled={disabled}
       change={value => patch(dock ? { dock_image: value } : { tray_image: value })} />
     <div className="channel-faces" role="group" aria-label={t("图标样式")}>
+      {dock && <Button className="inline-level-face" variant="ghost" isDisabled={disabled}
+        aria-pressed={!image && style === "inline"} onPress={() => builtIn({dock_style:"inline",
+          ...(taskbar.label === "icon" && {dock_label:"value"})})}>
+        <InlineSample kind={kind} percent={76} light={light} color={p.dock_color} symbolColor={symbolColor}
+          digitColor={digitColor} metrics={[settings.dock_symbol_weight,settings.dock_rounded_icons,settings.levels]} />
+        <span>{t(inlineFace[1])}</span>
+      </Button>}
       {faces.map(([face, name]) => <button key={face} type="button" disabled={disabled}
         title={usesSymbol(face) ? faceHint(face) : undefined}
         aria-pressed={!inherited && !image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
@@ -271,13 +284,47 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       </p>}
     </div>
     <div>
-      <IconPalette label={colorTitle} color={color} paint={swatch} flush={flush} disabled={disabled}
+      <PresetPalette key={style} style={image ? "image" : style} light={light} showDigits={dock && taskbar.label !== "icon"}
+        symbolColor={symbolColor} digitColor={digitColor}
+        inheritedSymbol={!!symbolColor && !(dock ? p.dock_symbol_color : p.tray_symbol_color)}
+        inheritedDigits={!!digitColor && !(dock ? p.dock_digit_color : p.tray_digit_color)}
+        setSymbol={ink => builtIn(dock ? {dock_symbol_color:ink} : {tray_symbol_color:ink})}
+        setDigits={ink => patch(dock ? {dock_digit_color:ink} : {tray_digit_color:ink})}
+        label={colorTitle} color={color} paint={swatch} flush={flush} disabled={disabled}
         active={!image && style !== "classic"} immediate={!props.applyDesign} />
       <p className="display-caption mt-1">{!image && !inherited && usesSymbol(style)
         ? faceHint(style) : t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
     </div>
     </>}
   </section>
+}
+
+function TaskbarTag({ d, disabled, patch }: PanelProps) {
+  const id = useId()
+  const [invalid, setInvalid] = useState(false)
+  const save = (text: string) => {
+    const rejected = !/^[a-zA-Z0-9]{0,3}$/.test(text)
+    setInvalid(rejected)
+    if (!rejected && text !== (d.pref.dock_tag ?? "")) patch({ dock_tag: text || null })
+  }
+  return <div className="flex flex-wrap items-center justify-between gap-2">
+    <label htmlFor={id} className="min-w-0 flex-1">{t("任务栏短标签")}</label>
+    <Input id={id} className="w-28 text-center" disabled={disabled} autoComplete="off"
+      placeholder={d.pref.dock_tag ? t("自动识别") : d.dockTag || t("自动识别")}
+      aria-describedby={id+"-hint"} value={d.pref.dock_tag ?? ""} maxLength={3}
+      autoCapitalize="none" spellCheck={false} aria-invalid={invalid}
+      onPaste={e => {
+        const input=e.currentTarget
+        const text=e.clipboardData.getData("text")
+        if (!/^[a-zA-Z0-9]+$/.test(text) || input.value.length + text.length -
+          ((input.selectionEnd ?? 0) - (input.selectionStart ?? 0)) > 3) {
+          e.preventDefault()
+          setInvalid(true)
+        }
+      }}
+      onBlur={()=>setInvalid(false)} onChange={e => save(e.currentTarget.value)} />
+    <p className={invalid ? "basis-full text-xs text-danger" : "display-caption basis-full"} id={id+"-hint"}>{t("最多 3 个英文字母或数字，留空自动识别。")}</p>
+  </div>
 }
 
 function DockControls(props: PanelProps) {
@@ -343,7 +390,10 @@ export function DeviceAppearance({ focused, ...props }: PanelProps & { focused?:
         select={setPanel} />
     </div>
     {panel === "tray" && <Channel key="tray" {...props} dock={false} />}
-    {panel === "taskbar" && <Channel key="taskbar" {...props} dock />}
+    {panel === "taskbar" && <>
+      {!d.pref.dock_layout && !d.pref.dock_image && <TaskbarTag key={d.key} {...props} />}
+      <Channel key="taskbar" {...props} dock />
+    </>}
     {panel === "position" && <>
       {inactive && <p className="display-caption">{t("当前未显示在任务栏。")}</p>}
       <DockControls {...props} />

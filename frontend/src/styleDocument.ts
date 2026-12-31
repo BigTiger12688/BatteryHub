@@ -21,6 +21,9 @@ function color(v:unknown) {
   expect(typeof v==="string" && /^#[a-f0-9]{6}$/i.test(v))
   return v
 }
+function optionalInk(v:unknown) {
+  return v == null ? null : color(v)
+}
 function symbol(v:unknown) {
   if(v==null) return null
   const icon=deviceSymbol(v)
@@ -51,11 +54,13 @@ export function trayFile(v:unknown,single:boolean):Partial<Settings> {
   }
   if(single) {
     const {layout,image}=artwork(v.single_tray_layout,v.single_tray_image)
-    return {...strokes,tray_style:choice(v.tray_style,faces),tray_color:color(v.tray_color),
+    return {...strokes,tray_style:choice(v.tray_style,faces),tray_symbol_color:optionalInk(v.tray_symbol_color), tray_digit_color:optionalInk(v.tray_digit_color),
+      tray_color:color(v.tray_color),
       single_tray_layout:layout,single_tray_image:image}
   }
   const {layout,image}=artwork(v.device_tray_layout,v.device_tray_image)
-  return {...strokes,device_tray_style:choice(v.device_tray_style,faces),device_tray_color:color(v.device_tray_color),
+  return {...strokes,device_tray_style:choice(v.device_tray_style,faces),device_tray_symbol_color:optionalInk(v.device_tray_symbol_color), device_tray_digit_color:optionalInk(v.device_tray_digit_color),
+      device_tray_color:color(v.device_tray_color),
     device_tray_layout:layout,device_tray_image:image}
 }
 
@@ -64,12 +69,14 @@ export function deviceFile(v:unknown,panel:"tray"|"taskbar"):Partial<Preference>
   if (panel==="tray") {
     const {layout,image}=artwork(v.tray_layout,v.tray_image)
     return {tray_style:v.tray_style==null?null:choice(v.tray_style,faces), tray_icon:symbol(v.tray_icon),
+      tray_symbol_color:optionalInk(v.tray_symbol_color), tray_digit_color:optionalInk(v.tray_digit_color),
       tray_color:v.tray_color==null?null:color(v.tray_color),tray_layout:layout,tray_image:image}
   }
   expect(panel==="taskbar")
   const {layout,image}=artwork(v.dock_layout,v.dock_image,true)
-  return {dock_style:v.dock_style==null?null:choice(v.dock_style,faces), dock_icon:symbol(v.dock_icon),
-    dock_color:v.dock_color==null?null:color(v.dock_color),dock_layout:layout,dock_image:image,
+  return {dock_style:v.dock_style==null?null:choice(v.dock_style,[...faces,"inline"] as const), dock_icon:symbol(v.dock_icon),
+    dock_symbol_color:optionalInk(v.dock_symbol_color), dock_digit_color:optionalInk(v.dock_digit_color),
+      dock_color:v.dock_color==null?null:color(v.dock_color),dock_layout:layout,dock_image:image,
     dock_label:v.dock_label==null?null:choice(v.dock_label,["icon","value","name"]),
     dock_size:v.dock_size==null?null:choice(v.dock_size,sizes)}
 }
