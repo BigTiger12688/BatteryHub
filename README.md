@@ -55,6 +55,12 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 [📚 Tutorials](docs/guides/index.en.md) · [📘 Wiki](https://github.com/BigTiger12688/BatteryHub/wiki) · [📋 Device requests & fixes](https://github.com/users/BigTiger12688/projects/3) · [🔎 Find a device](docs/devices.en.md) · [💡 FAQ](docs/faq.en.md)
 
+![Windows taskbar showing a charging headset at 58%, K8 keyboard at 18%, mouse at 86%, microphone at 63%, headphones at 100%, Q10 keyboard at 74% and mouse at 85%](docs/social-taskbar.png)
+
+![Snow theme hover previews showing all seven devices on the left and separate earbud and case readings with a 24-hour battery chart on the right](docs/social-hover.png)
+
+[🖥️ Set up taskbar mode](docs/guides/taskbar-battery.en.md) · [🍃 How BatteryHub reduces idle polling](#-reduce-polling-and-inspect-device-traffic)
+
 ![Tray popup with component readings](docs/social.png)
 
 ![Device dashboard](docs/social-main.png)
@@ -78,7 +84,15 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 A rule can cover several models, and one model can have multiple revisions. Screens show the default Snow theme and sample data. Actual readings depend on hardware, firmware and connection.
 
-**🍃 Power-aware monitoring** favors device reports and reduces unnecessary idle polling. Low batteries, charging and reconnections have their own handling.
+### 🍃 Reduce polling and inspect device traffic
+
+**Keep using your mouse while your keyboard rests.** A battery query can wake some wireless devices. When BatteryHub can reliably tell which device you used, it schedules checks separately. Your keyboard can wait for its next keypress or battery report even while you move the mouse.
+
+- **Fewer requests while idle.** BatteryHub uses incoming reports when available and combines duplicate checks. Hovering over a taskbar icon shows the readings already on hand without starting another device scan.
+- **Earlier checks when something changes.** Input, reconnection or a reliable charging signal can bring a check forward. Devices without those signals still need scheduled checks, so charging may only show up at the next reading.
+- **See what BatteryHub skipped.** Open a device card and expand **Communication and power** to see queries, device reports and skipped checks over the last 24 hours. Devices with idle monitoring also show how many checks BatteryHub skipped while idle in this session. A skipped check never counts as a fresh battery sample. The count alone cannot tell you how much power you saved.
+
+![Communication and power statistics in device details](docs/screenshots-en/energy.png)
 
 ### 🧩 Find a profile or build your own
 
@@ -135,12 +149,6 @@ Open **Battery analysis** from a device to compare the raw report, voltage calib
 
 ![See why the percentage changed](docs/screenshots-en/analysis.png)
 
-### 🍃 Reduce polling and inspect device traffic
-
-BatteryHub uses device reports and system events where available. Devices that need polling are scheduled by state to avoid unnecessary interface opens. **Communication and power** separates requests, incoming reports, cache hits, failures and skipped polls. Usage also affects drain, so two measured rates alone cannot prove a power saving.
-
-![Reduce polling and inspect device traffic](docs/screenshots-en/energy.png)
-
 ## 🔋 Everyday monitoring and alerts
 
 ### 🔋 Every battery on one dashboard
@@ -171,7 +179,9 @@ Follow the lowest live reading or pin a device to a single icon. In per-device m
 
 ### 🖥️ Arrange devices across displays
 
-In **Settings → Tray → Taskbar and displays**, choose the tray, the taskbar or both. Drag individual icons between screens, drop onto a taskbar to dock, or onto the desktop to float. Placement follows the work area and display scaling.
+Turn on **Show on taskbar by default** in **Settings → Tray → Taskbar and displays**. See an icon, percentage and battery bar for each device side by side. Short labels like K8 and Q10 distinguish two keyboards at a glance.
+
+In **Device settings**, choose the tray, the taskbar or both for each device. Drag an icon onto another monitor’s taskbar to dock it, or onto the desktop to float it. Placement follows the work area and display scaling.
 
 ![Arrange devices across displays](docs/screenshots-en/taskbar.png)
 
