@@ -179,7 +179,9 @@ Follow the lowest live reading or pin a device to a single icon. In per-device m
 
 ### 🖥️ Arrange devices across displays
 
-Turn on **Show on taskbar by default** in **Settings → Tray → Taskbar and displays**. See an icon, percentage and battery bar for each device side by side. Short labels like K8 and Q10 distinguish two keyboards at a glance.
+Turn on **Show on taskbar by default** in **Settings → Tray → Taskbar and displays**. See an icon, percentage and battery bar for each device side by side.
+
+**Short taskbar labels work for every device type.** Turn on **Distinguish similar devices with short labels** to label devices that share an icon in the dashboard. To choose your own, enter up to three letters (A–Z, a–z) or digits in **Device settings → Configure device → Taskbar appearance**. For example, use F2 and DF2 for two mice. A custom label also works for a single device. Custom images and layered designs keep their original appearance.
 
 In **Device settings**, choose the tray, the taskbar or both for each device. Drag an icon onto another monitor’s taskbar to dock it, or onto the desktop to float it. Placement follows the work area and display scaling.
 
