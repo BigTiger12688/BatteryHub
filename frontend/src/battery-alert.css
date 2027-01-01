@@ -106,7 +106,9 @@ button.ba-x:hover { background: var(--surface-tertiary); color: var(--foreground
   position: relative;
   display: grid;
   place-items: center;
-  font: 600 19px/1 var(--font-sans);
+  /* Only ASCII digits and a percent sign. Avoid wide locale-dependent
+     UI fallback faces in the fixed-size ring. */
+  font: 600 19px/1 "Segoe UI Variable Text", "Segoe UI", Arial, "Liberation Sans", sans-serif;
   letter-spacing: -.015em;
   font-variant-numeric: tabular-nums;
   width: 56px;

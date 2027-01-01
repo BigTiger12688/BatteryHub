@@ -105,7 +105,7 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 | `backoffSec` | 15 | 连续失败时最多额外等待 0–120 秒。0 关闭退避。手动和紧急检查跳过这项延迟。 |
 | `chargeWatch` | `auto` | 在 `mode=adaptive` 下，`auto` 允许原生无线监听单独更新已确认的充电状态，不因此发包。开启自适应轮询后，共享接收器可依据队列中的可信提示在原有查询预算内提前复查。休眠、繁忙输入、游戏保护和被动模式仍优先。`scheduled` 忽略单独的充电提示，不据此更新状态或提前查询。两种模式都接收校验通过的完整上报和查询回复，保留正常调度。 |
 
-充电提示本身不能确认新电量。没有支持的监听通道时，可能要等下次读取才能发现变化。可用 `monitorPolicy` 预览 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}`，其他字段保持原值。改回 `auto` 后，导出时省略此字段。
+充电提示本身不能确认新电量。没有支持的监听通道时，可能要等下次读取才能发现变化。可用 `monitorPolicy` 查看拟议更改 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}`，其他字段保持原值。改回 `auto` 后，导出时省略此字段。
 
 无线规则的 `config.wireless.routes[].link.frame.charging` 仅用于已证实的独立充电位，不能复用在线位。缺少证据时保留空数组。该映射只更新状态，不刷新电量样本或采样时间。设备库规则显式写入 `chargeWatch` 或在任一路径设置非空链路充电条件时，修订脚本都会声明 `power.chargeWatch` 版本 1，并在有可用旧版时为旧客户端保留回退版本。
 

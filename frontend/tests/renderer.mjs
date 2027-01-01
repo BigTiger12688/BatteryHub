@@ -4002,14 +4002,15 @@ async function checkFullAlert() {
   })
   await page.goto("http://127.0.0.1/index.html#battery-alert")
   await page.locator('.ba-desktop[data-visible=true]').waitFor()
-  for(const width of [376,268]){
+  for(const wide of [false,true]) for(const width of [376,268]){
+    if(wide) await page.evaluate(()=>document.documentElement.style.setProperty("--font-sans", "Verdana, DejaVu Sans, sans-serif"))
     await page.locator(".ba-desktop").evaluate((el,width)=>{el.style.width=width+"px"},width)
     await page.locator(".ba-copy strong").hover()
     assert.equal(await page.locator(".ba-body [title]").count(),0)
     assert.equal(await page.locator(".ba-body").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)")
     const ring=await page.locator(".ba-gauge").boundingBox()
     const text=await page.locator(".ba-gauge > span").boundingBox()
-    assert.ok(text.width<=ring.width-11 && Math.abs(text.x+text.width/2-ring.x-ring.width/2)<1,"full reading leaves a margin")
+    assert.ok(text.width<=ring.width-11 && Math.abs(text.x+text.width/2-ring.x-ring.width/2)<1,`full reading leaves a margin (card ${width}, ring ${ring.width}, text ${text.width}, wide ${wide})`)
   }
   await page.locator(".ba-body").click()
   await page.waitForFunction(()=>window.alertSignals.includes("close"))
