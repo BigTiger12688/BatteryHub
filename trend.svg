@@ -56,9 +56,9 @@
 <rect x="786.2254545454546" y="184.29896907216494" width="47.912727272727274" height="12.701030927835049" rx="0" fill="#50d8b0"/>
 <text x="810.1818181818182" y="175.29896907216494" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">222</text>
 <text x="810.1818181818182" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-31</text>
-<rect x="864.7709090909091" y="209.70103092783506" width="47.912727272727274" height="75.29896907216495" rx="0" fill="#76b4ff"/>
-<rect x="864.7709090909091" y="202.89690721649484" width="47.912727272727274" height="6.80412371134021" rx="0" fill="#50d8b0"/>
-<text x="888.7272727272727" y="193.89690721649484" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">181</text>
+<rect x="864.7709090909091" y="179.30927835051546" width="47.912727272727274" height="105.69072164948453" rx="0" fill="#76b4ff"/>
+<rect x="864.7709090909091" y="167.0618556701031" width="47.912727272727274" height="12.24742268041237" rx="0" fill="#50d8b0"/>
+<text x="888.7272727272727" y="158.0618556701031" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">260</text>
 <text x="888.7272727272727" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">01-01</text>
 <text x="32" y="338" fill="#b8c7db" font-size="12" font-weight="500" text-anchor="start">* Partial data / 部分数据      Today is ongoing / 今日尚未结束</text>
 <text x="926" y="338" fill="#f7faff" font-size="13" font-weight="700" text-anchor="end">BatteryHub</text>

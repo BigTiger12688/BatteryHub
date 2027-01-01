@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**2,953 downloads / 次下载**　 · 　11 releases / 个正式版　 · 　2027-01-01 UTC
+**3,032 downloads / 次下载**　 · 　11 releases / 个正式版　 · 　2027-01-01 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,18 +8,18 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [V1.3.2](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.2) | 46 | 11 | 28 | 29 | 57 |
-| [V1.3.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.1) | 441 | 76 | 300 | 217 | 517 |
-| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 594 | 67 | 392 | 269 | 661 |
+| [V1.3.2](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.2) | 104 | 23 | 75 | 52 | 127 |
+| [V1.3.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.1) | 443 | 76 | 301 | 218 | 519 |
+| [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 596 | 67 | 394 | 269 | 663 |
 | [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 812 | 32 | 436 | 408 | 844 |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 523 | 3 | 172 | 354 | 526 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 528 | 3 | 172 | 359 | 531 |
 | [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 72 | 2 | 56 | 18 | 74 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 155 | 1 | 78 | 78 | 156 |
 | [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 76 | 0 | 27 | 49 | 76 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 17 | 0 | 10 | 7 | 17 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 12 | 0 | 8 | 4 | 12 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 13 | 0 | 7 | 6 | 13 |
-| **Total / 合计** | **2761** | **192** | **1514** | **1439** | **2953** |
+| **Total / 合计** | **2828** | **204** | **1564** | **1468** | **3032** |
 
 ## Daily activity / 每日下载量
 
@@ -27,7 +27,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2027-01-01 | 166 | 15 | 86 | 95 | 181 |
+| 2027-01-01 | 233 | 27 | 136 | 124 | 260 |
 | 2026-12-31 | 194 | 28 | 111 | 111 | 222 |
 | 2026-12-30 | 335 | 50 | 202 | 183 | 385 |
 | 2026-12-29 | 318 | 22 | 174 | 166 | 340 |
