@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**2,772 downloads / 次下载**　 · 　10 releases / 个正式版　 · 　2026-12-31 UTC
+**2,835 downloads / 次下载**　 · 　10 releases / 个正式版　 · 　2027-01-01 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,17 +8,17 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [V1.3.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.1) | 361 | 72 | 251 | 182 | 433 |
+| [V1.3.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.1) | 407 | 75 | 280 | 202 | 482 |
 | [V1.3.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.3.0) | 591 | 67 | 390 | 268 | 658 |
-| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 810 | 32 | 435 | 407 | 842 |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 491 | 3 | 169 | 325 | 494 |
-| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 69 | 2 | 53 | 18 | 71 |
+| [V1.2.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/V1.2.0) | 812 | 32 | 436 | 408 | 844 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 502 | 3 | 170 | 335 | 505 |
+| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 70 | 2 | 54 | 18 | 72 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 155 | 1 | 78 | 78 | 156 |
 | [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 76 | 0 | 27 | 49 | 76 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 17 | 0 | 10 | 7 | 17 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 12 | 0 | 8 | 4 | 12 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 13 | 0 | 7 | 6 | 13 |
-| **Total / 合计** | **2595** | **177** | **1428** | **1344** | **2772** |
+| **Total / 合计** | **2655** | **180** | **1460** | **1375** | **2835** |
 
 ## Daily activity / 每日下载量
 
@@ -26,6 +26,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| 2027-01-01 | 60 | 3 | 32 | 31 | 63 |
 | 2026-12-31 | 194 | 28 | 111 | 111 | 222 |
 | 2026-12-30 | 335 | 50 | 202 | 183 | 385 |
 | 2026-12-29 | 318 | 22 | 174 | 166 | 340 |
