@@ -6,7 +6,12 @@
 /* Neutral defaults while loading. Active app colours are shared across webviews. */
 @layer base {
   html:root {
-    --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+    /* Keep device names and readings on the same Latin face across locales.
+       Windows 10 falls back to Segoe UI when the optical cuts aren't present. */
+    --font-cjk: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei";
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", var(--font-cjk), system-ui, sans-serif;
+    --font-display: "Segoe UI Variable Display", var(--font-sans);
+    --font-caption: "Segoe UI Variable Small", var(--font-sans);
     --background: #f4f4f4;
     --foreground: #161616;
     --muted: #656565;
@@ -122,8 +127,14 @@
     white-space: nowrap;
   }
   .usb-packet[data-flow="in"] .usb-direction { background:transparent; color:var(--packet-ink); border-color:#518567; }
-  html:root:lang(zh-CN) {
-    --font-sans: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  html:root:is(:lang(zh-TW), :lang(zh-HK), :lang(zh-Hant)) {
+    --font-cjk: "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei";
+  }
+  html:root:lang(ja) {
+    --font-cjk: "Yu Gothic UI", "Meiryo UI", "Noto Sans JP";
+  }
+  html:root:lang(ko) {
+    --font-cjk: "Malgun Gothic", "Noto Sans KR";
   }
   html:root.dark {
     --background: #111;
@@ -152,13 +163,17 @@
     color: var(--foreground);
     font-family: var(--font-sans);
     font-synthesis: none;
-    text-rendering: optimizeLegibility;
+    font-kerning: normal;
   }
   :is(button, input, select, textarea) {
     font-family: inherit;
   }
+  :where(.device-meta, .runtime-estimate, .sidebar footer, .states button span, .setting-row .text-xs) {
+    font-family: var(--font-caption);
+  }
   .readout,
   .gauge,
+  .states button span,
   .previous strong,
   .cells,
   .last-reading,
@@ -185,6 +200,7 @@
 }
 @layer components {
   .shell {
+    background-color: var(--background);
     display: grid;
     grid-template-columns: fit-content(300px) minmax(0, 1fr);
     grid-template-rows: 36px minmax(0, 1fr);
@@ -210,7 +226,6 @@
     padding: 0 9px;
     gap: 10px;
     font-size: 19px;
-    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
     letter-spacing: -0.25px;
     font-weight: 600;
     white-space: nowrap;
@@ -252,7 +267,6 @@
   }
   .nav-label {
     min-width: 0;
-    font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -309,12 +323,25 @@
     height: 100%;
     flex: none;
   }
-  .window-controls button {
+  .window-controls button.button {
     display: grid;
     place-items: center;
     width: 44px;
     height: 100%;
+    padding: 0;
+    border-radius: 0;
+    transition-property: background-color, color;
     color: var(--ink-line);
+  }
+  .window-controls button.button svg {
+    width: revert-layer;
+    height: revert-layer;
+    margin: 0;
+  }
+  .window-controls button.button[data-focus-visible] {
+    outline: 2px solid var(--focus);
+    outline-offset: -3px;
+    box-shadow: none;
   }
   .window-controls button:hover {
     background: var(--surface-secondary);
@@ -361,6 +388,7 @@
     min-height: 38px;
   }
   .heading h1 {
+    font-family: var(--font-display);
     font-size: 24px;
     line-height: 1.3;
     letter-spacing: normal;
@@ -623,8 +651,9 @@
   }
   .readout strong {
     color: var(--foreground);
+    font-family: var(--font-display);
     font-size: 28px;
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: normal;
     line-height: 32px;
   }
@@ -728,7 +757,7 @@
   .state {
     gap: 6px;
     color: var(--status);
-    font-weight: 500;
+    font-weight: 400;
     min-width: 0;
     white-space: normal;
   }

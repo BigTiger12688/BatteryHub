@@ -1,8 +1,9 @@
 import "./styles.css"
 import "./setup.css"
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { Button, Checkbox, Switch } from "@heroui/react"
+import { Button, Checkbox, Switch, Typography } from "@heroui/react"
+import { animateMini } from "motion/react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ArrowRight, Check, ChevronDown, Folder, Globe2, Grid2X2, Minus, Monitor, Power, Rocket, X } from "lucide-react"
@@ -41,6 +42,13 @@ function Wizard({ info }: { info: Info }) {
   const [purge, setPurge] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [legal, showLegal] = useState(false)
+  const wordmark = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!wordmark.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const entry = animateMini(wordmark.current, { opacity: [.55, 1], translate: ["0 3px", "0 0"] },
+      { duration: .2, ease: "easeOut" })
+    return () => entry.cancel()
+  }, [legal])
   const rtl = ["ar","fa","he"].includes(lang)
   const [install, update, location, change, desktop, menu, startup, open, cancel, installing, complete, finish,
     remove, keep, invalid, failed, managed, locale, description, erase, warning, eraseAction, languageFailed] = rows[lang]
@@ -100,7 +108,10 @@ function Wizard({ info }: { info: Info }) {
       <div className="product">
         <img alt="" src="./batteryhub.svg" width="56" height="56" draggable={false} />
         <div>
-          <div className="wordmark"><h1>BatteryHub</h1><span dir="ltr">v{info.version}</span></div>
+          <div ref={wordmark} className="wordmark">
+            <Typography type="h1">BatteryHub</Typography>
+            <span dir="ltr">v{info.version}</span>
+          </div>
           <p>{description}</p>
         </div>
       </div>

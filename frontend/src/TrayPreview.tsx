@@ -141,7 +141,7 @@ function QuickHost() {
 function PopupBody({ quick }: { quick?: QuickBox }) {
   const snap = usePopupSnapshot(quick ? "quick" : "hover")
   const dark = useAppTheme(snap?.settings)
-  const mode = useAppMotion(snap ? snap.settings.motion : "off", snap?.gameActive)
+  const mode = useAppMotion(snap ? snap.settings.motion : "off", snap?.gameActive, !!snap)
   const target = snap && (quick ? "quick" : snap.settings.pinned ? "pinned" : snap.hoverKey || "tray")
   useLayoutEffect(() => {
     const panel = document.querySelector(".panel")

@@ -1,5 +1,5 @@
 //! Seconds per percentage point from independently confirmed raw readings.
-use super::{Phase, Sample, Window};
+use super::{Phase, Sample, Window, charge::valid_step};
 use serde::{Deserialize, Serialize};
 
 // A step is confirmed by the following sample. Measure the whole span,
@@ -166,8 +166,7 @@ impl Rates {
             if let Some((at, base)) = self.anchor {
                 let delta = i64::from(level - base);
                 let seconds = time.saturating_sub(at);
-                if delta > 0
-                    && seconds >= 10 * delta
+                if valid_step(delta, seconds)
                     && let Ok(sec) = u16::try_from((seconds + delta / 2) / delta)
                 {
                     self.charge.push(sec)

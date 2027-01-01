@@ -12,6 +12,7 @@ mod optical;
 mod overflow;
 mod slots;
 pub(crate) mod visibility;
+use crate::desktop::window_lifecycle;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
 pub(crate) use icons::symbol as device_symbol;
@@ -587,8 +588,29 @@ fn start_timer(hwnd: HWND) -> bool {
 }
 
 fn hide(hwnd: HWND) {
+    window_lifecycle::cancel_exit("hover");
     slots::clear_focus();
     stop_timer(hwnd);
+    hide_now(hwnd);
+}
+
+pub(crate) fn dismiss_hover(hwnd: HWND) {
+    let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) else {
+        hide(hwnd);
+        return;
+    };
+    // The menu and shutdown paths still hide synchronously. Normal dismissals
+    // leave the last rendered target intact until the exit has finished.
+    stop_timer(hwnd);
+    window_lifecycle::exit(&window, |window| {
+        if let Ok(hwnd) = window.hwnd() {
+            slots::clear_focus();
+            hide_now(hwnd.0);
+        }
+    });
+}
+
+fn hide_now(hwnd: HWND) {
     // SAFETY: only the hover window is hidden.
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
@@ -681,7 +703,7 @@ unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _ti
     let due = hide_due(&mut panel.left, inside, Instant::now());
     PANEL.set(panel);
     if due {
-        hide(hwnd);
+        dismiss_hover(hwnd);
     }
 }
 
@@ -721,7 +743,8 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         // A preview can jump directly between icons on different monitors
         // while visible. Move first, letting WM_DPICHANGED settle before
         // applying the target monitor's physical dimensions.
-        if IsWindowVisible(hwnd) == 0
+        let hidden = IsWindowVisible(hwnd) == 0;
+        if hidden
             || window_bounds(hwnd).is_some_and(|old| {
                 MonitorFromPoint(old.center(), MONITOR_DEFAULTTONEAREST)
                     != MonitorFromPoint(r.center(), MONITOR_DEFAULTTONEAREST)
@@ -751,6 +774,7 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         }
         HIDDEN_AT.set(None);
         if let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) {
+            window_lifecycle::enter(&window, hidden);
             let _ = window.emit_to(
                 "hover",
                 "hover-target",
@@ -1027,7 +1051,7 @@ fn preview_at(app: &AppHandle, rect: Bounds, source: slots::Source<'_>) {
         panel.anchor = Some(rect);
         panel.left = None;
         PANEL.set(panel);
-        if changed {
+        if changed || window_lifecycle::exiting("hover") {
             present(hwnd, panel, false);
         }
     } else if panel.begin_preview(rect, Instant::now()) {
@@ -1107,7 +1131,7 @@ pub(super) fn on_badge(app: &AppHandle, event: BadgeHover) {
             PANEL.set(panel);
             slots::clear_focus();
             if let Some(hwnd) = hover(&handle) {
-                hide(hwnd);
+                dismiss_hover(hwnd);
             }
         }
     });
@@ -1155,7 +1179,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
                 panel.left = None;
                 PANEL.set(panel);
                 if let Some(hwnd) = hover(app) {
-                    hide(hwnd);
+                    dismiss_hover(hwnd);
                     start_timer(hwnd);
                 }
             }
@@ -1426,7 +1450,10 @@ pub(super) fn update(app: &AppHandle) {
             }
             return;
         };
-        let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        // A refresh may change the preferred size during dismissal. Only a
+        // fresh pointer visit or an explicit pin may cancel that dismissal.
+        let showing = unsafe { IsWindowVisible(hwnd) } != 0;
+        let visible = showing && !window_lifecycle::exiting("hover");
         // Game mode may hide the panel long enough for the WebView to be
         // retired. Remember the dragged position without changing settings.
         if previous.pinned && !pinned && panel.pin_preference {
@@ -1439,11 +1466,12 @@ pub(super) fn update(app: &AppHandle) {
             panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
         }
         PANEL.set(panel);
-        if lost_target && visible {
+        if showing && (lost_target || !show_hover && !pinned && crate::desktop::game_quiet(app)) {
             hide(hwnd);
             return;
         }
         match visibility(previous, panel, visible) {
+            Visibility::Hide if panel.popup == Popup::Ready => dismiss_hover(hwnd),
             Visibility::Hide => hide(hwnd),
             Visibility::Show => present(hwnd, panel, visible && pinned),
             Visibility::Keep => (),

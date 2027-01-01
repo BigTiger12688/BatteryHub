@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { Button } from "@heroui/react"
+import { Button, Card } from "@heroui/react"
 import { effect } from "./interfaceMotion"
+import { playParticles } from "./particleTransition"
 import { listen } from "@tauri-apps/api/event"
 import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X } from "lucide-react"
 import { call } from "./model"
@@ -37,7 +38,7 @@ type AlertData = CardData & PaletteSettings & {
 
 function Gauge({ value }: { value: number }) {
   return (
-    <span className="ba-gauge">
+    <span className="ba-gauge" data-three-digits={value >= 100}>
       <svg viewBox="0 0 56 56" aria-hidden>
         <circle cx="28" cy="28" r="25" />
         {value > 0 && (
@@ -59,7 +60,7 @@ export function BatteryCard({ data, dismiss, open }: {
   const content = (
     <>
       <span className="ba-copy">
-        <strong dir="auto" title={data.name}>{data.name}</strong>
+        <strong dir="auto">{data.name}</strong>
         <span className="ba-status">
           <Badge size={16} strokeWidth={1.9} aria-hidden />
           <span>{data.title}{approximate && data.reading ? " · " + data.reading : ""}</span>
@@ -69,7 +70,7 @@ export function BatteryCard({ data, dismiss, open }: {
     </>
   )
   return (
-    <div className="ba-card" data-stage={data.stage}>
+    <Card className="ba-card" data-stage={data.stage}>
       <div className="ba-head">
         <img src="./batteryhub.svg" width={17} height={17} alt="" draggable={false} />
         <span>BatteryHub</span>
@@ -83,7 +84,7 @@ export function BatteryCard({ data, dismiss, open }: {
       {open ? (
         <Button variant="ghost" className="ba-body" onPress={open}>{content}</Button>
       ) : <div className="ba-body">{content}</div>}
-    </div>
+    </Card>
   )
 }
 
@@ -93,11 +94,22 @@ function signal(name: string, id = 0, height = 0) {
 
 function DesktopCard({ data }: { data: AlertData }) {
   useAppTheme(data)
-  const mode = useAppMotion(data.motion)
   const container = useRef<HTMLDivElement>(null)
   const [visible, show] = useState(false)
+  const mode = useAppMotion(data.motion, false, visible)
   const [paused, pause] = useState(false)
   const finished = useRef(false)
+  const cancelExit = useRef<() => void>(undefined)
+  useLayoutEffect(() => {
+    // Alt+F4 is owned by the shared native exit handler. Its pending
+    // acknowledgement must not race the timer or start a second effect.
+    const closing = () => { finished.current = true }
+    window.addEventListener("bh-window-exit", closing)
+    return () => {
+      window.removeEventListener("bh-window-exit", closing)
+      cancelExit.current?.()
+    }
+  }, [])
   useLayoutEffect(() => {
     if (visible && mode === "full" && container.current) {
       effect(container.current.querySelector(".ba-gauge"), { scale: [".86", "1.04", "1"] }, .32)
@@ -107,9 +119,35 @@ function DesktopCard({ data }: { data: AlertData }) {
   function finish(open = false) {
     if (finished.current) return
     finished.current = true
-    show(false)
-    const duration = mode === "full" ? 135 : 0
-    setTimeout(() => void signal(open ? "open" : "close", data.id), duration)
+    const target = container.current
+    let timeout: number | undefined
+    let committed = false
+    let stop: (() => void) | undefined
+    const complete = () => {
+      if (committed) return
+      committed = true
+      clearTimeout(timeout)
+      stop?.()
+      // Mask removal and native hide are separate operations. Do not let
+      // the unmasked card flash back while waiting for the worker.
+      if (target) target.hidden = true
+      show(false)
+      void signal(open ? "open" : "close", data.id)
+    }
+    if (!target || mode !== "full") return complete()
+    target.dataset.localExit = "true"
+    // A passive WebView can stop receiving animation frames when covered.
+    // Never hold up the next alert if the renderer loses the last frame.
+    timeout = window.setTimeout(complete, 550)
+    cancelExit.current = () => {
+      clearTimeout(timeout)
+      stop?.()
+    }
+    try {
+      stop = playParticles(target, "exit", {
+        variant: "window", duration: .4, onComplete: complete,
+      })
+    } catch { complete() }
   }
   useLayoutEffect(() => {
     document.documentElement.lang = data.locale

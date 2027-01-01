@@ -2,7 +2,7 @@ import { motion, MotionConfig } from "motion/react"
 import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
 import "./styles.css"
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { useAppTheme } from "./useAppTheme"
 import { onNativeScaleChange, onTrayRasterChange } from "./pixelRatio"
@@ -81,22 +81,33 @@ type ConfigPage = "game" | "island" | "settings"
 function configurationPage(page: Page): page is ConfigPage {
   return page === "settings" || page === "game" || page === "island"
 }
+const CaptionButton = motion.create(Button)
 function Frame() {
+  const full = useContext(MotionContext) === "full"
+  const [pressed, setPressed] = useState<string>()
+  const caption = (label: string) => ({
+    "aria-label": label,
+    // Preserve the native caption hint. React Aria filters the title prop.
+    ref: (button: HTMLButtonElement | null) => { if (button) button.title = label },
+    isIconOnly: true,
+    variant: "ghost",
+    initial: false,
+    onPressChange: (down: boolean) => setPressed(down ? label : undefined),
+    animate: full && pressed === label ? { scale: .92, opacity: .76 } : { scale: 1, opacity: 1 },
+    transition: { duration: full ? .11 : 0, ease: "easeOut" },
+  } as const)
   return (
     <div className="window-controls">
-      <button aria-label={t("最小化")} title={t("最小化")} onClick={() => void win?.minimize()}>
+      <CaptionButton {...caption(t("最小化"))}
+        onPress={() => { if (win) void call("minimize_main_window").catch(() => win.minimize()) }}>
         <Minus size={15} />
-      </button>
-      <button
-        aria-label={t("最大化或还原")}
-        title={t("最大化或还原")}
-        onClick={() => void win?.toggleMaximize()}
-      >
+      </CaptionButton>
+      <CaptionButton {...caption(t("最大化或还原"))} onPress={() => void win?.toggleMaximize()}>
         <Square size={12} />
-      </button>
-      <button aria-label={t("最小化到托盘")} title={t("最小化到托盘")} onClick={() => void win?.close()}>
+      </CaptionButton>
+      <CaptionButton {...caption(t("最小化到托盘"))} onPress={() => void win?.close()}>
         <X size={16} />
-      </button>
+      </CaptionButton>
     </div>
   )
 }
@@ -355,7 +366,7 @@ function App() {
     }
   }, [])
   const dark = useAppTheme(snap?.settings, page === "capture")
-  const mode = useAppMotion(snap && !resuming ? snap.settings.motion : "off", snap?.gameActive)
+  const mode = useAppMotion(snap && !resuming ? snap.settings.motion : "off", snap?.gameActive, !!snap && !resuming)
   const ready = !!snap && (!configurationPage(page) || readyPage === page || readyPage === "failed")
   const lastPage = useRef("")
   useLayoutEffect(() => {
@@ -386,7 +397,7 @@ function App() {
   }, [])
   if (!snap)
     return (
-      <div className="h-screen grid place-content-center text-muted gap-4">
+      <div className="h-screen grid place-content-center bg-background text-muted gap-4">
         <Frame />
         {localizeMessage(notice) || t("正在读取设备…")}
         {notice && <Button onPress={() => location.reload()}>{t("重新加载")}</Button>}

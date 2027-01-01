@@ -315,6 +315,113 @@ fn old_studies_keep_samples_but_never_resume_an_unverified_charge() {
 }
 
 #[test]
+fn plug_surge_preserves_verified_levels_and_target_without_learning_the_jump() {
+    let mut tracker = Tracker::default();
+    let mut alerts = Alerts::default();
+    // Seed the measured five-second cadence, then replay the receiver trace
+    // relative to its last unplugged reading (30% raw, 27% calibrated).
+    let reading = |percent, millivolts, charging| Device {
+        input_id: Some((0x3554, 0xfb56)),
+        percent,
+        millivolts,
+        charging,
+        ..sample(0)
+    };
+    for at in (75..100).step_by(5) {
+        tracker.adjust(&mut reading(30, 3681, false), at);
+    }
+    for (at, raw, mv, shown) in [
+        (0, 30, 3681, 27),
+        (61, 85, 4036, 27),
+        (66, 85, 4036, 27),
+        (71, 85, 4040, 85),
+        (76, 90, 4045, 90),
+        (82, 90, 4049, 90),
+        (145, 95, 4072, 95),
+        (151, 95, 4072, 95),
+    ] {
+        if at == 145 {
+            tracker.interrupt(&Device {
+                radio_silent: true,
+                ..sample(0)
+            });
+        }
+        let mut d = reading(raw, mv, at > 0);
+        tracker.adjust(&mut d, 100 + at);
+        assert_eq!((d.percent, d.charging), (shown, at > 0), "at {at}s");
+        assert_eq!(tracker.study.gauge(&d.key, "", 100 + at), Some(raw));
+        assert!(!d.full && !d.inferred_full);
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, false, true, 90, false),
+            (at == 76).then_some(Alert::ChargeLimit)
+        );
+    }
+    let saved = serde_json::to_value(&tracker.study).unwrap();
+    let stats = &saved["unlisted"][""];
+    assert_eq!(stats["plugJumps"], serde_json::json!([55]));
+    assert_eq!(stats["chargeSteps"], serde_json::json!([]));
+    assert_eq!(stats["stepTimes"], serde_json::json!([]));
+    assert_eq!(stats["rates"]["charge"], serde_json::json!([]));
+}
+
+#[test]
+fn a_charge_discontinuity_requires_new_advances_before_inferring_full() {
+    // All runs reach the same sustained 100% plateau. Only intervals of
+    // at least 50s for a five-point rise can establish the two advances.
+    for (steps, learned, likely) in [
+        ([15, 30, 45], 0, false),
+        ([50, 100, 115], 2, false),
+        ([15, 65, 115], 2, true),
+        ([50, 100, 150], 3, true),
+    ] {
+        let mut tracker = Tracker::default();
+        for at in (0..=480).step_by(5) {
+            let mut d = sample(at);
+            d.percent = if at >= 200 {
+                100
+            } else {
+                80 + 5 * steps.partition_point(|&t| t <= at) as i32
+            };
+            tracker.adjust(&mut d, at);
+            assert_eq!(d.inferred_full, likely && at == 480, "{steps:?} at {at}");
+        }
+        let saved = serde_json::to_value(&tracker.study).unwrap();
+        let stats = &saved["unlisted"][""];
+        assert_eq!(stats["chargeSteps"], serde_json::json!(vec![5; learned]));
+        assert_eq!(stats["stepTimes"], serde_json::json!(vec![50; learned]));
+    }
+}
+
+#[test]
+fn legacy_charge_intervals_are_filtered_in_pairs_without_erasing_observations() {
+    let legacy = serde_json::json!({"k":{
+        "a":{"chargeSteps":[1,5,2,3,4,20], "stepTimes":[10,15,20,30,40,199],
+            "recent":[{"time":100,"raw":90,"mv":4049,"candidate":90,
+                "display":90,"charging":true,"reason":"report"}]},
+        "b":{"chargeSteps":[5,5,5,5], "stepTimes":[15,15,15,15]},
+        "c":{"chargeSteps":[1,2,3,4], "stepTimes":[10,20,30]}
+    }});
+    let study: Study = serde_json::from_value(legacy).unwrap();
+    let saved = serde_json::to_value(&study).unwrap();
+    assert_eq!(saved["k"]["a"]["recent"][0]["raw"], 90);
+    assert_eq!(
+        saved["k"]["a"]["chargeSteps"],
+        serde_json::json!([1, 2, 3, 4])
+    );
+    assert_eq!(
+        saved["k"]["a"]["stepTimes"],
+        serde_json::json!([10, 20, 30, 40])
+    );
+    let report = study.report();
+    assert_eq!(report["batteries"][0]["chargeStep"], 3);
+    assert_eq!(report["batteries"][0]["stepSeconds"], 30);
+    for i in [1, 2] {
+        assert!(report["batteries"][i]["chargeStep"].is_null());
+        assert!(report["batteries"][i]["stepSeconds"].is_null());
+    }
+}
+
+#[test]
 fn repeated_steps_change_the_next_jump_and_false_top_window() {
     let mut tracker = Tracker::default();
     let poll = |t: &mut Tracker, time, percent| {

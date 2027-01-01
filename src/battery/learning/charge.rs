@@ -3,6 +3,12 @@
 use super::{Sample, Stats};
 use serde::{Deserialize, Serialize};
 
+// A second report confirms the gauge value. Learning a charge interval also
+// requires at least ten seconds per percentage point, including coarse steps.
+pub(super) fn valid_step(points: i64, seconds: i64) -> bool {
+    (1..=20).contains(&points) && seconds >= 10 * points
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Phase {
@@ -100,10 +106,18 @@ impl Stats {
                     && time < s.time
                 {
                     let step = p - base;
-                    if (1..=20).contains(&step) && time - at >= 10 {
+                    let elapsed = time.saturating_sub(at);
+                    if valid_step(i64::from(step), elapsed) {
                         self.charge_steps.push(step as u16);
-                        self.step_times.push((time - at).min(65535) as u16);
+                        self.step_times
+                            .push(elapsed.min(i64::from(u16::MAX)) as u16);
                         run.advances = run.advances.saturating_add(1);
+                    } else if step > 1 {
+                        // A confirmed discontinuity starts a new baseline.
+                        // Earlier advances cannot corroborate this new level.
+                        run.advances = 0;
+                        run.since = time;
+                        run.base = p;
                     }
                     run.stable = Some((p, time));
                 }

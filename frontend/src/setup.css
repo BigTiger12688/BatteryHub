@@ -27,7 +27,7 @@
 .product { gap: 15px; margin: 18px 0 var(--section-gap); min-height: 60px }
 .product img { flex-shrink: 0 }
 .wordmark { gap: 10px; flex-wrap: wrap }
-.wordmark h1 { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 27px; line-height: 1.2; font-weight: 700; letter-spacing: -1.15px }
+.wordmark h1 { font-family: var(--font-display); font-size: 27px; line-height: 1.2; font-weight: 700; letter-spacing: -.025em }
 .wordmark span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
 .product p { margin-top: 4px; color: var(--muted); font-size: 13px }
 .installer section { border-radius: 15px; background: var(--surface); padding-inline: 19px }

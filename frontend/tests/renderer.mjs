@@ -50,7 +50,13 @@ function installMock() {
       }
       if (cmd==="window_release") window.releases.push(args)
       if (cmd==="window_ready") window.ready=true
+      if (cmd==="main_surface_painted") {
+        const el=document.querySelector(".shell")
+        ;(window.surfacePaints??=[]).push([getComputedStyle(document.body).opacity,el&&getComputedStyle(el).maskImage])
+        return
+      }
       if (cmd==="island_input") return (window.islandInputs ??= []).push(args)
+      if (cmd==="finish_window_exit") return (window.exitTickets ??= []).push(args.ticket)
 
       if (cmd==="window_in_foreground") {
         window.foregroundChecks = (window.foregroundChecks || 0) + 1
@@ -323,6 +329,7 @@ function installMock() {
       if (cmd==="alert_event" && args.name==="read") return {
         stage:"low", name:"Test Headset", title:"电量偏低", percent:12, id:1, dismiss:"关闭", locale:"zh-CN", dark:true,
         motion:window.alertMotion,
+        ...window.alertFixture,
       }
       if (cmd==="alert_event") (window.alertSignals ??= []).push(args.name)
     },
@@ -3987,6 +3994,29 @@ async function rendererPage(folder, options) {
   return {page, errors, loaded}
 }
 
+async function checkFullAlert() {
+  const {page,errors}=await rendererPage(outDir,{viewport:{width:376,height:180}})
+  await page.addInitScript(()=>{
+    window.alertMotion="off"
+    window.alertFixture={stage:"full",title:"已充满",preview:"示例",name:"Keychron Q10 Max",percent:100}
+  })
+  await page.goto("http://127.0.0.1/index.html#battery-alert")
+  await page.locator('.ba-desktop[data-visible=true]').waitFor()
+  for(const width of [376,268]){
+    await page.locator(".ba-desktop").evaluate((el,width)=>{el.style.width=width+"px"},width)
+    await page.locator(".ba-copy strong").hover()
+    assert.equal(await page.locator(".ba-body [title]").count(),0)
+    assert.equal(await page.locator(".ba-body").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)")
+    const ring=await page.locator(".ba-gauge").boundingBox()
+    const text=await page.locator(".ba-gauge > span").boundingBox()
+    assert.ok(text.width<=ring.width-11 && Math.abs(text.x+text.width/2-ring.x-ring.width/2)<1,"full reading leaves a margin")
+  }
+  await page.locator(".ba-body").click()
+  await page.waitForFunction(()=>window.alertSignals.includes("close"))
+  assert.deepEqual(errors,[])
+  await page.close()
+}
+
 async function checkIslandHost(){
   const {page,errors}=await rendererPage(outDir,{viewport:{width:330,height:94}})
   await page.goto("http://127.0.0.1/index.html#island")
@@ -4155,6 +4185,58 @@ const skippedGauge = {
   cachedAt:currentGauge.lastReadingAt, readingAgeSeconds:480, retainedDisplay:retainedGauge,
 }
 
+async function checkWindowReveal() {
+  const {page,errors}=await rendererPage(outDir,{viewport:{width:1000,height:640},reducedMotion:"no-preference"})
+  await page.addInitScript(()=>{
+    window.particlePhases=[]
+    window.framesSeen=[]
+    const sample=()=>{
+      const el=document.querySelector(".shell")
+      if(el) {
+        const layer=document.querySelector('canvas[data-particles="window"]')
+        if(layer?.width>1 && layer.height>1) {
+          const phase=el.dataset.departing==="true"?"exit":"enter"
+          if(window.particlePhases.at(-1)!==phase) window.particlePhases.push(phase)
+        }
+        const gate=getComputedStyle(document.body).opacity==="0"
+        const state=gate?"blank":getComputedStyle(el).maskImage!=="none"?"assembling":"complete"
+        if(window.framesSeen.at(-1)!==state) window.framesSeen.push(state)
+      }
+      requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  })
+  await page.goto("http://127.0.0.1/index.html")
+  await page.waitForFunction(()=>window.framesSeen.at(-1)==="complete")
+  assert.deepEqual(await page.evaluate(()=>window.framesSeen.filter(s=>s!=="blank")),["assembling","complete"])
+  await page.waitForFunction(()=>window.surfacePaints?.length===1)
+  assert.deepEqual(await page.evaluate(()=>window.surfacePaints),[["1","none"]])
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("bh-window-exit",{detail:{ticket:85}})))
+  await page.waitForFunction(()=>window.exitTickets?.includes(85))
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.body).opacity),"0")
+  await page.evaluate(()=>{
+    window.hide(true)
+    window.framesSeen=[]
+    const invoke=window.__TAURI_INTERNALS__.invoke
+    window.__TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+      if(cmd==="snapshot") await new Promise(done=>setTimeout(done,160))
+      return invoke(cmd,args)
+    }
+  })
+  await page.waitForFunction(()=>document.documentElement.hasAttribute("data-hidden"))
+  await page.evaluate(()=>{window.hide(false); window.dispatchEvent(new Event("bh-window-enter"))})
+  await page.waitForFunction(()=>window.framesSeen.includes("assembling"))
+  await page.evaluate(()=>window.dispatchEvent(new Event("bh-window-enter")))
+  await page.waitForFunction(()=>window.framesSeen.at(-1)==="complete")
+  assert.deepEqual(await page.evaluate(()=>window.framesSeen),["blank","assembling","complete"])
+  await page.waitForFunction(()=>window.surfacePaints?.length===2)
+  assert.deepEqual(await page.evaluate(()=>window.surfacePaints),[["1","none"],["1","none"]])
+  assert.deepEqual(await page.evaluate(()=>window.particlePhases),["enter","exit","enter"])
+  assert.equal(await page.locator("canvas[data-particles]").count(),0)
+  assert.deepEqual(errors,[])
+  await page.close()
+}
+
 async function checkControlMotion() {
   const {page, errors} = await rendererPage(outDir, {viewport:{width:1120,height:758}, reducedMotion:"no-preference"})
   await page.goto("http://127.0.0.1/index.html")
@@ -4235,8 +4317,13 @@ async function checkControlMotion() {
   assert.ok(await page.evaluate(()=>window.animatedControls.has("device-dialog")), "Motion on the opening dialog")
   await page.keyboard.press("Escape")
   await page.locator(".device-dialog").waitFor({state:"detached"})
+  await page.evaluate(()=>window.animatedControls.clear())
   await click(nav("灵动岛"))
   const sleep = page.locator(".island-alert-events .game-inline").filter({hasText:"休眠或唤醒"})
+  await sleep.waitFor()
+  assert.equal(await page.evaluate(()=>window.animatedControls.has("personal-panel")),true,"The page's actual panels move into place")
+  assert.equal(await page.locator(".page-body").evaluate(el=>getComputedStyle(el).maskImage),"none")
+  assert.equal(await page.locator("canvas[data-particles=route]").count(),0)
   await click(sleep.locator(".switch__control"))
   await page.waitForFunction(()=>window.preferences.island?.on_sleep===false)
   assert.equal(await sleep.getByRole("switch").isChecked(),false)
@@ -4271,8 +4358,13 @@ async function checkControlMotion() {
   await mode("full")
   await page.evaluate(()=>window.hide(true))
   await page.locator("html[data-motion=off][data-hidden]").waitFor()
-  await click(theme,false)
+  // A parked window must not accept pointer clicks on transparent controls.
+  // Exercise an already queued keyboard activation while motion is suspended.
+  assert.equal(await theme.evaluate(el=>getComputedStyle(el).pointerEvents),"none")
+  await theme.evaluate(target=>{ window.probe={target,started:false} })
+  await theme.press("Enter")
   assert.equal(await theme.getAttribute("aria-selected"),"true")
+  assert.equal(await page.evaluate(()=>window.probe.started),false)
   await page.evaluate(()=>window.hide(false))
   await page.locator("html[data-motion=full]:not([data-hidden])").waitFor()
   await click(nav("设备总览"))
@@ -4974,8 +5066,10 @@ async function measure(folder, alert, check, previewScale=0) {
   return result
 }
 try {
+  await checkFullAlert()
   await checkIslandHost()
   await checkAlertMotion()
+  await checkWindowReveal()
   await checkControlMotion()
   for(const scale of [1,1.25,1.5,1.75,2]) await measure(outDir,false,true,scale)
   for (const alert of [false,true]) {

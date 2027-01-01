@@ -537,6 +537,34 @@ pub(super) fn close_current(app: &AppHandle, preview_only: bool) {
     }
 }
 
+// Alt+F4 also reaches this host. A native dismissal may race a new sample,
+// so keep the same card identity check as the normal React close button.
+pub(super) fn close_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        close_current(app, false);
+        return;
+    };
+    let id = {
+        let display = app.state::<Display>();
+        let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(pending) = guard.as_mut() else {
+            return;
+        };
+        if pending.phase != Phase::Visible {
+            pending.dismiss(false);
+            return;
+        }
+        pending.id
+    };
+    super::window_lifecycle::exit(&window, move |window| {
+        let display = window.state::<Display>();
+        let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(current) = guard.as_mut().filter(|p| p.id == id) {
+            current.finish(false);
+        }
+    });
+}
+
 // Always acquire the monitor before the display lock, as in take(). The
 // worker hides the window outside both locks after receiving the signal.
 pub(super) fn revalidate(app: &AppHandle, m: &Monitor) {
@@ -586,6 +614,7 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             pending.height = height;
             pending.phase = Phase::Presenting;
             drop(guard);
+            super::window_lifecycle::cancel_exit(WINDOW);
             // A synchronous window call may re-enter an event handler. Check
             // permission on both sides and never hold Display across Win32.
             if quiet(window.app_handle()) {

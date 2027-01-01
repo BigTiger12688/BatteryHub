@@ -21,7 +21,7 @@ mod sponsor;
 mod updates;
 #[cfg(not(feature = "ms-store"))]
 mod usb_installer;
-mod window_lifecycle;
+pub(crate) mod window_lifecycle;
 use batteryhub::{
     Device,
     monitor::{Feed, LinkSchedule, Monitor, Preference, Settings, data_dir},
@@ -2213,8 +2213,11 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         sounds::remove_sound,
         sounds::audition_sound,
         window_lifecycle::window_ready,
+        window_lifecycle::main_surface_painted,
         window_lifecycle::window_in_foreground,
         window_lifecycle::window_release,
+        window_lifecycle::finish_window_exit,
+        window_lifecycle::minimize_main_window,
         battery_alerts::alert_event
     ];
     desktop_builder()
@@ -2249,6 +2252,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             Ok(())
         })
         .on_window_event(|win, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window_lifecycle::cancel_exit(win.label());
+            }
             if win.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 platform::refresh_startup();
                 let _ = win.emit("changed", ());
@@ -2258,11 +2264,17 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             {
                 api.prevent_close();
                 if win.label() == "battery-alert" {
-                    battery_alerts::close_current(win.app_handle(), false);
+                    battery_alerts::close_window(win.app_handle());
                     return;
                 }
-                if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
-                    tray_action(win.app_handle(), "pin");
+                if win.label() == "hover" {
+                    if win.state::<Runtime>().guard().settings.pinned {
+                        tray_action(win.app_handle(), "pin");
+                    }
+                    if let Ok(hwnd) = win.hwnd() {
+                        crate::shell_tray::dismiss_hover(hwnd.0);
+                    }
+                    return;
                 }
                 if win.label() == "main" {
                     window_lifecycle::hide(win);
@@ -2282,8 +2294,6 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                             crate::shell_tray::notify(app, "BatteryHub", body);
                         }
                     }
-                } else {
-                    let _ = win.hide();
                 }
             }
         })

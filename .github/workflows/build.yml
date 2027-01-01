@@ -25,7 +25,7 @@ jobs:
       group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       tree: ${{ steps.plan.outputs.tree }}
@@ -60,7 +60,7 @@ jobs:
           }
       - name: Test automation without publishing
         if: steps.plan.outputs.mode != 'content'
-        run: node --test scripts/library-revisions.test.mjs scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs scripts/store-notes.test.mjs
+        run: node --test scripts/library-revisions.test.mjs scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/integration-check.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs scripts/store-notes.test.mjs
       - name: Exercise Store guards and audit queue offline
         if: steps.plan.outputs.mode != 'content'
         shell: pwsh
@@ -201,6 +201,9 @@ jobs:
       - name: Test and package Windows x64
         if: env.MODE == 'package'
         run: ./scripts/package.ps1 -ZstdZip -DeviceToolsChecked:($env:GITHUB_EVENT_NAME -eq 'push')
+      - name: Record portable build and source checksums
+        if: env.MODE == 'package'
+        run: node scripts/integration-check.mjs --record dist
       - name: Save shell icon review for eight DPI scales
         if: ${{ !cancelled() && (env.MODE == 'check' || env.MODE == 'package') && hashFiles('target/shell-icons.html') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -213,6 +216,7 @@ jobs:
         with:
           name: BatteryHub-Windows-x64
           path: |
+            dist/integration.json
             dist/*.zip
             dist/*.sha256
             dist/*Setup*.exe

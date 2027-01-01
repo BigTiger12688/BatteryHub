@@ -19,8 +19,14 @@ async function start() {
     const { TrayPreview } = await import("./TrayPreview")
     root.render(<TrayPreview quick={location.hash === "#quick"} />)
   } else {
+    // Stash the desktop background before the shell's lazy CSS is loaded.
+    // The first layout commit will release it with a mask already in place.
+    document.body.dataset.nativePending = ""
     const { Shell } = await import("./Shell")
     root.render(<Shell />)
   }
 }
-void start().catch(() => root.render(<button onClick={() => location.reload()}>↻ BatteryHub</button>))
+void start().catch(() => {
+  delete document.body.dataset.nativePending
+  root.render(<button onClick={() => location.reload()}>↻ BatteryHub</button>)
+})

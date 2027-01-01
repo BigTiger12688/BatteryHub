@@ -3,6 +3,7 @@ import { animate, animateMini, inView } from "motion/react"
 import type { Device } from "./model"
 import { chargeDuration, chargeFrame, currentCharge, motionMode, type MotionMode, type MotionPreference } from "./motionPolicy"
 import { effect, installMotion } from "./interfaceMotion"
+import { installWindowEffects } from "./windowEffects"
 import "./motion.css"
 
 const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")
@@ -30,7 +31,7 @@ function watchVisibility(fn: () => void) {
 }
 const hiddenWindow = () => document.hidden
 
-export function useAppMotion(preference?: MotionPreference, game = false) {
+export function useAppMotion(preference?: MotionPreference, game = false, prepared = true) {
   const system = useSyncExternalStore(subscribe, prefersLess)
   const hidden = useSyncExternalStore(watchVisibility, hiddenWindow)
   const mode = hidden ? "off" : motionMode(preference, system, game)
@@ -41,6 +42,14 @@ export function useAppMotion(preference?: MotionPreference, game = false) {
     root.toggleAttribute("data-hidden", hidden)
   }, [mode, game, hidden])
   useLayoutEffect(() => installMotion(mode), [mode])
+  const effects = useRef<ReturnType<typeof installWindowEffects>>(undefined)
+  useLayoutEffect(() => {
+    effects.current = installWindowEffects()
+    return () => effects.current?.dispose()
+  }, [])
+  useLayoutEffect(() => {
+    effects.current?.commit(prepared && !hidden)
+  }, [prepared, hidden, mode])
   return mode
 }
 

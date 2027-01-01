@@ -1,6 +1,6 @@
 //! Short identifiers for taskbar devices sharing an icon. Never use the
 //! current battery order, USB addresses or account identifiers as labels.
-use super::{Device, Settings, icons, over, raster_text, symbol};
+use super::{Device, Settings, icons, over, symbol, text_mask};
 use std::collections::{HashMap, HashSet};
 
 // Transport, slot and frequency tokens are not device names. Score the
@@ -228,8 +228,7 @@ impl Corner {
         // Measure from an unconstrained mask. DT_END_ELLIPSIS on the
         // estimated width can turn Q10 into Q… at fractional DPI.
         let stride = (self.font * 6).max(width);
-        let mask = raster_text(
-            2,
+        let mask = text_mask(
             "",
             tag,
             stride,

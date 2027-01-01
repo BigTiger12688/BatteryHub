@@ -514,9 +514,32 @@ impl Stats {
         self.asleep = false;
     }
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Study(BTreeMap<String, BTreeMap<String, Stats>>);
+
+impl<'de> Deserialize<'de> for Study {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut devices = BTreeMap::<String, BTreeMap<String, Stats>>::deserialize(d)?;
+        // Older studies used a flat ten-second minimum for the whole step.
+        // Recheck paired observations before either median can guide a poll.
+        for stats in devices.values_mut().flat_map(BTreeMap::values_mut) {
+            let steps = std::mem::take(&mut stats.charge_steps).0;
+            let times = std::mem::take(&mut stats.step_times).0;
+            if steps.len() != times.len() {
+                continue;
+            }
+            for (step, seconds) in steps.into_iter().zip(times) {
+                if charge::valid_step(i64::from(step), i64::from(seconds)) {
+                    stats.charge_steps.push(step);
+                    stats.step_times.push(seconds);
+                }
+            }
+        }
+        Ok(Self(devices))
+    }
+}
+
 impl Study {
     pub(crate) fn reconnect(&mut self, old: &str, new: &str) {
         if let Some(parts) = self.0.remove(old) {

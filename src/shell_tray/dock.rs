@@ -20,11 +20,11 @@ pub(crate) use tags::device_tags;
 use windows_sys::Win32::{
     Foundation::{RECT, SIZE},
     Graphics::Gdi::{
-        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY,
-        CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS,
-        DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-        DeleteDC, DeleteObject, DrawTextW, FW_SEMIBOLD, GdiFlush, GetTextExtentPoint32W,
-        SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC,
+        CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS,
+        DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+        DrawTextW, FW_SEMIBOLD, GdiFlush, GetTextExtentPoint32W, SelectObject, SetBkMode,
+        SetTextColor, TRANSPARENT,
     },
 };
 
@@ -406,7 +406,7 @@ impl Badge {
         {
             let arial = self.inline && self.name.is_empty();
             let normal = if self.inline && self.pixel.is_none() {
-                percentage_width(font, arial, 2, 0).unwrap_or(fallback_width)
+                percentage_width(font, arial, 0).unwrap_or(fallback_width)
             } else {
                 fallback_width
             };
@@ -414,12 +414,7 @@ impl Badge {
                 // The hold marker replaces the leading digit in the usual
                 // slot. Borrow a few pixels from its margins if the native
                 // font needs them. Only grow the badge if it still won't fit.
-                let raster_scale = if !self.inline && self.pixel.is_none() {
-                    1
-                } else {
-                    2
-                };
-                let needed = percentage_width(font, arial, raster_scale, digits.len())
+                let needed = percentage_width(font, arial, digits.len())
                     .unwrap_or_else(|| estimate(&self.value, font));
                 let excess = (needed - normal).max(0);
                 let trailing = excess.min(right - 1);
@@ -696,12 +691,7 @@ impl Badge {
             let raster =
                 pixel.and_then(|_| pixels::digits(&self.value, value_width, height, layout.font));
             let windows_text = |value: &str| {
-                raster_text(
-                    if self.taskbar && !self.inline && pixel.is_none() {
-                        1
-                    } else {
-                        2
-                    },
+                text_mask(
                     &self.name,
                     value,
                     available,
@@ -945,28 +935,10 @@ fn indicator(image: &mut [u8], w: i32, h: i32, right: i32, top: i32, mark: Mark,
     }
 }
 
-/// Draw white on black, then read only grayscale coverage. ClearType's
-/// per-channel subpixels and GDI's undefined alpha cannot be copied into a
-/// translucent layered window. A 2x mask keeps small stems and curves smooth.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn text_mask(
-    name: &str,
-    value: &str,
-    width: i32,
-    height: i32,
-    font: i32,
-    value_x: i32,
-    family: &str,
-    weight: i32,
-    align: &str,
-) -> Vec<u8> {
-    raster_text(
-        2, name, value, width, height, font, value_x, family, weight, align,
-    )
-}
+// Measure and draw on the same 2× grid. A single hinted pixel size can mix
+// bitmap CJK glyphs with smooth Latin glyphs within a single device name.
+const TEXT_SCALE: i32 = 2;
 
-// Island layers already have the final monitor's pixel grid. Hint each stem
-// at that size and keep the grayscale coverage intact during composition.
 pub(super) fn island_text_mask(
     text: &str,
     width: i32,
@@ -975,33 +947,10 @@ pub(super) fn island_text_mask(
     weight: i32,
     align: &str,
 ) -> Vec<u8> {
-    let mask = raster_mask(
-        (1, CLEARTYPE_QUALITY),
-        "",
-        text,
-        width,
-        height,
-        font,
-        0,
-        "Segoe UI",
-        weight,
-        align,
-    );
-    // Some remote sessions and embedded bitmap strikes give only binary
-    // coverage. Fall back to the existing smooth mask on those systems.
-    if mask.iter().any(|&a| a > 0 && a < 255) {
-        mask
-    } else {
-        text_mask("", text, width, height, font, 0, "Segoe UI", weight, align)
-    }
+    text_mask("", text, width, height, font, 0, "Segoe UI", weight, align)
 }
 
-fn text_font(
-    height: i32,
-    weight: i32,
-    family: &[u16],
-    quality: u8,
-) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+fn text_font(height: i32, weight: i32, family: &[u16]) -> windows_sys::Win32::Graphics::Gdi::HFONT {
     // SAFETY: pass a terminated family name for the duration of CreateFontW.
     if family.last() != Some(&0) {
         return null_mut();
@@ -1019,7 +968,7 @@ fn text_font(
             u32::from(DEFAULT_CHARSET),
             0,
             0,
-            u32::from(quality),
+            u32::from(ANTIALIASED_QUALITY),
             0,
             family.as_ptr(),
         )
@@ -1028,17 +977,17 @@ fn text_font(
 
 // Measure the same Windows font used by the native compositor. Cache only
 // integer advances, never a DC, font handle, user label or device identifier.
-fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> Option<i32> {
+fn percentage_width(font: i32, arial: bool, held_digits: usize) -> Option<i32> {
     use std::sync::OnceLock;
     let (slot, sample) = match held_digits {
         0 => (0, "100%"),
         1 | 2 => (1, "~99%"),
         _ => (2, "~100%"),
     };
-    static WIDTHS: [[OnceLock<i32>; 289]; 6] = [const { [const { OnceLock::new() }; 289] }; 6];
-    let entry = WIDTHS[slot * 2 + usize::from(arial)].get((font * scale) as usize)?;
+    static WIDTHS: [[OnceLock<i32>; 145]; 6] = [const { [const { OnceLock::new() }; 145] }; 6];
+    let entry = WIDTHS[slot * 2 + usize::from(arial)].get(font as usize)?;
     if let Some(w) = entry.get() {
-        return Some((*w + scale - 1) / scale);
+        return Some(*w);
     }
     let family: Vec<u16> = (if arial { "Arial" } else { "Segoe UI" })
         .encode_utf16()
@@ -1053,7 +1002,7 @@ fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> O
         if dc.is_null() {
             return None;
         }
-        let face = text_font(scale * font, 400, &family, ANTIALIASED_QUALITY);
+        let face = text_font(TEXT_SCALE * font, 400, &family);
         if !face.is_null() {
             let prior = SelectObject(dc, face);
             if !prior.is_null() {
@@ -1069,41 +1018,14 @@ fn percentage_width(font: i32, arial: bool, scale: i32, held_digits: usize) -> O
     if size.cx <= 0 {
         return None;
     }
-    Some((*entry.get_or_init(|| size.cx) + scale - 1) / scale)
+    Some(*entry.get_or_init(|| (size.cx + TEXT_SCALE - 1) / TEXT_SCALE))
 }
 
-// Direct, hinted GDI at the final physical size for shell text. The layout
-// editor and game HUD keep their own supersampled text contract.
+/// Draw white on black and average each 2×2 block into one coverage sample.
+/// This discards GDI's undefined alpha and avoids coloured subpixel fringes
+/// when the resulting mask is tinted on translucent shell surfaces.
 #[allow(clippy::too_many_arguments)]
-fn raster_text(
-    scale: i32,
-    name: &str,
-    value: &str,
-    width: i32,
-    height: i32,
-    font: i32,
-    value_x: i32,
-    family: &str,
-    weight: i32,
-    align: &str,
-) -> Vec<u8> {
-    raster_mask(
-        (scale, ANTIALIASED_QUALITY),
-        name,
-        value,
-        width,
-        height,
-        font,
-        value_x,
-        family,
-        weight,
-        align,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn raster_mask(
-    (scale, quality): (i32, u8),
+pub(super) fn text_mask(
     name: &str,
     value: &str,
     width: i32,
@@ -1117,8 +1039,8 @@ fn raster_mask(
     if !(1..=32768).contains(&width) || !(1..=1024).contains(&height) {
         return Vec::new();
     }
-    let w = width * scale;
-    let h = height * scale;
+    let w = width * TEXT_SCALE;
+    let h = height * TEXT_SCALE;
     let font = font.clamp(1, 4096);
     let value_x = value_x.clamp(0, width);
     let align = match align {
@@ -1153,7 +1075,7 @@ fn raster_mask(
         }
         let mut bits = null_mut();
         let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let face = text_font(scale * font, weight, &family, quality);
+        let face = text_font(TEXT_SCALE * font, weight, &family);
         if !bitmap.is_null() && !bits.is_null() && !face.is_null() {
             let old_bitmap = SelectObject(dc, bitmap);
             let old_font = SelectObject(dc, face);
@@ -1177,32 +1099,21 @@ fn raster_mask(
                 );
             };
             if value_x > 0 && !name.is_empty() {
-                draw(&name, 0, (scale * value_x - scale * font / 4).max(1), 0);
+                draw(
+                    &name,
+                    0,
+                    (TEXT_SCALE * value_x - TEXT_SCALE * font / 4).max(1),
+                    0,
+                );
             }
             if !value.is_empty() {
-                draw(&value, scale * value_x, w, align);
+                draw(&value, TEXT_SCALE * value_x, w, align);
             }
             if GdiFlush() != 0 {
                 let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), len);
                 let stride = (w * 4) as usize;
                 for (row, dst) in mask.chunks_exact_mut(width as usize).enumerate() {
                     for (col, pixel) in dst.iter_mut().enumerate() {
-                        if scale == 1 {
-                            let i = row * stride + col * 4;
-                            *pixel = if quality == CLEARTYPE_QUALITY {
-                                // Collapse RGB to one coverage value before tinting.
-                                // The centre sample has double weight, and swapping
-                                // the outer samples for BGR panels has no effect.
-                                ((u16::from(bytes[i])
-                                    + 2 * u16::from(bytes[i + 1])
-                                    + u16::from(bytes[i + 2])
-                                    + 2)
-                                    / 4) as u8
-                            } else {
-                                bytes[i]
-                            };
-                            continue;
-                        }
                         let i = row * 2 * stride + col * 8;
                         let sum = u16::from(bytes[i])
                             + u16::from(bytes[i + 4])
@@ -1362,20 +1273,7 @@ mod tests {
                 );
             }
             let layout = badge.layout(height);
-            let draw = |w| {
-                raster_text(
-                    2,
-                    "",
-                    "100%",
-                    w,
-                    height,
-                    layout.font,
-                    0,
-                    "Arial",
-                    400,
-                    "left",
-                )
-            };
+            let draw = |w| text_mask("", "100%", w, height, layout.font, 0, "Arial", 400, "left");
             let w = layout.value;
             let tight = draw(w);
             let wide = draw(w + 10);
@@ -1421,8 +1319,7 @@ mod tests {
                     assert_eq!(held.underline, None);
                     let layout = held.layout(height);
                     let draw = |w| {
-                        raster_text(
-                            if held.inline { 2 } else { 1 },
+                        text_mask(
                             "",
                             &held.value,
                             w,

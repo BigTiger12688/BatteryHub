@@ -104,29 +104,45 @@ thread_local! {
     // work-area and DPI messages in the same Explorer notification burst.
     static RESET_DISPLAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// Keep the whole window, including the drag and resize areas, in one
-/// native clipping region. Older Windows versions ignore these DWM hints.
+fn frame_attribute(window: &tauri::WebviewWindow, attribute: u32, value: u32) {
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: DWM copies a DWORD synchronously from this thread. Older
+        // Windows versions can ignore an unsupported non-client attribute.
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                hwnd.0,
+                attribute,
+                std::ptr::from_ref(&value).cast(),
+                size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+/// A DWM round frame also casts a *rectangular* shadow even over fully
+/// transparent WebView2 pixels. Keep sizing and snap styles intact and only
+/// request the native corners once the whole surface has actually appeared.
+pub(super) fn surface_frame(window: &tauri::WebviewWindow, painted: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    };
+    let corner = if painted {
+        DWMWCP_ROUND
+    } else {
+        DWMWCP_DONOTROUND
+    };
+    frame_attribute(window, DWMWA_WINDOW_CORNER_PREFERENCE as u32, corner as u32);
+}
+
 pub(super) fn style_frame(window: &tauri::WebviewWindow) {
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        DwmSetWindowAttribute,
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
     };
-    if let Ok(hwnd) = window.hwnd() {
-        for (attribute, value) in [
-            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
-            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND as u32),
-        ] {
-            // SAFETY: hwnd belongs to this live webview. DWM copies a DWORD
-            // for both attributes before returning.
-            unsafe {
-                DwmSetWindowAttribute(
-                    hwnd.0,
-                    attribute as u32,
-                    std::ptr::from_ref(&value).cast(),
-                    size_of::<u32>() as u32,
-                );
-            }
-        }
+    let main = window.label() == "main";
+    frame_attribute(window, DWMWA_BORDER_COLOR as u32, DWMWA_COLOR_NONE);
+    surface_frame(window, !main);
+    if main {
+        frame_attribute(window, DWMWA_TRANSITIONS_FORCEDISABLED as u32, 1);
     }
 }
 

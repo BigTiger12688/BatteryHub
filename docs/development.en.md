@@ -103,6 +103,11 @@ Background HID and Bluetooth queries also accept the following optional fields. 
 | `interaction` | `normal` | `normal` keeps the schedule. `gentle` briefly defers optional queries during sustained input. `passive` pauses background queries while accepting incoming reports. Devices that require polling may stop updating. |
 | `maxDeferralMs` | 1200 | Maximum input-related delay in gentle mode, 100–3000 ms. |
 | `backoffSec` | 15 | Maximum extra wait after repeated failures, 0–120 seconds. Zero disables it. Manual and urgent checks bypass this delay. |
+| `chargeWatch` | `auto` | With `mode=adaptive`, `auto` accepts verified charge-only updates from native wireless listeners without sending a query. With adaptive polling enabled, shared receivers can bring a planned check forward on a trusted queue hint within the existing query budget. Sleep, busy input, game protection and passive mode take priority. `scheduled` ignores standalone charge hints for both status updates and early queries. Both modes accept complete validated reports and replies and keep normal polling. |
+
+A hint alone cannot confirm a new battery level. Without a supported listener, detection may wait for the next reading. To preview just this setting, call `monitorPolicy` with `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}`. Restoring `auto` omits the field from exports.
+
+Use `config.wireless.routes[].link.frame.charging` only for an independently verified charging bit. Never reuse the online bit. Leave the array empty without evidence. This mapping changes status only and preserves the battery sample and its timestamp. The revision script declares `power.chargeWatch` version 1 for library rules with an explicit `chargeWatch` field or nonempty link charging conditions on any route. It retains a compatible predecessor for older clients when available.
 
 The following options apply only to supported HID reads. Activity scheduling and retry timing are independent.
 
@@ -216,6 +221,18 @@ cargo build --release --locked
 ```
 
 To build the installer, also install PowerShell 7 and NSIS 3, then run `pwsh -File .\scripts\package.ps1`. The [packaging script](../scripts/package.ps1) builds the app, runs the tests, checks the demo JSON output and writes the portable ZIP, installer and their SHA-256 checksum files to `dist\`. Windows code signing is off by default. [GitHub Actions](../.github/workflows/build.yml) runs the same script and names the artifact `BatteryHub-Windows-x64`.
+
+### Check the commit and the portable build
+
+After staging the intended changes, run `node scripts/integration-check.mjs` from the repository root. The check fails if the current worktree contains unstaged changes or untracked files. Review the list, including any partially staged files. Changes in other worktrees produce warnings only. The check never edits or stages files.
+
+Download the `BatteryHub-Windows-x64` artifact from Actions. Extract the ordinary ZIP inside it to a separate folder. From the matching checkout, verify the commit, Git tree, ordinary ZIP and extracted executable. This example uses `dist` for the artifact files and `trial` for the extracted ZIP.
+
+```powershell
+node scripts/integration-check.mjs --verify dist trial/BatteryHub.exe
+```
+
+Only the Actions artifact includes `integration.json`. Download it from the corresponding workflow in this repository. The manifest does not replace a digital signature.
 
 ## Device lifecycle simulation
 

@@ -12,10 +12,14 @@
   transform: none;
   transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 155ms ease-out;
 }
+html[data-motion=full] .ba-desktop { transition: none; transform: none }
 .ba-card {
   container-type: inline-size;
   width: 100%;
   min-width: 0;
+  padding: 0;
+  gap: 0;
+  box-shadow: none;
   background: var(--surface);
   color: var(--foreground);
   border-radius: 17px;
@@ -24,6 +28,15 @@
 }
 .ba-desktop .ba-card {
   box-shadow: 0 3px 10px -3px #0003, 0 1px 3px #0001;
+}
+/* Keep the notification a single surface even when the cursor rests on
+   its primary action. HeroUI otherwise paints a second rounded panel. */
+.ba-card button.ba-body:is(.button,:hover,[data-hovered],[data-pressed]) {
+  background: transparent;
+  color: inherit;
+}
+.ba-desktop .ba-card:has(.ba-body[data-hovered]) {
+  border-color: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 .ba-head, .ba-x, .ba-body, .ba-status {
   display: flex;
@@ -93,13 +106,15 @@ button.ba-x:hover { background: var(--surface-tertiary); color: var(--foreground
   position: relative;
   display: grid;
   place-items: center;
-  font: 650 19px/1 "Segoe UI Variable Text","Segoe UI",sans-serif;
-  letter-spacing: -.045em;
+  font: 600 19px/1 var(--font-sans);
+  letter-spacing: -.015em;
   font-variant-numeric: tabular-nums;
   width: 56px;
   height: 56px;
 }
 .ba-gauge small { font-size: .62em; margin-left: 1px }
+.ba-gauge[data-three-digits=true] { font-size: 16px }
+.ba-gauge > span { display:flex; align-items:baseline; white-space:nowrap }
 .ba-gauge svg {
   position: absolute;
   inset: 0;
@@ -120,6 +135,7 @@ button.ba-x:hover { background: var(--surface-tertiary); color: var(--foreground
   .ba-body { gap:8px; padding:5px 12px 12px; min-height:64px }
   .ba-copy strong { font-size:15px }
   .ba-gauge { width:46px; height:46px; font-size:16px }
+  .ba-gauge[data-three-digits=true] { font-size: 13px }
   .ba-status { font-size:12px }
 }
 @media (prefers-reduced-motion: reduce) {

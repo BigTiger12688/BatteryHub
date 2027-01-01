@@ -103,6 +103,11 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 | `interaction` | `normal` | `normal` 按原计划查询。`gentle` 在持续输入时短暂推迟非必要查询。`passive` 暂停后台主动查询，继续接收上报。仅靠查询获取电量的设备可能停止更新。 |
 | `maxDeferralMs` | 1200 | 低干扰模式下，持续输入最多推迟 100–3000 毫秒。 |
 | `backoffSec` | 15 | 连续失败时最多额外等待 0–120 秒。0 关闭退避。手动和紧急检查跳过这项延迟。 |
+| `chargeWatch` | `auto` | 在 `mode=adaptive` 下，`auto` 允许原生无线监听单独更新已确认的充电状态，不因此发包。开启自适应轮询后，共享接收器可依据队列中的可信提示在原有查询预算内提前复查。休眠、繁忙输入、游戏保护和被动模式仍优先。`scheduled` 忽略单独的充电提示，不据此更新状态或提前查询。两种模式都接收校验通过的完整上报和查询回复，保留正常调度。 |
+
+充电提示本身不能确认新电量。没有支持的监听通道时，可能要等下次读取才能发现变化。可用 `monitorPolicy` 预览 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}`，其他字段保持原值。改回 `auto` 后，导出时省略此字段。
+
+无线规则的 `config.wireless.routes[].link.frame.charging` 仅用于已证实的独立充电位，不能复用在线位。缺少证据时保留空数组。该映射只更新状态，不刷新电量样本或采样时间。设备库规则显式写入 `chargeWatch` 或在任一路径设置非空链路充电条件时，修订脚本都会声明 `power.chargeWatch` 版本 1，并在有可用旧版时为旧客户端保留回退版本。
 
 以下选项只影响支持相应操作的 HID 读取。活动调度与重试时序分别控制。
 
@@ -216,6 +221,18 @@ cargo build --release --locked
 ```
 
 需要安装包时，另装 PowerShell 7 和 NSIS 3，执行 `pwsh -File .\scripts\package.ps1`。[打包脚本](../scripts/package.ps1) 会完成构建、测试和演示 JSON 自检，在 `dist\` 生成便携 ZIP、安装程序和对应的 SHA-256 校验文件。默认不执行 Windows 代码签名。[GitHub Actions](../.github/workflows/build.yml) 使用同一脚本，产物名为 `BatteryHub-Windows-x64`。
+
+### 核对提交和便携版
+
+暂存本次要提交的文件后，在仓库根目录运行 `node scripts/integration-check.mjs`。当前工作区仍有未暂存或未跟踪的文件时，检查会返回失败。请逐项确认范围，尤其留意只暂存了一部分的文件。其他工作区有改动时只提示，不会自动添加或修改任何文件。
+
+下载 Actions 的 `BatteryHub-Windows-x64` 产物，将内部的普通 ZIP 解压到单独目录。在对应提交的仓库根目录执行以下命令，核对提交、Git 文件树、普通 ZIP 和解压后的主程序。示例将下载的产物放在 `dist`，将普通 ZIP 解压到 `trial`。
+
+```powershell
+node scripts/integration-check.mjs --verify dist trial/BatteryHub.exe
+```
+
+校验清单 `integration.json` 仅随 Actions 构建产物提供。请从本仓库对应的工作流下载，校验清单不能代替数字签名。
 
 ## 设备生命周期模拟测试
 

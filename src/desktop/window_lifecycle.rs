@@ -1,6 +1,7 @@
 //! Main window activation runs on the UI thread. The monitor and the tray
 //! remain usable before the first WebView exists and after a renderer exit.
 use super::*;
+use std::{cell::RefCell, collections::BTreeMap};
 use tauri::WebviewWindow;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
 use windows::core::Interface;
@@ -8,6 +9,145 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, ShowWindow,
 };
+
+// Only the Tauri UI thread accesses this queue. Never wait on the renderer
+// there: WebView2 can stop delivering frames while obscured or shutting down.
+type Completion = Box<dyn FnOnce(&WebviewWindow)>;
+
+#[derive(Default)]
+struct Exits {
+    serial: u32,
+    pending: BTreeMap<String, (u32, Completion)>,
+}
+
+impl Exits {
+    fn start(&mut self, label: &str, done: Completion) -> Option<u32> {
+        if let Some((_, action)) = self.pending.get_mut(label) {
+            // A close while minimizing changes the final native action, but
+            // must not restart the visual effect or extend its deadline.
+            *action = done;
+            return None;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.pending.insert(label.to_owned(), (self.serial, done));
+        Some(self.serial)
+    }
+
+    fn take(&mut self, label: &str, ticket: u32) -> Option<Completion> {
+        if self.pending.get(label)?.0 != ticket {
+            return None;
+        }
+        self.pending.remove(label).map(|(_, done)| done)
+    }
+}
+
+thread_local! {
+    static EXITS: RefCell<Exits> = RefCell::default();
+}
+
+pub(crate) fn exiting(label: &str) -> bool {
+    EXITS.with_borrow(|queue| queue.pending.contains_key(label))
+}
+
+pub(crate) fn cancel_exit(label: &str) -> bool {
+    EXITS.with_borrow_mut(|queue| queue.pending.remove(label).is_some())
+}
+
+pub(crate) fn enter(window: &WebviewWindow, was_hidden: bool) {
+    if cancel_exit(window.label()) || was_hidden {
+        notify_enter(window);
+    }
+}
+
+fn notify_enter(window: &WebviewWindow) {
+    let _ = window.eval("window.dispatchEvent(new Event('bh-window-enter'))");
+}
+
+fn complete(window: &WebviewWindow, ticket: u32) {
+    let done = EXITS.with_borrow_mut(|queue| queue.take(window.label(), ticket));
+    // Win32 can dispatch another message synchronously. Release the borrow
+    // before any native operation, including showing a replacement window.
+    if let Some(done) = done {
+        done(window);
+    }
+}
+
+#[tauri::command]
+pub(super) fn finish_window_exit(window: WebviewWindow, ticket: u32) {
+    let app = window.app_handle().clone();
+    let _ = app.run_on_main_thread(move || complete(&window, ticket));
+}
+
+#[tauri::command]
+pub(super) fn main_surface_painted(window: WebviewWindow) {
+    if window.label() != "main" {
+        return;
+    }
+    let app = window.app_handle().clone();
+    let _ = app.run_on_main_thread(move || {
+        // A close can overtake the final paint callback.
+        if !exiting("main")
+            && window.hwnd().is_ok_and(|h| {
+                // SAFETY: read-only visibility check on this window's UI thread.
+                unsafe { IsWindowVisible(h.0) != 0 && IsIconic(h.0) == 0 }
+            })
+        {
+            platform::surface_frame(&window, true);
+        }
+    });
+}
+
+pub(crate) fn exit(window: &WebviewWindow, done: impl FnOnce(&WebviewWindow) + 'static) {
+    if window.label() == "main" {
+        platform::surface_frame(window, false);
+    }
+    // Some transparent hosts use SWP_SHOWWINDOW, which bypasses Tao's
+    // cached visibility. Check the live handle before asking for a frame.
+    let visible = window.hwnd().is_ok_and(|h| {
+        // SAFETY: both queries are read-only on our own window.
+        unsafe { IsWindowVisible(h.0) != 0 && IsIconic(h.0) == 0 }
+    });
+    if !visible || game_quiet(window.app_handle()) {
+        cancel_exit(window.label());
+        done(window);
+        return;
+    }
+    let Some(ticket) = EXITS.with_borrow_mut(|queue| queue.start(window.label(), Box::new(done)))
+    else {
+        return;
+    };
+    if window
+        .eval(format!(
+            "window.dispatchEvent(new CustomEvent('bh-window-exit',{{detail:{{ticket:{ticket}}}}}))"
+        ))
+        .is_err()
+    {
+        complete(window, ticket);
+        return;
+    }
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        let deadline = if window.label() == "main" { 1800 } else { 550 };
+        tokio::time::sleep(Duration::from_millis(deadline)).await;
+        finish_window_exit(window, ticket);
+    });
+}
+
+#[tauri::command]
+pub(super) fn minimize_main_window(window: WebviewWindow) {
+    if window.label() == "main" {
+        let app = window.app_handle().clone();
+        let _ = app.run_on_main_thread(move || {
+            if !exiting("main") {
+                exit(&window, |w| {
+                    if w.minimize().is_err() {
+                        enter(w, true);
+                    }
+                });
+            }
+        });
+    }
+}
 
 #[derive(Default)]
 struct Activation {
@@ -184,6 +324,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         })
         .title(title)
         .decorations(false)
+        .transparent(true)
         .shadow(false)
         .inner_size(1120., 758.)
         .min_inner_size(480., 360.)
@@ -192,6 +333,29 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .visible(false)
         .build()?;
     platform::style_frame(&window);
+    // Windows can coalesce WebView2 visibility changes if the user restores
+    // immediately from the taskbar. Use the native size transition as well.
+    // Ordinary resizes, DPI changes and focus switches must not replay it.
+    let host = app.clone();
+    let hwnd = window.hwnd()?.0 as usize;
+    let iconic = std::sync::atomic::AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(_) = event {
+            // Minimized client sizes can be nonzero (e.g. 160 × 28), and
+            // vary by DPI. Use the native flag on both sides of the transition.
+            // SAFETY: a read-only query on our window during its own callback.
+            let minimized = unsafe { IsIconic(hwnd as _) != 0 };
+            if iconic.swap(minimized, Ordering::Relaxed) != minimized
+                && let Some(main) = host.get_webview_window("main")
+            {
+                if minimized {
+                    platform::surface_frame(&main, false);
+                } else {
+                    notify_enter(&main);
+                }
+            }
+        }
+    });
     let placement = app.state::<Main>().lock().placement.take();
     if !placement.is_some_and(|saved| saved.restore(&window).is_ok()) {
         let _ = display::fit(&window);
@@ -304,6 +468,14 @@ fn foreground(window: &WebviewWindow, visible: bool) {
 }
 
 pub(super) fn hide(window: &tauri::Window) {
+    if let Some(main) = window.get_webview_window("main") {
+        exit(&main, |w| hide_now(&w.as_ref().window()));
+    } else {
+        hide_now(window);
+    }
+}
+
+fn hide_now(window: &tauri::Window) {
     if let Err(e) = window.hide() {
         batteryhub::trace(&format!("window hide failed: {e}"));
     }
@@ -322,6 +494,12 @@ pub(super) fn hide(window: &tauri::Window) {
 
 fn show(window: &WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?.0;
+    // SAFETY: read the live state before restoring this top-level window.
+    let hidden = unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 };
+    let entering = cancel_exit("main") || hidden;
+    if entering {
+        platform::surface_frame(window, false);
+    }
     foreground(window, true);
     // Keep Tao's cached visibility flag in sync so the next close really
     // hides the window. Fall back to Win32 if its cache was out of date.
@@ -337,6 +515,9 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
         }
         if IsWindowVisible(hwnd) == 0 {
             ShowWindow(hwnd, SW_SHOW);
+        }
+        if entering {
+            notify_enter(window);
         }
         let _ = display::recover(window);
         SetForegroundWindow(hwnd);
@@ -362,6 +543,7 @@ pub(super) fn toggle_shortcut(app: &AppHandle) {
             return;
         }
         if let Some(main) = handle.get_webview_window("main")
+            && !exiting("main")
             && let Ok(hwnd) = main.hwnd()
             // SAFETY: the window belongs to this application on this thread.
             && unsafe { IsWindowVisible(hwnd.0) != 0 && IsIconic(hwnd.0) == 0 }
@@ -420,6 +602,126 @@ fn activate(app: &AppHandle, route: &str, shortcut: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "briefly displays the built main WebView2 window with demo readings"]
+    fn transparent_main_roundtrip() {
+        use crate::desktop;
+        use windows_sys::Win32::{
+            Foundation::RECT,
+            Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmGetWindowAttribute},
+            UI::WindowsAndMessaging::{GetWindowRect, HTTOPLEFT, SendMessageW, WM_NCHITTEST},
+        };
+
+        let app = desktop_builder()
+            .any_thread()
+            .manage(desktop_runtime(Monitor::open(true), false))
+            .manage(Main::default())
+            .manage(desk_bar::Bar::default())
+            .invoke_handler(tauri::generate_handler![
+                desktop::snapshot,
+                desktop::phrases,
+                super::window_ready,
+                super::main_surface_painted,
+                super::finish_window_exit,
+                super::minimize_main_window
+            ])
+            .setup(|app| {
+                let w = build(app.handle())?;
+                w.show()?;
+                thread::spawn(move || {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let hwnd = w.hwnd().unwrap().0;
+                        let wait = |check: &dyn Fn() -> bool| {
+                            let start = Instant::now();
+                            while !check() {
+                                assert!(start.elapsed() < Duration::from_secs(8));
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                        };
+                        wait(&|| w.state::<Main>().lock().ready && w.is_visible().unwrap());
+                        // Exercise the complete first reveal and a warm reveal;
+                        // keep the separate close/reopen race below.
+                        let painted = || {
+                            let mut corners = 0u32;
+                            // SAFETY: read a single DWORD from our own live HWND.
+                            unsafe {
+                                DwmGetWindowAttribute(
+                                    hwnd,
+                                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                                    (&raw mut corners).cast(),
+                                    size_of::<u32>() as u32,
+                                ) < 0
+                                    || corners == DWMWCP_ROUND as u32
+                            }
+                        };
+                        thread::sleep(Duration::from_millis(1050));
+                        wait(&painted);
+                        let mut rect = RECT::default();
+                        // SAFETY: read-only queries on our test process's live window.
+                        unsafe {
+                            assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+                            let corner = ((rect.top + 1) << 16) | ((rect.left + 1) & 0xffff);
+                            assert_eq!(
+                                SendMessageW(hwnd, WM_NCHITTEST, 0, corner as isize),
+                                HTTOPLEFT as isize
+                            );
+                        }
+                        let apply = |action: fn(&WebviewWindow)| {
+                            let view = w.clone();
+                            w.run_on_main_thread(move || action(&view)).unwrap();
+                        };
+                        apply(|w| {
+                            hide(&w.as_ref().window());
+                            enter(w, false);
+                        });
+                        thread::sleep(Duration::from_millis(1150));
+                        assert!(w.is_visible().unwrap());
+                        wait(&painted);
+                        minimize_main_window(w.clone());
+                        wait(&|| w.is_minimized().unwrap());
+                        w.unminimize().unwrap();
+                        wait(&|| !w.is_minimized().unwrap());
+                        thread::sleep(Duration::from_millis(1050));
+                        wait(&painted);
+                        apply(|w| hide(&w.as_ref().window()));
+                        wait(&|| !w.is_visible().unwrap());
+                        apply(|w| show(w).unwrap());
+                        wait(&|| w.is_visible().unwrap());
+                        thread::sleep(Duration::from_millis(1050));
+                        wait(&painted);
+                    }));
+                    w.app_handle().exit(i32::from(result.is_err()));
+                });
+                Ok(())
+            })
+            .build(tauri::generate_context!())
+            .unwrap();
+        assert_eq!(app.run_return(|_, _| {}), 0);
+    }
+
+    #[test]
+    fn a_stale_renderer_reply_or_timeout_cannot_hide_a_reopened_window() {
+        let mut queue = Exits::default();
+        let first = queue.start("main", Box::new(|_| {})).unwrap();
+        let other = queue.start("hover", Box::new(|_| {})).unwrap();
+        queue.pending.remove("main");
+        let reopened = queue.start("main", Box::new(|_| {})).unwrap();
+        assert!(queue.take("main", first).is_none());
+        assert!(queue.take("main", other).is_none());
+        assert!(queue.take("main", reopened).is_some());
+        assert!(queue.take("main", reopened).is_none());
+        assert!(queue.take("hover", other).is_some());
+    }
+
+    #[test]
+    fn repeated_close_keeps_one_deadline_and_one_action() {
+        let mut queue = Exits::default();
+        let first = queue.start("quick", Box::new(|_| {})).unwrap();
+        assert!(queue.start("quick", Box::new(|_| {})).is_none());
+        assert!(queue.take("quick", first).is_some());
+        assert!(queue.pending.is_empty());
+    }
 
     #[test]
     fn a_late_fullscreen_switch_cancels_only_the_shortcut_and_preserves_history() {

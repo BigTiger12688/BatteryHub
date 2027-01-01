@@ -193,3 +193,8 @@ html[data-motion=reduced] :is(.button,.tile,.radio__content,.sidebar nav button)
 }
 html[data-motion=reduced] .ba-desktop { transform: none }
 html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { animation-play-state: paused !important }
+/* Move the canvas colour with the content during native transparency effects. */
+body[data-native-pending], body[data-native-mask] { transition: none !important }
+body[data-native-pending] { pointer-events: none }
+body[data-native-mask] .shell { transition: none !important }
+body[data-native-mask] .shell[data-departing] { pointer-events: none }

@@ -175,6 +175,12 @@ fn valid_time(time: i64) -> bool {
     (946_684_800..=4_102_444_800).contains(&time)
 }
 
+// Use the same upper bound as the time-to-full fit (five points/minute).
+// A discontinuity is still a real observation, never a charging slope.
+fn abrupt_charge_rise(points: i32, seconds: i64) -> bool {
+    points > 1 && i64::from(points) * 12 > seconds
+}
+
 fn charging_session(d: &Device) -> bool {
     if d.batteries.is_empty() {
         d.charging
@@ -243,8 +249,7 @@ impl Series {
             if let Some(&(at, last)) = points.back() {
                 // Repeated reports are not independent increases. A plug spike
                 // or a long plateau cannot supply the rate for the next rise.
-                if now - at > MAX_CHARGE_POINT_AGE
-                    || (d.percent - last > 1 && i64::from(d.percent - last) * 60 > 5 * (now - at))
+                if now - at > MAX_CHARGE_POINT_AGE || abrupt_charge_rise(d.percent - last, now - at)
                 {
                     points.clear();
                 } else if d.percent == last {
@@ -649,6 +654,16 @@ impl History {
         // finishes. Keep the aggregate session open until that charge ends,
         // without attributing its rate to the selected cell.
         let was_charging = series.sessions.back().is_some_and(|s| s.active);
+        // A plug transient may be confirmed between two chart samples.
+        // Preserve the new level at its actual timestamp, without drawing
+        // a line from the pre-charge level or replacing a known interruption.
+        let charge_jump = device.charging
+            && device.batteries.is_empty()
+            && series.charge_points.back().is_some_and(|&(at, level)| {
+                now > at
+                    && device.percent - level >= 5
+                    && abrupt_charge_rise(device.percent - level, now - at)
+            });
         let charge_changed = series.observe_charge(device, now);
         let ended_charge = was_charging && !series.sessions.back().is_some_and(|s| s.active);
         if ended_charge {
@@ -657,7 +672,7 @@ impl History {
         }
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
-            (series.awaiting_sample && elapsed > 0)
+            ((series.awaiting_sample || charge_jump) && elapsed > 0)
                 || (device.system_power.is_some() && elapsed > 0 && series.interrupted)
                 || elapsed >= 1800
                 || (!device.charging && elapsed >= 600 && last.percent - device.percent >= 3)
@@ -666,12 +681,13 @@ impl History {
         });
         if due {
             series.awaiting_sample = false;
-            let correction = !device.charging
-                && series
-                    .samples
-                    .back()
-                    .is_some_and(|last| !last.charging && device.percent - last.percent >= 5);
-            if correction {
+            let correction = charge_jump
+                || !device.charging
+                    && series
+                        .samples
+                        .back()
+                        .is_some_and(|last| !last.charging && device.percent - last.percent >= 5);
+            if correction && (!charge_jump || series.pending_gap.is_none()) {
                 series.mark_gap(GapReason::Correction);
             }
             series.samples.push_back(Point {
@@ -1091,6 +1107,30 @@ mod tests {
             assert!(summary.remaining_hours.is_none());
             assert_eq!(summary.points[4].gap, broken);
         }
+    }
+
+    #[test]
+    fn a_charge_surge_is_recorded_without_becoming_a_slope() {
+        let mut history = History::default();
+        for (dt, percent) in [(0, 27), (5, 27), (10, 85), (15, 90), (21, 90)] {
+            history.record(&device(percent, true), NOW + dt);
+        }
+        let d = device(90, true);
+        let summary = history.summary(&d, NOW + 21, 1);
+        assert_eq!(
+            summary
+                .points
+                .iter()
+                .map(|p| (p.time - NOW, p.percent))
+                .collect::<Vec<_>>(),
+            [(0, 27), (10, 85), (15, 90)]
+        );
+        assert!(
+            summary.points[1..]
+                .iter()
+                .all(|p| p.gap && p.gap_reason == Some(GapReason::Correction))
+        );
+        assert!(summary.minutes_to_full.is_none());
     }
 
     #[test]

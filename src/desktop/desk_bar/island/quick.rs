@@ -2,6 +2,7 @@
 //! same React tray list without taking over a pinned or hovered window.
 use super::super::{Bar, Bounds, Runtime, shortcuts::DesktopKeys};
 use super::{screens, target};
+use crate::desktop::window_lifecycle;
 use batteryhub::monitor::QuickView;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
@@ -97,9 +98,14 @@ pub(in crate::desktop::desk_bar) fn present(
         return;
     };
     if let Ok(handle) = window.hwnd() {
+        // SAFETY: inspect the live non-activating host on its UI thread.
+        let hidden = unsafe { IsWindowVisible(handle.0 as HWND) == 0 };
         place(handle.0 as HWND, req.placement(width, height), || {
             current(app).is_some_and(|r| r.ticket == ticket)
         });
+        if current(app).is_some_and(|r| r.ticket == ticket) {
+            window_lifecycle::enter(window, hidden);
+        }
     }
 }
 
@@ -154,16 +160,22 @@ impl QuickOverlay {
             .unwrap_or_else(|e| e.into_inner()) = None;
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if let Some(window) = handle.get_webview_window("quick") {
-                // The host is shown directly with SWP_NOACTIVATE. Tao can still
-                // consider it hidden, so pair that native show with a native hide.
-                if current(&handle).is_none()
-                    && let Ok(hwnd) = window.hwnd()
-                {
-                    // SAFETY: hide our own non-activating host on its UI thread.
-                    unsafe { ShowWindow(hwnd.0 as HWND, SW_HIDE) };
-                }
-                let _ = window.emit_to("quick", "quick-change", ());
+            if current(&handle).is_none()
+                && let Some(window) = handle.get_webview_window("quick")
+            {
+                // The request is already invalid. Keep React's last box mounted
+                // for the exit only. This host never accepts clicks or focus.
+                window_lifecycle::exit(&window, |window| {
+                    if current(window.app_handle()).is_some() {
+                        return;
+                    }
+                    if let Ok(hwnd) = window.hwnd() {
+                        // SAFETY: pair SWP_SHOWWINDOW with a direct hide. Tao
+                        // can still consider this non-activating window hidden.
+                        unsafe { ShowWindow(hwnd.0 as HWND, SW_HIDE) };
+                    }
+                    let _ = window.emit_to("quick", "quick-change", ());
+                });
             }
         });
     }
@@ -221,6 +233,9 @@ impl QuickOverlay {
             if current(&handle).is_some()
                 && let Some(window) = host(&handle)
             {
+                // The next keyed React tree owns its entrance. Do not animate
+                // the released key's cached layout while awaiting quick-change.
+                window_lifecycle::cancel_exit("quick");
                 let _ = window.emit_to("quick", "quick-change", ());
             }
         });
@@ -245,6 +260,7 @@ impl QuickOverlay {
                 if bound {
                     host(&handle);
                 } else if let Some(window) = handle.get_webview_window("quick") {
+                    window_lifecycle::cancel_exit("quick");
                     let _ = window.destroy();
                 }
             });
@@ -362,7 +378,8 @@ fn quick_webview_roundtrip() {
         .invoke_handler(tauri::generate_handler![
             desktop::snapshot,
             desk_bar::quick_viewport,
-            desk_bar::quick_ready
+            desk_bar::quick_ready,
+            window_lifecycle::finish_window_exit
         ])
         .setup(|app| {
             let handle = app.handle().clone();

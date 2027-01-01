@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" href="/batteryhub.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Keep the native canvas clear even before the lazy theme and motion
+         styles arrive. The assembled shell alone owns the backdrop. -->
+    <style>
+      html, html body { background-color: transparent !important }
+      body[data-native-pending] { opacity: 0 }
+    </style>
     <title>BatteryHub</title>
   </head>
   <body>

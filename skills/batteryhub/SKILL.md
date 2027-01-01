@@ -145,6 +145,8 @@ HID 的 powerPolicy.retryMode 默认为 adaptive，选 configured 可停用学�
 
 powerPolicy.preferActivity 默认 true，独立于 retryMode。开启自适应轮询且 mode=adaptive 时，常规扫描可暂缓非紧急的无线键鼠查询。须能唯一匹配设备输入，并已有休眠证据或多次电量查询在重试后恢复。自然输入可触发复查，不增加探测，保留被动监听。没有输入不能证明休眠，输入也不能确认电量。对于稳定的无线键鼠，自定义规则只在主动读取且无需维持会话时才延长查询间隔。定时接收器仍按自己的时钟复查。
 
+设备库和个人规则的 `powerPolicy.chargeWatch` 默认为 `auto`。在 `mode=adaptive` 下，原生无线监听可单独更新已确认的充电状态，不因此发包。开启自适应轮询后，共享接收器可依据队列中的可信提示在原有查询预算内提前复查。休眠、繁忙输入、游戏保护和被动模式仍优先。用 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"chargeWatch":"scheduled"}}}` 预览忽略单独充电提示的策略。`scheduled` 不据此更新状态或提前查询。两种模式都接收校验通过的完整上报和查询回复，保留正常调度。提示本身不能确认新电量。恢复 `auto` 后，导出文件会省略该字段。
+
 firstReplyExtraMs（0–1000，默认 0）允许支持重试的 HID 电量命令把第二次等待的部分时间留给首次回复，总时限不变，对单次查询无效。retryMode=configured 时 0 保持原时序，非零指定可调拨的毫秒数。adaptive 时 0 允许自动调整。手动、紧急和游戏保护期间不额外延长首次等待，也不做自动试验。
 
 按 transport.stages[] 的 stage 分开看目录查询 directory、电量查询 measurement 和其他命令 other。先报首轮超时数 firstTimeouts 和尝试数 firstAttempts，再对照 activeTimeouts/activeAttempts 与 idleTimeouts/idleAttempts。无法归因的尝试不分组，分母为 0 时结果未知。重发前采纳的迟到回复可以同时计入 firstTimeouts 和 firstResponses。lastFirstResponseMs 是最近一次重发前收到匹配回复的耗时。阶段中的 firstReplyExtraMs 是上次实际从第二次等待调给首次等待的毫秒数，可能小于配置值。核对最近的命令间隔 gapMs、是否正在试用新的等待时间或命令间隔 trial，以及累计回退次数 rollbacks。说明当前策略、证据和拟调整的字段。不要由时间相关性推断故障原因，也不要自动启用修改。

@@ -1,5 +1,6 @@
 import { animateMini, stagger } from "motion/react"
 import type { MotionMode } from "./motionPolicy"
+import { installPortalEffects } from "./portalEffects"
 
 // One lifetime per visible WebView, including HeroUI portals. Only animate
 // presentation properties, never the coordinates of draggable workspaces.
@@ -55,25 +56,46 @@ export function revealGroup(scope: ParentNode, selector: string, limit = 8) {
 
 export function enterPage(container: HTMLElement, mode: MotionMode, header: boolean) {
   if (mode === "off") return
-  const body = container.querySelector(".page-body")
+  const body = container.querySelector<HTMLElement>(".usb-host:not([hidden]), .page-body")
   if (mode === "reduced") {
     effect(body, { opacity: [.86, 1] }, .08)
     return
   }
+  // A native reveal already moves the entire surface. Replaying a second
+  // entrance underneath it makes a page look as if it loads twice.
+  if (document.body.matches("[data-native-mask],[data-native-pending]")) return
   if (header) {
-    effect(container.querySelector(".heading h1"), { opacity: [.35, 1], translate: ["-15px 0", "0 0"] }, .36)
-    revealGroup(container, ".heading .button", 5)
+    effect(container.querySelector(".heading h1"), { opacity: [.32, 1], translate: ["-10px 0", "0 0"] }, .26)
+    effect(container.querySelector(".heading .tools"), { opacity: [.3, 1], translate: ["10px 0", "0 0"] }, .26)
   }
-  if (!body) return
-  if (body.querySelector(".devices")) {
-    effect(body.querySelector(".filters"), { opacity: [.65, 1] }, .18)
-    revealGroup(body, ".devices > :is(.tile,.studio-tile)")
-  } else {
-    // The capture session lives outside .page-body and stays mounted while
-    // hidden. Never touch its packet stream or remount an editor to animate.
-    effect(body, { opacity: [.32, 1], translate: ["0 10px", "0 0"] }, .34)
-    revealGroup(body, ":scope > .card, :scope > .settings-page > .card, :scope > .grid > .card, :scope > .bh-stack > .card", 6)
+  if (!body || !body.childElementCount) return
+  // Move complete surfaces inwards, keeping the centre readable. A long
+  // panel's visible part determines its direction, not its offscreen centre.
+  const box = container.getBoundingClientRect()
+  const groups = ".devices > :is(.tile,.studio-tile), .filters, .card, .bh-panel, .game-fields, .bh-bar, .author-header, .help-tree, .settings-tabs [role=tablist]"
+  const cards = body.querySelectorAll<HTMLElement>(groups)
+  const positions = []
+  for (const item of cards) {
+    if (item.parentElement?.closest(groups)) continue
+    const r = item.getBoundingClientRect()
+    if (r.width && r.height && r.top < box.bottom && r.bottom > box.top && r.left < box.right && r.right > box.left) {
+      const x = (Math.max(r.left, box.left) + Math.min(r.right, box.right) - box.left - box.right) / box.width
+      const y = (Math.max(r.top, box.top) + Math.min(r.bottom, box.bottom) - box.top - box.bottom) / box.height
+      positions.push({ item, x, y })
+    }
+    if (positions.length === 12 || r.top > box.bottom + box.height) break
   }
+  // No mask across text or charts, no scaling of fonts and no offscreen
+  // copies. Leave hit-tested custom layouts and live capture in place.
+  if (!positions.length) effect(body, { opacity: [.24, 1] }, .22)
+  positions.forEach(({item,x,y}, i) => {
+    const dx = Math.round(21 * Math.sin(x * Math.PI / 2))
+    const dy = Math.round(16 * Math.sin(y * Math.PI / 2))
+    const frames: Frames = { opacity: [.08, 1] }
+    if (!item.matches(".studio-tile") && !item.closest(".usb-host") && (dx || dy))
+      frames.translate = [dx+"px "+dy+"px", "0 0"]
+    effect(item, frames, .32, Math.min(i, 4)*.014)
+  })
 }
 
 const choices = ".switch, .checkbox, .radio"
@@ -186,6 +208,7 @@ export function installMotion(mode: MotionMode) {
     for (const stop of active.values()) stop()
   }
   if (mode !== "full") return cancelEffects
+  const stopPortals = installPortalEffects()
   const stopLight = document.body.classList.contains("popup") ? undefined : cardLight()
   const onPress = (event: PointerEvent | KeyboardEvent) => {
     if (event instanceof KeyboardEvent) {
@@ -238,7 +261,7 @@ export function installMotion(mode: MotionMode) {
       if (!(node instanceof HTMLElement)) continue
       const item = node.matches(overlay) ? node : node.querySelector(overlay)
       if (!item) continue
-      effect(item, { opacity: [.34, 1], translate: ["0 16px", "0 0"], scale: [".965", "1"] }, .34)
+      effect(item, { opacity: [.68, 1] }, .22)
       revealGroup(item, ".bh-context button, .list-box-item, .menu-item", 5)
     }
   })
@@ -247,6 +270,7 @@ export function installMotion(mode: MotionMode) {
   document.addEventListener("keydown", onPress, true)
   return () => {
     stopLight?.()
+    stopPortals()
     states.disconnect()
     portals.disconnect()
     document.removeEventListener("pointerdown", onPress, true)
