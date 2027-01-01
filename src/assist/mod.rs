@@ -262,6 +262,10 @@ impl Task {
     fn request(&self) -> Value {
         json!({"vid":self.draft.target["vid"],"pid":self.draft.target["pid"]})
     }
+    fn metadata_only(&self) -> bool {
+        self.draft.target["metadataOnly"] == true
+    }
+
     fn check_device(&self) -> Result<()> {
         let info = custom::command("inspect", self.request())?;
         if info["status"] == "ambiguous"
@@ -275,6 +279,9 @@ impl Task {
     // Recommend a source of evidence, never infer commands or grant access.
     // A descriptor advertising outputs does not prove a query is required.
     fn suggested_source(&self) -> &'static str {
+        if self.metadata_only() {
+            return "inspectDescriptors";
+        }
         let active_channel = reports(&self.draft.target).iter().any(|r| {
             ["outputIds", "featureIds"]
                 .iter()
@@ -300,6 +307,7 @@ impl Task {
         };
         self.with_live(self.with_exercise(json!({"usb":{"available":reason=="ready","reason":reason},"reportOptions":reports(&self.draft.target), "active":true,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
+            "metadataOnly":self.metadata_only(),
             "reports":reports(&self.draft.target).len(),"canSample":self.draft.target["canSample"] != false, "suggestedSource":self.suggested_source(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
             "components":self.draft.components,"componentKind":self.draft.component_kind,
@@ -326,7 +334,11 @@ impl Task {
             Value::Null
         };
         d["suggestedSource"] = json!(self.suggested_source());
-        d["guide"] = json!(self.guide);
+        d["guide"] = if self.metadata_only() {
+            json!(DESCRIPTOR_GUIDE)
+        } else {
+            json!(self.guide)
+        };
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
         if self.live.is_some() {
@@ -566,6 +578,9 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
     {
         return Err("工具参数超出范围".into());
     }
+    if t.metadata_only() && !t.lab_only() && name != "open" && !descriptor_tool(name) {
+        return Err("工具未开放".into());
+    }
     if t.lab_only() && !matches!(name, "open" | "inspect" | "cycleLab") {
         return Err("当前任务仅允许模拟测试。".into());
     }
@@ -586,6 +601,13 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
             let mut list = tools();
             if let Some(all) = list.as_array_mut() {
                 scope_task_tools(all, t.practice.is_some(), t.can_capture(), t.has_usb());
+                if t.metadata_only() && !t.lab_only() {
+                    all.retain(|tool| {
+                        tool["function"]["name"]
+                            .as_str()
+                            .is_some_and(descriptor_tool)
+                    });
+                }
                 if t.lab_only() {
                     all.retain(|tool| {
                         matches!(
@@ -693,6 +715,12 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     }
 }
 
+const DESCRIPTOR_GUIDE: &str = "Analyze collections and the user's notes as data. Identify the device and compare its descriptor with published protocols or user-supplied samples. Explain the evidence, possible battery source and next steps in the user's language. No live data access. Do not infer a percentage from report lengths, read keys or send commands.";
+
+fn descriptor_tool(name: &str) -> bool {
+    matches!(name, "inspect" | "status" | "schema")
+}
+
 fn external(t: &mut Task, locale: &str) -> Result<Value> {
     t.authorize_sink()?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -705,6 +733,20 @@ fn external(t: &mut Task, locale: &str) -> Result<Value> {
     t.localize(locale);
     let text = if t.practice.is_some() {
         practice::prompt(locale, &exe.to_string_lossy(), &t.id)
+    } else if t.metadata_only() && !t.lab_only() {
+        let token = &t.id;
+        let cmd = open_command(&exe.to_string_lossy(), token);
+        if locale.starts_with("zh") && !crate::localize::is_traditional(locale) {
+            format!("请分析这台设备的电量协议。用 MCP 调用 inspect，task={token}。没有 MCP 时在本机 PowerShell 执行：
+{cmd}
+查看 collections 中的接口、报告结构和我的备注，对照公开协议或我提供的样本，说明电量可能从哪里读取、依据和下一步。仅分析资料，不读取按键，不发命令，不根据长度猜测电量。")
+        } else {
+            format!(
+                "BatteryHub: call inspect via MCP with task={token}, or run in local PowerShell:
+{cmd}
+{DESCRIPTOR_GUIDE} Reply in {locale}."
+            )
+        }
     } else if t.lab_only() {
         let cmd = open_command(&exe.to_string_lossy(), &t.id);
         let token = &t.id;
@@ -753,11 +795,18 @@ fn start(d: Value, resume: bool) -> Result<Value> {
         Some("personal") => return Err("已有个人规则，请在设备列表管理。".into()),
         _ => (),
     }
-    if reports(&info).is_empty() {
+    if reports(&info).is_empty()
+        && !(info["metadataOnly"] == true
+            && info["collections"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty()))
+    {
         return Err("没有符合要求的只读接口。".into());
     }
     if resume
-        && (info["reports"] != draft.target["reports"] || info["name"] != draft.target["name"])
+        && (info["reports"] != draft.target["reports"]
+            || info["name"] != draft.target["name"]
+            || (info["metadataOnly"] == true && info["collections"] != draft.target["collections"]))
     {
         return Err("设备特征不再匹配，无法恢复。".into());
     }
@@ -766,7 +815,7 @@ fn start(d: Value, resume: bool) -> Result<Value> {
     task.log("已检查系统、内置驱动和本地设备库");
     if resume {
         task.log("已恢复进度，启用前需要重新试读");
-    } else {
+    } else if !task.metadata_only() {
         let auto = custom::command("auto", req)?;
         if auto["matched"] == true {
             task.log("已匹配官方设备库，软件会自动监测。");

@@ -152,10 +152,27 @@ fn matches_rule(r: &Report, rule: &catalog::Rule) -> bool {
         && (r.mode == "input") == matches!(p.source, Source::Input(_))
 }
 
+fn field_summary(caps: &ReportCaps) -> Value {
+    // Group by report and usage page. A hidden or mixed report is still useful
+    // for protocol research, but is never a capture permit.
+    let mut groups = std::collections::BTreeMap::<(u8, u16), (usize, usize)>::new();
+    for cap in &caps.values {
+        groups.entry((cap.ReportID, cap.UsagePage)).or_default().0 += 1;
+    }
+    for cap in &caps.buttons {
+        groups.entry((cap.ReportID, cap.UsagePage)).or_default().1 += 1;
+    }
+    let fields: Vec<_> = groups.iter().take(32).map(|(&(id, page), &(values, buttons))| {
+        json!({"reportId":id,"usagePage":page,"values":values,"buttons":buttons})
+    }).collect();
+    json!({"groups":fields,"truncated":groups.len()>32})
+}
+
 struct Inventory {
     name: String,
     status: &'static str,
     reports: Vec<Report>,
+    collections: Vec<Value>,
     rule: Option<catalog::Rule>,
 }
 
@@ -164,6 +181,7 @@ impl Inventory {
         let mut found = Self {
             name: "USB HID".into(),
             status: "available",
+            collections: vec![],
             reports: vec![],
             rule: None,
         };
@@ -232,6 +250,17 @@ impl Inventory {
             if release != d.release {
                 return Err(CHANGED.into());
             }
+            // Include descriptor metadata even for a collection with no readable
+            // data report. Do not include paths, serials, live values or key codes.
+            let mut summary = json!({"usagePage":c.usage_page(),"usage":c.usage(),
+                "interface":c.interface_number(),"release":release,
+                "input":d.caps.InputReportByteLength,"output":d.caps.OutputReportByteLength,
+                "feature":d.caps.FeatureReportByteLength});
+            if d.caps.OutputReportByteLength > 0
+                && let Some(caps) = d.fields(HidP_Output)
+            {
+                summary["outputFields"] = field_summary(&caps);
+            }
             for (mode, ty, len) in [
                 ("feature", HidP_Feature, d.caps.FeatureReportByteLength),
                 ("input", HidP_Input, d.caps.InputReportByteLength),
@@ -240,6 +269,7 @@ impl Inventory {
                     continue;
                 }
                 let Some(caps) = d.fields(ty) else { continue };
+                summary[format!("{mode}Fields")] = field_summary(&caps);
                 for id in caps.ids(true) {
                     if found.reports.len() >= 256 {
                         return Err("设备声明的报告过多，请按协议导入配置".into());
@@ -268,8 +298,11 @@ impl Inventory {
                     })
                 }
             }
+            if found.collections.len() < 32 {
+                found.collections.push(summary);
+            }
         }
-        if found.reports.is_empty() {
+        if found.reports.is_empty() && found.collections.is_empty() {
             return Err("没有可安全读取的厂商数值报告".into());
         }
         if with_state(|s| {
@@ -297,7 +330,8 @@ impl Inventory {
     }
     fn inspect(&self, pair: Product) -> Value {
         json!({"name":self.name,"status":self.status,"vid":pair.0,"pid":pair.1,"reports":self.reports,
-            "canSample":!self.reports.is_empty()})
+            "canSample":!self.reports.is_empty(),"collections":self.collections,
+            "metadataOnly": self.status=="available" && self.reports.is_empty() && !self.collections.is_empty()})
     }
 }
 

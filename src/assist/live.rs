@@ -44,7 +44,9 @@ fn validate_selection(target: &Value, indexes: &[usize]) -> Result<()> {
             r["usagePage"].as_u64().ok_or(SELECT)?,
             r["usage"].as_u64().ok_or(SELECT)?,
         );
-        if !(0xff00..=0xffff).contains(&pair.0)
+        // Inventory already filters consumer reports by field usage. CaptureBinding
+        // rechecks the descriptor, report ID and length before accessing hardware.
+        if (pair != (0x0c, 1) && !(0xff00..=0xffff).contains(&pair.0))
             || !(1..=0xffff).contains(&pair.1)
             || !matches!(r["type"].as_str(), Some("input" | "feature"))
             || !matches!(r["length"].as_u64(), Some(2..=256))
@@ -187,7 +189,8 @@ impl Task {
     // Copying the prompt binds the device, never starts a capture. An existing
     // client keeps its exact binding, token and evidence across prompt copies.
     pub(super) fn open_device_tools(&mut self) -> Result<()> {
-        if self.live.is_some() || self.practice.is_some() || self.lab_only() {
+        if self.live.is_some() || self.practice.is_some() || self.lab_only() || self.metadata_only()
+        {
             return Ok(());
         }
         let target = &self.draft.target;
@@ -389,7 +392,7 @@ impl Task {
     }
 
     pub(super) fn revoke_capture(&mut self) -> Result<()> {
-        if self.live.is_some() || self.local_usb.is_some() {
+        if self.external || self.live.is_some() || self.local_usb.is_some() {
             self.rotate_access()?;
             self.local_usb = None;
         }
@@ -469,6 +472,17 @@ mod tests {
             other["reports"][1][key] = value;
             assert!(validate_selection(&other, &[0, 1]).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn consumer_selection_requires_specific_collection_and_no_cross_collection() {
+        let r = json!({"vid":1,"pid":2,"type":"input","reportId":4,"length":64,"usagePage":12,"usage":1});
+        let mut target = json!({"vid":1,"pid":2,"reports":[r,r]});
+        assert!(validate_selection(&target, &[0]).is_ok());
+        target["reports"][1]["usage"] = json!(2);
+        assert!(validate_selection(&target, &[1]).is_err());
+        target["reports"][1]["usagePage"] = json!(0xff01);
+        assert!(validate_selection(&target, &[0, 1]).is_err());
     }
 
     #[test]

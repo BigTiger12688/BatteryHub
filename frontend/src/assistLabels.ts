@@ -38,6 +38,7 @@ export const assistLabels: Record<string, string> = {
   "已导出配置文件": "Profile exported",
   "请选择 JSON 文件": "Choose a JSON file",
   "复制配置": "Copy profile",
+  "将提示词交给 AI 客户端，分析 USB 接口结构和你的备注。不会读取按键。": "Share the prompt with your AI client to analyze the USB interface layout and your notes. No key presses are read.",
   "我的 AI 客户端": "My AI client",
   "提示词已复制。请粘贴给这台电脑上的 AI 客户端。": "Prompt copied. Paste it into your AI client on this computer.",
   "已复制 MCP 配置。添加到客户端后，还需复制本次任务的提示词。":

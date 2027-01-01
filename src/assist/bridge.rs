@@ -621,5 +621,35 @@ mod tests {
         assert!(request(&id, "usbCapture", json!({"action":"status"})).is_err());
         *super::super::guard().unwrap() = None;
         assert!(request(&id, "status", json!({})).is_err());
+
+        // Reuse the process-wide pipe fixture to avoid competing desktop tasks.
+        let mut info = super::super::Task::new(super::super::Draft {
+            target:json!({"name":"Audio","vid":292,"pid":64257,"reports":[],"metadataOnly":true,
+                "canSample":false,"collections":[{"usagePage":12,"usage":1,"input":64,"output":64}]}),
+            notes:"2.4 GHz headset".into(),
+            ..Default::default()
+        }).unwrap();
+        let token = info.id.clone();
+        let text = super::super::external(&mut info, "zh-CN").unwrap();
+        assert!(text["prompt"].as_str().unwrap().contains("collections"));
+        assert!(info.live.is_none());
+        *super::super::guard().unwrap() = Some(info);
+        let opened = request(&token, "open", json!({})).unwrap();
+        assert_eq!(opened["device"]["collections"][0]["input"], 64);
+        assert_eq!(opened["device"]["notes"], "2.4 GHz headset");
+        assert_eq!(opened["device"]["suggestedSource"], "inspectDescriptors");
+        assert!(opened["device"]["ruleExample"].is_null());
+        assert!(request(&token, "inspect", json!({})).is_ok());
+        for name in ["sample", "test", "capture", "propose", "usbCapture"] {
+            assert!(request(&token, name, json!({})).is_err());
+        }
+        super::super::guard()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .revoke_capture()
+            .unwrap();
+        assert!(request(&token, "inspect", json!({})).is_err());
+        *super::super::guard().unwrap() = None;
     }
 }

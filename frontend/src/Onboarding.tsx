@@ -37,6 +37,9 @@ import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./
 
 
 const DeviceAction = motion.create(Button)
+function tapFeedback(animate: boolean) {
+  return animate ? { whileHover: { y: -1 }, whileTap: { scale: 0.95 }, transition: { duration: 0.12 } } : {}
+}
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean; metadataOnly?: boolean }
 type Row = { id: string; enabled: boolean; profile: Profile }
 type Job = Device & {
@@ -46,7 +49,7 @@ type Job = Device & {
   live?: LiveReports | null
   usb?: UsbCapability
   canSample?: boolean
-  suggestedSource?: "review" | "observeVendor" | "compareReports"
+  suggestedSource?: "review" | "observeVendor" | "compareReports" | "inspectDescriptors"
   samples: number
   componentKind?: string | null
   notes: string
@@ -76,7 +79,7 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
   const [state, show] = useState<State>({ active: false })
   const [devices, list] = useState<Device[]>([])
   const animate = useContext(MotionContext) === "full"
-  const feedback = animate ? {whileHover:{y:-1}, whileTap:{scale:0.95}, transition:{duration:0.12}} : {}
+  const feedback = tapFeedback(animate)
   const [scanning, scan] = useState(false)
   const [busy, work] = useState("")
   const [message, tell] = useState("")
@@ -330,32 +333,25 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
                       <strong>{d.name}</strong>
                       <p>
                         {id(d)}
-                        {d.metadataOnly ? <> · {t("暂未找到可用接口")}</> : d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
+                        {d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
                       </p>
                     </div>
-                    {d.metadataOnly ? (
-                      <DeviceAction {...feedback} size="sm" variant="secondary" onPress={() => request(id(d))}>
-                        <MessageSquarePlus size={16} aria-hidden />
-                        {t("申请设备支持")}
+                    <Tooltip delay={400}>
+                      <DeviceAction {...feedback} size="sm" variant="ghost" isIconOnly aria-label={t("申请设备支持") + " · " + d.name}
+                        onPress={() => request(id(d))}>
+                        <MessageSquarePlus size={16} />
                       </DeviceAction>
-                    ) : <>
-                      <Tooltip delay={400}>
-                        <DeviceAction {...feedback} size="sm" variant="ghost" isIconOnly aria-label={t("申请设备支持") + " · " + d.name}
-                          onPress={() => request(id(d))}>
-                          <MessageSquarePlus size={16} />
-                        </DeviceAction>
-                        <Tooltip.Content>{t("申请设备支持")}</Tooltip.Content>
-                      </Tooltip>
-                      <DeviceAction
-                        {...feedback}
-                        size="sm"
-                        isDisabled={blocked || !!state.pending || d.ambiguous}
-                        onPress={() => send("start", { vid: d.vid, pid: d.pid })}
-                      >
-                        {busy === "start" ? t("识别中…") : t("自动识别")}
-                        <ChevronRight size={14} />
-                      </DeviceAction>
-                    </>}
+                      <Tooltip.Content>{t("申请设备支持")}</Tooltip.Content>
+                    </Tooltip>
+                    <DeviceAction
+                      {...feedback}
+                      size="sm"
+                      isDisabled={blocked || !!state.pending || d.ambiguous}
+                      onPress={() => send("start", { vid: d.vid, pid: d.pid })}
+                    >
+                      {busy === "start" ? t("识别中…") : d.metadataOnly ? t("我的 AI 客户端") : t("自动识别")}
+                      <ChevronRight size={14} />
+                    </DeviceAction>
                   </motion.div>
                 ))}
               </div>
@@ -400,6 +396,7 @@ function Session({
   run: (name: string, fn: () => Promise<void>) => Promise<void>
   tell: (text: string) => void
 }) {
+  const animate = useContext(MotionContext) === "full"
   const usbReady = job.usb?.reason === "ready" && job.usb.available
   const [label, setLabel] = useState("")
   const [revoking, setRevoking] = useState(false)
@@ -413,7 +410,7 @@ function Session({
   const querying = hasQuery(job.profile)
   const shareTrial = sharesQuery(job)
   async function revoke() {
-    if (revoking || !job.live) return
+    if (revoking || (!job.live && !job.external)) return
     setRevoking(true)
     permission.current++
     setPreview("")
@@ -524,7 +521,7 @@ function Session({
           <div className="mr-auto">
             <h2>{job.name}</h2>
             <p>
-              {id(job)} · {t("可读报告")} {job.reports}
+              {id(job)}{!job.metadataOnly && <> · {t("可读报告")} {job.reports}</>}
             </p>
           </div>
           {job.tested && (
@@ -605,24 +602,24 @@ function Session({
       </Card>
       <Card className="bh-panel">
           <div className="bh-bar"><Terminal size={18}/><h2>{t("我的 AI 客户端")}</h2></div>
-          {job.usb && <UsbAccess capability={job.usb} session={job.live?.usb} refresh={sync} />}
-          <p>{usbReady ? t("将提示词交给本机 AI 客户端。由 AI 按需监听厂商软件与接收器的通信、分析协议、生成配置并验证。复制不会启动监听。") : t("USBPcap 可用于分析厂商请求和回复。驱动未就绪时，AI 仍可读取设备主动提供的报告。")}</p>
+          {!job.metadataOnly && job.usb && <UsbAccess capability={job.usb} session={job.live?.usb} refresh={sync} />}
+          <p>{job.metadataOnly ? t("将提示词交给 AI 客户端，分析 USB 接口结构和你的备注。不会读取按键。") : usbReady ? t("将提示词交给本机 AI 客户端。由 AI 按需监听厂商软件与接收器的通信、分析协议、生成配置并验证。复制不会启动监听。") : t("USBPcap 可用于分析厂商请求和回复。驱动未就绪时，AI 仍可读取设备主动提供的报告。")}</p>
           <details className="text-sm">
             <summary className="cursor-pointer">{t("设备备注")} · {t("可选")}</summary>
             <div className="mt-3">{notesField}</div>
           </details>
           <div className="bh-bar">
-            <Button size="sm" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("prompt")}>
+            <DeviceAction {...tapFeedback(animate)} size="sm" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("prompt")}>
               <Copy size={15} />{t("复制提示词")}
-            </Button>
-            <Button size="sm" variant="secondary" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("config")}>
+            </DeviceAction>
+            <DeviceAction {...tapFeedback(animate)} size="sm" variant="secondary" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("config")}>
               {t("复制 MCP 配置")}
-            </Button>
-          {job.live && <Button size="sm" variant="outline" isDisabled={revoking} onPress={() => void revoke()}>
+            </DeviceAction>
+          {(job.live || job.external) && <DeviceAction {...tapFeedback(animate)} size="sm" variant="outline" isDisabled={revoking} onPress={() => void revoke()}>
             {t("断开 AI")}
-          </Button>}
+          </DeviceAction>}
           </div>
-          <p className="text-xs text-muted">{t("任务码仅交给可信客户端。客户端可读取此设备的完整厂商报告、试发有抓包依据的查询，并可能向模型服务商发送数据。暂停、断开或退出后失效。")}</p>
+          {!job.metadataOnly && <p className="text-xs text-muted">{t("任务码仅交给可信客户端。客户端可读取此设备的完整厂商报告、试发有抓包依据的查询，并可能向模型服务商发送数据。暂停、断开或退出后失效。")}</p>}
           {preview && (
             <details>
               <summary>{t("查看提示词")}</summary>
