@@ -271,7 +271,7 @@ pub fn support_candidates() -> Vec<Candidate> {
         })
         .unwrap_or_default();
     // Paired headsets and other non-HID devices need no HID collection.
-    for name in crate::windows_devices::bluetooth_request_names() {
+    for (name, info) in crate::windows_devices::bluetooth_request_info() {
         let model = clean_name(&name);
         if model.is_empty()
             || out
@@ -284,7 +284,7 @@ pub fn support_candidates() -> Vec<Candidate> {
             model,
             ids: String::new(),
             connection: "Bluetooth",
-            info: describe(&BTreeSet::new(), "", &BTreeSet::new(), &BTreeSet::new()),
+            info: format!("BatteryHub {} · Windows\n{info}", env!("CARGO_PKG_VERSION")),
             suggested: false,
         });
     }

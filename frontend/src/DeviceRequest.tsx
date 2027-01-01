@@ -47,10 +47,10 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
   // Never attach the receiver's identifiers to a direct Bluetooth request.
   const sameBus = !!device && connection !== "Other" &&
     (connection === "Bluetooth") === (device.connection === "Bluetooth")
-  const info = sameBus && device?.ids
+  const info = sameBus && device && (device.ids || connection === "Bluetooth")
     ? device.info + "\nDevice type: " + category
     : ["BatteryHub " + version + " · Windows", "Type: " + category,
-        connection === "Bluetooth" ? "Bluetooth device without HID metadata" : "Manual entry · HID metadata unavailable"].join("\n")
+        connection === "Bluetooth" ? "Bluetooth: manual entry (Windows battery property not checked)" : "Manual entry · HID metadata unavailable"].join("\n")
   function choose(key: string, options: Candidate[]) {
     const item = options[Number(key)]
     select(key)

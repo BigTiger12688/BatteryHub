@@ -394,6 +394,15 @@ pub(super) fn project(bytes: &[u8]) -> Result<(Vec<u8>, Index, usize)> {
                 .iter()
                 .all(|&i| rows[i].previous.iter().any(|p| p.0 == *rev))
         });
+        // An undeclared schema/route error is invalid input, not an unsupported
+        // capability. Only recover it with a compatible, signed group revision.
+        if common.is_none()
+            && problems
+                .iter()
+                .any(|s| matches!(s.as_str(), "schema" | "route"))
+        {
+            return Err("设备库配置与接口不匹配".into());
+        }
         for &i in group {
             let row = &rows[i];
             let id = &row.key;

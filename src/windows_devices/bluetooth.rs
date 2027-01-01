@@ -10,6 +10,8 @@ use windows_sys::{
 };
 
 // See upstream src/drivers/generic.cpp for the Bluetooth PnP property keys.
+const HANDS_FREE: u128 = 0x0000111e_0000_1000_8000_00805f9b34fb;
+const HEADSET: u128 = 0x00001108_0000_1000_8000_00805f9b34fb;
 const BATTERY: DEVPROPKEY = DEVPROPKEY {
     fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
     pid: 2,
@@ -217,6 +219,20 @@ impl Group {
             .filter(|_| self.links[Transport::Ble as usize] != Some(false))
     }
 
+    fn hands_free_levels(&mut self, levels: &[u8]) {
+        if self.links[Transport::Classic as usize] == Some(true)
+            && self.headset()
+            && !self
+                .readings
+                .iter()
+                .any(|r| r.source.transport == Transport::Classic && r.source.level > 0)
+        {
+            for &pct in levels {
+                self.candidate(Transport::Classic, true, String::new(), None, pct);
+            }
+        }
+    }
+
     fn candidate(
         &mut self,
         transport: Transport,
@@ -294,8 +310,58 @@ impl Group {
         (winner.filter(|_| !conflict), conflict)
     }
 
+    // Device class or a headset-side service, never an arbitrary name match.
+    fn headset(&self) -> bool {
+        match self.kind {
+            Some(kind) => kind == "headset",
+            None => self
+                .services
+                .iter()
+                .any(|s| matches!(*s, HANDS_FREE | HEADSET)),
+        }
+    }
+
+    fn waiting_headset(&self) -> bool {
+        self.parts.is_none()
+            && !self.name.trim().is_empty()
+            && self.connected() == Some(true)
+            && self.headset()
+            && (self.kind.is_some() || self.links[Transport::Classic as usize] == Some(true))
+    }
+
+    // Diagnostic fields for public support requests. Do not include names,
+    // addresses, percentages or any other peripheral's properties.
+    pub(super) fn request_info(&self) -> String {
+        let transport = match (self.classic, self.ble) {
+            (true, true) => "Classic + BLE",
+            (true, false) => "Classic",
+            _ => "BLE",
+        };
+        let state = match self.connected() {
+            Some(true) => "connected",
+            Some(false) => "disconnected",
+            None => "unknown",
+        };
+        let battery = match self.choice() {
+            (_, true) => "conflict",
+            (Some(_), _) if self.connected() == Some(true) => "available",
+            _ if self.readings.is_empty() => "not observed in this scan",
+            _ => "no current selection",
+        };
+        let kind = if self.headset() {
+            "headset"
+        } else {
+            self.kind.unwrap_or("other")
+        };
+        format!(
+            "Bluetooth: {transport} ({state})
+Windows class: {kind}
+Windows battery property: {battery}"
+        )
+    }
+
     pub(super) fn sources(&self, override_active: bool) -> Option<BluetoothSources> {
-        if self.readings.is_empty() {
+        if self.readings.is_empty() && (override_active || !self.waiting_headset()) {
             return None;
         }
         let (winner, conflict) = self.choice();
@@ -413,9 +479,15 @@ impl Group {
 
     pub fn device(self, id: String) -> Option<Device> {
         let connected = self.connected().unwrap_or(false);
-        if self.readings.is_empty() && self.parts.is_none() {
+        let waiting = self.waiting_headset();
+        if self.readings.is_empty() && !waiting && self.parts.is_none() {
             return None;
         }
+        let kind = if self.headset() {
+            Some("headset")
+        } else {
+            self.kind
+        };
         let bluetooth_sources = self.sources(self.parts.is_some());
         let (choice, _) = self.choice();
         let level = choice.map_or(0, |r| r.source.level);
@@ -442,13 +514,13 @@ impl Group {
         };
         let rule = crate::hid::system::provider_id("bluetooth")?;
         let base = crate::hid::system::decode(rule, &[level]);
-        if base.is_none() && self.parts.is_none() {
+        if base.is_none() && self.parts.is_none() && !(level == 0 && waiting) {
             return None;
         }
         let base = base.unwrap_or_default();
         let mut device = Device {
             key: format!("{rule}:{id}"),
-            kind: self.kind.unwrap_or_else(|| guess_kind(&name)).into(),
+            kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
             name,
             via: "Bluetooth".into(),
             connected,
@@ -573,6 +645,7 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
         .collect();
     let broadcast = crate::hid::system::manufacturer_broadcast().map(|(_, plan)| plan);
     let vendors = crate::hid::system::vendor_tags();
+    let mut hands_free_levels = BTreeMap::<String, Vec<u8>>::new();
     for node in list.nodes() {
         let Some(instance) = node.instance() else {
             continue;
@@ -581,6 +654,19 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
             for r in &mut receivers.devices {
                 if r.src.product == Some([vid, pid]) && !node.has_problem() {
                     r.present = true
+                }
+            }
+            continue;
+        }
+        // Some audio stacks expose the cached property on a hands-free child.
+        // Resolve it after enumeration so node order and duplicate names don't matter.
+        if instance.starts_with("BTHHFENUM\\") {
+            if let Some([pct @ 1..=100]) = node.value::<1>(BATTERY, DEVPROP_TYPE_BYTE)
+                && !node.has_problem()
+            {
+                let id = node.container(&instance);
+                if super::pnp::peripheral_container(&id) {
+                    hands_free_levels.entry(id).or_default().push(pct);
                 }
             }
             continue;
@@ -678,6 +764,11 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Gr
                 online,
                 pct,
             );
+        }
+    }
+    for (id, levels) in hands_free_levels {
+        if let Some(group) = groups.get_mut(&id) {
+            group.hands_free_levels(&levels);
         }
     }
     Some(groups)
@@ -826,6 +917,58 @@ mod tests {
         ] {
             assert!(resolve(&other).is_none());
         }
+    }
+
+    #[test]
+    fn direct_bluetooth_audio_without_hid_waits_then_uses_the_first_real_reading() {
+        let mut g = radio_group(&[(Transport::Classic, 11, "iKF-King Pro", Some(true))]);
+        g.services.push(HANDS_FREE);
+        let info = g.request_info();
+        assert!(info.contains("headset") && info.contains("not observed") && !info.contains("iKF"));
+        let mut m = crate::monitor::Monitor::default();
+        let read =
+            |g: &Group| super::super::audio_device("fixture".into(), g.clone(), None).unwrap();
+        let d = read(&g);
+        let key = d.key.clone();
+        assert!(d.connected && d.kind == "headset" && d.percent == -1 && !d.live());
+        assert!(
+            m.accept(crate::monitor::normalize(vec![d]), 1790000000)
+                .is_empty()
+        );
+        assert_eq!(m.devices.len(), 1);
+        assert!(m.history.last_sample(&key).is_none());
+        assert_eq!(m.minimum(), None);
+        g.hands_free_levels(&[68]);
+        assert_eq!(read(&g).percent, 68);
+        assert!(g.request_info().contains("available") && !g.request_info().contains("68"));
+        m.accept(crate::monitor::normalize(vec![read(&g)]), 1790000060);
+        assert_eq!(m.devices.len(), 1);
+        assert_eq!(m.devices[0].percent, 68);
+        assert!(m.devices[0].live());
+        g.readings.clear();
+        m.accept(crate::monitor::normalize(vec![read(&g)]), 1790000120);
+        assert_eq!(m.devices[0].cached_at, Some(1790000060));
+        assert!(!m.devices[0].live());
+    }
+
+    #[test]
+    fn audio_presence_needs_evidence_and_cannot_borrow_a_sibling_level() {
+        let mut g = radio_group(&[
+            (Transport::Classic, 11, "Headset", Some(false)),
+            (Transport::Ble, 12, "Headset", Some(true)),
+        ]);
+        g.services.push(HANDS_FREE);
+        g.hands_free_levels(&[66]);
+        assert!(g.clone().device("fixture".into()).is_none());
+        g.kind = Some("phone");
+        g.links[0] = Some(true);
+        g.hands_free_levels(&[66]);
+        assert!(g.device("fixture".into()).is_none());
+        let mut g = radio_group(&[(Transport::Classic, 11, "Headset", Some(true))]);
+        assert!(g.clone().device("fixture".into()).is_none());
+        g.kind = Some("headset");
+        g.hands_free_levels(&[65, 42]);
+        assert!(g.choice().1);
     }
 
     #[test]

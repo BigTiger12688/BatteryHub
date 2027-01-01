@@ -1823,6 +1823,8 @@ mod tests {
         }
         for (id, label) in [
             ("373B:1211", "ATK A9 Ultimate 3.0"),
+            ("5253:1020", "MCHOSE K7 Ultra"),
+            ("5253:1020", "MCHOSE AX5 V2"),
             ("24AE:1851", "Rapoo Gaming VT1"),
             ("1D57:FA60", "Inphic IN6"),
             ("0B0E:*", "Jabra Link 380"),

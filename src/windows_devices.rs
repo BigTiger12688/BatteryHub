@@ -44,12 +44,12 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUnini
 pub(crate) use generic::{HidRequestCaps, hid_lengths, hid_request_caps};
 
 /// Local chooser only. Do not forward PnP paths, addresses or container IDs.
-pub(crate) fn bluetooth_request_names() -> Vec<String> {
+pub(crate) fn bluetooth_request_info() -> Vec<(String, String)> {
     bluetooth::enumerate(&mut bluetooth::Receivers::default())
         .unwrap_or_default()
         .into_values()
-        .map(|g| g.name)
-        .filter(|name| !name.trim().is_empty())
+        .filter(|g| !g.name.trim().is_empty())
+        .map(|g| (g.name.clone(), g.request_info()))
         .collect()
 }
 

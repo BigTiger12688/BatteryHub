@@ -44,6 +44,17 @@ fn proposed(id: &str, v: &Value) -> Value {
 }
 
 #[test]
+fn standalone_files_validate_contract_before_opening_a_route() {
+    let mut v = sample();
+    v["compat"] = json!({"revision":1,"aliases":["Desk"]});
+    assert!(Local::parse(NEW, &v).is_ok());
+    v["compat"]["revision"] = json!(0);
+    assert!(Local::parse(NEW, &v).is_err());
+    v["compat"] = json!({"revision":2,"requires":{"future.transport":2}});
+    assert!(Local::parse(NEW, &v).is_err());
+}
+
+#[test]
 fn a_new_receiver_variant_previews_as_a_local_rule_without_auto_install() {
     run_isolated(&["preview-receiver"]);
 }

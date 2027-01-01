@@ -42,11 +42,16 @@ test('protocol features are derived from the actual rule',()=>{
 test('a silent receiver keeps the older input-only profile for earlier engines',()=>{
   const current=base.rules.find(r=>r.id==='2E50:0035')
   const old=structuredClone(current)
+  // The V10 input-only record predates revision metadata.
+  delete old.compat
   const flow=old.config.flows[0]
   delete flow.waitForSignal
   flow.initialInput=0x27
   flow.listenMs=1500
-  const [change]=revise({version:10,rules:[old]},{version:11,rules:[current]})
+  const candidate=structuredClone(current)
+  delete candidate.compat
+  const [change]=revise({version:10,rules:[old]},{version:11,rules:[candidate]})
+  assert.deepEqual(change,current)
   assert.equal(change.compat.requires['hid.waitForSignal'],1)
   assert.equal(change.compat.requires['hid.input'],1)
   assert.equal(change.compat.requires['hid.output'],undefined)

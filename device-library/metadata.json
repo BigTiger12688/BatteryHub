@@ -1,9 +1,9 @@
 {
   "changes": {
-    "zh": "与 BatteryHub V1.3.1 随附的 2,962 条规则同步。较独立版 V9 新增 929 条、更新 7 条，涵盖键鼠、耳机、手柄和共享接收器。",
-    "en": "Align with the 2,962 rules bundled in BatteryHub V1.3.1. Adds 929 rules and revises 7 for keyboards, mice, headsets, controllers and shared receivers compared with standalone V9."
+    "zh": "新增 Logitech G603 蓝牙规则，优化 MMX 150 wireless 接收器等待上报时的显示。可按 MCHOSE K7 Ultra 搜索共享规则。沿用原有型号别名，新增规则版本和兼容性信息。",
+    "en": "Add a Logitech G603 Bluetooth rule, show the MMX 150 wireless receiver while waiting for a report, and make the shared MCHOSE rule searchable by K7 Ultra. Preserve model aliases and include rule revisions and compatibility information."
   },
   "schema": 1,
-  "updated": "2026-12-30",
-  "version": 10
+  "updated": "2027-01-01",
+  "version": 11
 }

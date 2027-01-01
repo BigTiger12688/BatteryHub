@@ -554,6 +554,7 @@ impl Settings {
         };
         s.normal_sound.soften = true;
         s.game_overlay.edge = false;
+        s.island.enabled = true;
         s.island.visibility = "events".into();
         s.island.hover_ms = 250;
         s.island.show_offline = false;
@@ -3384,15 +3385,26 @@ mod tests {
         assert!(
             !fresh.game_overlay.edge && !fresh.game_overlay.enabled && fresh.game_overlay.valid()
         );
-        assert!(fresh.island.valid() && !fresh.island.enabled && !fresh.show_offline_icons);
+        assert!(fresh.island.valid() && fresh.island.enabled && !fresh.show_offline_icons);
         assert!(fresh.normal_sound.valid() && fresh.shortcuts.valid(None));
         Settings::save_language(&d, Some("de")).unwrap();
         let setup = Settings::read_from(&d).unwrap();
         assert_eq!(setup.language.as_deref(), Some("de"));
         assert_eq!(setup.game_mode, "auto");
+        assert_eq!(fresh.island.visibility, "events");
+        assert_eq!(setup.island, fresh.island);
+        std::fs::write(
+            &path,
+            br#"{"island":{"enabled":false,"visibility":"edge"}}"#,
+        )
+        .unwrap();
+        let opted_out = Settings::read_from(&d).unwrap();
+        assert!(!opted_out.island.enabled);
+        assert_eq!(opted_out.island.visibility, "edge");
         std::fs::write(&path, br#"{"interval":90,"language":"de"}"#).unwrap();
         let old = Settings::read_from(&d).unwrap();
         assert_eq!(old.game_mode, "off");
+        assert!(!old.island.enabled);
         assert!(
             old.game_overlay.edge
                 && old.show_offline_icons

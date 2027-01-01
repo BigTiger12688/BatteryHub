@@ -59,6 +59,15 @@ impl Local {
     // same runtime types. Reconstruct the route from data in this file only.
     fn parse(id: &str, input: &Value) -> Result<Self> {
         filename(id)?;
+        // Raw device files can carry library metadata, just like imported JSON.
+        let mut payload;
+        let input = if input.get("compat").is_some() {
+            payload = input.clone();
+            super::check_import(&mut payload)?;
+            &payload
+        } else {
+            input
+        };
         let mut file = native::normalize(&Value::Null, id, input)?;
         if file.id != id || file.batteryhub_rule != 1 || !valid_label(&file.name, 96) {
             return Err(INVALID.into());
