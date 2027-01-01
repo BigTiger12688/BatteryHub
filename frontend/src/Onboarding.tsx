@@ -4,7 +4,9 @@ import { ProfileEditor, RuleIcon } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
-import { useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
+import { motion } from "motion/react"
+import { MotionContext } from "./useMotion"
 import { Button, Card, Input, TextArea, Tooltip } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -34,7 +36,8 @@ import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
 
 
-type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
+const DeviceAction = motion.create(Button)
+type Device = { name: string; vid: number; pid: number; ambiguous?: boolean; metadataOnly?: boolean }
 type Row = { id: string; enabled: boolean; profile: Profile }
 type Job = Device & {
   active: true
@@ -72,6 +75,8 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
   }
   const [state, show] = useState<State>({ active: false })
   const [devices, list] = useState<Device[]>([])
+  const animate = useContext(MotionContext) === "full"
+  const feedback = animate ? {whileHover:{y:-1}, whileTap:{scale:0.95}, transition:{duration:0.12}} : {}
   const [scanning, scan] = useState(false)
   const [busy, work] = useState("")
   const [message, tell] = useState("")
@@ -101,7 +106,8 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
       for (const d of all) {
         const key = id(d)
         if (user.some((r) => r.enabled && id(r.profile.source) === key)) continue
-        if (!found.has(key) || d.ambiguous) found.set(key, d)
+        const previous = found.get(key)
+        if (!previous || (!d.metadataOnly && (previous.metadataOnly || d.ambiguous))) found.set(key, d)
       }
       if (token === loaded.current) list([...found.values()])
     } catch (e) {
@@ -317,31 +323,40 @@ export function Onboarding({ demo, help, request, startImport }: { startImport?:
             ) : (
               <div className="bh-rows">
                 {devices.map((d) => (
-                  <div key={id(d)} className="bh-bar">
+                  <motion.div key={id(d)} className="bh-bar" initial={animate ? { opacity: 0, y: 3 } : false}
+                    animate={{ opacity: 1, y: 0 }} transition={{ duration: animate ? 0.15 : 0 }}>
                     <Cable size={18} />
                     <div className="mr-auto">
                       <strong>{d.name}</strong>
                       <p>
                         {id(d)}
-                        {d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
+                        {d.metadataOnly ? <> · {t("暂未找到可用接口")}</> : d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
                       </p>
                     </div>
-                    <Tooltip delay={400}>
-                      <Button size="sm" variant="ghost" isIconOnly aria-label={t("申请设备支持") + " · " + d.name}
-                        onPress={() => request(id(d))}>
-                        <MessageSquarePlus size={16} />
-                      </Button>
-                      <Tooltip.Content>{t("申请设备支持")}</Tooltip.Content>
-                    </Tooltip>
-                    <Button
-                      size="sm"
-                      isDisabled={blocked || !!state.pending || d.ambiguous}
-                      onPress={() => send("start", { vid: d.vid, pid: d.pid })}
-                    >
-                      {busy === "start" ? t("识别中…") : t("自动识别")}
-                      <ChevronRight size={14} />
-                    </Button>
-                  </div>
+                    {d.metadataOnly ? (
+                      <DeviceAction {...feedback} size="sm" variant="secondary" onPress={() => request(id(d))}>
+                        <MessageSquarePlus size={16} aria-hidden />
+                        {t("申请设备支持")}
+                      </DeviceAction>
+                    ) : <>
+                      <Tooltip delay={400}>
+                        <DeviceAction {...feedback} size="sm" variant="ghost" isIconOnly aria-label={t("申请设备支持") + " · " + d.name}
+                          onPress={() => request(id(d))}>
+                          <MessageSquarePlus size={16} />
+                        </DeviceAction>
+                        <Tooltip.Content>{t("申请设备支持")}</Tooltip.Content>
+                      </Tooltip>
+                      <DeviceAction
+                        {...feedback}
+                        size="sm"
+                        isDisabled={blocked || !!state.pending || d.ambiguous}
+                        onPress={() => send("start", { vid: d.vid, pid: d.pid })}
+                      >
+                        {busy === "start" ? t("识别中…") : t("自动识别")}
+                        <ChevronRight size={14} />
+                      </DeviceAction>
+                    </>}
+                  </motion.div>
                 ))}
               </div>
             )}

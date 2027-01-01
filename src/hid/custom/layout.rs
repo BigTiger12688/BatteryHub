@@ -628,7 +628,13 @@ impl Layout {
         } else if !accepts_product(self.vid, self.pid) && self.shared_input().is_none() {
             return Err("标识无效、属于固件接口或已由内置驱动管理".into());
         }
-        if self.usage_page < 0xff00
+        // Never send a query to a consumer control collection. IDs are
+        // revalidated against the current HID descriptor before each read.
+        let consumer = super::consumer_control(self.usage_page, self.usage);
+        if consumer && self.has_query() {
+            return Err("查询的报告 ID、长度或用途不符合设备声明".into());
+        }
+        if (self.usage_page < 0xff00 && !consumer)
             || (self.usage == 0
                 && !self.library_rule.as_ref().is_some_and(|id| {
                     native::declares_collection(id, (self.usage_page, self.usage))

@@ -1102,3 +1102,44 @@ fn shared_receiver_only_listens_for_identified_voltage_telemetry() {
         assert!(f.simulate(&unrelated).is_none());
     }
 }
+
+#[test]
+fn shared_receiver_accepts_k7_identity_only_when_connected() {
+    // K7 Ultra short feature reply, protocol example §3.1:
+    // https://github.com/aipno/mchose-linux/blob/main/docs/PROTOCOL.md
+    // https://github.com/duyban23/mchose-battery documents the 5253:1020 pairing.
+    let cfg = engine::config("5253:1020");
+    let mut frame = [0xff; 21];
+    frame[..14].copy_from_slice(&[
+        0x11, 0xf9, 0xc8, 0xc7, 0xaf, 0xbe, 0xe3, 0xfa, 0xfa, 0xff, 0xf6, 0xe3, 0xff, 0xe1,
+    ]);
+    let flow = &cfg.flows[1];
+    assert!(flow.matches_layout(2, 0xff01, 1, [65; 3]));
+    let (request, device) = flow.simulate(&frame).expect("K7 Ultra 3837:4150");
+    assert_eq!(request.len(), 21);
+    assert_eq!(&request[..2], &[0x11, 0xf9]);
+    assert!(request[2..].iter().all(|b| *b == 0xff));
+    assert_eq!(device.percent, 28);
+    assert!(!device.charging);
+    for (index, id) in [(0, 0x12), (2, 0x11)] {
+        let mut padded = [0xff; 65];
+        padded[..frame.len()].copy_from_slice(&frame);
+        padded[0] = id;
+        assert_eq!(cfg.flows[index].simulate(&padded).unwrap().1.percent, 28);
+        padded[10] |= 8;
+        assert!(cfg.flows[index].simulate(&padded).is_none());
+    }
+    let mut charging = frame;
+    charging[12] = 0xfe;
+    assert!(flow.simulate(&charging).unwrap().1.charging);
+    for (i, byte) in [(4, 0xae), (5, 0xbf), (10, 0xfe), (11, 154)] {
+        let mut bad = frame;
+        bad[i] = byte;
+        assert!(flow.simulate(&bad).is_none());
+    }
+    assert!(
+        engine::config("5253:1021").flows[1]
+            .simulate(&frame)
+            .is_none()
+    );
+}

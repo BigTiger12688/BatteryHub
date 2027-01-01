@@ -182,6 +182,30 @@ impl Inventory {
             .into_iter()
             .filter(|c| same(c, pair))
             .collect();
+        // Media-only collections are useful in the discovery list but must
+        // not turn a working vendor interface into an ambiguous receiver.
+        // Never pick one of several identical consumer collections.
+        if channels
+            .iter()
+            .any(|c| !consumer_control(c.usage_page(), c.usage()))
+        {
+            let count = channels
+                .iter()
+                .filter(|c| consumer_control(c.usage_page(), c.usage()))
+                .count();
+            channels.retain(|c| {
+                !consumer_control(c.usage_page(), c.usage())
+                    || (count == 1
+                        && Descriptor::open(c).is_some_and(|d| {
+                            [
+                                (HidP_Input, d.caps.InputReportByteLength),
+                                (HidP_Feature, d.caps.FeatureReportByteLength),
+                            ]
+                            .into_iter()
+                            .any(|(ty, len)| (2..=256).contains(&len) && !d.safe_ids(ty).is_empty())
+                        }))
+            });
+        }
         if channels.is_empty() {
             return Err(NO_TARGET.into());
         }
@@ -228,8 +252,16 @@ impl Inventory {
                         usage: c.usage(),
                         report_id: id,
                         length: len,
-                        output_ids: d.safe_ids(HidP_Output),
-                        output_length: d.caps.OutputReportByteLength,
+                        output_ids: if consumer_control(c.usage_page(), c.usage()) {
+                            vec![]
+                        } else {
+                            d.safe_ids(HidP_Output)
+                        },
+                        output_length: if consumer_control(c.usage_page(), c.usage()) {
+                            0
+                        } else {
+                            d.caps.OutputReportByteLength
+                        },
                         feature_ids: d.safe_ids(HidP_Feature),
                         feature_length: d.caps.FeatureReportByteLength,
                         release,

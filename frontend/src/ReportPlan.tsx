@@ -310,6 +310,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
   busy: boolean
 }) {
   const { reports, query } = plan
+  const readOnly = report.usagePage === 12 && report.usage === 1
   const labels = replyLabels(report, plan)
   const prefixLabel = t("回包前缀（十六进制，不含 ID）")
   const assigned = parts?.some((p) =>
@@ -331,10 +332,10 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
         {reports.length > 0 && " · " + labels.length + " / 8"}
       </summary>
       <div className="multi-editor mt-3">
-        <p>{queryHint()}</p>
+        {!readOnly && <p>{queryHint()}</p>}
         <div className="report-row">
           <strong>{labels[0]}</strong>
-          <CommandFields slot={0} busy={busy} value={query} channel={channel} change={(query) => change({ ...plan, query }, prefix)} />
+          {!readOnly && <CommandFields slot={0} busy={busy} value={query} channel={channel} change={(query) => change({ ...plan, query }, prefix)} />}
           {(query || reports.length > 0) && <p className="text-xs leading-5 text-muted">{prefixHelp()}</p>}
           {query && <Entry label={prefixLabel} value={prefix} limit={48} busy={busy} change={(text) => change(plan, text)} />}
         </div>
@@ -362,7 +363,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
                 <Entry busy={busy} label={t("长度 (B)")} value={r.length} limit={3} change={(length) => patch({ length })} />
               </div>
               <Entry label={prefixLabel} value={r.prefix} limit={48} busy={busy} change={(prefix) => patch({ prefix })} />
-              <CommandFields slot={i + 1} busy={busy} value={r.query} channel={channel} change={(query) => patch({ query })} />
+              {!readOnly && <CommandFields slot={i + 1} busy={busy} value={r.query} channel={channel} change={(query) => patch({ query })} />}
             </div>
           )
         })}

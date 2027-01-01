@@ -1313,7 +1313,8 @@ impl ReportCaps {
             // buttons. Keep variable, ranged, standard and mixed IDs out.
             let vendor_array = cap.BitField & 0b11 == 0
                 && !cap.IsRange
-                && cap.LinkUsagePage >= 0xff00
+                && (cap.LinkUsagePage >= 0xff00
+                    || consumer_control(cap.LinkUsagePage, cap.LinkUsage))
                 && !self.values.iter().any(|v| v.ReportID == cap.ReportID)
                 && self
                     .buttons
@@ -1370,7 +1371,7 @@ impl Descriptor {
 
     fn report_ids(&self, ty: HIDP_REPORT_TYPE) -> Vec<u8> {
         self.fields(ty)
-            .map(|caps| caps.ids(false))
+            .map(|caps| caps.ids(consumer_control(self.caps.UsagePage, self.caps.Usage)))
             .unwrap_or_default()
     }
 
@@ -1471,6 +1472,11 @@ fn vendor_only(usages: &[(u8, u16)]) -> Vec<u8> {
         .collect()
 }
 
+// Consumer Control is a collection, not a report type. A headset can
+// expose a separate vendor data report beside its media keys.
+fn consumer_control(page: u16, usage: u16) -> bool {
+    (page, usage) == (0x000c, 1)
+}
 fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
     candidates_for(api, None)
 }
@@ -1488,7 +1494,8 @@ fn candidates_for(api: &HidApi, binding: Option<Product>) -> Vec<&DeviceInfo> {
     api.device_list()
         .filter(|c| {
             let (vid, pid) = (c.vendor_id(), c.product_id());
-            c.usage_page() >= 0xff00
+            (c.usage_page() >= 0xff00
+                || (binding.is_none() && consumer_control(c.usage_page(), c.usage())))
                 && (c.usage() != 0
                     || (binding == Some((vid, pid))
                         && native::declares_collection(
@@ -1511,7 +1518,10 @@ fn identity(c: &DeviceInfo) -> (u16, u16, u16, u16) {
 
 fn list_candidates(api: &HidApi, binding: Option<Product>) -> Value {
     let mut out = Vec::new();
-    let candidates = candidates_for(api, binding);
+    let mut candidates = candidates_for(api, binding);
+    // Discover optional consumer interfaces last, so the list limit never
+    // displaces an existing vendor collection.
+    candidates.sort_by_key(|c| consumer_control(c.usage_page(), c.usage()));
     let mut seen = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
     for c in &candidates {
@@ -1540,14 +1550,22 @@ fn list_candidates(api: &HidApi, binding: Option<Product>) -> Value {
         } else {
             vec![]
         };
-        if ins.is_empty() && features.is_empty() {
+        let consumer = consumer_control(key.2, key.3);
+        let metadata_only = ins.is_empty() && features.is_empty();
+        if metadata_only && !consumer {
             continue;
         }
+        let output_ids = if consumer {
+            vec![]
+        } else {
+            d.safe_ids(HidP_Output)
+        };
         out.push(json!({
+            "metadataOnly":metadata_only,
             "vid":key.0,"pid":key.1,"usagePage":key.2,"usage":key.3,
             "release":d.release,
             "name":product(c,"USB HID"), "input":input,"feature":feature,
-            "output":d.caps.OutputReportByteLength,"outputIds":d.safe_ids(HidP_Output),
+            "output":if consumer {0} else {d.caps.OutputReportByteLength},"outputIds":output_ids,
             "inputIds":ins,"featureIds":features, "ambiguous":duplicates.contains(&key)
         }));
     }
@@ -2904,6 +2922,55 @@ mod tests {
             assert_eq!(d["batteries"][0]["level"], d["level"]);
         }
         assert!(command("preview", json!({"json":INPUT,"packet":"03 88"})).is_err());
+    }
+
+    #[test]
+    fn consumer_collection_is_not_a_blanket_input_or_output_permission() {
+        let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+        v["source"]["usagePage"] = json!(12);
+        v["source"]["usage"] = json!(1);
+        let valid = |v: &Value| parse_profile(&json!({"json":v.to_string()})).is_ok();
+        assert!(valid(&v));
+        for (page, usage) in [(12, 2), (1, 2), (1, 6), (7, 1), (13, 1)] {
+            let mut wrong = v.clone();
+            wrong["source"]["usagePage"] = json!(page);
+            wrong["source"]["usage"] = json!(usage);
+            assert!(!valid(&wrong));
+        }
+        v["source"]["query"] = json!({"type":"output","bytes":[1,2],"timeoutMs":400});
+        assert!(!valid(&v));
+        v["source"]["usagePage"] = json!(0xff00);
+        assert!(valid(&v));
+        let value = |id, page| HIDP_VALUE_CAPS {
+            ReportID: id,
+            UsagePage: page,
+            ..Default::default()
+        };
+        let caps = ReportCaps {
+            values: vec![
+                value(2, 0xff01),
+                value(3, 12),
+                value(4, 0xff01),
+                value(4, 7),
+            ],
+            buttons: vec![
+                HIDP_BUTTON_CAPS {
+                    ReportID: 1,
+                    UsagePage: 12,
+                    LinkUsagePage: 12,
+                    LinkUsage: 1,
+                    ..Default::default()
+                },
+                HIDP_BUTTON_CAPS {
+                    ReportID: 5,
+                    UsagePage: 0xff01,
+                    LinkUsagePage: 12,
+                    LinkUsage: 1,
+                    ..Default::default()
+                },
+            ],
+        };
+        assert_eq!(caps.ids(true), vec![2, 5]);
     }
 
     #[test]
