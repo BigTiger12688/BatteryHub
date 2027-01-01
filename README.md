@@ -57,6 +57,8 @@ https://github.com/user-attachments/assets/208effe7-3f70-43ad-a39c-bbf205f6f6c8
 
 ![Windows taskbar showing a charging headset at 58%, K8 keyboard at 18%, mouse at 86%, microphone at 63%, headphones at 100%, Q10 keyboard at 74% and mouse at 85%](docs/social-taskbar.png)
 
+Show **one taskbar icon per device**, or choose **Single icon** in the system tray and hover over it to see all your battery levels.
+
 ![Snow theme hover previews showing all seven devices on the left and separate earbud and case readings with a 24-hour battery chart on the right](docs/social-hover.png)
 
 [🖥️ Set up taskbar mode](docs/guides/taskbar-battery.en.md) · [🍃 How BatteryHub reduces idle polling](#-reduce-polling-and-inspect-device-traffic)

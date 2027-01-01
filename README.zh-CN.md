@@ -57,6 +57,8 @@ https://github.com/user-attachments/assets/e32ddace-d324-4802-a5a6-3bf0122f728e
 
 ![Windows 任务栏模式，依次显示充电中的耳机 58%、K8 键盘 18%、鼠标 86%、麦克风 63%、耳机 100%、Q10 键盘 74% 和鼠标 85%](docs/social-taskbar.zh.png)
 
+你可以在任务栏为**每台设备显示一个图标**，也可以在系统托盘选择「**单个图标**」，鼠标悬停即可查看全部设备的电量。
+
 ![初雪主题下的悬停弹窗，左侧列出全部七台设备，右侧显示耳机左右耳、充电盒电量和近 24 小时走势](docs/social-hover.zh.png)
 
 [🖥️ 开启任务栏模式](docs/guides/taskbar-battery.md) · [🍃 了解空闲时如何节能](#-减少后台查询随时查看通信统计)
